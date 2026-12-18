@@ -1462,7 +1462,8 @@ def _schedule(values: Any, n: int, name: str, default: float | None = None) -> n
     Raises
     ------
     ValueError
-        If the schedule length differs from the number of steps.
+        If the schedule length differs from the number of steps or a value is
+        not finite.
     """
     if values is None:
         if default is None:
@@ -1471,7 +1472,15 @@ def _schedule(values: Any, n: int, name: str, default: float | None = None) -> n
     arr = np.asarray(values, dtype=float).reshape(-1)
     if arr.size != n:
         raise ValueError(f"{name} length ({arr.size}) != number of time steps ({n})")
+    if not np.isfinite(arr).all():
+        raise ValueError(f"{name} must hold finite values")
     return arr
+
+
+def _require(condition: Any, message: str) -> None:
+    """Raise ``ValueError(message)`` unless ``condition`` holds for every element."""
+    if not np.all(condition):
+        raise ValueError(message)
 
 
 class StorageTankModel:
@@ -1579,7 +1588,8 @@ class StorageTankModel:
         """Integrate the tank over the simulation period.
 
         Preconditions: ``dt_s > 0`` divides ``simulation_period_sec``; every
-        schedule has one value per step; ``dhw_usage_schedule`` lists
+        schedule has one finite value per step (irradiance >= 0 W/m², dead
+        state and mains above 0 K); ``dhw_usage_schedule`` lists
         ``(start "HH:MM", end "HH:MM", fraction)`` entries applied every day;
         ``tank_level_init`` lies in ``[tank_level_min, 1]`` (exactly 1 for an
         always-full tank with simultaneous makeup).
@@ -1598,7 +1608,7 @@ class StorageTankModel:
         RuntimeError
             If a step cannot be solved within tolerance.
         """
-        if not dt_s > 0:
+        if not (math.isfinite(dt_s) and dt_s > 0):
             raise ValueError(f"dt_s must be positive, got {dt_s}")
         if not simulation_period_sec > 0 or simulation_period_sec % dt_s != 0:
             raise ValueError(
@@ -1610,14 +1620,25 @@ class StorageTankModel:
             raise ValueError(f"tank_level_init must be in [{tank.level_min}, 1], got {tank_level_init}")
         if policy.tank_always_full and not policy.prevent_simultaneous_flow and tank_level_init != 1.0:
             raise ValueError("an always-full tank with simultaneous makeup must start full (tank_level_init=1)")
-        if not self.dV_mix_w_out_max >= 0:
-            raise ValueError(f"dV_mix_w_out_max must be >= 0, got {self.dV_mix_w_out_max}")
+        if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
+            raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
+        _require(
+            math.isfinite(T_tank_w_init_C) and cu.C2K(T_tank_w_init_C) > 0,
+            f"T_tank_w_init_C must be finite and above 0 K, got {T_tank_w_init_C}",
+        )
+        _require(
+            math.isfinite(self.T_mix_w_out_K) and self.T_mix_w_out_K > 0,
+            f"service temperature target must be finite and above 0 K, got {self.T_mix_w_out_K} K",
+        )
 
         time = np.arange(0, simulation_period_sec, dt_s, dtype=float)
         tN = len(time)
         T0 = _schedule(T0_schedule, tN, "T0_schedule")
         I_DN = _schedule(I_DN_schedule, tN, "I_DN_schedule", 0.0)
         I_dH = _schedule(I_dH_schedule, tN, "I_dH_schedule", 0.0)
+        _require(cu.C2K(T0) > 0, "T0_schedule must lie above 0 K (-273.15 °C)")
+        _require(I_DN >= 0, "I_DN_schedule must be >= 0 W/m2")
+        _require(I_dH >= 0, "I_dH_schedule must be >= 0 W/m2")
         T_sup_default, T_makeup_default = self._mains_K()
         if T_sup_w_schedule is None:
             T_sup = np.full(tN, T_sup_default)
@@ -1625,6 +1646,8 @@ class StorageTankModel:
         else:
             T_sup = cu.C2K(_schedule(T_sup_w_schedule, tN, "T_sup_w_schedule"))
             T_makeup = T_sup
+        _require(np.isfinite(T_sup) & (T_sup > 0), "mains temperature must be finite and above 0 K")
+        _require(np.isfinite(T_makeup) & (T_makeup > 0), "makeup temperature must be finite and above 0 K")
         w_use = dhw_schedule(list(dhw_usage_schedule or [])).step_average(time, float(dt_s))
 
         self.time = time
