@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import replace
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -325,15 +326,22 @@ class _Diagnostic:
     [
         ("meter[W]", [1e306, 5e305], float, None, "inf"),
         ("meter [W]", [1e306, 5e305], object, "mean", "inf"),
+        ("meter [W]", [Fraction(1e306), Fraction(5e305)], object, "mean", "inf"),
         ("meter [W]", [1e306, -1e306], float, None, "nan"),
     ],
-    ids=["no-space-before-the-unit", "object-column-averaged-by-its-rule", "opposite-overflows-give-nan"],
+    ids=[
+        "no-space-before-the-unit",
+        "object-column-averaged-by-its-rule",
+        "fractions-averaged-by-their-rule",
+        "opposite-overflows-give-nan",
+    ],
 )
 @pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
 @pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
 def test_a_device_column_averaged_beyond_the_float_range_is_not_published(name, values, dtype, rule, shown, tmp_path):
-    """Two 300 s pieces: 1e306 W and 5e305 W averaged to inf in both forms, and 1e306 W and -1e306 W (mean 0)
-    summed ``x·dt`` as ``inf + -inf`` = NaN; each was published in the row and the CSV."""
+    """Two 300 s pieces: 1e306 W and 5e305 W averaged to inf in each form, and 1e306 W and -1e306 W (mean 0)
+    summed ``x·dt`` as ``inf + -inf`` = NaN; each was published in the row and the CSV.  The average reads the
+    two ``Fraction`` values with ``float()``; the check read them as missing and let the inf through."""
     model = _boiler(subsystems={"meter": _Diagnostic(name, values, dtype, rule)})
     csv = tmp_path / "steps.csv"
     with pytest.raises(ValueError, match=re.escape(f"'{name}' is {shown} in step 0")):
@@ -342,13 +350,13 @@ def test_a_device_column_averaged_beyond_the_float_range_is_not_published(name, 
 
 
 @pytest.mark.parametrize(
-    "values, rule",
-    [([math.nan, 5.0], None), ([1.0, 2.0], "ratio")],
-    ids=["missing-piece", "ratio-rule"],
+    "values, dtype, rule",
+    [([math.nan, 5.0], float, None), ([None, Fraction(5)], object, "mean"), ([1.0, 2.0], float, "ratio")],
+    ids=["missing-piece", "missing-piece-in-an-object-column", "ratio-rule"],
 )
-def test_a_device_column_that_is_nan_by_its_pieces_or_rule_is_kept(values, rule):
+def test_a_device_column_that_is_nan_by_its_pieces_or_rule_is_kept(values, dtype, rule):
     """NaN in a piece, or NaN by the ``"ratio"`` rule, is not an overflow and is published as NaN."""
-    model = _boiler(subsystems={"meter": _Diagnostic("meter [W]", values, float, rule)})
+    model = _boiler(subsystems={"meter": _Diagnostic("meter [W]", values, dtype, rule)})
     df = model.analyze_dynamic(600, 600, 45.0, [], [20.0])
     assert df["meter [W]"].isna().all()
 

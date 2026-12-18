@@ -2960,14 +2960,30 @@ def _is_power_column(name: Any) -> bool:
 
 
 def _as_floats(frame: pd.DataFrame, names: list) -> np.ndarray:
-    """The columns ``names`` of ``frame`` as a float array; a value that is not a number reads as NaN.
+    """The columns ``names`` of ``frame`` as a float array, read the way :func:`_aggregate_pieces` reads them.
 
-    An ``object`` column of Python floats (a device that asks for ``"mean"``) and a nullable ``Float64`` column
-    are read as the numbers they hold, so they are checked like a ``float64`` column.
+    The time average converts a column with ``astype(float)``, which calls ``float()`` on each value, so this
+    reads with the same conversion: an ``object`` column of Python floats, ``Fraction`` or ``Decimal`` values (a
+    device that asks for ``"mean"``) and a nullable ``Float64`` column are read as the numbers they hold, and a
+    piece is finite here exactly when the average summed a finite number.  A missing value (``None``, NaN,
+    ``pd.NA``) and a value ``float()`` cannot read are NaN.
     """
-    return np.column_stack(
-        [pd.to_numeric(frame[name], errors="coerce").to_numpy(dtype=float, na_value=np.nan) for name in names]
-    )
+    return np.column_stack([_floats(frame[name].to_numpy()) for name in names])
+
+
+def _floats(values: np.ndarray) -> np.ndarray:
+    """``values.astype(float)``, with NaN for each value ``float()`` cannot read when that conversion fails."""
+    try:
+        return values.astype(float)
+    except (TypeError, ValueError, OverflowError):
+        return np.array([_float_or_nan(v) for v in values], dtype=float)
+
+
+def _float_or_nan(value: Any) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return math.nan
 
 
 def _check_finite_ledger(pieces: pd.DataFrame, steps: pd.DataFrame, columns: _RunColumns, rules: dict) -> None:
