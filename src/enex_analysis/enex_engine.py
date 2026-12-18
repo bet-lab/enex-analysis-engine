@@ -60,6 +60,38 @@ def _set_kelvin(hp):
         )
 
 
+def _check_cop(hp, mode):
+    """Reject a COP that no real heat pump can have at these refrigerant temperatures.
+
+    The ``tmhp.cop`` correlations document no fitted temperature range (only
+    the part-load ratio is clamped to [0.2, 1]), so the guard uses physical
+    limits only: cooling COP must be positive, heating COP at least 1, and
+    neither may exceed the Carnot COP between the two refrigerant
+    temperatures (otherwise the refrigerant loop would destroy negative
+    exergy).
+    """
+    cop = hp.COP
+    inputs = f"T0={hp.T0} °C, T_a_room={hp.T_a_room} °C, Q_r_int={hp.Q_r_int} W, Q_r_max={hp.Q_r_max} W" + (
+        f", COP_ref={hp.COP_ref}" if mode == "cooling" else ""
+    )
+    minimum, rule = (1.0, ">= 1") if mode == "heating" else (0.0, "> 0")
+    if not (cop >= minimum if mode == "heating" else cop > minimum):
+        raise ValueError(
+            f"{type(hp).__name__}: {mode} COP {cop:.6g} from calc_ASHP_{mode}_COP is not physical "
+            f"(must be {rule}; compressor power would be {hp.Q_r_int / cop if cop else float('inf'):.6g} W). "
+            f"The correlation is outside its valid regime at {inputs}."
+        )
+    # Temperature lift from the cold to the hot refrigerant side; the indoor
+    # refrigerant is the hot side in heating and the cold side in cooling.
+    lift = (hp.T_r_int_K - hp.T_r_ext_K) if mode == "heating" else (hp.T_r_ext_K - hp.T_r_int_K)
+    cop_carnot = hp.T_r_int_K / lift if lift > 0 else math.inf
+    if cop > cop_carnot:
+        raise ValueError(
+            f"{type(hp).__name__}: {mode} COP {cop:.6g} exceeds the Carnot limit {cop_carnot:.6g} between "
+            f"refrigerant temperatures {hp.T_r_int} °C and {hp.T_r_ext} °C at {inputs}."
+        )
+
+
 # class - AirSourceHeatPump
 @dataclass
 class AirSourceHeatPump_cooling:
@@ -121,6 +153,7 @@ class AirSourceHeatPump_cooling:
             self.Q_r_max,
             self.COP_ref,
         )  # COP [-]
+        _check_cop(self, "cooling")
         self.E_cmp = self.Q_r_int / self.COP  # compressor power input [W]
         self.Q_r_ext = self.Q_r_int + self.E_cmp  # heat transfer from external unit to refrigerant [W]
 
@@ -288,6 +321,7 @@ class AirSourceHeatPump_heating:
 
         # others
         self.COP = calc_ASHP_heating_COP(T0=self.T0_K, Q_r_int=self.Q_r_int, Q_r_max=self.Q_r_max)  # COP [-]
+        _check_cop(self, "heating")
         self.E_cmp = self.Q_r_int / self.COP  # compressor power input [W]
         self.Q_r_ext = self.Q_r_int - self.E_cmp  # heat transfer from external unit to refrigerant [W]
 
