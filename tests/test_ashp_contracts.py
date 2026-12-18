@@ -433,6 +433,98 @@ def test_no_refrigerant_temperature_lift_is_rejected(cls, monkeypatch):
         model.system_update()
 
 
+# --- Numeric input types: one result for every real type of equal value ---------------------
+
+# Each scenario's inputs are exactly representable in float16, float32 and float64, except the
+# offsets 0.05 and 0.3, which NumPy rounds to a different value per type; the reference always
+# uses the Python float of the value the NumPy scalar actually holds.
+SCENARIOS = (
+    (AirSourceHeatPump_heating, {"T0": 0.0, "Q_r_int": 100.0, "dT_a_ext": 0.05}),
+    (AirSourceHeatPump_heating, {"T0": 0.0, "Q_r_int": 100.0, "dT_a_ext": 1.0}),
+    (AirSourceHeatPump_heating, {"T0": 2.0, "T_a_room": 21.0, "Q_r_int": 4000.0, "dT_a_ext": 0.3}),
+    (AirSourceHeatPump_cooling, {"T0": 30.0, "T_a_room": 22.0, "Q_r_int": 3000.0, "COP_ref": 3.0}),
+    (AirSourceHeatPump_cooling, {"T0": 8.0, "Q_r_int": 200.0, "dT_a_ext": 1.0}),
+)
+NUMPY_TYPES = (np.float16, np.float32, np.float64)
+
+
+def _model(cls: type, params: dict) -> Any:
+    model = cls()
+    vars(model).update(params)
+    return model
+
+
+@pytest.mark.parametrize(("cls", "params"), SCENARIOS)
+@pytest.mark.parametrize("kind", NUMPY_TYPES, ids=lambda kind: kind.__name__)
+def test_numpy_inputs_give_the_result_of_python_floats_of_equal_value(cls, params, kind):
+    """Mixed precision used to change the answer: ``np.float16(0)`` with a 1 K offset gave
+    X_c_exh = -4.72 W (+0.134 W for Python floats) because NumPy scalars keep their narrow type
+    through the whole calculation.  Inputs are converted to Python ``float`` on entry.
+    """
+    narrow = {name: kind(value) for name, value in params.items()}
+    exact = {name: float(value) for name, value in narrow.items()}
+    reference = _model(cls, exact)
+    reference.system_update()
+    model = _model(cls, narrow)
+    model.system_update()
+    assert _scalars(model) == _scalars(reference)
+    assert model.exergy_balance == reference.exergy_balance
+    for name in exact:
+        assert type(getattr(model, name)) is float, name
+
+
+@pytest.mark.parametrize(
+    ("cls", "params"),
+    [
+        (AirSourceHeatPump_heating, {"T0": np.float32(50), "T_a_room": np.float64(20)}),
+        (AirSourceHeatPump_heating, {"T0": np.float64(50), "T_a_room": np.float32(20)}),
+        (AirSourceHeatPump_cooling, {"T0": np.float64(-10), "T_a_room": np.float32(20)}),
+        (AirSourceHeatPump_cooling, {"T0": np.float32(-10), "T_a_room": np.float64(20)}),
+        (AirSourceHeatPump_cooling, {"T0": np.float16(-10), "T_a_room": np.float16(20)}),
+        (AirSourceHeatPump_cooling, {"T0": -10, "T_a_room": 20}),
+    ],
+)
+def test_lift_free_points_are_rejected_for_every_numeric_type(cls, params):
+    """Refrigerant temperatures of 35/35 C (heating) and 5/5 C (cooling) have no lift.
+
+    The lift used to be decided on Kelvin values converted at different precisions, so
+    ``np.float32(20)`` with ``np.float64(-10)`` left a 1e-15 K residue and returned COP 6.35.
+    """
+    model = _model(cls, params)
+    with pytest.raises(ValueError, match="no (cooling|heating) temperature lift"):
+        model.system_update()
+
+
+@pytest.mark.parametrize(
+    ("cls", "outdoor"),
+    [
+        (AirSourceHeatPump_cooling, math.nextafter(-10.0, 0.0)),
+        (AirSourceHeatPump_heating, math.nextafter(50.0, 0.0)),
+    ],
+)
+def test_a_one_ulp_positive_lift_is_computed(cls, outdoor):
+    """The lift is the difference of the Celsius refrigerant temperatures: 1.8e-15 K is still a lift.
+
+    The Kelvin difference rounded this to a rejected 0 (cooling, T0 = nextafter(-10, 0)).
+    """
+    model = _model(cls, {"T0": outdoor})
+    model.system_update()
+    lift = (model.T_r_ext - model.T_r_int) if cls is AirSourceHeatPump_cooling else (model.T_r_int - model.T_r_ext)
+    assert 0.0 < lift < 1e-13
+    assert math.isfinite(model.COP) and model.COP > 0
+    assert model.E_cmp == pytest.approx(model.Q_r_int / model.COP, rel=1e-12)
+    assert model.X_c >= 0.0
+
+
+@pytest.mark.parametrize("cls", MODELS)
+@pytest.mark.parametrize("bad", ["20", None, True, 1j, np.array([20.0]), [20.0]])
+def test_non_real_inputs_raise_type_error(cls, bad):
+    model = cls()
+    model.T_a_room = bad
+    with pytest.raises(TypeError, match="T_a_room"):
+        model.system_update()
+
+
 def test_cooling_cop_of_exactly_zero_is_rejected():
     """``COP_ref = 0`` gives a correlation COP of exactly 0: compressor power would be infinite."""
     model = AirSourceHeatPump_cooling()

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import brentq
 
+from ._inputs import as_python_floats
 from .components.fan import Fan
 from .tmhp import calc_util as cu
 from .tmhp.constants import c_a, rho_a
@@ -104,9 +105,11 @@ def _correlation_cop(hp, mode):
             f"(must be {rule}; compressor power would be {hp.Q_r_int / cop if cop else float('inf'):.6g} W). "
             f"The correlation is outside its valid regime at {inputs}."
         )
-    # Temperature lift from the cold to the hot refrigerant side; the indoor
-    # refrigerant is the hot side in heating and the cold side in cooling.
-    lift = (hp.T_r_int_K - hp.T_r_ext_K) if mode == "heating" else (hp.T_r_ext_K - hp.T_r_int_K)
+    # Temperature lift [K] from the cold to the hot refrigerant side; the indoor
+    # refrigerant is the hot side in heating and the cold side in cooling.  It
+    # is the difference of the Celsius temperatures: adding 273.15 to each
+    # first rounds a lift of 1e-15 K to 0 (or leaves it as noise).
+    lift = (hp.T_r_int - hp.T_r_ext) if mode == "heating" else (hp.T_r_ext - hp.T_r_int)
     if not lift > 0:
         raise ValueError(
             f"{type(hp).__name__}: no {mode} temperature lift between refrigerant temperatures "
@@ -210,9 +213,14 @@ _OFF_ZERO = (
 def _start_update(hp):
     """Derive temperatures and handle the Off state; return True when the heat pump runs.
 
+    Every scalar input is first replaced by the Python ``float`` of equal value
+    (:func:`as_python_floats`; a non-real input raises :class:`TypeError`), so
+    the result does not depend on the NumPy type the caller used.
+
     ``Q_r_int == 0`` is Off: the heat pump is not evaluated and every power,
     flow, ratio and exergy term is exactly 0 (never NaN).
     """
+    as_python_floats(hp, hp._SCALAR_INPUTS)
     hp._derive_temperatures()
     if not hp.Q_r_int >= 0:
         raise ValueError(
@@ -329,6 +337,9 @@ class AirSourceHeatPump_cooling:
     ``system_update()`` may be called repeatedly.
     """
 
+    # Scalar inputs that ``system_update`` converts to Python ``float``.
+    _SCALAR_INPUTS = ("Q_r_max", "T0", "T_a_room", "dT_a_int", "dT_r_int", "dT_a_ext", "dT_r_ext", "Q_r_int", "COP_ref")
+
     def __post_init__(self):
         # fan
         self.fan_int = Fan().fan1
@@ -413,6 +424,9 @@ class AirSourceHeatPump_heating:
     outdoor air gives up ``Q_a_ext = Q_r_ext - E_fan_ext``.  Temperatures
     are inputs in °C with Kelvin twins in ``*_K`` attributes.
     """
+
+    # Scalar inputs that ``system_update`` converts to Python ``float``.
+    _SCALAR_INPUTS = ("Q_r_max", "T0", "T_a_room", "dT_a_int", "dT_r_int", "dT_a_ext", "dT_r_ext", "Q_r_int")
 
     def __post_init__(self):
 
