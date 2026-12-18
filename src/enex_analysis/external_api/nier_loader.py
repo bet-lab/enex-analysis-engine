@@ -28,7 +28,7 @@ from ._quality import (
 logger = logging.getLogger(__name__)
 
 CACHE_DIR = Path("00_data/.api_cache")
-CACHE_VERSION = "v2"
+CACHE_VERSION = "v3"
 PAGE_SIZE = 999
 REQUEST_TIMEOUT_S = 30
 URL = "https://apis.data.go.kr/1480523/WaterQualityService/getRealTimeWaterQualityList"

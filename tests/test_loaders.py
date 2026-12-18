@@ -340,3 +340,26 @@ def test_kma_cache_key_keeps_full_coordinate_precision(kma_http):
     for latitude in (37.57001, 37.57004):
         kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01", latitude=latitude, longitude=126.97)
     assert len(http.calls) == 2
+
+
+def test_kma_caches_from_earlier_key_schemes_are_ignored(kma_http, tmp_path):
+    """Files named by the lossy v2 scheme (rounded coordinates, ``:g`` gap) are never read."""
+    poisoned = "datetime,T0_K,ghi,T0_missing,T0_filled,ghi_missing,ghi_night_assumed\n2024-01-01 00:00:00+09:00,1.0,0.0,False,False,False,False\n"
+    stale = tmp_path / "kma_v2_108_2024-01-01_2024-01-01_gap3.5_pos37.5701_126.9701.csv"
+    stale.write_text(poisoned)
+    http = kma_http([kma_page([kma_item(0, 0.0, 0), kma_item(1, 1.0, 0)])])
+    df = kma_loader.get_kma_weather_data(
+        "2024-01-01", "2024-01-01", max_gap_hours=3.5, latitude=37.5701, longitude=126.9701
+    )
+    assert http.calls
+    assert df["T0_K"].iloc[0] == pytest.approx(273.15)
+
+
+def test_nier_caches_from_earlier_key_schemes_are_ignored(nier_http, tmp_path):
+    """A v2-named NIER file is not read either."""
+    stale = tmp_path / "nier_v2_S04005_2024-01-01_2024-01-01_gap3.5.csv"
+    stale.write_text("datetime,Ts_C,Ts_K,Ts_missing,Ts_filled\n2024-01-01 00:00:00+09:00,99.0,372.15,False,False\n")
+    http = nier_http([nier_page([nier_item(0, 10.0), nier_item(1, 11.0)])])
+    df = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01", max_gap_hours=3.5)
+    assert http.calls
+    assert df["Ts_C"].iloc[0] == pytest.approx(10.0)
