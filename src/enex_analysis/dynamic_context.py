@@ -68,8 +68,10 @@ differences.
 
 from __future__ import annotations
 
+import contextvars
 import math
 import numbers
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -83,7 +85,7 @@ from .tmhp.constants import c_w, rho_w
 from .tmhp.subsystems import UVLamp
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
 RHO_C_W: float = rho_w * c_w
 """Volumetric heat capacity of water [J/(m³·K)]."""
@@ -2232,6 +2234,39 @@ def celsius_K(name: str, value: Any) -> float:
     return float(cu.C2K(real_number(name, value)))
 
 
+_STORE_JOURNAL: contextvars.ContextVar[list[tuple[Any, str, Any]] | None] = contextvars.ContextVar(
+    "_STORE_JOURNAL", default=None
+)
+"""Attributes :func:`store_real_numbers` replaced inside :func:`restored_on_failure` (owner, name, old value)."""
+
+
+@contextmanager
+def restored_on_failure() -> Iterator[None]:
+    """Undo every attribute :func:`store_real_numbers` replaced in the block if the block raises.
+
+    A configuration check stores floats owner by owner (the model, then its
+    collector, lamp, PV and battery) and range-checks some of them only
+    later, so a failure after an earlier store would leave that owner's
+    numbers converted.  Inside this block each replacement is recorded and,
+    on any exception, put back in reverse order before the exception
+    propagates: a rejected configuration leaves every attribute as it was.
+    A nested block joins the outer one.  Effects: none when the block passes.
+    """
+    if _STORE_JOURNAL.get() is not None:
+        yield
+        return
+    journal: list[tuple[Any, str, Any]] = []
+    token = _STORE_JOURNAL.set(journal)
+    try:
+        yield
+    except BaseException:
+        for owner, attr, old in reversed(journal):
+            setattr(owner, attr, old)
+        raise
+    finally:
+        _STORE_JOURNAL.reset(token)
+
+
 def store_real_numbers(
     owner: Any,
     fields: dict[str, str],
@@ -2244,7 +2279,9 @@ def store_real_numbers(
     Every value is checked as given (:func:`real_number`), then ``check``
     (the caller's range checks, raising ``ValueError``) runs on the floats;
     only when both pass is each attribute replaced by its Python float, so a
-    rejected value leaves every attribute as it was.  An attribute listed in
+    rejected value leaves every attribute as it was.  Inside
+    :func:`restored_on_failure` the replacement is undone when a later check
+    of the same block fails.  An attribute listed in
     ``optional`` may be ``None`` and is then kept.  This is the one place a
     model or device turns its numbers into floats: later code reads the
     stored attribute and never converts it again.
@@ -2263,7 +2300,10 @@ def store_real_numbers(
     }
     if check is not None:
         check(values)
+    journal = _STORE_JOURNAL.get()
     for attr, value in values.items():
+        if journal is not None:
+            journal.append((owner, attr, getattr(owner, attr)))
         setattr(owner, attr, value)
     return values
 
@@ -2506,9 +2546,12 @@ class StorageTankModel:
         lamp switching, subsystem names and kinds).  Called at construction and again at every
         dynamic run and steady snapshot, so a value changed after
         construction is checked, and used, from the next call on.
-        Effects: replaces the numbers of :meth:`_number_fields` by their
-        Python floats (equal values) and sets ``_subsystems`` to the devices
-        compiled from the current public attributes.
+        Effects: when every check passes, replaces the numbers of
+        :meth:`_number_fields` and of the devices by their Python floats
+        (equal values) and sets ``_subsystems`` to the devices compiled from
+        the current public attributes.  When a check fails, every number
+        already stored is put back (:func:`restored_on_failure`), so a
+        rejected configuration leaves the model and its devices as they were.
 
         Raises
         ------
@@ -2519,15 +2562,16 @@ class StorageTankModel:
         TypeError
             For a device that implements no supported interface.
         """
-        store_real_numbers(self, self._number_fields(), optional=("dV_tank_w_in_refill",))
-        self.tank_properties()
-        self.refill_policy()
-        self.validate_temperatures()
-        if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
-            raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
-        check_hour_windows("on_schedule", self._source_windows())
-        self._validate_parameters()
-        self._subsystems = self._build_subsystems()
+        with restored_on_failure():
+            store_real_numbers(self, self._number_fields(), optional=("dV_tank_w_in_refill",))
+            self.tank_properties()
+            self.refill_policy()
+            self.validate_temperatures()
+            if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
+                raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
+            check_hour_windows("on_schedule", self._source_windows())
+            self._validate_parameters()
+            self._subsystems = self._build_subsystems()
 
     def _number_fields(self) -> dict[str, str]:
         """``{attribute: name in messages}`` of the model's numbers checked and stored as floats.
