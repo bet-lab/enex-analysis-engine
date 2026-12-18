@@ -16,7 +16,9 @@ uv run --no-sync pytest -q --durations=10 --junitxml=contracts.xml
 
 The suite covers fixed-capacity electric-boiler steady snapshots, both output
 forms, padded-N TDMA systems against `numpy.linalg.solve`, isolated installed
-TMHP imports, and simulation-worker response labels and numerical-error rows.
+TMHP imports, simulation-worker load transfer, Off rows and totals, air-source
+heat-pump conservation and second-law contracts, the ground-source alias,
+and fan and pump curve domains.
 The numerical properties use deterministic Hypothesis examples. No managed
 dependency is replaced by a fake. Pytest returns failure when it collects no
 tests; missing embedded TMHP is an import failure, not a skip.
@@ -27,15 +29,13 @@ tests; missing embedded TMHP is an import failure, not a skip.
   padded N-element arrays. The tests use that caller's convention: `a[0]` and
   `c[-1]` are unused. This change does not correct the documented convention or
   claim support for compact N-1 inputs.
-- `simulate_ashp_step` assigns `Q_iu`, while the real heat-pump classes consume
-  `Q_r_int`. Thus a requested load of 0, 100, 5000, or -5000 W leaves the model
-  at its default 6000 W load. Even an `Off` response can retain compressor
-  power. The returned `E_tot`, `X_in_tot`, and `X_out_tot` also fall back to zero
-  because the classes expose differently named totals. The worker tests pin
-  response classification and its error envelope only; they do not validate
-  requested physical load, Off energy, or those totals. Fixing the adapter's
-  physical behavior requires a separate reviewed change.
+- `simulate_ashp_step` used to assign an unused `Q_iu` attribute and read
+  total keys the models never set (issue #15). It now passes `abs(load)` to
+  `Q_r_int`, returns an all-zero Off row inside the 100 W deadband without
+  evaluating the heat pump, and maps `E_tot`, `X_in_tot` and `X_out_tot` to
+  the model's compressor-plus-fan power, `X_in` and `X_out`. The worker tests
+  pin that contract; `tests/test_ashp_contracts.py` pins the heat-pump energy,
+  exergy, Off and idempotency contracts.
 
-The documentation workflow, scientific equations, input data, and tolerances
-are unchanged. These checks run on pull requests and main pushes, but making
+Existing results and tolerances were not relaxed to make a check pass. These checks run on pull requests and main pushes, but making
 their check name required in branch protection is an owner decision.

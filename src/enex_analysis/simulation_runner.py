@@ -1,48 +1,72 @@
 from enex_analysis.enex_engine import AirSourceHeatPump_cooling, AirSourceHeatPump_heating
 
+OFF_DEADBAND_W = 100.0  # |load| below this is Off [W]
+
 
 def simulate_ashp_step(args):
-    """
-    Worker function for parallel ASHP simulation.
-    args: (step, q_load, t0_val)
+    """Worker function for parallel ASHP simulation.
+
+    Parameters
+    ----------
+    args : tuple
+        ``(step, q_load, t0_val)``: zero-based step index, requested load
+        [W] (positive = cooling, negative = heating) and outdoor/dead-state
+        temperature [°C].
+
+    Returns
+    -------
+    dict
+        Every scalar attribute of the solved model plus ``Hour`` (one-based),
+        ``Mode`` (``"Cooling"``, ``"Heating"`` or ``"Off"``),
+        ``X_Eff_percent`` and the totals ``E_tot`` (compressor plus both
+        fans [W]), ``X_in_tot`` (= ``X_in``) and ``X_out_tot`` (= ``X_out``).
+
+    Notes
+    -----
+    In Cooling/Heating the model's ``Q_r_int`` is ``abs(q_load)``: the
+    refrigerant-side indoor coil heat.  The net heat delivered to room air,
+    including the indoor fan's heat, is reported as ``Q_a_int``.  Off
+    (``abs(q_load) < 100`` W) does not evaluate the heat pump; every power,
+    exergy and ratio in the row is 0.  A failing operating point (for example
+    a COP outside its physical range) returns an error row with ``Error`` and
+    ``E_tot = 0``.
     """
     step, q_load, t0_val = args
 
     # Identify mode and instantiate model
-    if abs(q_load) < 100:
-        q_load = 0
+    if abs(q_load) < OFF_DEADBAND_W:
         mode = "Off"
-        model = AirSourceHeatPump_cooling() # Default to cooling for Off mode
-        model.Q_iu = 0
+        model = AirSourceHeatPump_cooling()  # Off state: no heat pump evaluation
+        model.Q_r_int = 0
     elif q_load > 0:
         mode = "Cooling"
         model = AirSourceHeatPump_cooling()
-        model.Q_iu = q_load
+        model.Q_r_int = abs(q_load)
     else:
         mode = "Heating"
         model = AirSourceHeatPump_heating()
-        model.Q_iu = -q_load # Input Q_iu is positive for heating model
+        model.Q_r_int = abs(q_load)  # the heating model takes a positive magnitude
 
     model.T0 = t0_val
 
-    # Solve 2D optimization
     try:
         model.system_update()
     except Exception as e:
-        # In case of numerical failure, return a safe dummy state
+        # In case of numerical or physical failure, return an error row
         return {"Hour": step + 1, "Mode": mode, "Error": str(e), "E_tot": 0}
 
     # Extract all scalar variables from the model instance
     res = {k: v for k, v in vars(model).items() if isinstance(v, (int, float, str, bool))}
 
-    # Ensure key cumulative metrics are present
-    res.update({
-        "Hour": step + 1,
-        "Mode": mode,
-        "X_Eff_percent": getattr(model, "X_eff", 0) * 100,
-        "E_tot": getattr(model, "E_tot", 0),
-        "X_in_tot": getattr(model, "X_in_tot", 0),
-        "X_out_tot": getattr(model, "X_out_tot", 0)
-    })
+    res.update(
+        {
+            "Hour": step + 1,
+            "Mode": mode,
+            "X_Eff_percent": model.X_eff * 100,
+            "E_tot": model.E_fan_int + model.E_cmp + model.E_fan_ext,
+            "X_in_tot": model.X_in,
+            "X_out_tot": model.X_out,
+        }
+    )
 
     return res
