@@ -562,7 +562,7 @@ def test_representable_solution_components_are_not_lost_to_rhs_scaling(monkeypat
         actual = TDMA(zeros, main, zeros, rhs)
     else:
         if path == "dense":
-            monkeypatch.setattr(tdma, "_sherman_morrison", lambda *args: None)
+            monkeypatch.setattr(tdma, "_sherman_morrison_solver", lambda *args: None)
         actual = solve_tridiagonal_with_entry(zeros, main, zeros, rhs, 0, 2, 0.0)
     np.testing.assert_array_equal(actual, expected)
 
@@ -599,7 +599,7 @@ def test_solve_that_overflows_with_the_rhs_as_given_is_repeated_normalized(monke
 
     monkeypatch.setattr(tdma, "_dense_factor", dense_spy)
     if dense:
-        monkeypatch.setattr(tdma, "_sherman_morrison", lambda *args: None)
+        monkeypatch.setattr(tdma, "_sherman_morrison_solver", lambda *args: None)
     expected = _exact_solution(*system, entry)
     actual = TDMA(*system) if entry is None else solve_tridiagonal_with_entry(*system, *entry)
     assert calls == [0]
@@ -612,3 +612,44 @@ def test_solve_that_overflows_with_the_rhs_as_given_is_repeated_normalized(monke
 def test_overflowing_solution_still_raises():
     with pytest.raises(np.linalg.LinAlgError, match="exceeds the floating-point range"):
         TDMA([0.0], [0.5, 1.0], [0.0], [1.5e308, 1.0])
+
+
+# A coefficient more than the exponent range below the largest one of its row becomes
+# subnormal when the row is equilibrated and keeps only ~8 digits. 5367dac returned
+# x3 = -5.744242334e-97 for -5.744242133e-97 here (found by verify-C3/sm_component_search.py);
+# the solution is now refined once against the original coefficients.
+_SUBNORMAL_MAIN = [-8.881784197001252e-16, 268435456.0, -2.384185791015625e-07, -2.8823037615171174e17]
+_SUBNORMAL_RHS = [-4.065979099292917e204, -1.6602339896908152e-277, 7.683752947467581e-137, 8.99587773226122e-158]
+_SUBNORMAL_VALUE = -3.616658989220301e-299
+
+
+def _diagonal_plus_entry_exact(main, rhs, row, col, value):
+    """``x = d / b`` except ``x[row] = (d[row] - value · x[col]) / b[row]``, rounded once."""
+    exact = [Fraction(di) / Fraction(bi) for di, bi in zip(rhs, main, strict=True)]
+    exact[row] = (Fraction(rhs[row]) - Fraction(value) * exact[col]) / Fraction(main[row])
+    return np.array([float(e) for e in exact])
+
+
+@pytest.mark.parametrize("path", ["sherman-morrison", "dense", "tdma"])
+def test_coefficient_rounded_by_row_equilibration_does_not_cost_solution_digits(monkeypatch, path):
+    main, rhs = list(_SUBNORMAL_MAIN), list(_SUBNORMAL_RHS)
+    zeros = [0.0, 0.0, 0.0]
+    if path == "tdma":  # the same coupling inside the band: row 3 reads x2 instead of x0
+        main[2], rhs[2] = main[0], rhs[0]
+        expected = _diagonal_plus_entry_exact(main, rhs, 3, 2, _SUBNORMAL_VALUE)
+        actual = TDMA([0.0, 0.0, _SUBNORMAL_VALUE], main, zeros, rhs)
+    else:
+        if path == "dense":
+            monkeypatch.setattr(tdma, "_sherman_morrison_solver", lambda *args: None)
+        expected = _diagonal_plus_entry_exact(main, rhs, 3, 0, _SUBNORMAL_VALUE)
+        actual = solve_tridiagonal_with_entry(zeros, main, zeros, rhs, 3, 0, _SUBNORMAL_VALUE)
+    np.testing.assert_allclose(actual, expected, rtol=4 * np.finfo(float).eps, atol=0)
+
+
+def test_refinement_is_used_only_when_row_equilibration_rounded_a_coefficient():
+    main = np.array(_SUBNORMAL_MAIN)
+    zeros = np.zeros(3)
+    rounded = tdma._equilibrate_rows(zeros, main, zeros, np.array(_SUBNORMAL_RHS), (3, 0, _SUBNORMAL_VALUE))
+    assert rounded.rounded
+    ordinary = tdma._equilibrate_rows(np.full(3, -1.0), np.full(4, 4.0), np.full(3, -1.0), np.ones(4), (3, 0, 0.5))
+    assert not ordinary.rounded

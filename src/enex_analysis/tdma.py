@@ -36,14 +36,29 @@ comparable rows and the test is independent of the units of each equation:
 ``1e-310 · I x = 1e-310 · 1`` solves to ``x = 1``, and a finite solution near
 the overflow limit is not lost to an overflowing intermediate.
 
-The row scaling is exact except where a coefficient or right-hand side entry
-lies more than the exponent range (about 1e-308) below the largest
-coefficient of its row; such entries are rounded at the subnormal level, a
-backward perturbation far below ``eps · ‖A‖``. Scaling the right-hand side
-down — only in the repeated solve, after the first one overflowed — likewise
-rounds only entries more than the exponent range below its largest one.
-Accuracy is normwise, as for any partially pivoted LU: solution components
-smaller than about ``eps · ‖x‖∞ · cond`` carry no guaranteed digits.
+The row scaling is exact except where a coefficient lies more than the
+exponent range (about 1e-308) below the largest coefficient of its row: the
+scaled coefficient is then subnormal and loses digits. When that happens the
+solution is refined once: the residual is formed from the original
+coefficients, each product carrying its exponent separately so that nothing
+is rounded to the subnormal range, and the correction is solved with the
+same factorization. A solution component that depends on such a coefficient
+(``1e-299 · x0 + 2.9e17 · x3 = 9e-158`` next to ``x0 = 4.6e219``) is then
+correct to working precision instead of to the 8 digits the subnormal
+coefficient keeps. Right-hand side entries are rounded likewise only when
+the scaled entry is subnormal; arithmetic on such an entry has the absolute
+precision 2**-1074, so a component computed from it can keep fewer digits
+(``x0 = -3.58e-308`` from ``d0 = 5.1e-322`` came back 5e-12 off, relative,
+once in 60 000 random systems). Scaling the right-hand side down — only
+in the repeated solve, after the first one overflowed — rounds only entries
+more than the exponent range below its largest one. The guarantee is
+normwise, as for any partially pivoted LU: solution components smaller than
+about ``eps · ‖x‖∞ · cond`` carry no guaranteed digits. For example, in
+``2 x1 = 6.5e-162``, ``1.7e18 x1 - 1.1e9 x2 = -5.7e109`` pivoting takes
+``x1`` from the second equation, where it is the difference of two terms of
+size 5.7e109; ``x1`` comes back as 4.9e75 instead of 3.25e-162, an error of
+``1e-25 · ‖x‖∞``. Refinement in working precision does not remove such an
+error, which only a different pivot order would avoid.
 
 Singularity test. The scaled matrix ``A`` is treated as singular when LAPACK meets an exact
 zero pivot or when its reciprocal condition number in the ∞-norm,
@@ -94,6 +109,7 @@ from scipy.linalg import lapack
 __all__ = ["TDMA", "solve_tridiagonal_with_entry"]
 
 _EPS = float(np.finfo(float).eps)
+_TINY = float(np.finfo(float).tiny)  # smallest normal double
 # Accepted normwise backward error of the Sherman–Morrison solution, in units
 # of N·eps; a backward-stable solve stays well below it.
 _RESIDUAL_TOL_FACTOR = 64.0
@@ -209,7 +225,10 @@ class _Equilibrated(NamedTuple):
 
     ``rhs`` is ``R d · 2**-rhs_exponent`` with the row scaling ``R =
     diag(2**shift)``; ``rhs_top`` is the exponent that puts the largest entry
-    of ``R d`` into [0.5, 1) (``_normalized_rhs``).
+    of ``R d`` into [0.5, 1) (``_normalized_rhs``). ``original`` holds the
+    unscaled ``(lower, main, upper, entry)``; ``rounded`` is True when a
+    scaled coefficient lost digits (it is subnormal or flushed to zero), in
+    which case the solution is refined (``_refine``).
     """
 
     lower: np.ndarray
@@ -220,6 +239,8 @@ class _Equilibrated(NamedTuple):
     rhs_exponent: int
     rhs_top: int
     shift: np.ndarray
+    original: tuple
+    rounded: bool
 
     @property
     def rhs_normalized(self):
@@ -295,16 +316,65 @@ def _equilibrate_rows(lower, main, upper, rhs, entry=None):
     rhs_exponent = min(rhs_top, 0)
     with np.errstate(under="ignore"):
         value = None if entry is None else float(np.ldexp(float(entry[2]), int(shift[entry[0]])))
-        return _Equilibrated(
-            np.ldexp(lower, shift[1:]),
-            np.ldexp(main, shift),
-            np.ldexp(upper, shift[:-1]),
-            _scaled_rhs(rhs, shift, rhs_exponent),
-            value,
-            rhs_exponent,
-            rhs_top,
-            shift,
-        )
+        scaled = (np.ldexp(lower, shift[1:]), np.ldexp(main, shift), np.ldexp(upper, shift[:-1]))
+    # Scaling by a power of two is exact unless the result is subnormal (or flushed to zero).
+    rounded = any(
+        bool(np.any((orig != 0.0) & (np.abs(new) < _TINY)))
+        for orig, new in zip((lower, main, upper), scaled, strict=True)
+    )
+    if entry is not None and entry[2] != 0.0 and abs(value) < _TINY:
+        rounded = True
+    return _Equilibrated(
+        *scaled,
+        _scaled_rhs(rhs, shift, rhs_exponent),
+        value,
+        rhs_exponent,
+        rhs_top,
+        shift,
+        (lower, main, upper, entry),
+        rounded,
+    )
+
+
+def _scaled_residual(eq, x):
+    """Return ``eq.rhs - R A x`` for the scaled solution ``x``, from the original coefficients.
+
+    Each product ``2**shift_i · a_ij · x_j`` is formed from the mantissas and
+    exponents of ``a_ij`` and ``x_j`` with one rounding, so a coefficient that
+    the row scaling would have taken into the subnormal range enters with all
+    its digits.
+    """
+    lower, main, upper, entry = eq.original
+    shift = eq.shift
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        mx, ex = np.frexp(x)
+        ex = ex.astype(np.int64)
+
+        def term(coef, m, e, sh):
+            mc, ec = np.frexp(coef)
+            return np.ldexp(mc * m, ec.astype(np.int64) + e + sh)
+
+        r = eq.rhs - term(main, mx, ex, shift)
+        r[1:] -= term(lower, mx[:-1], ex[:-1], shift[1:])
+        r[:-1] -= term(upper, mx[1:], ex[1:], shift[:-1])
+        if entry is not None:
+            row, col, value = entry
+            r[row] -= term(np.float64(value), mx[col], ex[col], shift[row])
+    return r
+
+
+def _refine(x, apply_inverse, eq):
+    """One step of iterative refinement against the unrounded coefficients (``_scaled_residual``).
+
+    ``apply_inverse(r)`` solves the scaled (rounded) system for ``r``. The
+    step is skipped when the residual or the correction is not finite.
+    """
+    r = _scaled_residual(eq, x)
+    if not np.all(np.isfinite(r)):
+        return x
+    with np.errstate(over="ignore", invalid="ignore"):
+        refined = x + apply_inverse(r)
+    return refined if np.all(np.isfinite(refined)) else x
 
 
 def _normalized_rhs(eq, rhs):
@@ -315,17 +385,22 @@ def _normalized_rhs(eq, rhs):
 def _solve_scaled(attempt, eq, rhs, what):
     """Run ``attempt(eq, final)`` and return its solution of the unscaled system.
 
-    ``attempt`` raises ``_SolutionOverflow`` when its solve leaves the
-    floating-point range. If the right-hand side was not yet normalized, the
-    attempt is repeated once with it scaled into [0.5, 1) (``final=True``).
+    ``attempt`` returns the scaled solution and a function that applies the
+    inverse of the scaled matrix, or raises ``_SolutionOverflow`` when its
+    solve leaves the floating-point range. If the right-hand side was not yet
+    normalized, the attempt is repeated once with it scaled into [0.5, 1)
+    (``final=True``). When the row scaling rounded a coefficient, the
+    solution is refined once (``_refine``).
     """
     try:
-        x = attempt(eq, eq.rhs_normalized)
+        x, apply_inverse = attempt(eq, eq.rhs_normalized)
     except _SolutionOverflow:
         if eq.rhs_normalized:
             raise
         eq = _normalized_rhs(eq, rhs)
-        x = attempt(eq, True)
+        x, apply_inverse = attempt(eq, True)
+    if eq.rounded:
+        x = _refine(x, apply_inverse, eq)
     return _unscale_solution(x, eq, what)
 
 
@@ -408,6 +483,11 @@ def _tridiagonal_factor(lower, main, upper):
     return _Factorization(solve, anorm, _inverse_norm_from(float(rcond), anorm, d))
 
 
+def _solver(solve, n):
+    """Wrap a LAPACK solve as ``r -> A⁻¹ r`` returning a flat float array."""
+    return lambda r: np.asarray(solve(r), dtype=float).reshape(n)
+
+
 def _with_solution_bound(inverse_norm, x, rhs):
     """Raise a lower bound on ``‖A⁻¹‖∞`` with ``‖x‖∞ / ‖d‖∞`` for ``A x = d``, ``d ≠ 0``."""
     rhs_norm = float(np.abs(rhs).max())
@@ -446,7 +526,11 @@ def _solve_compact(lower, main, upper, rhs):
     what = "tri-diagonal matrix"
     eq = _equilibrate_rows(lower, main, upper, rhs)
     factorization = _tridiagonal_factor(eq.lower, eq.main, eq.upper)
-    return _solve_scaled(lambda eq, final: _checked_solve(factorization, eq.rhs, what), eq, rhs, what)
+
+    def attempt(eq, final):
+        return _checked_solve(factorization, eq.rhs, what), _solver(factorization.solve, main.size)
+
+    return _solve_scaled(attempt, eq, rhs, what)
 
 
 def TDMA(a, b, c, d):
@@ -508,7 +592,19 @@ def _apply_with_entry(lower, main, upper, row, col, value, x):
 
 
 def _sherman_morrison(lower, main, upper, rhs, row, col, value):
+    """Off-band update by Sherman–Morrison: the solution, or None when it cannot be trusted.
+
+    See ``_sherman_morrison_solver``, which also returns the update as a solver.
+    """
+    result = _sherman_morrison_solver(lower, main, upper, rhs, row, col, value)
+    return None if result is None else result[0]
+
+
+def _sherman_morrison_solver(lower, main, upper, rhs, row, col, value):
     """Off-band update by Sherman–Morrison, or None when it cannot be trusted.
+
+    Returns ``(x, apply_inverse)``; ``apply_inverse(r)`` applies ``A'⁻¹`` with
+    the same ``z`` and ``δ`` (one more tri-diagonal solve).
 
     Works on an equilibrated system. With ``A y = d``, ``A z = e_row``,
     ``Aᵀ w = e_col`` and ``δ = 1 + value · z[col]``, the updated matrix
@@ -582,7 +678,12 @@ def _sherman_morrison(lower, main, upper, rhs, row, col, value):
         raise _SolutionOverflow("Sherman–Morrison residual left the floating-point range")
     if residual > _RESIDUAL_TOL_FACTOR * threshold * scale:
         return None
-    return x
+
+    def apply_inverse(r):
+        v = np.asarray(solve(r), dtype=float).reshape(n)
+        return v - (value * v[col] / denom) * z
+
+    return x, apply_inverse
 
 
 def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
@@ -591,7 +692,9 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     The extra coefficient may lie anywhere in the matrix. Inside the band it is
     folded into the diagonals and the system is solved by ``TDMA``. Outside
     the band the rows are equilibrated and the Sherman–Morrison identity is
-    used (three tri-diagonal solves for ``y``, ``z`` and ``w``, O(N)) when the
+    used (three tri-diagonal solves for ``y``, ``z`` and ``w``, O(N), and a
+    fourth for the refinement step when equilibration rounded a coefficient,
+    see the module docstring) when the
     tri-diagonal part and the updated matrix both pass the singularity test
     of the module docstring and the result satisfies the updated equations to
     a backward error of order ``N · eps`` (see ``_sherman_morrison``).
@@ -653,18 +756,18 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
 
     def attempt(eq, final):
         try:
-            x = _sherman_morrison(eq.lower, eq.main, eq.upper, eq.rhs, row, col, eq.value)
+            result = _sherman_morrison_solver(eq.lower, eq.main, eq.upper, eq.rhs, row, col, eq.value)
         except _SolutionOverflow:
             if not final:
                 raise  # retried with the right-hand side scaled into [0.5, 1)
-            x = None  # overflow with a normalized right-hand side: the update is unreliable
-        if x is None:
-            if not dense:
-                matrix = _tridiagonal_dense(eq.lower, eq.main, eq.upper)
-                matrix[row, col] += eq.value
-                dense.append(_dense_factor(matrix))
-            x = _checked_solve(dense[0], eq.rhs, what)
-        return x
+            result = None  # overflow with a normalized right-hand side: the update is unreliable
+        if result is not None:
+            return result
+        if not dense:
+            matrix = _tridiagonal_dense(eq.lower, eq.main, eq.upper)
+            matrix[row, col] += eq.value
+            dense.append(_dense_factor(matrix))
+        return _checked_solve(dense[0], eq.rhs, what), _solver(dense[0].solve, n)
 
     return _solve_scaled(attempt, eq, rhs, what)
 
