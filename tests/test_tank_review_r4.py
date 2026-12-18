@@ -123,17 +123,28 @@ class _FailLate:
 
 
 @pytest.mark.parametrize(
-    "make", [lambda d: ElectricBoiler(**BASE, subsystems={"f": d}), lambda d: pv_model(subsystems={"f": d})]
+    "make",
+    [
+        lambda d: ElectricBoiler(**BASE, subsystems={"f": d}),
+        lambda d: pv_model(subsystems={"f": d}, ess=EnergyStorageSystem(SOC_init=0.55)),
+    ],
 )
-def test_failed_run_leaves_the_last_results(make):
-    """A failed 3,600 s run made the last 600 s pieces rebuild as 3,600 s: −13,765 J instead of −2,294 J (U3)."""
+@pytest.mark.parametrize("t_fail", [0, HOUR], ids=["first-piece", "mid-run"])
+def test_failed_run_leaves_the_last_results(make, t_fail):
+    """A failed 3,600 s run made the last 600 s pieces rebuild as 3,600 s: −13,765 J instead of −2,294 J (U3).
+
+    The failing run resets the battery to ``SOC_init`` before its first piece;
+    the model puts back the state of charge the last successful run left.
+    """
     device = _FailLate()
+    device.t_fail = t_fail
     model = make(device)
     df = model.analyze_dynamic(*SPLIT_RUN, **SUNNY)
     kept = {"df": df.copy(), "pieces": model.pieces.copy(), "dt": model.dt, "time": model.time.copy()}
     kept["frac"] = model.w_use_frac.copy()
     pieces = model.pieces
     soc = model.ess.SOC_ess if hasattr(model, "ess") else None
+    assert soc is None or soc != model.ess.SOC_init  # the run moved the battery
     device.armed = True
     with pytest.raises(RuntimeError, match="device failed"):
         model.analyze_dynamic(2 * HOUR, 1200, 30.0, SPLIT_RUN[3], [20.0] * 6, I_DN_schedule=[800.0] * 6)
@@ -264,6 +275,27 @@ def test_lamp_with_invalid_ratings_after_construction_is_rejected():
         _run(model)
 
 
+def test_prebuilt_lamp_adapter_follows_the_lamp():
+    """An adapter built by the caller recompiles the lamp's switching at every run, like a raw lamp."""
+    lamp = _lamp()
+    model = ElectricBoiler(**BASE, subsystems={"uv": dc.UVLampAdapter(lamp)})
+    _run(model)
+    lamp.exposure_sec = 120.0
+    fresh = _lamp()
+    fresh.exposure_sec = 120.0
+    pd.testing.assert_frame_equal(_run(model), _run(ElectricBoiler(**BASE, subsystems={"uv": fresh})), check_exact=True)
+
+
+@pytest.mark.parametrize("attr, value", [("E_stc_pump", -100.0), ("dV_stc_w", 0.0)])
+def test_prebuilt_collector_adapter_is_rechecked_at_every_run(attr, value):
+    collector = _collector()
+    model = ElectricBoiler(**BASE, subsystems={"stc": SolarCollectorTankLoop(collector)})
+    _run(model)
+    setattr(collector, attr, value)
+    with pytest.raises(ValueError, match=attr):
+        _run(model)
+
+
 def test_subsystem_added_after_construction_is_used():
     model = ElectricBoiler(**BASE)
     model.subsystems["uv"] = _lamp()
@@ -373,6 +405,15 @@ class _NoCollectorTemperature(SolarCollectorTankLoop):
         return cols
 
 
+class _NoCollectorEntropy(SolarCollectorTankLoop):
+    """Drops a declared column that neither its exergy nor an aggregation weight reads."""
+
+    def assemble_results(self, ctx, ctrl, step_state, T_solved_K):
+        cols = super().assemble_results(ctx, ctrl, step_state, T_solved_K)
+        cols.pop("S_sol_stc [W/K]")
+        return cols
+
+
 class _NoCollectorDestruction(SolarCollectorMainsPreheat):
     def calc_exergy(self, df, T0_K):
         ex = super().calc_exergy(df, T0_K)
@@ -399,6 +440,11 @@ class _Sometimes(_Column):
             "stc",
             "T_stc [°C]",
         ),
+        (
+            lambda: ElectricBoiler(**BASE, subsystems={"stc": _NoCollectorEntropy(_collector())}),
+            "stc",
+            "S_sol_stc [W/K]",
+        ),
         (lambda: pv_model(subsystems={"sun": _NoCollectorDestruction(_collector())}), "sun", "Xc_stc [W]"),
         (lambda: ElectricBoiler(**BASE, subsystems={"aux": _ReadsMissing("Xc_aux [W]", 0.0)}), "aux", "T_aux [°C]"),
         (lambda: ElectricBoiler(**BASE, subsystems={"aux": _Sometimes("x_aux [-]")}), "aux", "x_aux [-]"),
@@ -410,7 +456,7 @@ class _Sometimes(_Column):
             "dV_aux [m3/s]",
         ),
     ],
-    ids=["builtin-result", "builtin-exergy", "custom-input", "custom-some-pieces", "custom-weight"],
+    ids=["builtin-result", "builtin-declared", "builtin-exergy", "custom-input", "custom-some-pieces", "custom-weight"],
 )
 def test_device_missing_a_column_is_named(make, device, column):
     """Missing device columns leaked KeyError or passed unnoticed (U8)."""
