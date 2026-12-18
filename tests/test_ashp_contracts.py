@@ -572,11 +572,27 @@ def test_exhaust_mixing_destruction_is_never_negative_and_the_ledger_closes(outd
 
 
 def test_cooling_cop_of_exactly_zero_is_rejected():
-    """``COP_ref = 0`` gives a correlation COP of exactly 0: compressor power would be infinite."""
+    """A correlation COP of exactly 0 means infinite compressor power.  ``COP_ref = 0`` is now rejected by name
+    before the correlation; the smallest positive ``COP_ref`` still reaches it and underflows to a COP of 0."""
     model = AirSourceHeatPump_cooling()
-    model.COP_ref = 0.0
+    model.COP_ref = 5e-324
     with pytest.raises(ValueError, match=r"cooling COP 0 .*not physical"):
         model.system_update()
+
+
+@pytest.mark.parametrize(
+    ("room", "outdoor", "cop_ref"),
+    [(-15.0, 0.0, -0.5), (-25.0, 5.0, -1.0), (20.0, 32.0, 0.0), (20.0, 32.0, -4.0), (20.0, 32.0, -5e-324)],
+)
+def test_a_rated_cooling_cop_that_is_not_positive_is_rejected_by_name(room, outdoor, cop_ref):
+    """The correlation is ``PLR * COP_ref / (EIR_by_T * EIR_by_PLR)`` and ``EIR_by_T`` is negative for a cold indoor
+    outlet: a negative ``COP_ref`` and a negative temperature factor cancel.  Room -15 C, outdoor 0 C, 6000 W and
+    ``COP_ref = -0.5`` returned COP 3.177 and 1888.32 W of compressor power, below the Carnot limit 5.40, and room
+    -25 C, outdoor 5 C, ``COP_ref = -1`` returned COP 2.824, both as successes."""
+    model = _model(AirSourceHeatPump_cooling, {"T_a_room": room, "T0": outdoor, "Q_r_int": 6000.0, "COP_ref": cop_ref})
+    with pytest.raises(ValueError, match=rf"COP_ref={cop_ref!r} is not a positive rated cooling COP"):
+        model.system_update()
+    assert not hasattr(model, "COP")  # rejected before the correlation used it
 
 
 @pytest.mark.parametrize("cop_ref", [math.inf, -math.inf, math.nan])
@@ -655,7 +671,7 @@ def test_a_non_finite_reference_cop_is_named_not_blamed_on_the_denominator(cop_r
     assert "denominator" not in str(raised.value)
 
 
-@pytest.mark.parametrize("cop_ref", [math.inf, -math.inf, math.nan])
+@pytest.mark.parametrize("cop_ref", [math.inf, -math.inf, math.nan, 0.0, -1.0])
 def test_reference_cop_is_not_checked_while_the_unit_is_off(cop_ref):
     """Off never evaluates the COP correlation, so ``COP_ref`` is not used and not checked there."""
     model = AirSourceHeatPump_cooling()

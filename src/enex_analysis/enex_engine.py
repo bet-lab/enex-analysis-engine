@@ -72,6 +72,12 @@ def _correlation_cop(hp, mode):
     to [0.2, 1]), so the guard uses physical limits only, each raising
     :class:`ValueError` with its reason and the inputs:
 
+    * a finite cooling ``COP_ref`` that is not positive, before the
+      correlation uses it: the correlation divides ``COP_ref`` by a
+      temperature factor that is negative for a cold indoor outlet, so a
+      negative ``COP_ref`` gave a positive COP below the Carnot limit (3.18 at
+      room -15 °C, outdoor 0 °C, 6000 W, ``COP_ref = -0.5``).  Heating has no
+      rated COP;
     * the correlation's denominator vanishes (``ZeroDivisionError``; the
       inputs are Python floats by then), a Python float operation inside it
       overflows (``OverflowError``; ``T0 = 1e200`` °C), or the COP is otherwise not finite:
@@ -91,6 +97,13 @@ def _correlation_cop(hp, mode):
         f", COP_ref={hp.COP_ref}" if mode == "cooling" else ""
     )
     name = f"{type(hp).__name__}: calc_ASHP_{mode}_COP"
+    if mode == "cooling" and math.isfinite(hp.COP_ref) and not hp.COP_ref > 0:
+        # The correlation is COP_ref * PLR / (EIR_by_T * EIR_by_PLR): a negative rated COP and a negative
+        # temperature factor (cold indoor outlet) cancel to a positive COP that every later check accepts.
+        raise ValueError(
+            f"{type(hp).__name__}: COP_ref={hp.COP_ref} is not a positive rated cooling COP; a running cooling "
+            f"unit needs COP_ref > 0 at {inputs}"
+        )
     try:
         with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
             if mode == "heating":
