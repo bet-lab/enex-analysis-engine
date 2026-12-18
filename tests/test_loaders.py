@@ -2154,6 +2154,9 @@ def refused_outside_the_window(name: str, rows: str) -> str:
         ("1908-04-01", "1908-04-01T00:02:07.999999999+08:30", None),
         ("2099-12-31", "2099-12-31T23:59:59.999999999+09:00", "2099-12-31T14:59:59.999999999Z"),
         ("2099-12-31", "2100-01-01T00:00+09:00", None),
+        ("1908-04-01", "1908-03-31T10:32:08-05:00", "1908-03-31T15:32:08Z"),
+        ("1908-04-01", "1908-03-31T16:32:08+01:00", "1908-03-31T15:32:08Z"),
+        ("2099-12-31", "2099-12-31T10:00:00-05:00", None),
     ],
     ids=[
         "lower-bound-utc",
@@ -2171,6 +2174,9 @@ def refused_outside_the_window(name: str, rows: str) -> str:
         "1ns-before-lower-seoul-offset",
         "1ns-before-upper-seoul-offset",
         "upper-bound-seoul-offset",
+        "lower-bound-negative-offset",
+        "lower-bound-non-seoul-offset",
+        "upper-bound-negative-offset",
     ],
 )
 def test_nier_window_edges_are_the_same_on_both_pandas(nier_http, tmp_path, day, stamp, utc):
@@ -2178,7 +2184,13 @@ def test_nier_window_edges_are_the_same_on_both_pandas(nier_http, tmp_path, day,
 
     A time with an offset is judged by its UTC instant, the written clock
     minus the offset: ``00:02:08+08:30`` is the lower bound itself and
-    ``2100-01-01T00:00+09:00`` the upper one.
+    ``2100-01-01T00:00+09:00`` the upper one. So are offsets other than
+    Seoul's, with either sign: ``1908-03-31T10:32:08-05:00`` and
+    ``1908-03-31T16:32:08+01:00`` are the lower bound (Seoul ``00:02:08+08:30``,
+    cached as ``1908-03-31 15:32:08+00:00``) and ``2099-12-31T10:00:00-05:00``
+    the upper one. Dropping the sign of a negative offset, or reading any
+    non-zero offset as a wall clock, would refuse the first two and let the
+    last one past the window check.
 
     Before 1908-04-01 00:02:08 (+08:30, 1908-03-31T15:32:08Z) Seoul kept local
     mean time, +08:28 in pandas 2 (pytz) and +08:27:52 in pandas 3
@@ -2196,7 +2208,12 @@ def test_nier_window_edges_are_the_same_on_both_pandas(nier_http, tmp_path, day,
         assert list(tmp_path.iterdir()) == []
         assert len(http.calls) == 1
         return
+    import csv
+
     fresh = nier_loader.get_nier_water_temp(day, day)
+    (path,) = tmp_path.glob("nier_*.csv")
+    with path.open(newline="") as handle:
+        assert [record["datetime"] for record in csv.DictReader(handle)] == [str(pd.Timestamp(utc))]
     cached = nier_loader.get_nier_water_temp(day, day)
     assert list(fresh.index.tz_convert("UTC")) == [pd.Timestamp(utc)]
     assert fresh.index[0].utcoffset() == pd.Timedelta(hours=8.5 if day < "2000" else 9)
