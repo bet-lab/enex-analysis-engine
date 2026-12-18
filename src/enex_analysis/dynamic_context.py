@@ -1016,7 +1016,8 @@ class TankStepInputs:
     ValueError
         If a number is not a real number (checked as given; the numbers are
         stored as Python floats before any check reads them), ``dt`` is not
-        finite and positive, a temperature is not finite and above 0 K (the
+        finite and positive, the service-flow request ``dV_mix_req`` is not
+        finite and at least 0 m³/s, a temperature is not finite and above 0 K (the
         rule of a model's configuration check), the makeup is colder than the valve bypass while the valve can mix
         (:func:`check_makeup_against_bypass`), or more than one subsystem
         overrides the makeup inlet temperature (see :func:`inlet_override_owner`).
@@ -1035,12 +1036,14 @@ class TankStepInputs:
     sub_states: dict
 
     def __post_init__(self) -> None:
-        """Store the numbers as Python floats, then check the step width, the makeup against the bypass and the overrides."""
+        """Store the numbers as Python floats, then check the step width, the request, the makeup and the overrides."""
         _store_float_fields(
             self,
             ("T_start_K", "level_start", "dt", "dV_mix_req", "T_sup_K", "T_makeup_K", "T_mix_target_K", "T_amb_K"),
         )
         positive_step("dt", self.dt)
+        if not (math.isfinite(self.dV_mix_req) and self.dV_mix_req >= 0):
+            raise ValueError(f"dV_mix_req must be finite and >= 0 m³/s, got {self.dV_mix_req}")
         for name in ("T_start_K", "T_sup_K", "T_makeup_K", "T_mix_target_K", "T_amb_K"):
             absolute_temperature(name, getattr(self, name))
         check_makeup_against_bypass(self.T_sup_K, self.T_makeup_K, self.T_mix_target_K)
