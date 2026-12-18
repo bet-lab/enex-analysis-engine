@@ -153,8 +153,8 @@ def build_kma_frame(
         Index: complete hourly ``Asia/Seoul`` grid (``datetime64[ns, Asia/Seoul]``)
         from the first to the last row, so absent hours are visible. Times
         with a UTC offset are converted; times without one are local. Columns: ``T0_K``, ``ghi`` (W/m²,
-        NaN when unknown), ``T0_missing`` (no raw reading), ``T0_filled``
-        (interpolated), ``ghi_missing`` (no valid raw irradiance),
+        NaN when unknown), ``T0_missing`` (no finite raw reading), ``T0_filled``
+        (interpolated), ``ghi_missing`` (no finite, non-negative raw irradiance),
         ``ghi_night_assumed``.
 
     Raises
@@ -186,6 +186,8 @@ def build_kma_frame(
     df = df.reindex(grid)
 
     raw_temp = pd.to_numeric(df["ta"], errors="coerce") if "ta" in df.columns else pd.Series(np.nan, index=df.index)
+    # A non-finite reading (``inf``) is not an observation: it is missing like a blank.
+    raw_temp = raw_temp.where(np.isfinite(raw_temp.astype(float)))
     fraction = missing_fraction(raw_temp)
     if fraction == 1.0:
         raise ValueError("KMA response contains no valid temperature reading; nothing to report.")
@@ -193,8 +195,8 @@ def build_kma_frame(
     temp_c, temp_filled = interpolate_limited(raw_temp, max_gap_hours)
 
     raw_icsr = pd.to_numeric(df["icsr"], errors="coerce") if "icsr" in df.columns else pd.Series(np.nan, index=df.index)
-    # Negative values are missing-data sentinels, not observations.
-    raw_icsr = raw_icsr.where(raw_icsr >= 0)
+    # Negative values are missing-data sentinels, and non-finite ones are not observations.
+    raw_icsr = raw_icsr.where(np.isfinite(raw_icsr.astype(float)) & (raw_icsr >= 0))
     ghi_missing = raw_icsr.isna()
     ghi = raw_icsr * cu.MJ2J * cu.s2h
     night = pd.Series(False, index=df.index)

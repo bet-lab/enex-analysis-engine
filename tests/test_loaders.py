@@ -563,3 +563,32 @@ def test_kma_time_off_the_hourly_grid_is_rejected_not_dropped(kma_http, tmp_path
     with pytest.raises(ValueError, match=r"not on the hour.*2024-01-01 01:30"):
         kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("text", ["inf", "-inf", "Infinity"])
+def test_kma_non_finite_temperature_is_missing_and_follows_the_gap_rules(kma_http, text):
+    """``inf`` is not an observation: it is flagged missing and, being a short gap, filled."""
+    kma_http([kma_page([kma_item(0, 1.0, 0), kma_item(1, text, 0), kma_item(2, 3.0, 0)])])
+    df = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert np.isfinite(df["T0_K"]).all()
+    assert df["T0_K"].iloc[1] == pytest.approx(275.15)
+    assert df["T0_missing"].tolist() == [False, True, False]
+    assert df["T0_filled"].tolist() == [False, True, False]
+
+
+@pytest.mark.parametrize("text", ["inf", "-inf"])
+def test_kma_non_finite_irradiance_is_missing(kma_http, text):
+    """An infinite irradiance is unknown (NaN, flagged), like a blank or a negative sentinel."""
+    kma_http([kma_page([kma_item(0, 1.0, 0), kma_item(1, 2.0, text), kma_item(2, 3.0, 0)])])
+    df = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert np.isnan(df["ghi"].iloc[1]) and df["ghi_missing"].iloc[1]
+    assert df["ghi_missing"].tolist() == [False, True, False]
+
+
+def test_nier_non_finite_temperature_is_missing_and_follows_the_gap_rules(nier_http):
+    """A NIER ``inf`` reading is flagged missing and filled only under the gap limit."""
+    nier_http([nier_page([nier_item(0, 10.0), nier_item(1, "inf"), nier_item(2, 12.0)])])
+    df = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert df["Ts_C"].tolist() == pytest.approx([10.0, 11.0, 12.0])
+    assert df["Ts_missing"].tolist() == [False, True, False]
+    assert df["Ts_filled"].tolist() == [False, True, False]
