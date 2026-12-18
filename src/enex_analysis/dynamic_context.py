@@ -1303,6 +1303,33 @@ def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit") -> Any:
     raise TypeError(f"subsystem {sub!r} does not implement step()")
 
 
+def register_subsystems(subsystems: dict) -> dict:
+    """Validate a ``{name: subsystem}`` mapping of already adapted subsystems.
+
+    Result: the mapping unchanged.
+
+    Raises
+    ------
+    ValueError
+        If two subsystems of the same known kind (solar collector, UV lamp)
+        are registered: their result columns (``E_stc_pump [W]``,
+        ``E_uv [W]``, collector exergy columns …) carry fixed names and would
+        overwrite each other, so only one of each kind is supported.
+    """
+    seen: dict[str, str] = {}
+    for name, sub in subsystems.items():
+        kind = _subsystem_kind(sub)
+        if kind is None:
+            continue
+        if kind in seen:
+            raise ValueError(
+                f"subsystems {seen[kind]!r} and {name!r} are both a {kind}; only one {kind} per model is "
+                "supported (their result columns would overwrite each other)"
+            )
+        seen[kind] = name
+    return subsystems
+
+
 # ------------------------------------------------------------------
 # Time-stepping driver
 # ------------------------------------------------------------------
@@ -1447,7 +1474,8 @@ class StorageTankModel:
         Raises
         ------
         ValueError
-            For invalid periods, schedules or initial states.
+            For invalid periods, schedules, initial states, or two subsystems
+            reporting the same result column.
         RuntimeError
             If a step cannot be solved within tolerance.
         """
@@ -1535,10 +1563,19 @@ class StorageTankModel:
             row = self._core_row(ctx, state)
             row.update(self._source_columns(ctx, is_on, state.Q_source))
             row["E_tot [W]"] = row["E_tot [W]"] + row["E_sub [W]"]
+            written: dict[str, str] = {}
             for name, sub in self._subsystems.items():
                 sub_states[name]["solved"] = state.solved()
                 if hasattr(sub, "assemble_results"):
-                    row.update(sub.assemble_results(ctx, ctrl, sub_states[name], state.T_end_K))
+                    cols = sub.assemble_results(ctx, ctrl, sub_states[name], state.T_end_K)
+                    clash = sorted(c for c in cols if c in written)
+                    if clash:
+                        raise ValueError(
+                            f"subsystems {written[clash[0]]!r} and {name!r} both report {clash}; "
+                            "give each subsystem distinct result columns"
+                        )
+                    written.update(dict.fromkeys(cols, name))
+                    row.update(cols)
             rows.append(self._augment_results(row, ctx, state))
             # A source the thermostat cut off within the step starts the next
             # step off; its end temperature is the bound only to round-off.

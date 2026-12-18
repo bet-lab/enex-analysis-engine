@@ -21,6 +21,7 @@ from .dynamic_context import (
     adapt_subsystem,
     aggregate_subsystem_exergy,
     electricity_to_exergy,
+    register_subsystems,
     tank_core_exergy,
 )
 from .tmhp import calc_util as cu
@@ -74,12 +75,15 @@ class ElectricBoiler(StorageTankModel):
         shortfall is reported as unmet demand.  Default 0.05.
     subsystems : dict, optional
         ``{name: subsystem}`` following the coupling contract of
-        :class:`enex_analysis.dynamic_context.Subsystem` (e.g. a TMHP ``UVLamp``).
+        :class:`enex_analysis.dynamic_context.Subsystem` (e.g. a TMHP ``UVLamp``,
+        whose switching is evaluated as a step average).  At most one
+        subsystem of each known kind (solar collector, UV lamp).
 
     Raises
     ------
     ValueError
-        For an inconsistent makeup policy, tank description or wall input.
+        For an inconsistent makeup policy, tank description or wall input,
+        or two subsystems of the same kind.
     """
 
     _progress_desc = "ElectricBoiler Simulating"
@@ -130,7 +134,9 @@ class ElectricBoiler(StorageTankModel):
         self.tank_level_min: float = tank_level_min
         self.M_tank_empty: float = M_tank_empty
         self.C_tank_wall: float = self._wall_capacity(M_tank_empty, C_tank_empty, c_tank_wall)
-        self._subsystems: dict = {name: adapt_subsystem(sub) for name, sub in (subsystems or {}).items()}
+        self._subsystems: dict = register_subsystems(
+            {name: adapt_subsystem(sub) for name, sub in (subsystems or {}).items()}
+        )
         # Validate eagerly so that a bad configuration fails at construction.
         self.tank_properties()
         self.refill_policy()
