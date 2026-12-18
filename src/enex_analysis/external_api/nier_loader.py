@@ -25,7 +25,7 @@ from ._quality import (
     interpolate_limited,
     measurement_instants,
     missing_fraction,
-    normalize_day,
+    normalize_period,
     read_cached_frame,
     require_filled,
     require_unique_times,
@@ -129,8 +129,9 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
     shown, and a service error is reported by its result code with a message
     written in this package, never with text from the response.
     """
-    start_dt = pd.Timestamp(normalize_day(start_date, "start_date")).strftime("%Y%m%d000000")
-    end_dt = pd.Timestamp(normalize_day(end_date, "end_date")).strftime("%Y%m%d235959")
+    start_day, end_day = normalize_period(start_date, end_date)
+    start_dt = pd.Timestamp(start_day).strftime("%Y%m%d000000")
+    end_dt = pd.Timestamp(end_day).strftime("%Y%m%d235959")
     service_key = urllib.parse.unquote(api_key)
 
     secrets = (api_key, service_key)
@@ -402,6 +403,10 @@ def get_nier_water_temp(
         differs between time-zone databases (pytz +08:28, zoneinfo
         +08:27:52), so pandas 2 and 3 would place its times apart; a day
         outside is a ``ValueError`` naming the argument, before any request.
+        ``start_date`` may be the same day as ``end_date`` but not a later
+        one (times of day are dropped first); a later start day is a
+        ``ValueError`` naming both days, before the cache lookup and any
+        request.
     station_code:
         NIER site id.
     api_key:
@@ -448,8 +453,7 @@ def get_nier_water_temp(
         ``ConnectionError`` and ``ValueError``; neither message nor chain holds
         the key), or when no reading is valid.
     """
-    start_day = normalize_day(start_date, "start_date")
-    end_day = normalize_day(end_date, "end_date")
+    start_day, end_day = normalize_period(start_date, end_date)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     gap = f"gap{cache_token(max_gap_hours)}"
     cache_path = CACHE_DIR / f"nier_{CACHE_VERSION}_{station_code}_{start_day}_{end_day}_{gap}.csv"
