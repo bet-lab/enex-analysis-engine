@@ -14,7 +14,7 @@ from tank_checks import RHO_C, Array, energy_residual, flow, mass_residual, valv
 from enex_analysis.eb_pv_ess import EB_PV_ESS
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
 from enex_analysis.eb_stc_tank import EB_STC_tank
-from enex_analysis.tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem, SolarThermalCollector
+from enex_analysis.tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem, SolarThermalCollector, UVLamp
 
 HOUR = 3600
 BASE = dict(
@@ -152,12 +152,52 @@ def pv_model(**kw) -> EB_PV_ESS:
     return EB_PV_ESS(pv=PhotovoltaicSystem(), **{**BASE, **kw})
 
 
-def test_pv_system_destruction_includes_every_device():
-    """Xc_sys_tot sums tank, valve, PV, controller, battery and inverter destructions."""
-    model = pv_model(ess=EnergyStorageSystem(SOC_init=0.2))
-    df, _ = run_day(model, dt=3600)
-    parts = ["Xc_tank [W]", "Xc_mix [W]", "X_c_pv [W]", "X_c_ctrl [W]", "X_c_ess [W]", "X_c_inv [W]"]
-    np.testing.assert_allclose(df["Xc_sys_tot [W]"], df[parts].sum(axis=1))
+@pytest.mark.parametrize("soc", [0.2, 0.9])
+def test_pv_system_balances_close_from_independent_ledgers(soc):
+    """Electricity buses, battery inventory and the system exergy boundary close.
+
+    Each ledger is rebuilt from device columns rather than from the columns
+    the model adds up itself: the AC load from heater and UV power, the
+    battery inventory from its state of charge, and the system boundary from
+    solar input, grid import, water flows, losses, dump and storage.  The
+    destruction total must equal that boundary balance.
+    """
+    ess = EnergyStorageSystem(SOC_init=soc)
+    uv = UVLamp(lamp_watts=100.0, exposure_sec=1800.0, num_switching=1, period_sec=3 * HOUR)
+    model = pv_model(ess=ess, subsystems={"uv": uv})
+    df, _ = run_day(model, dt=1800)
+    dt = df["dt [s]"].to_numpy()
+    load = df["E_heater [W]"] + df["E_uv [W]"]
+    tol = 1e-9 * np.maximum(load.to_numpy(), 1.0)
+    # AC bus: inverter output and grid cover the heater and the lamp.
+    np.testing.assert_allclose(df["E_inv_out [W]"] + df["E_grid_import [W]"], load, rtol=1e-12, atol=1e-9)
+    assert (df["E_grid_import [W]"] >= 0).all()
+    assert ((df["E_grid_import [W]"] == 0) | (df["E_grid_import [W]"] > tol)).all()
+    # DC bus: controller output and discharge feed the inverter, charge and dump.
+    dc_in = df["E_ctrl_out [W]"] + df["E_ess_dis [W]"]
+    dc_out = df["E_dc_to_inv [W]"] + df["E_ess_chg [W]"] + df["E_dump [W]"]
+    np.testing.assert_allclose(dc_in, dc_out, rtol=1e-12, atol=1e-9)
+    # Battery inventory from the state of charge.
+    soc_series = np.r_[soc, df["SOC_ess [-]"].to_numpy()]
+    stored = np.diff(soc_series) * ess.C_ess_max / dt
+    expected = ess.eta_ess_chg * df["E_ess_chg [W]"] - df["E_ess_dis [W]"] / ess.eta_ess_dis
+    np.testing.assert_allclose(stored, expected, rtol=1e-9, atol=1e-6)
+    assert df["E_ess_chg [W]"].gt(0).any() or df["E_ess_dis [W]"].gt(0).any()
+    # System exergy boundary.
+    inputs = df["X_sol [W]"] + df["E_grid_import [W]"] + df["X_tank_w_in [W]"] + df["X_mix_sup_w_in [W]"]
+    outputs = (
+        df["X_mix_w_out [W]"]
+        + df["X_tank_loss [W]"]
+        + df["Xst_tank [W]"]
+        + df["X_l_pv [W]"]
+        + df["X_l_ctrl [W]"]
+        + df["X_l_inv [W]"]
+        + df["X_l_ess [W]"]
+        + df["E_dump [W]"]
+        + stored
+    )
+    np.testing.assert_allclose(df["Xc_sys_tot [W]"], inputs - outputs, rtol=1e-9, atol=1e-6)
+    np.testing.assert_allclose(df["X_tot_sys [W]"], df["X_sol [W]"] + df["E_grid_import [W]"])
     again = model.postprocess_exergy(df.copy())
     np.testing.assert_allclose(again["Xc_sys_tot [W]"], df["Xc_sys_tot [W]"])
 

@@ -36,10 +36,15 @@ def capacitance(model, level: np.ndarray) -> Array:
 
 
 def flow(df: pd.DataFrame, name: str) -> Array:
-    """Volumetric flow column [m³/s] as an array, with a missing column meaning zero."""
+    """Volumetric flow column [m³/s] as an array.
+
+    A missing column fails the check (``KeyError``) and NaN values are kept,
+    so a model that stops reporting a flow, or reports NaN, cannot pass a
+    balance as if the flow were zero.
+    """
     if name not in df.columns:
-        return np.zeros(len(df))
-    return df[name].fillna(0.0).to_numpy(dtype=float)
+        raise KeyError(f"result column {name!r} is missing")
+    return df[name].to_numpy(dtype=float)
 
 
 def mass_residual(df: pd.DataFrame, model) -> Array:
@@ -69,7 +74,7 @@ def energy_residual(df: pd.DataFrame, model, source_col: str) -> Array:
     h_in = RHO_C * flow(df, "dV_tank_w_in [m3/s]") * k(df["T_tank_w_in [°C]"])
     h_out = RHO_C * flow(df, "dV_tank_w_out [m3/s]") * T1
     q = (
-        df[source_col].fillna(0.0).to_numpy(dtype=float)
+        df[source_col].to_numpy(dtype=float)
         + df["Q_sub_tank [W]"].to_numpy(dtype=float)
         - df["Q_tank_loss [W]"].to_numpy(dtype=float)
     )
