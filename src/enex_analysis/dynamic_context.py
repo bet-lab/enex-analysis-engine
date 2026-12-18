@@ -41,7 +41,7 @@ balance is closed at its own dead state.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
@@ -62,6 +62,10 @@ RHO_C_W: float = rho_w * c_w
 SECONDS_PER_DAY: int = 86400
 LEVEL_TOL: float = 1e-9
 """Tolerance for level comparisons in the makeup controller [-]."""
+THERMOSTAT_TOL_K: float = 1e-9
+"""Tolerance of the thermostat bounds [K]: a tank within this distance of a
+bound counts as having reached it, so a round-off below the upper bound after
+an in-step cutoff does not keep the heat source on."""
 
 
 # ------------------------------------------------------------------
@@ -239,11 +243,13 @@ def determine_heat_source_on_off(
 
     Preconditions: ``T_lower <= T_upper`` [°C].
     Result: on at or below ``T_lower``, off at or above ``T_upper``, previous
-    state in between, and always off outside ``on_schedule``.  No side effects.
+    state in between, and always off outside ``on_schedule``.  Both bounds are
+    compared with the tolerance :data:`THERMOSTAT_TOL_K`, so a temperature that
+    lies a round-off below ``T_upper`` counts as reaching it.  No side effects.
     """
-    if T_tank_w_C <= T_lower:
+    if T_tank_w_C <= T_lower + THERMOSTAT_TOL_K:
         is_on: bool = True
-    elif T_tank_w_C >= T_upper:
+    elif T_tank_w_C >= T_upper - THERMOSTAT_TOL_K:
         is_on = False
     else:
         is_on = is_on_prev
@@ -477,6 +483,9 @@ class TankStepState:
     ``r_energy`` [J] and ``r_mass`` [m³] are the unscaled residuals of the
     backward-Euler energy and mass balances (zero for an accepted step).
     ``Q_sub``/``E_sub`` map subsystem names to their heat and electricity [W].
+    ``source_cut_off`` is true when the thermostat switched the heat source
+    off within the step at its upper bound (see :func:`solve_tank_step`); the
+    driver then starts the next step with the source off.
     """
 
     T_start_K: float
@@ -502,6 +511,7 @@ class TankStepState:
     Q_unmet: float
     r_energy: float
     r_mass: float
+    source_cut_off: bool = False
 
     def solved(self) -> dict:
         """Solved values handed to subsystems before ``assemble_results``."""
@@ -665,7 +675,9 @@ def solve_tank_step(inputs: TankStepInputs, Q_source: float, T_cutoff_K: float |
     and the full source rate would end the step above it, the source is
     reduced to the step-average rate that ends exactly at ``T_cutoff_K``
     (the thermostat switching off within the step); ``state.Q_source`` holds
-    the delivered rate.
+    the delivered rate and ``state.source_cut_off`` is true.  The re-solved end
+    temperature equals ``T_cutoff_K`` only to round-off, so the cut-off is
+    reported explicitly instead of being inferred from the temperature.
 
     Raises
     ------
@@ -677,7 +689,7 @@ def solve_tank_step(inputs: TankStepInputs, Q_source: float, T_cutoff_K: float |
         # The residual is linear in Q_source: r(T, Q) = r(T, 0) − dt·Q.
         r0 = tank_mass_energy_residual(T_cutoff_K, inputs, 0.0).r_energy
         Q_needed = min(Q_source, max(0.0, r0 / inputs.dt))
-        state = _solve_fixed_source(inputs, Q_needed)
+        state = replace(_solve_fixed_source(inputs, Q_needed), source_cut_off=True)
     return state
 
 
@@ -1246,7 +1258,9 @@ class StorageTankModel:
                 if hasattr(sub, "assemble_results"):
                     row.update(sub.assemble_results(ctx, ctrl, sub_states[name], state.T_end_K))
             rows.append(self._augment_results(row, ctx, state))
-            T, level, is_on_prev = state.T_end_K, state.level_end, is_on
+            # A source the thermostat cut off within the step starts the next
+            # step off; its end temperature is the bound only to round-off.
+            T, level, is_on_prev = state.T_end_K, state.level_end, is_on and not state.source_cut_off
         return pd.DataFrame(rows)
 
     def _core_row(self, ctx: StepContext, state: TankStepState) -> dict:
