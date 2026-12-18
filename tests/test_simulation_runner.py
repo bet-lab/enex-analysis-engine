@@ -7,6 +7,7 @@ the model's default 6000 W, and read total keys the models never set
 
 import math
 
+import numpy as np
 import pytest
 
 from enex_analysis.simulation_runner import simulate_ashp_step
@@ -66,3 +67,48 @@ def test_compressor_power_follows_the_requested_load():
     small = simulate_ashp_step((0, 100.0, 32.0))
     large = simulate_ashp_step((0, 5000.0, 32.0))
     assert small["E_cmp"] < large["E_cmp"]
+
+
+INPUT_TYPES = (int, float, np.float32, np.float64, np.int64)
+
+
+@pytest.mark.parametrize("kind", INPUT_TYPES, ids=lambda kind: kind.__name__)
+@pytest.mark.parametrize("load", [0, 5000, -5000])
+def test_row_does_not_depend_on_the_numeric_input_type(kind, load):
+    """np.float32 loads gave 40 of 60 keys and np.int64 loads lost Q_r_int (issue #15).
+
+    The isinstance filter dropped NumPy scalars from the row; inputs are now
+    normalised to Python floats, so the row is the same for every real type.
+    """
+    reference = simulate_ashp_step((0, float(load), 20.0))
+    row = simulate_ashp_step((0, kind(load), kind(20)))
+    assert "Error" not in row
+    assert set(row) == set(reference)
+    assert row == reference
+    assert "Q_r_int" in row and "hp_is_on" in row
+    for key, value in row.items():
+        assert type(value) in (bool, int, float, str), (key, type(value))
+
+
+@pytest.mark.parametrize("bad", ["5000", None, True, 1j])
+def test_non_real_load_is_rejected(bad):
+    with pytest.raises(TypeError, match="q_load"):
+        simulate_ashp_step((0, bad, 20.0))
+
+
+def test_numpy_scalars_on_the_model_reach_the_row_as_python_scalars(monkeypatch):
+    """A NumPy scalar on the model (np.float32 is not a float) is converted, not dropped."""
+    import enex_analysis.simulation_runner as runner
+
+    class NumpyCooling(runner.AirSourceHeatPump_cooling):
+        def system_update(self) -> None:
+            super().system_update()
+            self.__dict__["COP"] = np.float32(self.__dict__["COP"])
+            self.extra_ratio = np.float32(1.5)
+            self.extra_flag = np.bool_(True)
+
+    monkeypatch.setattr(runner, "AirSourceHeatPump_cooling", NumpyCooling)
+    row = simulate_ashp_step((0, 5000.0, 20.0))
+    assert row["extra_ratio"] == 1.5 and type(row["extra_ratio"]) is float
+    assert row["extra_flag"] is True
+    assert type(row["COP"]) is float

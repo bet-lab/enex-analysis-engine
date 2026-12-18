@@ -1,6 +1,22 @@
+import numbers
+
+import numpy as np
+
 from enex_analysis.enex_engine import AirSourceHeatPump_cooling, AirSourceHeatPump_heating
 
 OFF_DEADBAND_W = 100.0  # |load| below this is Off [W]
+
+
+def _real(name, value):
+    """``value`` as a Python float; any real number (NumPy scalars included) is accepted."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
+        raise TypeError(f"simulate_ashp_step: {name} must be a real number, got {type(value).__name__} {value!r}")
+    return float(value)
+
+
+def _builtin(value):
+    """A NumPy scalar as the equivalent Python scalar; other values unchanged."""
+    return value.item() if isinstance(value, np.generic) else value
 
 
 def simulate_ashp_step(args):
@@ -11,7 +27,9 @@ def simulate_ashp_step(args):
     args : tuple
         ``(step, q_load, t0_val)``: zero-based step index, requested load
         [W] (positive = cooling, negative = heating) and outdoor/dead-state
-        temperature [°C].
+        temperature [°C].  ``q_load`` and ``t0_val`` may be any real number,
+        NumPy scalars included; they are converted to Python ``float``.
+        Anything else raises :class:`TypeError`.
 
     Returns
     -------
@@ -20,6 +38,8 @@ def simulate_ashp_step(args):
         ``Mode`` (``"Cooling"``, ``"Heating"`` or ``"Off"``),
         ``X_Eff_percent`` and the totals ``E_tot`` (compressor plus both
         fans [W]), ``X_in_tot`` (= ``X_in``) and ``X_out_tot`` (= ``X_out``).
+        Values are Python scalars, and the keys of a row depend only on its
+        mode, not on the NumPy or Python type of the inputs.
 
     Notes
     -----
@@ -32,6 +52,11 @@ def simulate_ashp_step(args):
     ``E_tot = 0``.
     """
     step, q_load, t0_val = args
+    # NumPy scalars (np.float32, np.int64, ...) are not Python floats; normalise
+    # them so the model state and the row are the same for every input type.
+    step = _builtin(step)
+    q_load = _real("q_load", q_load)
+    t0_val = _real("t0_val", t0_val)
 
     # Identify mode and instantiate model
     if abs(q_load) < OFF_DEADBAND_W:
@@ -55,17 +80,18 @@ def simulate_ashp_step(args):
         # In case of numerical or physical failure, return an error row
         return {"Hour": step + 1, "Mode": mode, "Error": str(e), "E_tot": 0}
 
-    # Extract all scalar variables from the model instance
-    res = {k: v for k, v in vars(model).items() if isinstance(v, (int, float, str, bool))}
+    # Extract all scalar variables from the model instance, as Python scalars
+    scalars = {k: _builtin(v) for k, v in vars(model).items()}
+    res = {k: v for k, v in scalars.items() if isinstance(v, (int, float, str, bool))}
 
     res.update(
         {
             "Hour": step + 1,
             "Mode": mode,
-            "X_Eff_percent": model.X_eff * 100,
-            "E_tot": model.E_fan_int + model.E_cmp + model.E_fan_ext,
-            "X_in_tot": model.X_in,
-            "X_out_tot": model.X_out,
+            "X_Eff_percent": float(model.X_eff * 100),
+            "E_tot": float(model.E_fan_int + model.E_cmp + model.E_fan_ext),
+            "X_in_tot": float(model.X_in),
+            "X_out_tot": float(model.X_out),
         }
     )
 
