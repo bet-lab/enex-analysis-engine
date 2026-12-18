@@ -1130,12 +1130,16 @@ def correlation(ra, stable):
 
 
 # Two-node tanks (H = 2 dh) whose Ra lies within a few ulps of a cutoff. The floating
-# expression g β ΔT dh³ / (ν α) rounds each of them to the other side of the cutoff.
+# expression g β ΔT dh³ / (ν α) rounds each of the first four to the other side of the
+# cutoff. The last two lie below the cutoff, but their exact Ra rounds to the cutoff
+# itself: the regime is decided on the unrounded value.
 RA_CUTOFF_WITNESSES = [
     pytest.param(0.0065821030831359414, 302.0, 1000, True, 1.0, id="just-below-1e3-conduction"),
     pytest.param(0.0031643451144572933, 318.0, 1000, False, 0.2 * 1000**0.25, id="just-above-1e3-laminar"),
     pytest.param(0.047564476539173145, 353.0, 10**7, True, 0.2 * 1e7**0.25, id="just-below-1e7-laminar"),
     pytest.param(0.08033604544784478, 311.0, 10**7, False, 0.1 * 1e7**0.33, id="just-above-1e7-turbulent"),
+    pytest.param(0.0035269033669807276, 313.0, 1000, True, 1.0, id="rounds-up-to-1e3-conduction"),
+    pytest.param(0.14180711215673888, 302.0, 10**7, True, 0.2 * 1e7**0.25, id="rounds-up-to-1e7-laminar"),
 ]
 
 
@@ -1170,13 +1174,19 @@ def test_regime_at_a_cutoff_follows_the_exact_rayleigh_number(H, T_lower, cutoff
     [
         pytest.param(2e-108, 1e308, 300.0, id="dh-cubed-underflows"),
         pytest.param(2e102, 5e-324, 0.0, id="g-beta-dT-underflows"),
+        pytest.param(2e-106, 1e308, 300.0, id="dh-cubed-subnormal"),
+        pytest.param(2e102, 1e-320, 0.0, id="g-beta-dT-subnormal"),
     ],
 )
 def test_stable_pair_whose_intermediate_underflows_uses_the_exact_rayleigh_number(H, T_upper, T_lower):
-    """Ra ≈ 1.4e-6 and 6.9e-8 are normal, but dh³ = 1e-324 or g β · 5e-324 is not: k_eff above k_w, not k_w."""
+    """Ra is normal, but dh³ or g β ΔT is zero (1e-324, g β · 5e-324) or subnormal (1e-318, -2e-323).
+
+    A zero gave k_w instead of the stable correlation; a subnormal loses bits
+    (k_eff 5.2e-9 and 1.1e-5 too low here).
+    """
     tank = make_tank(2, H=H)
     ra = stored_rayleigh(tank, T_upper, T_lower)
-    assert 1e-9 < ra < 1e-5
+    assert 1e-9 < ra < 1e7
     k = tank.effective_conductivity(T_upper, T_lower)
     assert k > k_w
     np.testing.assert_allclose(k, correlation(ra, stable=True), rtol=1e-15)
