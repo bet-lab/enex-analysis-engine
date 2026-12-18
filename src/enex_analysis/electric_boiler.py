@@ -346,7 +346,9 @@ class ElectricBoiler(StorageTankModel):
         (``n_pieces [-]``, see :mod:`enex_analysis.dynamic_context`).
         Effects: optionally writes the CSV at ``result_save_csv_path``, then
         sets the read-only diagnostic ``self.pieces``; a run that fails,
-        including a failed CSV write, changes neither.
+        including a failed CSV write, leaves the model state (``pieces``,
+        cached results, battery state) as it was. The CSV is written in
+        place, so a write that fails part-way may leave that file truncated.
 
         Raises
         ------
