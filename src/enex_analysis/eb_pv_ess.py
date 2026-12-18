@@ -1,6 +1,7 @@
 """Electric boiler supplied by PV + battery (ESS) through an inverter, with grid backup.
 
-Electricity routing per step (after the tank solve, which does not depend on it)::
+Electricity routing per piece of a step (after the tank solve of that piece,
+which does not depend on it)::
 
     PV → charge controller → DC bus ─┬→ inverter (η_inv) → AC load (heater + subsystems)
                                      ├→ battery charge
@@ -187,10 +188,11 @@ class EB_PV_ESS(ElectricBoiler):
         self._ess.SOC_ess = self._ess.SOC_init
 
     def _augment_results(self, row: dict, ctx: StepContext, state: TankStepState) -> dict:
-        """Route the step's AC load (``E_tot``) through PV, battery and grid.
+        """Route the piece's AC load (``E_tot``) through PV, battery and grid.
 
         Result: ``row`` with PV, battery and routing columns.  Effects: updates
-        the battery state of charge (one charge or discharge call per step).
+        the battery state of charge (one charge or discharge call per piece,
+        over the piece width ``state.dt``).
         """
         load = float(row["E_tot [W]"])
         dt = state.dt

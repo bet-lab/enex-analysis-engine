@@ -112,7 +112,7 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 #### 하이브리드
 
 - `EB_STC_tank(stc=SolarThermalCollector, T_stc_w_max_C=100.0, **kwargs)` — 집열기가 탱크 물을 순환(`tank_circuit`).
-- `EB_STC_preheat(stc=SolarThermalCollector, T_stc_w_max_C=100.0, **kwargs)` — 집열기가 보충 상수를 예열(`mains_preheat`). 집열기는 운전 창 안에서 실제 보충 유량이 0 보다 클 때만 돌고, 그 밖에는 펌프 0 W 로 쉽니다. 보충 유량이 정격 유량 `dV_stc_w` 보다 작으면 펌프가 정격 유량으로 `stc_duty = dV_tank_w_in / dV_stc_w` 의 시간 비율만 돕니다(부분 운전). 이때 출구 온도는 정격 유량에서 구하고, 펌프 전력과 펌프 열은 이 비율을 곱합니다. 보충이 정격보다 크면 실제 유량으로 계속 돕니다. 평균 집열기 유량 `dV_stc` = `dV_tank_w_in` 이고, `T_stc_w_in` = 상수, `T_stc_w_out` = 펌프 전, `T_stc_pump_w_out` = 펌프 후 = `T_tank_w_in` 입니다. 운전 창이 스텝 일부만 덮으면 창 경계에서 스텝을 나눕니다. 창 안 구간의 보충수는 모두 집열기를 지나고, 창 밖 구간의 보충수는 상수 온도로 들어갑니다. 스텝 행의 `T_tank_w_in` 은 두 구간의 보충 유량 가중 평균입니다. 한 구간 안에서 집열기를 지난 물과 우회한 물이 섞이는 일은 없으므로 우회 혼합 파괴 항도 없습니다.
+- `EB_STC_preheat(stc=SolarThermalCollector, T_stc_w_max_C=100.0, **kwargs)` — 집열기가 보충 상수를 예열(`mains_preheat`). 집열기는 운전 창 안에서 실제 보충 유량이 0 보다 클 때만 돌고, 그 밖에는 펌프 0 W 로 쉽니다. 보충 유량이 정격 유량 `dV_stc_w` 보다 작으면 펌프가 정격 유량으로 `stc_duty = dV_tank_w_in / dV_stc_w` 의 시간 비율만 돕니다(부분 운전). 이때 출구 온도는 정격 유량에서 구하고, 펌프 전력과 펌프 열은 이 비율을 곱합니다. 보충이 정격보다 크면 실제 유량으로 계속 돕니다. 집열기가 도는 구간에서는 평균 집열기 유량 `dV_stc` = `dV_tank_w_in` 이고, `T_stc_w_in` = 상수, `T_stc_w_out` = 펌프 전, `T_stc_pump_w_out` = 펌프 후 = `T_tank_w_in` 입니다. 이 등식은 구간마다 성립하며, 운전 창이 스텝 일부만 덮는 나뉜 스텝 행에는 성립하지 않습니다. 예를 들어 창이 스텝의 절반을 덮으면 그 행의 `dV_stc` 는 2.934e-6 m³/s, `dV_tank_w_in` 은 6.043e-6 m³/s 이고, `T_stc_pump_w_out` 은 15.384 °C, `T_tank_w_in` 은 15.187 °C 입니다. 운전 창이 스텝 일부만 덮으면 창 경계에서 스텝을 나눕니다. 창 안 구간의 보충수는 모두 집열기를 지나고, 창 밖 구간의 보충수는 상수 온도로 들어갑니다. 스텝 행의 `T_tank_w_in` 은 두 구간의 보충 유량 가중 평균입니다. 한 구간 안에서 집열기를 지난 물과 우회한 물이 섞이는 일은 없으므로 우회 혼합 파괴 항도 없습니다.
 - 두 집열기 모드 모두 `T_stc_w_max_C` [°C] 를 넘는 집열기 출구 온도가 나오면 `RuntimeError` 로 멈춥니다. 액체 물 모델이 설명하지 못하는 상태이기 때문입니다. 집열기 열 항목(`Q_sol_stc`, `Q_l_stc`, `E_stc_pump`, `dV_stc` 등)은 운전 비율 `stc_duty [-]` 를 곱한 구간 값의 스텝 시간 평균이고, 온도는 운전 중의 값(나뉜 스텝에서는 집열기 유량 가중 평균)입니다. 정격 유량 `dV_stc_w` 가 양수가 아니면 생성 시 `ValueError` 입니다.
 - `EB_PV_ESS(pv=PhotovoltaicSystem, ess=None, eta_inv=0.95, T_inv_K=313.15, **kwargs)` — 전기 부하(`E_tot`)를 PV → 충전 제어기 → DC 버스 → 인버터, 배터리, 계통 순으로 공급합니다. `E_inv_out = η_inv · E_dc_to_inv` 이고 계통 전력 `E_grid_import` 는 인버터 출력에 포함되지 않습니다. 기본 배터리는 `SOC_min` 에서 시작하며, 주어진 배터리의 `SOC_init` 이 `[SOC_min, SOC_max]` 밖이면 `ValueError` 입니다. 실행마다 `SOC_init` 으로 되돌립니다. `Xc_sys_tot` 은 `Xc_tank`, `Xc_mix`, (`Xc_stc`), `X_c_pv`, `X_c_ctrl`, `X_c_ess`, `X_c_inv` 의 합이고, 그중 하나라도 NaN 이면 NaN 입니다. PV·배터리가 부하를 덮고 남은 차이가 `1e-9 · max(부하, 1 W)` 이하이면 `/η·η` 반올림 오차로 보고 `E_grid_import = 0` 으로 둡니다. 분모가 이 허용오차 이하인 `cop_grid`·`ex_eff_sys` 는 NaN 입니다.
 
@@ -456,7 +456,7 @@ $$P = \frac{\Delta P \cdot \dot{V}}{\eta}$$
 - 완전혼합 1절점 탱크, 벽은 물 온도와 같습니다. 열용량 `C(L) = C_wall + ρ c V_full L` (벽 열용량은 수위에 비례하지 않음).
 - 스텝마다 후진 오일러로 `C(L1) T1 − C(L0) T0 = dt [Q_source + Q_sub + ρ c (V̇_in T_in − V̇_out T1) − UA (T1 − T0_air)]`, `(L1 − L0) V_full = dt (V̇_in − V̇_out)` 를 풉니다(Brent 법).
 - 풀이 뒤 **스케일하지 않은** 에너지 잔차 [J] 와 질량 잔차 [m³], 수위 범위 `[tank_level_min, 1]` 를 검사하고, 벗어나면 `RuntimeError` 로 멈춥니다. 수위를 풀이 뒤에 잘라내지 않습니다. 결과에는 `r_energy_tank [J]`, `r_mass_tank [m3]`, `solver_converged [-]` 가 남습니다.
-- 한 행의 모든 유량·수위·입구 온도·밸브 상태는 같은 풀이 상태(스텝 끝 온도)에서 만듭니다. 같은 인스턴스로 다시 실행하면 같은 결과가 나옵니다.
+- 한 구간 행의 모든 유량·수위·입구 온도·밸브 상태는 같은 풀이 상태(구간 끝 온도)에서 만듭니다. 구간이 하나인 스텝 행도 그렇고, 나뉜 스텝 행은 구간 행을 모은 값입니다(아래 「스텝 안의 부분 구간」). 같은 인스턴스로 다시 실행하면 같은 결과가 나옵니다.
 - `dhw_usage_schedule` 은 하루 안의 시각으로 해석되어 매일 반복됩니다. 끝 시각이 시작보다 이르면 자정을 넘는 창입니다(예: `("23:55", "00:05", f)`).
 - 시간 일정(급탕 사용 비율, UV 램프 점등, 히터·버너·집열기 운전 창)은 모두 구간별 상수인 `PeriodicSchedule` 로 평가합니다.
 
@@ -474,7 +474,7 @@ $$P = \frac{\Delta P \cdot \dot{V}}{\eta}$$
 |---|---|---|
 | `True` | `False` (기본) | 같은 스텝에서 보충 = 유출, 수위 1 유지 (`tank_level_init` 은 1 이어야 함) |
 | `True` | `True` | 급탕 중에는 보충 없음; 급탕이 없을 때 `min(dV_tank_w_in_refill, 부족 부피/dt)` 로 가득 찰 때까지 (부분 보충) |
-| `False` | 둘 다 | 수위가 `tank_level_lower_bound` 이하가 되면 `tank_level_upper_bound` 까지 `min(rate, 부족 부피/dt)` 로 보충; `True` 면 급탕 중 보충 중지 |
+| `False` | 둘 다 | 수위가 `tank_level_lower_bound` 이하가 되면 `tank_level_upper_bound` 까지 `min(rate, 부족 부피/dt + 같은 구간의 유출)` 로 보충. 급탕 중에도 보충하면(`False`) 그 구간에 빠져나가는 물만큼 더 넣어 구간 끝 수위가 정확히 상한에서 멈춥니다; `True` 면 급탕 중 보충 중지 |
 
 모든 모드에서 유출은 `tank_level_min` 위의 물로 제한됩니다. 공급하지 못한 급탕은 `dV_mix_w_out_unmet [m3/s]` (요청 `dV_mix_w_out_req` − 공급 `dV_mix_w_out`)와 `Q_mix_w_out_unmet [W]` (상수 기준 목표 급탕 열 − 실제 공급 열)로 보고합니다. 탱크 온도가 목표보다 낮아 생기는 온도 부족도 `Q_mix_w_out_unmet` 에 들어갑니다.
 
@@ -483,7 +483,7 @@ $$P = \frac{\Delta P \cdot \dot{V}}{\eta}$$
 `step(ctx, ctrl, dt, T_tank_w_in_K)` 는 부분 구간마다 한 번(`dt` 는 구간 폭), `assemble_results` 는 그 구간의 풀이 뒤 한 번, `calc_exergy` 는 후처리에서 구간 행에 한 번 호출됩니다. 서브시스템은 `breakpoints(t0, t1)` 로 자기 일정의 경계를, `aggregation` 으로 자기 열을 스텝 행에 모으는 규칙(기본은 시간 평균)을 줄 수 있습니다. `aggregation` 은 그 서브시스템이 내는 열에만 줄 수 있습니다. 호스트 열이나 다른 서브시스템의 열에 규칙을 주거나, 두 서브시스템이 같은 열에 규칙을 주면 `ValueError` 입니다. `step` 의 반환값:
 - `Q_contribution` — 탱크 물로 들어가는 열 [W] (수 또는 `f(T_tank_K, dV_tank_w_in)`), 에너지 수지에 한 번 들어갑니다.
 - `E_subsystem` — 구입 전력 [W] (수 또는 `f(T_tank_K, dV_tank_w_in)`, 예: 보충 유량에 따라 운전 시간이 달라지는 예열 펌프). `E_tot`·`X_tot` 에 한 번 들어갑니다(탱크 에너지 수지에는 직접 들어가지 않음).
-- `T_tank_w_in_override_K` — 보충수 입구 온도(수 또는 함수, 예: 상수 예열).
+- `T_tank_w_in_override_K` — 보충수 입구 온도(수 또는 함수, 예: 상수 예열). 서브시스템은 모두 같은 상수 온도를 받으므로, 한 구간에서 이 값을 `None` 이 아닌 값으로 돌려주는 서브시스템은 하나뿐이어야 합니다. 둘 이상이면 그 구간에서 `ValueError` 입니다(마지막 값만 남아 다른 장치의 열이 탱크 수지에서 빠지기 때문). 서로 다른 구간에서 번갈아 쓰는 것은 괜찮습니다.
 `calc_exergy` 가 없거나 `None` 을 돌려주는 서브시스템(예: `UVLamp`)은 탱크 안에서 소산되는 전기 부하로 봅니다(열 = 전력이어야 함). TMHP `UVLamp` 는 `UVLampAdapter` 로 감싸 점등·소등 시각에서 스텝을 나누고, 구간마다 그 구간의 전력을 씁니다. `tmhp.subsystems.UVLamp` 로 가져온 램프는 이 브랜치에서 `enex_analysis.tmhp.subsystems.UVLamp` 와 다른 클래스로 잡혀 어댑터로 감싸지지 않습니다(PR #19 의 import 일치 수정 뒤에 같아집니다). 결과 열: `Q_sub_tank [W]`, `E_sub [W]`, `Q_sub_<이름> [W]`, `E_sub_<이름> [W]`. 서브시스템 결과 열이나 엑서지 열이 호스트 모델이 쓰는 열(공통 결과·엑서지 열, 열원·모델 열)과 같거나, 두 서브시스템이 같은 열을 내면(서로 다른 스텝에서 내더라도) 실행 중 `ValueError` 입니다. 엑서지 열이 어느 서브시스템의 결과 열(`assemble_results`)과 같아도 덮어쓰지 않고 `ValueError` 입니다.
 
 집열기(`SolarThermalCollector`)는 `tank_circuit` 또는 `mains_preheat` 어댑터로 감쌉니다. 펌프는 운전 창 안의 구간에서 일사가 있고 집열기가 물을 데울 때(구간 시작 상태로 판단)만 돕니다. 운전 창 경계는 스텝을 나누므로 창 밖 구간에서는 돌지 않습니다. `mains_preheat` 는 여기에 더해 실제 보충 유량이 있어야 하고, 정격보다 작은 보충에서는 부분 운전합니다(위 `EB_STC_preheat`). 쉬는 집열기는 열·유량 0, 온도 NaN 으로 보고합니다.
@@ -505,8 +505,8 @@ $$P = \frac{\Delta P \cdot \dot{V}}{\eta}$$
 
 - 비엑서지 `b(T) = T − T0 − T0 ln(T/T0)` (열용량당). 저장 엑서지 `Xst_tank = (C(L1) b(T1) − C(L0) b(T0_start)) / dt` 로 첫 스텝과 수위 변화를 포함합니다. 두 재고 모두 그 스텝의 사점 온도로 평가하므로, 사점 온도가 스텝 사이에 바뀔 때 생기는 재고 재평가분은 저장으로 보고하지 않습니다(각 스텝 수지는 그 스텝의 사점에서 닫힘).
 - `Xc_mix = X_tank_w_out + X_mix_sup_w_in − X_mix_w_out`, `Xc_tank` 는 위 모델별 정의. 모든 구성요소 파괴의 합은 경계 수지(입력 엑서지 − 생산물 − 손실 − 저장)와 같습니다.
-- 엑서지는 부분 구간마다 구간 상태로 계산한 뒤 시간 평균합니다(엑서지는 온도에 대해 선형이 아니라 평균 온도로는 구할 수 없음). 사점은 스텝 안에서 일정하므로 나뉜 스텝의 `Xst_tank` 는 구간 재고 차의 합, 곧 스텝 처음과 끝 재고의 차입니다. `postprocess_exergy` 를 결과에 다시 부르면 구간이 하나인 행은 다시 계산하고, 나뉜 행(`n_pieces > 1`)은 이미 구간에서 적분한 엑서지 열을 그대로 둡니다. 나뉜 행에 엑서지 열이 없으면 `ValueError` 입니다. 그런 행을 다시 계산하려면 `model.pieces` 를 후처리해 `aggregate_pieces` 로 모읍니다.
-- 전기 → 엑서지 복사는 허용 목록(`E_heater`, `E_uv`, `E_stc_pump`)만 적용하며 연료 열(`E_NG`)은 바꾸지 않습니다.
+- 엑서지는 부분 구간마다 구간 상태로 계산한 뒤 시간 평균합니다(엑서지는 온도에 대해 선형이 아니라 평균 온도로는 구할 수 없음). 사점은 스텝 안에서 일정하므로 나뉜 스텝의 `Xst_tank` 는 구간 재고 차의 합, 곧 스텝 처음과 끝 재고의 차입니다. `postprocess_exergy` 를 결과에 다시 부르면 구간이 하나인 행은 다시 계산하고, 나뉜 행(`n_pieces > 1`)은 이미 구간에서 적분한 엑서지 열을 그대로 둡니다. 나뉜 행에는 구간 계산(서브시스템 `calc_exergy` 포함)을 돌리지 않고, 그 행의 열로 정확히 구할 수 있는 선형 합계(`X_tot_sys`, `Xc_sys_tot`)와 비율 열만 다시 계산합니다. 그래서 항 하나를 고치거나 NaN 으로 바꾸면 구간이 하나인 행과 똑같이 합계·비율에 반영됩니다. 행의 순서와 인덱스는 그대로입니다. 나뉜 행에 적분한 엑서지 열이 없으면 `ValueError` 입니다. 후처리가 읽는 입력 열(탱크 상태·유량, 모델의 전력·연료 열, `EB_PV_ESS` 의 `X_sol`·`E_grid_import`·`X_c_pv`·`X_c_ctrl`·`X_c_ess`·`X_c_inv` 등)이 없어도 어느 행이든 그 열 이름을 담은 `ValueError` 입니다. `Xc_sys_tot` 의 항 가운데 빠져도 되는 것은 집열기가 없는 모델의 `Xc_stc` 뿐입니다. 나뉜 행을 구간 상태에서 다시 계산하려면 `model.steps_from_pieces(model.pieces)` 를 씁니다(고친 구간 행을 넘겨도 됩니다). `analyze_dynamic` 과 같은 후처리·집계·마무리를 거치므로, 바꾸지 않은 `model.pieces` 를 넘기면 실행 결과와 같은 행이 나옵니다. 낮은 수준의 `aggregate_pieces` 는 비율 열(`X_eff_sys`, `cop_grid`, `ex_eff_sys`)을 평균하지 않고 나뉜 행에서 NaN 으로 둡니다(규칙 `"ratio"`). 그 결과에 `postprocess_exergy` 를 부르면 비율이 다시 계산됩니다.
+- 전기 → 엑서지 복사는 허용 목록(`E_heater`, `E_uv`, `E_stc_pump`)만 적용하며 연료 열(`E_NG`)은 바꾸지 않습니다. 복사로 생긴 열(`X_heater`, `X_uv`, `X_stc_pump`)은 원래 전력 열의 주인(호스트 또는 그 전력을 낸 서브시스템) 것입니다. 다른 서브시스템이 같은 이름의 결과 열·엑서지 열을 내거나 그 열의 집계 규칙을 주면 `ValueError` 입니다. 집열기는 자기 `X_stc_pump` 를 엑서지 열로 낼 수 있습니다.
 
 ---
 

@@ -1,7 +1,10 @@
 """Electric boiler with a solar thermal collector preheating the mains makeup (``mains_preheat``).
 
-The collector carries exactly the tank makeup flow of each step and its
-post-pump outlet is the tank inlet.  The coupling is the shared
+In every piece in which the collector runs (see
+:class:`~enex_analysis.dynamic_context.SolarCollectorMainsPreheat`) it carries
+exactly the tank makeup flow of that piece and its post-pump outlet is the
+tank inlet; a step split at the edge of the operating window mixes active and
+idle pieces, so its row need not show these identities.  The coupling is the shared
 :class:`enex_analysis.dynamic_context.SolarCollectorMainsPreheat` adapter; the
 pump electricity enters ``E_tot``/``X_tot`` once.
 """
@@ -17,10 +20,14 @@ class EB_STC_preheat(ElectricBoiler):
 
     Result columns distinguish the collector inlet (``T_stc_w_in``, mains), the
     collector outlet before the pump (``T_stc_w_out``) and after the pump
-    (``T_stc_pump_w_out`` = ``T_tank_w_in``); ``dV_stc`` equals
+    (``T_stc_pump_w_out``).  In a piece in which the collector runs,
+    ``T_stc_pump_w_out`` equals ``T_tank_w_in`` and ``dV_stc`` equals
     ``dV_tank_w_in`` (the average collector flow; the pump runs at its rated
     flow for the duty ``stc_duty`` when the makeup is smaller, see
-    :class:`~enex_analysis.dynamic_context.SolarCollectorMainsPreheat`).
+    :class:`~enex_analysis.dynamic_context.SolarCollectorMainsPreheat`).  A
+    step row aggregated from active and idle pieces (operating window edge
+    inside the step) reports a smaller ``dV_stc`` than ``dV_tank_w_in`` and an
+    inlet ``T_tank_w_in`` that also averages the unheated makeup.
     ``T_stc_w_max_C`` [°C] bounds the collector water temperature; an outlet
     above it stops the run with ``RuntimeError``.
 
