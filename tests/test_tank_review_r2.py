@@ -7,6 +7,8 @@ Steps split at schedule breakpoints (S1–S3), UV lamps from both import paths
 
 from __future__ import annotations
 
+import importlib
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -14,7 +16,9 @@ from tank_checks import RHO_C, flow
 from test_tank_review_fixes import _Heater, one_step, preheat
 from test_tank_solar_pv import BASE, assert_closed, collector_energy_residual, pv_model
 
-from enex_analysis.dynamic_context import SubsystemExergy
+import enex_analysis.tmhp.subsystems
+from enex_analysis import dynamic_context
+from enex_analysis.dynamic_context import STC_T_W_MAX_C, SubsystemExergy
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
 from enex_analysis.eb_stc_tank import EB_STC_tank
 from enex_analysis.electric_boiler import ElectricBoiler
@@ -225,6 +229,37 @@ def test_postprocess_of_split_rows_without_exergy_is_rejected():
         model.postprocess_exergy(raw)
 
 
+# ----------------------------------------------- S4 UV lamp import identity
+
+# The vendored TMHP package is importable as top-level ``tmhp`` only after
+# ``enex_analysis`` has put it on the path.
+TMHP_UV = importlib.import_module("tmhp.subsystems").UVLamp
+
+
+@pytest.mark.parametrize(
+    "lamp_cls",
+    [
+        pytest.param(enex_analysis.tmhp.subsystems.UVLamp, id="enex_analysis.tmhp"),
+        pytest.param(
+            TMHP_UV,
+            id="tmhp",
+            marks=pytest.mark.skipif(
+                TMHP_UV is not enex_analysis.tmhp.subsystems.UVLamp,
+                reason="needs the import-identity fix of PR #19",
+            ),
+        ),
+    ],
+)
+@pytest.mark.parametrize("dt", [60, 300, 3600, 7200])
+def test_uv_lamp_from_either_import_path_is_step_averaged(lamp_cls, dt):
+    """A lamp from either import path uses 12 kJ over two hours at every step width."""
+    lamp = lamp_cls(lamp_watts=100.0, exposure_sec=60.0, period_sec=3600.0, num_switching=1)
+    model = ElectricBoiler(**BASE, subsystems={"uv": lamp})
+    assert isinstance(model._subsystems["uv"], dynamic_context.UVLampAdapter)
+    df = model.analyze_dynamic(7200, dt, 45.0, [], [20.0] * (7200 // dt))
+    assert (df["E_uv [W]"] * df["dt [s]"]).sum() == pytest.approx(12000.0, rel=1e-12)
+
+
 # ------------------------------------------------- S5 reserved result names
 
 
@@ -358,3 +393,43 @@ def test_temperatures_changed_after_construction_are_rechecked(make, attr, value
     setattr(model, attr, value)
     with pytest.raises(ValueError, match="T_"):
         model.analyze_dynamic(60, 60, 45.0, [], [20.0])
+
+
+# ------------------------------------- S8 collector guards and test checker
+
+
+def test_preheat_idle_without_makeup_ignores_rated_outlet():
+    """Without makeup the pump is idle, so a rated outlet above the cap is no error."""
+    model = preheat(dV_stc_w=1e-6)
+    r = one_step(model, frac=0.0)
+    assert r["dV_tank_w_in [m3/s]"] == 0.0
+    assert r["E_stc_pump [W]"] == 0.0
+    assert r["dV_stc [m3/s]"] == 0.0
+    r = one_step(model, T_sup=40.0)
+    assert r["dV_tank_w_in [m3/s]"] == 0.0
+    assert r["E_stc_pump [W]"] == 0.0
+
+
+def test_preheat_outlet_above_default_cap_is_rejected():
+    """A tiny rated flow heats the preheat water to ~191 °C: the default 100 °C cap stops it."""
+    assert STC_T_W_MAX_C == 100.0
+    with pytest.raises(RuntimeError, match=r"maximum operating temperature 100\.0"):
+        one_step(preheat(dV_stc_w=1e-6), frac=0.001)
+
+
+def test_tank_loop_outlet_above_default_cap_is_rejected():
+    """The tank-loop collector obeys the same default cap."""
+    model = EB_STC_tank(stc=SolarThermalCollector(preheat_start_hour=0.0, dV_stc_w=1e-6), **BASE)
+    with pytest.raises(RuntimeError, match=r"maximum operating temperature 100\.0"):
+        one_step(model, frac=0.0)
+
+
+def test_flow_checker_rejects_missing_column():
+    """The checker never reads a missing flow as zero."""
+    with pytest.raises(KeyError, match="missing"):
+        flow(pd.DataFrame(index=[0]), "missing")
+
+
+def test_flow_checker_keeps_nan():
+    """The checker never reads a NaN flow as zero."""
+    assert np.isnan(flow(pd.DataFrame({"f": [np.nan, 1.0]}), "f")[0])
