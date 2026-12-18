@@ -1,14 +1,35 @@
+"""Korea Meteorological Administration (KMA) ASOS hourly weather loader.
+
+The loader returns the measured series with explicit quality columns instead of
+a gap-free series: missing readings are counted before anything is filled, only
+short interior temperature gaps are interpolated, and every reconstructed or
+absent value is flagged.
+"""
+
+from __future__ import annotations
+
 import json
-import os
+import logging
+import urllib.parse
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import requests
 
 from ..tmhp import calc_util as cu
 from . import resolve_api_key
+from ._quality import DEFAULT_MAX_GAP_HOURS, interpolate_limited, missing_fraction, warn_if_mostly_missing
+
+logger = logging.getLogger(__name__)
 
 CACHE_DIR = Path("00_data/.api_cache")
+CACHE_VERSION = "v2"
+PAGE_SIZE = 999
+REQUEST_TIMEOUT_S = 30
+URL = "https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList"
+TIMEZONE = "Asia/Seoul"
+
 
 def get_kma_api_key(api_key: str | None = None) -> str:
     """Return the KMA service key from ``api_key`` or ``KMA_API_KEY``.
@@ -18,40 +39,28 @@ def get_kma_api_key(api_key: str | None = None) -> str:
     """
     return resolve_api_key(api_key, "KMA_API_KEY", "KMA")
 
-def get_kma_weather_data(
-    start_date: str, end_date: str, stn_id: int = 108, api_key: str | None = None
-) -> pd.DataFrame:
+
+def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) -> list[dict]:
+    """Download every page of hourly ASOS rows for the period.
+
+    Preconditions: ``api_key`` is a non-empty service key.
+    Result: the raw row dictionaries in the order served.
+    Effects: one HTTP GET per page, each with ``REQUEST_TIMEOUT_S``.
+    Failures: ``ConnectionError`` on a non-200 status, ``ValueError`` on an
+    undecodable body, a service error code, or an empty answer.
     """
-    Fetch KMA ASOS Hourly data (Temperature and Solar Irradiance).
-    Uses local cache to avoid redundant API calls.
-    Returns standard dataframe with 'datetime', 'T0_K', and 'ghi' (W/m2).
-    """
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = CACHE_DIR / f"kma_{stn_id}_{start_date}_{end_date}.csv"
-
-    if cache_path.exists():
-        print(f"Loading KMA weather data from cache: {cache_path}")
-        df = pd.read_csv(cache_path)
-        df["datetime"] = pd.to_datetime(df["datetime"])
-        df.set_index("datetime", inplace=True)
-        return df
-
-    api_key = get_kma_api_key(api_key)
-    url = "https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList"
-
-    all_items = []
-    page_no = 1
-    num_of_rows = 999
-
-    # KMA API parameter format: YYYYMMDD
     start_dt = pd.to_datetime(start_date).strftime("%Y%m%d")
     end_dt = pd.to_datetime(end_date).strftime("%Y%m%d")
+    # requests encodes parameters itself, so pass the key in decoded form.
+    service_key = urllib.parse.unquote(api_key)
 
+    all_items: list[dict] = []
+    page_no = 1
     while True:
         params = {
-            "serviceKey": api_key,
+            "serviceKey": service_key,
             "pageNo": page_no,
-            "numOfRows": num_of_rows,
+            "numOfRows": PAGE_SIZE,
             "dataType": "JSON",
             "dataCd": "ASOS",
             "dateCd": "HR",
@@ -61,20 +70,13 @@ def get_kma_weather_data(
             "startHh": "00",
             "startDt": start_dt,
         }
-
-        # requests.get encodes parameters, but KMA often has issues with already encoded keys
-        import urllib.parse
-        encoded_key = urllib.parse.unquote(api_key)
-        params["serviceKey"] = encoded_key
-
-        response = requests.get(url, params=params)
+        response = requests.get(URL, params=params, timeout=REQUEST_TIMEOUT_S)
         if response.status_code != 200:
-            raise ConnectionError(f"KMA API Error: {response.text}")
-
+            raise ConnectionError(f"KMA API Error: HTTP {response.status_code}")
         try:
             data = response.json()
-        except json.JSONDecodeError:
-            raise ValueError(f"Failed to decode KMA API response: {response.text}")
+        except json.JSONDecodeError as exc:
+            raise ValueError("Failed to decode KMA API response") from exc
 
         header = data.get("response", {}).get("header", {})
         if header.get("resultCode") != "00":
@@ -82,44 +84,169 @@ def get_kma_weather_data(
 
         body = data.get("response", {}).get("body", {})
         items = body.get("items", {}).get("item", [])
-
+        if isinstance(items, dict):
+            items = [items]
         if not items:
             break
-
         all_items.extend(items)
-
-        total_count = body.get("totalCount", 0)
-        if len(all_items) >= total_count:
+        if len(all_items) >= int(body.get("totalCount", 0) or 0):
             break
-
         page_no += 1
 
     if not all_items:
         raise ValueError(f"No KMA data found for {start_date} to {end_date}.")
+    return all_items
 
-    df = pd.DataFrame(all_items)
-    df["datetime"] = pd.to_datetime(df["tm"])
-    df.set_index("datetime", inplace=True)
 
-    # tz_localize for Asia/Seoul to prevent UTC shifting during pvlib algorithms
-    df.index = df.index.tz_localize("Asia/Seoul")
+def _assume_night(index: pd.DatetimeIndex, latitude: float, longitude: float) -> np.ndarray:
+    """Return a boolean array, ``True`` where the sun stayed below the horizon all hour.
 
-    # Process Temperature
-    df["ta"] = pd.to_numeric(df["ta"], errors="coerce")
-    df["T0_K"] = cu.C2K(df["ta"].ffill().bfill())
+    KMA labels each hourly irradiance sum with the end of the hour, so the
+    hour spans ``t-60 min`` to ``t``. The sun counts as down only when its
+    elevation is at or below zero at the start, middle and end of that hour.
+    """
+    import pvlib
 
-    # Process Global Horizontal Irradiance (icsr in KMA ASOS is MJ/m2)
-    # Some older datasets might use 'ss' for sunshine duration but icsr is standard
-    # Irradiance is cumulative per hour in MJ/m2, we convert to average W/m2 over that hour
-    if "icsr" in df.columns:
-        df["icsr"] = pd.to_numeric(df["icsr"], errors="coerce").fillna(0)
-        df["ghi"] = df["icsr"] * cu.MJ2J * cu.s2h
-    else:
-        df["ghi"] = 0.0
+    elevations = [
+        pvlib.solarposition.get_solarposition(index - pd.Timedelta(minutes=m), latitude, longitude)[
+            "elevation"
+        ].to_numpy()
+        for m in (60, 30, 0)
+    ]
+    return np.max(np.vstack(elevations), axis=0) <= 0.0
 
-    df.loc[df["ghi"] < 0, "ghi"] = 0
 
-    final_df = df[["T0_K", "ghi"]]
-    final_df.to_csv(cache_path)
+def build_kma_frame(
+    items: list[dict],
+    max_gap_hours: float = DEFAULT_MAX_GAP_HOURS,
+    latitude: float | None = None,
+    longitude: float | None = None,
+) -> pd.DataFrame:
+    """Turn raw KMA rows into a quality-flagged hourly frame.
 
-    return final_df
+    Parameters
+    ----------
+    items:
+        Row dictionaries with ``tm`` (hour label), ``ta`` (°C) and optionally
+        ``icsr`` (MJ/m² accumulated over the hour).
+    max_gap_hours:
+        Largest time between the two observed temperatures that bracket a
+        gap that may be interpolated.
+    latitude, longitude:
+        Station position in degrees. When both are given, a missing
+        irradiance in an hour with the sun below the horizon is set to 0 and
+        flagged ``ghi_night_assumed``; without them no night is assumed.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Index: complete hourly ``Asia/Seoul`` grid from the first to the last
+        row, so absent hours are visible. Columns: ``T0_K``, ``ghi`` (W/m²,
+        NaN when unknown), ``T0_missing`` (no raw reading), ``T0_filled``
+        (interpolated), ``ghi_missing`` (no valid raw irradiance),
+        ``ghi_night_assumed``.
+
+    Raises
+    ------
+    ValueError
+        If no temperature was read at all.
+
+    Effects
+    -------
+    Emits a ``UserWarning`` when more than half of the raw hourly
+    temperatures are missing (measured before filling).
+    """
+    df = pd.DataFrame(items)
+    stamps = pd.to_datetime(df["tm"])
+    df = df.assign(_t=stamps).drop_duplicates("_t").set_index("_t").sort_index()
+    grid = pd.date_range(df.index.min(), df.index.max(), freq="h")
+    df = df.reindex(grid)
+    df.index = df.index.tz_localize(TIMEZONE)
+
+    raw_temp = pd.to_numeric(df["ta"], errors="coerce") if "ta" in df.columns else pd.Series(np.nan, index=df.index)
+    fraction = missing_fraction(raw_temp)
+    if fraction == 1.0:
+        raise ValueError("KMA response contains no valid temperature reading; nothing to report.")
+    warn_if_mostly_missing(fraction, "KMA temperature")
+    temp_c, temp_filled = interpolate_limited(raw_temp, max_gap_hours)
+
+    raw_icsr = pd.to_numeric(df["icsr"], errors="coerce") if "icsr" in df.columns else pd.Series(np.nan, index=df.index)
+    # Negative values are missing-data sentinels, not observations.
+    raw_icsr = raw_icsr.where(raw_icsr >= 0)
+    ghi_missing = raw_icsr.isna()
+    ghi = raw_icsr * cu.MJ2J * cu.s2h
+    night = pd.Series(False, index=df.index)
+    if latitude is not None and longitude is not None:
+        night = pd.Series(_assume_night(df.index, latitude, longitude), index=df.index) & ghi_missing
+        ghi = ghi.mask(night, 0.0)
+
+    return pd.DataFrame(
+        {
+            "T0_K": cu.C2K(temp_c),
+            "ghi": ghi,
+            "T0_missing": raw_temp.isna(),
+            "T0_filled": temp_filled,
+            "ghi_missing": ghi_missing,
+            "ghi_night_assumed": night,
+        }
+    )
+
+
+def get_kma_weather_data(
+    start_date: str,
+    end_date: str,
+    stn_id: int = 108,
+    api_key: str | None = None,
+    max_gap_hours: float = DEFAULT_MAX_GAP_HOURS,
+    latitude: float | None = None,
+    longitude: float | None = None,
+) -> pd.DataFrame:
+    """Fetch KMA ASOS hourly temperature and global horizontal irradiance.
+
+    Parameters
+    ----------
+    start_date, end_date:
+        Period, anything ``pandas.to_datetime`` accepts.
+    stn_id:
+        ASOS station number.
+    api_key:
+        Service key; defaults to the ``KMA_API_KEY`` environment variable.
+        Only needed on a cache miss.
+    max_gap_hours, latitude, longitude:
+        See :func:`build_kma_frame`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The frame of :func:`build_kma_frame`. Values the station did not
+        report are NaN and flagged, never silently filled; callers choose how
+        to treat flagged rows.
+
+    Effects
+    -------
+    Reads or writes ``CACHE_DIR`` (versioned file name; caches written by the
+    older filling algorithm are not reused) and may issue HTTP requests.
+
+    Raises
+    ------
+    MissingApiKeyError
+        On a cache miss without a key; no request is sent.
+    ConnectionError, ValueError
+        On service or data failure.
+    """
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cache_path = CACHE_DIR / f"kma_{CACHE_VERSION}_{stn_id}_{start_date}_{end_date}.csv"
+
+    if cache_path.exists():
+        logger.info("Loading KMA weather data from cache: %s", cache_path)
+        cached = pd.read_csv(cache_path, parse_dates=["datetime"], index_col="datetime")
+        return cached.astype(
+            {c: bool for c in cached.columns if c.startswith(("T0_missing", "T0_filled", "ghi_m", "ghi_n"))}
+        )
+
+    key = get_kma_api_key(api_key)
+    items = _fetch_kma_items(start_date, end_date, stn_id, key)
+    frame = build_kma_frame(items, max_gap_hours=max_gap_hours, latitude=latitude, longitude=longitude)
+    frame.index.name = "datetime"
+    frame.to_csv(cache_path)
+    return frame

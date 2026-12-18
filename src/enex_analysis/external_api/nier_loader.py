@@ -1,5 +1,15 @@
+"""NIER real-time water-quality loader (water temperature).
+
+Like the KMA loader, it returns measured values with explicit quality columns:
+missingness is counted before filling, only short interior gaps are
+interpolated, and reconstructed values are flagged.
+"""
+
+from __future__ import annotations
+
 import json
-import os
+import logging
+import urllib.parse
 from pathlib import Path
 
 import pandas as pd
@@ -7,8 +17,18 @@ import requests
 
 from ..tmhp import calc_util as cu
 from . import resolve_api_key
+from ._quality import DEFAULT_MAX_GAP_HOURS, interpolate_limited, missing_fraction, warn_if_mostly_missing
+
+logger = logging.getLogger(__name__)
 
 CACHE_DIR = Path("00_data/.api_cache")
+CACHE_VERSION = "v2"
+PAGE_SIZE = 999
+REQUEST_TIMEOUT_S = 30
+URL = "https://apis.data.go.kr/1480523/WaterQualityService/getRealTimeWaterQualityList"
+TIMEZONE = "Asia/Seoul"
+_FLAG_COLUMNS = ("Ts_missing", "Ts_filled")
+
 
 def get_nier_api_key(api_key: str | None = None) -> str:
     """Return the NIER service key from ``api_key`` or ``NIER_API_KEY``.
@@ -18,66 +38,39 @@ def get_nier_api_key(api_key: str | None = None) -> str:
     """
     return resolve_api_key(api_key, "NIER_API_KEY", "NIER")
 
-def get_nier_water_temp(
-    start_date: str, end_date: str, station_code: str = "S04005", api_key: str | None = None
-) -> pd.DataFrame:
+
+def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key: str) -> list[dict]:
+    """Download every page of water-quality rows for the period.
+
+    Preconditions: ``api_key`` is a non-empty service key.
+    Result: the raw row dictionaries in the order served.
+    Effects: one HTTP GET per page, each with ``REQUEST_TIMEOUT_S``.
+    Failures: ``ConnectionError`` on a non-200 status, ``ValueError`` on an
+    undecodable body, a service error code, or an empty answer.
     """
-    Fetch NIER Water Quality data (Water Temperature).
-    Uses local cache to avoid redundant API calls.
-    Returns standard dataframe with 'datetime' and 'Ts_C' (°C) / 'Ts_K' (K).
-    """
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = CACHE_DIR / f"nier_{station_code}_{start_date}_{end_date}.csv"
-
-    if cache_path.exists():
-        print(f"Loading NIER water data from cache: {cache_path}")
-        df = pd.read_csv(cache_path)
-        df["datetime"] = pd.to_datetime(df["datetime"])
-        df.set_index("datetime", inplace=True)
-        # Guard: reject cache if Ts_C is entirely NaN (corrupt cache)
-        ts_all_nan: bool = "Ts_C" in df.columns and bool(df["Ts_C"].isnull().all())
-        if ts_all_nan:
-            print(
-                f"[WARN] Cache '{cache_path}' has all-NaN Ts_C — "
-                "invalidating cache and re-fetching from API."
-            )
-            cache_path.unlink()
-        else:
-            return df
-
-    api_key = get_nier_api_key(api_key)
-    url = "https://apis.data.go.kr/1480523/WaterQualityService/getRealTimeWaterQualityList"
-
-    all_items = []
-    page_no = 1
-    num_of_rows = 999
-
     start_dt = pd.to_datetime(start_date).strftime("%Y%m%d000000")
     end_dt = pd.to_datetime(end_date).strftime("%Y%m%d235959")
+    service_key = urllib.parse.unquote(api_key)
 
+    all_items: list[dict] = []
+    page_no = 1
     while True:
         params = {
-            "serviceKey": api_key,
+            "serviceKey": service_key,
             "pageNo": page_no,
-            "numOfRows": num_of_rows,
+            "numOfRows": PAGE_SIZE,
             "resultType": "JSON",
             "siteId": station_code,
             "startDate": start_dt,
             "endDate": end_dt,
         }
-
-        import urllib.parse
-        encoded_key = urllib.parse.unquote(api_key)
-        params["serviceKey"] = encoded_key
-
-        response = requests.get(url, params=params)
+        response = requests.get(URL, params=params, timeout=REQUEST_TIMEOUT_S)
         if response.status_code != 200:
-            raise ConnectionError(f"NIER API Error: {response.text}")
-
+            raise ConnectionError(f"NIER API Error: HTTP {response.status_code}")
         try:
             data = response.json()
-        except json.JSONDecodeError:
-            raise ValueError(f"Failed to decode NIER API response: {response.text}")
+        except json.JSONDecodeError as exc:
+            raise ValueError("Failed to decode NIER API response") from exc
 
         root = data.get("getRealTimeWaterQualityList", {})
         header = root.get("header", {})
@@ -85,76 +78,140 @@ def get_nier_water_temp(
             raise ValueError(f"NIER API Error: {header.get('message')} ({header.get('code')})")
 
         items = root.get("item", [])
-
-        if not items:
-            break
-
         if isinstance(items, dict):
             items = [items]
-
-        all_items.extend(items)
-
-        total_count = root.get("totalCount", 0)
-        if len(all_items) >= total_count:
+        if not items:
             break
-
+        all_items.extend(items)
+        if len(all_items) >= int(root.get("totalCount", 0) or 0):
+            break
         page_no += 1
 
     if not all_items:
         raise ValueError(f"No NIER data found for {start_date} to {end_date}.")
+    return all_items
 
-    df = pd.DataFrame(all_items)
-    # Different APIs use different time keys; NIER often uses msrDate and msrTime
-    if "msrDate" in df.columns and "msrTime" in df.columns:
-        df["datetime"] = pd.to_datetime(df["msrDate"].astype(str) + " " + df["msrTime"].astype(str).str.zfill(2) + ":00:00")
-    elif "msrDate" in df.columns:
-        df["datetime"] = pd.to_datetime(df["msrDate"].astype(str))
-    elif "MSR_DATE" in df.columns and "MSR_TIME" in df.columns:
-        df["datetime"] = pd.to_datetime(df["MSR_DATE"].astype(str) + " " + df["MSR_TIME"].astype(str).str.zfill(2) + ":00:00")
-    elif "MSR_DATE" in df.columns:
-        df["datetime"] = pd.to_datetime(df["MSR_DATE"].astype(str))
-    elif "msr_dt" in df.columns:
-        df["datetime"] = pd.to_datetime(df["msr_dt"], format="%Y%m%d%H%M")
-    else:
-        # Fallback to general lookup
-        time_cols = [c for c in df.columns if "date" in c.lower() or "time" in c.lower()]
-        df["datetime"] = pd.to_datetime(df[time_cols[0]])
 
-    df.set_index("datetime", inplace=True)
-    df.index = df.index.tz_localize("Asia/Seoul")  # type: ignore[union-attr]
+def _parse_timestamps(df: pd.DataFrame) -> pd.Series:
+    """Return the measurement time of each row, trying the known column layouts.
 
-    # Water Temp Column matching logic
-    temp_col = None
-    if "M38" in df.columns: # Measured value (Water Temp)
-        temp_col = "M38"
-    elif "m38" in df.columns: # Measured value (Water Temp)
-        temp_col = "m38"
-    elif "ITEM_TEMP" in df.columns:
-        temp_col = "ITEM_TEMP"
-    else:
+    Raises ``ValueError`` when no date column can be found.
+    """
+    for date_col, time_col in (("msrDate", "msrTime"), ("MSR_DATE", "MSR_TIME")):
+        if date_col in df.columns and time_col in df.columns:
+            return pd.to_datetime(df[date_col].astype(str) + " " + df[time_col].astype(str).str.zfill(2) + ":00:00")
+        if date_col in df.columns:
+            return pd.to_datetime(df[date_col].astype(str))
+    if "msr_dt" in df.columns:
+        return pd.to_datetime(df["msr_dt"], format="%Y%m%d%H%M")
+    time_cols = [c for c in df.columns if "date" in c.lower() or "time" in c.lower()]
+    if not time_cols:
+        raise ValueError("Could not find a measurement time column in NIER API response")
+    return pd.to_datetime(df[time_cols[0]])
+
+
+def build_nier_frame(
+    items: list[dict], station_code: str = "", max_gap_hours: float = DEFAULT_MAX_GAP_HOURS
+) -> pd.DataFrame:
+    """Turn raw NIER rows into a quality-flagged water-temperature frame.
+
+    Parameters
+    ----------
+    items:
+        Row dictionaries with a time column and a water-temperature column
+        (``M38``, ``m38`` or ``ITEM_TEMP``, in °C).
+    station_code:
+        Used only in messages.
+    max_gap_hours:
+        Largest time between the two observed values that bracket a gap that
+        may be interpolated.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Index: the measurement times (``Asia/Seoul``), sorted, first row kept
+        when a time repeats. Columns: ``Ts_C``, ``Ts_K`` (NaN where unknown),
+        ``Ts_missing`` (no raw reading), ``Ts_filled`` (interpolated).
+
+    Raises
+    ------
+    ValueError
+        If there is no temperature column or every reading is missing.
+
+    Effects
+    -------
+    Emits a ``UserWarning`` when more than half of the raw readings are
+    missing (measured before filling).
+    """
+    df = pd.DataFrame(items)
+    temp_col = next((c for c in ("M38", "m38", "ITEM_TEMP") if c in df.columns), None)
+    if temp_col is None:
         raise ValueError("Could not dynamically find water temperature column in NIER API response")
 
-    df["Ts_C"] = pd.to_numeric(df[temp_col], errors="coerce")
-    # Interpolate for missing measurements
-    df["Ts_C"] = df["Ts_C"].ffill().bfill()
-    df["Ts_K"] = cu.C2K(df["Ts_C"])
+    df = df.assign(_t=_parse_timestamps(df)).drop_duplicates("_t").set_index("_t").sort_index()
+    df.index = df.index.tz_localize(TIMEZONE)
 
-    final_df = df[["Ts_C", "Ts_K"]]
-
-    # Guard: do not cache if Ts_C is entirely NaN (API returned no valid measurements)
-    ts_c_series: pd.Series = pd.Series(df["Ts_C"])
-    nan_ratio: float = float(ts_c_series.isnull().mean())
-    if nan_ratio == 1.0:
+    raw = pd.to_numeric(df[temp_col], errors="coerce")
+    fraction = missing_fraction(raw)
+    if fraction == 1.0:
         raise ValueError(
-            f"NIER API returned data for station '{station_code}' but all Ts_C values "
-            f"are NaN — check API column mapping (found column: '{temp_col}'). "
-            "Cache not saved."
+            f"NIER API returned data for station '{station_code}' but all Ts_C values are NaN — "
+            f"check API column mapping (found column: '{temp_col}'). Cache not saved."
         )
-    if nan_ratio > 0.5:
-        print(
-            f"[WARN] NIER Ts_C has {nan_ratio:.1%} NaN for station '{station_code}'. "
-            "Consider checking data quality."
-        )
-    final_df.to_csv(cache_path)
+    warn_if_mostly_missing(fraction, f"NIER water temperature (station '{station_code}')")
+    values, filled = interpolate_limited(raw, max_gap_hours)
+    return pd.DataFrame({"Ts_C": values, "Ts_K": cu.C2K(values), "Ts_missing": raw.isna(), "Ts_filled": filled})
 
-    return final_df  # type: ignore[return-value]
+
+def get_nier_water_temp(
+    start_date: str,
+    end_date: str,
+    station_code: str = "S04005",
+    api_key: str | None = None,
+    max_gap_hours: float = DEFAULT_MAX_GAP_HOURS,
+) -> pd.DataFrame:
+    """Fetch NIER water temperature with explicit missing-data flags.
+
+    Parameters
+    ----------
+    start_date, end_date:
+        Period, anything ``pandas.to_datetime`` accepts.
+    station_code:
+        NIER site id.
+    api_key:
+        Service key; defaults to the ``NIER_API_KEY`` environment variable.
+        Only needed on a cache miss.
+    max_gap_hours:
+        See :func:`build_nier_frame`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The frame of :func:`build_nier_frame`.
+
+    Effects
+    -------
+    Reads or writes ``CACHE_DIR`` (versioned file name; caches written by the
+    older filling algorithm are not reused) and may issue HTTP requests.
+
+    Raises
+    ------
+    MissingApiKeyError
+        On a cache miss without a key; no request is sent.
+    ConnectionError, ValueError
+        On service or data failure, or when no reading is valid.
+    """
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cache_path = CACHE_DIR / f"nier_{CACHE_VERSION}_{station_code}_{start_date}_{end_date}.csv"
+
+    if cache_path.exists():
+        logger.info("Loading NIER water data from cache: %s", cache_path)
+        cached = pd.read_csv(cache_path, parse_dates=["datetime"], index_col="datetime")
+        return cached.astype({c: bool for c in _FLAG_COLUMNS if c in cached.columns})
+
+    key = get_nier_api_key(api_key)
+    items = _fetch_nier_items(start_date, end_date, station_code, key)
+    frame = build_nier_frame(items, station_code=station_code, max_gap_hours=max_gap_hours)
+    frame.index.name = "datetime"
+    frame.to_csv(cache_path)
+    return frame
