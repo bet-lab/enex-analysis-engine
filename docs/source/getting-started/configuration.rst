@@ -94,9 +94,11 @@ services take the key in the request URL, so a failed request is reported as
 ``ServiceConnectionError`` (transport failure or non-200 status; a
 ``ConnectionError``) or ``ServiceResponseError`` (service error code or
 unreadable body; a ``ValueError``). Their messages name only the service, the
-exception class and the HTTP status, service text is shown with the key masked
-as ``***``, and no exception is chained. While a request runs, ``urllib3`` log
-records are masked the same way. Setting
+exception class, the HTTP status, or the service's result code with a fixed
+description written in this package (for example ``KMA API error 30: service
+key is not registered``); text the service sends back is never shown, and no
+exception is chained. While a request runs, ``urllib3`` log records are
+rewritten with the key, in every URL spelling, masked as ``***``. Setting
 ``http.client.HTTPConnection.debuglevel`` above 0 prints the raw request line,
 key included, to standard output; this cannot be masked, so do not enable it
 with a real key.

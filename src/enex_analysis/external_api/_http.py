@@ -10,7 +10,11 @@ might print or log:
   ``requests`` exception that holds the URL;
 * while a request runs, records of the ``urllib3`` loggers (which log the
   request line and retry history at DEBUG) are rewritten with the key masked;
-* :func:`redact` masks the key in text a service sends back.
+* a service error is reported by :func:`check_result_code` with a message
+  written in this package for its result code: no text a service sends back
+  is ever put into an exception, warning or log;
+* :func:`redact` masks the key, in every URL spelling, in text that may hold a
+  URL (defence in depth; the loaders do not rely on it for service text).
 
 What is *not* covered: ``http.client.HTTPConnection.debuglevel > 0`` makes the
 standard library print the raw request line to stdout, outside logging.
@@ -19,6 +23,7 @@ standard library print the raw request line to stdout, outside logging.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import urllib.parse
 from collections import Counter
@@ -43,27 +48,95 @@ _URLLIB3_LOGGERS = (
 )
 
 
+def _encodings(text: str) -> set[str]:
+    """Return the URL encodings of ``text``: ``quote`` with no safe character, default ``quote`` and ``quote_plus``."""
+    return {urllib.parse.quote(text, safe=""), urllib.parse.quote(text), urllib.parse.quote_plus(text)}
+
+
 def secret_forms(secret: str) -> set[str]:
     """Return the spellings of ``secret`` that can appear in a URL or a message.
 
-    The raw text, its percent-encoding with no safe characters
-    (``urllib.parse.quote(secret, safe="")``), and its form encoding
-    (``quote_plus``). Empty strings are dropped. Pure function.
+    The raw text; its percent-encoding with no safe character
+    (``urllib.parse.quote(secret, safe="")``), with the default safe ``/``
+    (``quote(secret)``) and in form encoding (``quote_plus``); and each of those
+    encoded once more (double encoding). Percent-escapes are matched without
+    regard to case by :func:`redact`, so ``%2F`` and ``%2f`` are one form.
+    Empty strings are dropped. Pure function.
     """
-    forms = {secret, urllib.parse.quote(secret, safe=""), urllib.parse.quote_plus(secret)}
+    once = _encodings(secret)
+    forms = {secret} | once | {twice for form in once for twice in _encodings(form)}
     return {form for form in forms if form}
+
+
+def _pattern(forms: Iterable[str]) -> re.Pattern[str] | None:
+    """Return one case-insensitive pattern matching any of ``forms``, longest first, or ``None`` if empty."""
+    ordered = sorted(set(forms), key=len, reverse=True)
+    if not ordered:
+        return None
+    return re.compile("|".join(re.escape(form) for form in ordered), re.IGNORECASE)
 
 
 def redact(text: str, secrets: Iterable[str]) -> str:
     """Return ``text`` with every form (see :func:`secret_forms`) of each secret replaced by ``***``.
 
-    Longer forms are replaced first so a form that contains another is masked
-    whole. Pure function.
+    Matching ignores case, so lower- and uppercase percent-escapes are both
+    masked; longer forms win, so a form that contains another is masked whole.
+    Pure function.
     """
-    forms = sorted({form for secret in secrets for form in secret_forms(secret)}, key=len, reverse=True)
-    for form in forms:
-        text = text.replace(form, MASK)
-    return text
+    pattern = _pattern(form for secret in secrets for form in secret_forms(secret))
+    return text if pattern is None else pattern.sub(MASK, text)
+
+
+# Result codes of the data.go.kr OpenAPI gateway, which serves both the KMA and
+# the NIER service. A service error is reported with these texts only.
+RESULT_CODES = {
+    "01": "application error",
+    "02": "database error",
+    "03": "no data",
+    "04": "HTTP error",
+    "05": "service timed out",
+    "10": "invalid request parameter",
+    "11": "missing mandatory request parameter",
+    "12": "no such OpenAPI service, or it was withdrawn",
+    "20": "service access denied",
+    "21": "service key temporarily disabled",
+    "22": "request limit exceeded",
+    "30": "service key is not registered",
+    "31": "service key has expired",
+    "32": "unregistered IP address",
+    "33": "unsigned call",
+    "99": "unknown error",
+}
+OK_CODE = "00"
+_SHOWABLE_CODE = re.compile(r"[0-9A-Za-z_-]{1,8}")
+
+
+def check_result_code(service: str, code: Any, secrets: Iterable[str]) -> None:
+    """Return if ``code`` is the success code ``"00"``; otherwise raise ``ServiceResponseError``.
+
+    The message is ``"<service> API error <code>: <text>"`` with ``text`` taken
+    from :data:`RESULT_CODES`, never from the response. A code outside the table
+    is shown (as ``unrecognised result code``) only when it is a short plain
+    token (``[0-9A-Za-z_-]{1,8}``) that does not occur in any form of the
+    secrets; otherwise only the fact that it was unrecognised is reported. A
+    missing code is ``no result code``.
+
+    Raises
+    ------
+    ServiceResponseError
+        For every code but ``"00"``. Raised with no chained exception.
+    """
+    if code == OK_CODE:
+        return
+    if code is None:
+        raise ServiceResponseError(f"{service} API error: no result code")
+    text = str(code) if isinstance(code, (str, int)) and not isinstance(code, bool) else ""
+    if text in RESULT_CODES:
+        raise ServiceResponseError(f"{service} API error {text}: {RESULT_CODES[text]}")
+    pattern = _pattern(form for secret in secrets for form in secret_forms(secret))
+    if _SHOWABLE_CODE.fullmatch(text) and (pattern is None or not pattern.search(text)):
+        raise ServiceResponseError(f"{service} API error {text}: unrecognised result code")
+    raise ServiceResponseError(f"{service} API error: unrecognised result code")
 
 
 class _RedactingFilter(logging.Filter):
@@ -76,22 +149,20 @@ class _RedactingFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         """Rewrite ``record`` with the active secrets masked; never drop it."""
-        forms = _ACTIVE_FORMS
-        if forms:
+        pattern = _ACTIVE_PATTERN
+        if pattern is not None:
             try:
                 message = record.getMessage()
             except Exception:  # a malformed record: keep only the template, never the arguments
                 message = str(record.msg)
-            for form in forms:
-                message = message.replace(form, MASK)
-            record.msg = message
+            record.msg = pattern.sub(MASK, message)
             record.args = ()
         return True
 
 
 _LOCK = threading.Lock()
 _ACTIVE: Counter[str] = Counter()
-_ACTIVE_FORMS: tuple[str, ...] = ()
+_ACTIVE_PATTERN: re.Pattern[str] | None = None
 _FILTER = _RedactingFilter()
 _ATTACHED: list[logging.Logger] = []
 
@@ -116,7 +187,7 @@ def redacted_urllib3_logs(secrets: Iterable[str]) -> Iterator[None]:
     attached on the first entry and removed in ``finally`` when the last block
     exits.
     """
-    global _ACTIVE_FORMS
+    global _ACTIVE_PATTERN
     forms = [form for secret in secrets for form in secret_forms(secret)]
     with _LOCK:
         if not _ATTACHED:
@@ -124,7 +195,7 @@ def redacted_urllib3_logs(secrets: Iterable[str]) -> Iterator[None]:
                 target.addFilter(_FILTER)
                 _ATTACHED.append(target)
         _ACTIVE.update(forms)
-        _ACTIVE_FORMS = tuple(sorted(_ACTIVE, key=len, reverse=True))
+        _ACTIVE_PATTERN = _pattern(_ACTIVE)
     try:
         yield
     finally:
@@ -132,7 +203,7 @@ def redacted_urllib3_logs(secrets: Iterable[str]) -> Iterator[None]:
             _ACTIVE.subtract(forms)
             for form in [f for f, n in _ACTIVE.items() if n <= 0]:
                 del _ACTIVE[form]
-            _ACTIVE_FORMS = tuple(sorted(_ACTIVE, key=len, reverse=True))
+            _ACTIVE_PATTERN = _pattern(_ACTIVE)
             if not _ACTIVE:
                 for target in _ATTACHED:
                     target.removeFilter(_FILTER)

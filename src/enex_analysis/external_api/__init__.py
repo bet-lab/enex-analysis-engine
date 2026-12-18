@@ -8,8 +8,8 @@ Both services take the key as a URL query parameter (``serviceKey``), so the
 request URL contains it. The loaders therefore never let a URL or a raw
 transport exception escape: failures are raised as the exceptions below, whose
 messages and exception chains contain only the service name, an exception class
-name and an HTTP status, and text returned by a service is shown with the key
-masked.
+name, an HTTP status or a service result code with a message written in this
+package. Text returned by a service is never shown.
 """
 
 from __future__ import annotations
@@ -56,7 +56,8 @@ class ServiceConnectionError(ExternalApiError, ConnectionError):
 class ServiceResponseError(ExternalApiError, ValueError):
     """An external service answered, but with an error code or an unreadable body.
 
-    Text taken from the answer is included with the service key masked.
+    The message names the service and, for an error code, the code and a fixed
+    description of it; no text taken from the answer is included.
     """
 
 

@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import secrets
 import socket
 import threading
 import traceback
 import urllib.parse
-from collections.abc import Iterator
+import warnings
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -43,12 +45,29 @@ def make_key(shape: str) -> str:
     return reserved if shape == "reserved" else urllib.parse.quote(reserved, safe="")
 
 
+def _lower_percent(text: str) -> str:
+    """Return ``text`` with every percent-escape in lowercase hex (``%2F`` -> ``%2f``)."""
+    return re.sub(r"%[0-9A-F]{2}", lambda m: m.group(0).lower(), text)
+
+
+ECHO_FORMS: dict[str, Callable[[str], str]] = {
+    "raw": lambda k: k,
+    "quote-safe-none": lambda k: urllib.parse.quote(k, safe=""),
+    "quote-plus": urllib.parse.quote_plus,
+    "quote-default": urllib.parse.quote,  # keeps "/"
+    "lowercase-percent": lambda k: _lower_percent(urllib.parse.quote(k, safe="")),
+    "double-encoded": lambda k: urllib.parse.quote(urllib.parse.quote(k, safe=""), safe=""),
+    "double-quote-plus": lambda k: urllib.parse.quote_plus(urllib.parse.quote_plus(k)),
+}
+
+
 def leak_forms(key: str) -> set[str]:
-    """Every spelling of ``key`` (and of its decoded form) that would count as a leak."""
-    forms = set()
-    for value in {key, urllib.parse.unquote(key)}:
-        forms |= {value, urllib.parse.quote(value, safe=""), urllib.parse.quote_plus(value)}
-    return forms
+    """Every spelling of ``key`` (and of its decoded form) that would count as a leak.
+
+    Compared case-insensitively by :func:`leaks`, so upper- and lowercase
+    percent-escapes are both found.
+    """
+    return {encode(value) for value in {key, urllib.parse.unquote(key)} for encode in ECHO_FORMS.values()}
 
 
 def chain(exc: BaseException) -> list[BaseException]:
@@ -64,19 +83,27 @@ def chain(exc: BaseException) -> list[BaseException]:
     return seen
 
 
-def leaks(key: str, exc: BaseException, records: list[logging.LogRecord]) -> list[str]:
-    """Return the places (not the text) where any form of ``key`` occurs."""
-    forms = leak_forms(key)
+def leaks(
+    key: str,
+    exc: BaseException,
+    records: list[logging.LogRecord],
+    caught_warnings: list[warnings.WarningMessage] | None = None,
+) -> list[str]:
+    """Return the places (not the text) where any form of ``key`` occurs, ignoring case."""
+    forms = {form.lower() for form in leak_forms(key)}
     places = {
         "str(exc)": str(exc),
         "repr(exc)": repr(exc),
+        "vars(exc)": repr(vars(exc)),
         "traceback": "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
     }
     for depth, item in enumerate(chain(exc)):
-        places[f"chain[{depth}] {type(item).__name__}"] = f"{item!s} {item!r} {item.args!r}"
+        places[f"chain[{depth}] {type(item).__name__}"] = f"{item!s} {item!r} {item.args!r} {vars(item)!r}"
     for i, record in enumerate(records):
         places[f"log[{i}] {record.name}"] = f"{record.getMessage()} {record.msg!s} {record.args!r}"
-    return [where for where, text in places.items() if any(form in text for form in forms)]
+    for i, warning in enumerate(caught_warnings or []):
+        places[f"warning[{i}]"] = f"{warning.message!s} {warning.filename} {warning.line}"
+    return [where for where, text in places.items() if any(form in text.lower() for form in forms)]
 
 
 class _Stub(BaseHTTPRequestHandler):
@@ -86,7 +113,13 @@ class _Stub(BaseHTTPRequestHandler):
         """Keep the stub quiet (its log line would contain the request URL)."""
 
     def do_GET(self):  # noqa: N802  (http.server naming)
-        """Serve an HTTP 500 or a service error that echoes the key."""
+        """Serve an HTTP 500 or a service error that echoes the key.
+
+        ``server.mode`` is ``"http500"``, ``"reflect"`` (the key in every form
+        of ``ECHO_FORMS``) or ``"echo:<form>"`` (one form). ``server.code``,
+        when set, replaces the result code ``30``; ``"echo-key"`` sends the
+        key itself as the code.
+        """
         if self.server.mode == "http500":
             self.send_response(500)
             self.end_headers()
@@ -94,10 +127,16 @@ class _Stub(BaseHTTPRequestHandler):
             return
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         sent = query.get("serviceKey", [""])[0]
-        echo = f"SERVICE_KEY_IS_NOT_REGISTERED_ERROR key={sent} encoded={urllib.parse.quote(sent, safe='')}"
+        if self.server.mode.startswith("echo:"):
+            echo = f"SERVICE_KEY_IS_NOT_REGISTERED_ERROR key={ECHO_FORMS[self.server.mode[5:]](sent)}"
+        else:
+            echo = "SERVICE_KEY_IS_NOT_REGISTERED_ERROR " + " ".join(f(sent) for f in ECHO_FORMS.values())
+        code = getattr(self.server, "code", "30")
+        if code == "echo-key":
+            code = sent
         body = {
-            "response": {"header": {"resultCode": "30", "resultMsg": echo}},
-            "getRealTimeWaterQualityList": {"header": {"code": "30", "message": echo}},
+            "response": {"header": {"resultCode": code, "resultMsg": echo}},
+            "getRealTimeWaterQualityList": {"header": {"code": code, "message": echo}},
         }
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -136,7 +175,7 @@ def _no_proxy(monkeypatch):
 
 
 def run_case(case: str, loader: str, shape: str, stub_server, monkeypatch, tmp_path, caplog):
-    """Call the loader against the given failure and return ``(key, exception, urllib3 records)``."""
+    """Call the loader against the given failure and return ``(key, exception, urllib3 records, warnings)``."""
     module, call = LOADERS[loader]
     key = make_key(shape)
     monkeypatch.setattr(module, "CACHE_DIR", tmp_path)
@@ -147,10 +186,11 @@ def run_case(case: str, loader: str, shape: str, stub_server, monkeypatch, tmp_p
         stub_server.mode = case
         monkeypatch.setattr(module, "URL", f"http://127.0.0.1:{stub_server.server_port}/endpoint")
     caplog.set_level(logging.DEBUG, logger="urllib3")
-    with pytest.raises(Exception) as caught:
+    with warnings.catch_warnings(record=True) as caught_warnings, pytest.raises(Exception) as caught:
+        warnings.simplefilter("always")
         call("2024-01-01", "2024-01-01", api_key=key)
     records = [r for r in caplog.records if r.name.startswith("urllib3")]
-    return key, caught.value, records
+    return key, caught.value, records, list(caught_warnings)
 
 
 @pytest.mark.parametrize("shape", ["hex", "reserved", "percent-encoded"])
@@ -158,9 +198,21 @@ def run_case(case: str, loader: str, shape: str, stub_server, monkeypatch, tmp_p
 @pytest.mark.parametrize("case", ["refused", "http500", "reflect"])
 def test_no_form_of_the_key_escapes_a_failed_request(case, loader, shape, stub_server, monkeypatch, tmp_path, caplog):
     """Connection refused, HTTP 500 and a key-echoing service error: the key appears nowhere."""
-    key, exc, records = run_case(case, loader, shape, stub_server, monkeypatch, tmp_path, caplog)
+    key, exc, records, caught_warnings = run_case(case, loader, shape, stub_server, monkeypatch, tmp_path, caplog)
     assert records, "urllib3 logged nothing, so the log check would be vacuous"
-    assert leaks(key, exc, records) == []
+    assert leaks(key, exc, records, caught_warnings) == []
+
+
+@pytest.mark.parametrize("form", sorted(ECHO_FORMS))
+@pytest.mark.parametrize("loader", sorted(LOADERS))
+def test_no_echoed_spelling_of_the_key_escapes(form, loader, stub_server, monkeypatch, tmp_path, caplog):
+    """A service that echoes the key in any URL spelling leaks it nowhere (base64-like key with ``+/=``)."""
+    key, exc, records, caught_warnings = run_case(
+        f"echo:{form}", loader, "reserved", stub_server, monkeypatch, tmp_path, caplog
+    )
+    assert isinstance(exc, ServiceResponseError)
+    assert records, "urllib3 logged nothing, so the log check would be vacuous"
+    assert leaks(key, exc, records, caught_warnings) == []
 
 
 @pytest.mark.parametrize("loader", sorted(LOADERS))
@@ -168,7 +220,7 @@ def test_transport_failure_is_a_safe_connection_error_without_a_chain(
     loader, stub_server, monkeypatch, tmp_path, caplog
 ):
     """A refused connection is reported by service and exception class only, with nothing chained."""
-    _key, exc, _records = run_case("refused", loader, "hex", stub_server, monkeypatch, tmp_path, caplog)
+    _key, exc, _records, _warnings = run_case("refused", loader, "hex", stub_server, monkeypatch, tmp_path, caplog)
     assert isinstance(exc, ServiceConnectionError) and isinstance(exc, ConnectionError)
     assert exc.__cause__ is None and exc.__context__ is None
     assert str(exc) == f"{loader.upper()} request failed: ConnectionError"
@@ -178,7 +230,7 @@ def test_transport_failure_is_a_safe_connection_error_without_a_chain(
 @pytest.mark.parametrize("loader", sorted(LOADERS))
 def test_http_error_reports_only_the_status(loader, stub_server, monkeypatch, tmp_path, caplog):
     """A non-200 answer names the service and the status code, nothing from the response."""
-    _key, exc, _records = run_case("http500", loader, "hex", stub_server, monkeypatch, tmp_path, caplog)
+    _key, exc, _records, _warnings = run_case("http500", loader, "hex", stub_server, monkeypatch, tmp_path, caplog)
     assert isinstance(exc, ServiceConnectionError)
     assert exc.__cause__ is None and exc.__context__ is None
     assert str(exc) == f"{loader.upper()} request failed: HTTP 500"
@@ -186,11 +238,36 @@ def test_http_error_reports_only_the_status(loader, stub_server, monkeypatch, tm
 
 
 @pytest.mark.parametrize("loader", sorted(LOADERS))
-def test_echoed_service_message_is_kept_but_masked(loader, stub_server, monkeypatch, tmp_path, caplog):
-    """The service's own error text still reaches the caller, with the key replaced by ``***``."""
-    _key, exc, _records = run_case("reflect", loader, "reserved", stub_server, monkeypatch, tmp_path, caplog)
+def test_service_error_is_reported_by_a_fixed_message_for_its_code(loader, stub_server, monkeypatch, tmp_path, caplog):
+    """No service text reaches the caller: the result code maps to a message written in this package."""
+    _key, exc, _records, _warnings = run_case("reflect", loader, "reserved", stub_server, monkeypatch, tmp_path, caplog)
     assert isinstance(exc, ServiceResponseError) and isinstance(exc, ValueError)
-    assert "SERVICE_KEY_IS_NOT_REGISTERED_ERROR key=*** encoded=***" in str(exc)
+    assert str(exc) == f"{loader.upper()} API error 30: service key is not registered"
+    assert "SERVICE_KEY" not in str(exc)
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("99", "API error 99: unknown error"),
+        ("E_77", "API error E_77: unrecognised result code"),
+        ("no such code!", "API error: unrecognised result code"),
+        ("123456789", "API error: unrecognised result code"),
+        (None, "API error: no result code"),
+        ("echo-key", "API error: unrecognised result code"),
+    ],
+)
+@pytest.mark.parametrize("loader", sorted(LOADERS))
+def test_unknown_result_codes_are_shown_only_when_short_and_plain(
+    loader, code, expected, stub_server, monkeypatch, tmp_path, caplog
+):
+    """A code outside the table is shown only if it is a short token; a key sent as the code never is."""
+    stub_server.code = code
+    key, exc, records, caught_warnings = run_case(
+        "reflect", loader, "reserved", stub_server, monkeypatch, tmp_path, caplog
+    )
+    assert str(exc) == f"{loader.upper()} {expected}"
+    assert leaks(key, exc, records, caught_warnings) == []
 
 
 def test_log_filter_is_removed_after_the_request(stub_server, monkeypatch, tmp_path, caplog):
@@ -226,7 +303,10 @@ def test_overlapping_requests_mask_every_key(caplog):
 
 
 def test_redact_masks_raw_and_url_encoded_forms():
-    """``redact`` replaces the raw, ``quote(safe='')`` and ``quote_plus`` spellings."""
+    """``redact`` replaces every spelling in ``ECHO_FORMS``, percent-escapes in either case."""
     key = secrets.token_hex(8) + "+/= " + secrets.token_hex(8)
-    text = " | ".join([key, urllib.parse.quote(key, safe=""), urllib.parse.quote_plus(key)])
-    assert http_mod.redact(text, [key]) == "*** | *** | ***"
+    spellings = [encode(key) for encode in ECHO_FORMS.values()]
+    spellings.append(urllib.parse.quote(key, safe="").lower())
+    text = " | ".join(spellings)
+    unmasked = [i for i, part in enumerate(http_mod.redact(text, [key]).split(" | ")) if part != "***"]
+    assert unmasked == [], "spellings (by position) left unmasked"

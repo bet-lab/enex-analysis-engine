@@ -15,8 +15,8 @@ import pandas as pd
 import requests  # noqa: F401  (tests replace requests.get through this module)
 
 from ..tmhp import calc_util as cu
-from . import ServiceResponseError, resolve_api_key
-from ._http import fetch_json, redact
+from . import resolve_api_key
+from ._http import check_result_code, fetch_json
 from ._quality import (
     DEFAULT_MAX_GAP_HOURS,
     cache_token,
@@ -60,7 +60,8 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
     failure or a non-200 status; ``ServiceResponseError`` (a ``ValueError``) on
     an undecodable body or a service error code; ``ValueError`` on an empty
     answer. No message or exception chain contains the key: the request URL
-    is never shown, and service text is shown with the key masked.
+    is never shown, and a service error is reported by its result code with a
+    message written in this package, never with text from the response.
     """
     start_dt = pd.Timestamp(normalize_day(start_date, "start_date")).strftime("%Y%m%d000000")
     end_dt = pd.Timestamp(normalize_day(end_date, "end_date")).strftime("%Y%m%d235959")
@@ -82,9 +83,8 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
 
         root = data.get("getRealTimeWaterQualityList", {})
         header = root.get("header", {})
-        if header.get("code") != "00":
-            detail = redact(f"{header.get('message')} ({header.get('code')})", (api_key, service_key))
-            raise ServiceResponseError(f"NIER API error: {detail}")
+        # Only the result code is read; the service's message text is never shown.
+        check_result_code("NIER", header.get("code"), (api_key, service_key))
 
         items = root.get("item", [])
         if isinstance(items, dict):
