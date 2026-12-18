@@ -698,6 +698,10 @@ def test_row_sum_guard_names_its_conservative_limit():
     message = error_message(TDMA, [], [sys.float_info.max], [], [0.0])
     assert "row 0" in message and repr(BOUND_MAX) in message and "conservative" in message
     assert "overflow" not in message
+    # The row limit protects only the norm term of Γ; the right-hand-side terms have their own check.
+    assert "which keeps the norm term (1+u)^2 ||M||inf of the a priori bound Gamma representable" in message
+    assert "the terms with the right-hand side are checked separately" in message
+    assert "every term" not in message
 
 
 def test_row_sum_guard_reports_an_actual_overflow():
@@ -711,7 +715,23 @@ def test_solution_guard_names_the_failing_term_and_its_limit():
     assert "2(1+kappa)D" in message and repr(sys.float_info.max) in message and repr(BOUND_MAX) in message
     assert "overflow" not in message
     message = error_message(TDMA, [], [2.0**-10], [], [1e306])
-    assert "3D/delta = inf" in message and "overflows" in message and repr(BOUND_MAX) in message
+    assert "3D/delta = inf" in message and "(its floating evaluation overflows)" in message
+    assert repr(BOUND_MAX) in message
+
+
+def test_rhs_guard_is_conservative_and_says_only_the_floating_evaluation_overflows():
+    """diag(1.1, 2), d = [3.1894555618524956e307, 0]: the exact 2(1 + κ)D is 0.42 ulp below the largest float.
+
+    Its floating evaluation overflows and the system is refused (the guard is
+    conservative); the message must not claim that the bound itself overflows.
+    """
+    d = 3.1894555618524956e307
+    kappa = Fraction(2.0) / Fraction(1.1)  # ||M||inf / min margin, exactly
+    exact = 2 * (1 + kappa) * Fraction(d)
+    assert exact < Fraction(sys.float_info.max) and 2.0 * (1.0 + 2.0 / 1.1) * d == math.inf
+    message = error_message(TDMA, [0.0], [1.1, 2.0], [0.0], [d, 0.0])
+    assert f"2(1+kappa)D = inf with D = ||d||inf = {d!r} (its floating evaluation overflows)" in message
+    assert "(it overflows)" not in message
 
 
 def test_condition_guard_does_not_claim_the_bound_reaches_one():

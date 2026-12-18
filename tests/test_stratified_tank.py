@@ -994,8 +994,12 @@ def test_overflowing_conduction_coefficient_raises_value_error_naming_the_pair()
     tank = make_tank(3, r0=1e105, x_shell=0.0, x_ins=0.0)
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # no NumPy overflow warning on the way
-        with pytest.raises(ValueError, match="K_eff.*nodes 2 and 3"):
+        with pytest.raises(ValueError, match="K_eff.*nodes 2 and 3") as info:
             tank.update_tank_temp([300.0, 300.0, 1e290], 60.0, 295.0, 0.0, 300.0, 280.0)
+    message = str(info.value)
+    k = tank.effective_conductivity(300.0, 1e290)
+    assert "exceeds the largest float (its exact value too)" in message
+    assert f"k_eff = {k!r} W/(m K), A = {tank.A!r} m^2, dh = {tank.dh!r} m" in message
 
 
 def test_layer_volume_and_reference_conductance_follow_the_fixture_geometry():
@@ -1365,3 +1369,57 @@ def test_conduction_coefficient_is_finite_when_only_k_times_A_overflows():
     x1 = (Kx * cap * Fraction(T[0]) + (cap + Kx) * cap * Fraction(T[1])) / det
     assert float(x0) > 1e19  # conduction moved 1.5e19 K into the top node
     np.testing.assert_allclose(T_next, [float(x0), float(x1)], rtol=0.0, atol=1e-13 * T[1])  # normwise
+
+
+def solve_exactly(lower, main, upper, rhs):
+    """Solve the tri-diagonal system in exact rationals (Thomas algorithm, no rounding)."""
+    main, rhs = list(main), list(rhs)
+    for i in range(1, len(main)):
+        f = lower[i - 1] / main[i - 1]
+        main[i] -= f * upper[i - 1]
+        rhs[i] -= f * rhs[i - 1]
+    x = [rhs[-1] / main[-1]]
+    for i in range(len(main) - 2, -1, -1):
+        x.insert(0, (rhs[i] - upper[i] * x[0]) / main[i])
+    return x
+
+
+def test_mixed_pairs_keep_their_own_conduction_coefficients_when_one_overflows():
+    """H = 3e90, N = 3, r0 = 2e105, T = [300, 300, 1e26] K: only pair (2, 3) overflows k_eff A.
+
+    Pair (1, 2) has ΔT = 0 and the floating K = k_w A / dh ≈ 7.6152e120 W/K;
+    pair (2, 3) the exact quotient ≈ 8.1317e220 W/K. A two-node tank cannot
+    tell the pairs apart: with the coefficients swapped the middle node stayed
+    at 300 K instead of rising to 1.5459e19 K.
+    """
+    tank = make_tank(3, H=3e90, r0=2e105, x_shell=0.0, x_ins=0.0)
+    tank.UA = np.zeros(3)
+    T, dt = [300.0, 300.0, 1e26], 1e80
+    k = correlation(stored_rayleigh(tank, T[1], T[2]), stable=False)
+    assert math.isinf(k * tank.A) and tank.effective_conductivity(T[1], T[2]) == k
+    K = [k_w * tank.A / tank.dh, float(Fraction(k) * Fraction(tank.A) / Fraction(tank.dh))]
+    np.testing.assert_allclose(K, [7.6152205923e120, 8.1316982135e220], rtol=1e-10)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        T_next = tank.update_tank_temp(T, dt, 300.0, 0.0, 300.0, 300.0)
+    assert tank.K_eff.tolist() == K
+    # (cap I + L) x = cap T with L the conduction Laplacian of K; cap from the exact geometry
+    cap = Fraction(rho_w * c_w) * Fraction(math.pi) * Fraction(2e105) ** 2 * Fraction(3e90) / 3 / Fraction(dt)
+    a, b = (Fraction(x) for x in K)
+    x = solve_exactly([-a, -b], [cap + a, cap + a + b, cap + b], [-a, -b], [cap * Fraction(t) for t in T])
+    np.testing.assert_allclose(float(x[1]), 1.5458666582e19, rtol=1e-10)
+    np.testing.assert_allclose(T_next, [float(v) for v in x], rtol=1e-14)
+
+
+def test_smallest_normal_layer_height_is_inside_the_supported_domain():
+    """dh = 2⁻¹⁰²² (N = 1, r0 = 0.65, bare wall, films 10) is a valid tank; one float lower dh is refused.
+
+    V ≈ 2.95e-308 m³ is normal and K ≈ 3.61e307 W/K finite: the bound is inclusive.
+    """
+    params = {"r0": 0.65, "x_shell": 0.0, "x_ins": 0.0, "k_shell": 1.0, "k_ins": 1.0, "h_w": 10.0, "h_o": 10.0}
+    tank = make_tank(1, H=sys.float_info.min, **params)
+    assert tank.dh == sys.float_info.min
+    assert min(tank.V, tank.C * tank.V) >= sys.float_info.min and 0.0 < tank.K < math.inf
+    below = math.nextafter(sys.float_info.min, 0.0)
+    with pytest.raises(ValueError, match=r"dh = 2\.225073858507201e-308 m \(exact value about 2\.22507e-308 m\)"):
+        make_tank(1, H=below, **params)
