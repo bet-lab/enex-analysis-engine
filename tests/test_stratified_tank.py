@@ -2,6 +2,7 @@
 
 import decimal
 import math
+import subprocess
 import sys
 import warnings
 from fractions import Fraction
@@ -1100,6 +1101,23 @@ def test_diagnostics_do_not_depend_on_the_callers_decimal_context(narrow):
     assert "V = 5e-324 m^3 (exact value about 3.14159e-324 m^3)" in str(default.value)
 
 
+def test_diagnostics_do_not_depend_on_the_decimal_context_at_import(tmp_path):
+    """Importing the module under ROUND_CEILING must not change the rounding of the exact values it reports."""
+    geometry = {**GEOMETRY, "H": 1e-108, "r0": 1e-108}
+    script = (
+        "import decimal; decimal.getcontext().rounding = decimal.ROUND_CEILING; "
+        "from enex_analysis.tank_stratification_model import StratifiedTankTDMA as T; "
+        f"g = {geometry!r}; "
+        "decimal.setcontext(decimal.Context())\n"
+        "try:\n    T(N=1, **g)\nexcept ValueError as e:\n    print(e)"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-I", "-c", script], cwd=tmp_path, check=False, capture_output=True, text=True
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert "V = 5e-324 m^3 (exact value about 3.14159e-324 m^3)" in completed.stdout
+
+
 def test_subnormal_reference_conductance_is_allowed():
     """K = k_w A / dh is not used by the balance: r0 = 1e-151, H = 1e10 gives K ≈ 1.9e-312 W/K, still a valid tank."""
     tank = make_tank(1, H=1e10, r0=1e-151)
@@ -1121,6 +1139,8 @@ STORAGE_TANK |= {"h_w": 1e-104, "h_o": 1e-104}
         pytest.param(1, STORAGE_TANK, 1e25, "0.0", "1.31507e-324", id="rounds-to-zero"),
         # Formerly 525.90 K instead of 499.30 K.
         pytest.param(1, STORAGE_TANK, 1e24, "1.5e-323", "1.31507e-323", id="rounds-to-subnormal"),
+        # The exact value is reported below the float range, not clipped to 0.
+        pytest.param(1, STORAGE_TANK, 1e120, "0.0", "1.31507e-419", id="deep-exponent"),
         # Every node is checked, not only a single one.
         pytest.param(2, STORAGE_TANK, 1e25, "0.0", "6.57535e-325", id="two-nodes-round-to-zero"),
         pytest.param(2, {}, 5e-324, "inf", "5.32347e+328", id="overflows"),
