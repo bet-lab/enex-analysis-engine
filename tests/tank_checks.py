@@ -61,7 +61,9 @@ def energy_residual(df: pd.DataFrame, model, source_col: str) -> Array:
     """Per-step first-law residual [J] of the tank control volume.
 
     Preconditions: rows carry start and end tank states, flows, the effective
-    makeup inlet temperature, loss, subsystem heat and the heat-source column
+    makeup inlet temperature, the outlet temperature ``T_tank_w_out`` (the
+    end state for one piece, the flow-weighted mean over the pieces of a
+    split step), loss, subsystem heat and the heat-source column
     ``source_col`` [W] delivered to the water.
     Result: ``U_end − U_start − dt·(Q_source + Q_sub + H_in − H_out − Q_loss)``
     with ``U = C(level)·T`` and enthalpy flows ``ρ c V̇ T``.
@@ -72,7 +74,7 @@ def energy_residual(df: pd.DataFrame, model, source_col: str) -> Array:
     U1 = capacitance(model, df["tank_level [-]"].to_numpy(dtype=float)) * T1
     U0 = capacitance(model, df["tank_level_start [-]"].to_numpy(dtype=float)) * T0
     h_in = RHO_C * flow(df, "dV_tank_w_in [m3/s]") * k(df["T_tank_w_in [°C]"])
-    h_out = RHO_C * flow(df, "dV_tank_w_out [m3/s]") * T1
+    h_out = RHO_C * flow(df, "dV_tank_w_out [m3/s]") * k(df["T_tank_w_out [°C]"])
     q = (
         df[source_col].to_numpy(dtype=float)
         + df["Q_sub_tank [W]"].to_numpy(dtype=float)
@@ -84,14 +86,15 @@ def energy_residual(df: pd.DataFrame, model, source_col: str) -> Array:
 def valve_residuals(df: pd.DataFrame) -> tuple[Array, Array]:
     """Mixing-valve mass [m³/s] and enthalpy [W] residuals from reported columns.
 
-    Rows without service flow contribute zero to both residuals.
+    The hot port carries tank water at ``T_tank_w_out``.  Rows without
+    service flow contribute zero to both residuals.
     """
     hot = flow(df, "dV_tank_w_out [m3/s]")
     cold = flow(df, "dV_mix_sup_w_in [m3/s]")
     mixed = flow(df, "dV_mix_w_out [m3/s]")
     t_mix = np.where(mixed > 0, k(df["T_mix_w_out [°C]"].fillna(0.0)), 0.0)
     mass = hot + cold - mixed
-    energy = RHO_C * (hot * k(df["T_tank_w [°C]"]) + cold * k(df["T_sup_w [°C]"]) - mixed * t_mix)
+    energy = RHO_C * (hot * k(df["T_tank_w_out [°C]"]) + cold * k(df["T_sup_w [°C]"]) - mixed * t_mix)
     return mass, energy
 
 

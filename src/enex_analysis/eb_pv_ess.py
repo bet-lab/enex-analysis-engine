@@ -73,6 +73,9 @@ class EB_PV_ESS(ElectricBoiler):
 
     Notes
     -----
+    The routing runs once per piece of a step (pieces only differ when a
+    schedule changes within the step): the battery is charged or discharged
+    for each piece's width and ``SOC_ess`` of a step row is its end state.
     A steady snapshot (``analyze_steady``) carries no PV or battery state, so
     :meth:`postprocess_exergy` rejects it.
     """
@@ -109,6 +112,7 @@ class EB_PV_ESS(ElectricBoiler):
         "cop_grid [-]",
         "ex_eff_sys [-]",
     )
+    _AGGREGATION = {"SOC_ess [-]": "last"}  # noqa: RUF012 - read-only class constant
 
     def __init__(
         self,
@@ -214,9 +218,7 @@ class EB_PV_ESS(ElectricBoiler):
         Result: ``Xc_sys_tot`` is the sum of the explicit destruction columns in
         :data:`SYSTEM_DESTRUCTION_COLUMNS` (recomputed, so repeated calls do not
         accumulate; a NaN in any of them gives NaN, it is never skipped);
-        ``X_tot_sys`` and ``ex_eff_sys`` keep their definitions.  ``cop_grid``
-        and ``ex_eff_sys`` are NaN where their denominator is within
-        :func:`grid_tolerance` of the row's load.
+        ``X_tot_sys`` keeps its definition.
         """
         if df.empty:
             return df
@@ -224,6 +226,17 @@ class EB_PV_ESS(ElectricBoiler):
         df["X_tot_sys [W]"] = df["X_sol [W]"] + df["E_grid_import [W]"]
         cols = [c for c in SYSTEM_DESTRUCTION_COLUMNS if c in df.columns]
         df["Xc_sys_tot [W]"] = df[cols].sum(axis=1, skipna=False)
+        return df
+
+    def _ratio_columns(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Electric-boiler efficiency plus ``cop_grid`` and ``ex_eff_sys`` (definitions unchanged).
+
+        Both are NaN where their denominator is within :func:`grid_tolerance`
+        of the row's load.
+        """
+        if df.empty:
+            return df
+        df = super()._ratio_columns(df)
         tol = grid_tolerance(df["E_tot [W]"])
         grid = df["E_grid_import [W]"].where(df["E_grid_import [W]"].abs() > tol)
         x_tot = df["X_tot_sys [W]"].where(df["X_tot_sys [W]"].abs() > tol)

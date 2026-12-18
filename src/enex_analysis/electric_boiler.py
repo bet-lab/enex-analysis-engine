@@ -50,7 +50,8 @@ class ElectricBoiler(StorageTankModel):
     on_schedule : dict, optional
         ``{"winter": [(start_h, end_h), ...]}`` heater operating windows;
         default always allowed.  A window that opens or closes within a step
-        offers the heater capacity for that part of the step only.
+        splits the step there (see :mod:`enex_analysis.dynamic_context`), so
+        the heater is offered only for the part of the step inside it.
     UA_tank : float
         Loss coefficient to the dead-state air [W/K].
     M_tank_empty : float
@@ -76,9 +77,9 @@ class ElectricBoiler(StorageTankModel):
     subsystems : dict, optional
         ``{name: subsystem}`` following the coupling contract of
         :class:`enex_analysis.dynamic_context.Subsystem` (e.g. a TMHP ``UVLamp``,
-        whose switching is evaluated as a step average).  At most one
-        subsystem of each known kind (solar collector, UV lamp); the name
-        ``"tank"`` and columns the model reports itself are reserved.
+        whose switching instants split the steps).  At most one subsystem of
+        each known kind (solar collector, UV lamp); the name ``"tank"`` and
+        columns the model reports itself are reserved.
 
     Raises
     ------
@@ -235,14 +236,17 @@ class ElectricBoiler(StorageTankModel):
             "T_tank_w_upper_bound_C": cu.C2K(self.T_tank_w_upper_bound),
         }
 
+    def _source_windows(self) -> list[tuple[float, float]]:
+        """Heater operating windows (``on_schedule["winter"]``, default always)."""
+        return self.on_schedule.get("winter", []) if self.on_schedule else [(0.0, 24.0)]
+
     def _control(self, ctx: StepContext, is_on_prev: bool) -> tuple[bool, float, float | None]:
-        """Thermostat decision from the start-of-step tank temperature.
+        """Thermostat decision from the start-of-piece tank temperature.
 
         Result: ``(is_on, capacity [W], upper bound [K])``; see
         :meth:`StorageTankModel._thermostat`.
         """
-        schedule = self.on_schedule.get("winter", []) if self.on_schedule else [(0.0, 24.0)]
-        return self._thermostat(ctx, is_on_prev, schedule, self.heater_capacity)
+        return self._thermostat(ctx, is_on_prev, self._source_windows(), self.heater_capacity)
 
     def _source_columns(self, ctx: StepContext, is_on: bool, Q_delivered: float) -> dict:
         """Heater columns: step-average electric power equals heat to the water."""
@@ -256,8 +260,9 @@ class ElectricBoiler(StorageTankModel):
         """Exergy columns of tank, valve and subsystems (formulas documented in IO_DOCS).
 
         Result: a copy of ``df`` with ``X_tot = E_heater + subsystem purchased
-        exergy``, ``Xc_tank``, ``Xc_mix``, exact ``Xst_tank`` and the unchanged
-        efficiency definition ``X_eff_sys = X_mix_w_out / X_tot``.
+        exergy``, ``Xc_tank``, ``Xc_mix`` and exact ``Xst_tank``; the
+        efficiency follows in :meth:`_ratio_columns`.  Public entry point:
+        :meth:`StorageTankModel.postprocess_exergy`.
         """
         if df.empty:
             return df
@@ -270,21 +275,13 @@ class ElectricBoiler(StorageTankModel):
         X_in_tank = df["E_heater [W]"] + df["X_tank_w_in [W]"] + X_sub_in
         X_out_tank = df["X_tank_w_out [W]"] + df["X_tank_loss [W]"] + df["Xst_tank [W]"] + X_sub_out
         df["Xc_tank [W]"] = X_in_tank - X_out_tank
-        df["X_eff_sys [-]"] = df["X_mix_w_out [W]"] / df["X_tot [W]"].replace(0, np.nan)
         return df
 
-    def postprocess_exergy(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Public alias of :meth:`_postprocess`; safe to call again on its own output.
-
-        Raises
-        ------
-        ValueError
-            For a steady snapshot of a model with subsystems or PV routing
-            (see :meth:`StorageTankModel._check_steady_postprocess`).
-        """
+    def _ratio_columns(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Unchanged efficiency definition ``X_eff_sys = X_mix_w_out / X_tot`` (in place)."""
         if not df.empty:
-            self._check_steady_postprocess(df)
-        return self._postprocess(df)
+            df["X_eff_sys [-]"] = df["X_mix_w_out [W]"] / df["X_tot [W]"].replace(0, np.nan)
+        return df
 
     def analyze_dynamic(
         self,
@@ -306,8 +303,11 @@ class ElectricBoiler(StorageTankModel):
         ``("HH:MM", "HH:MM", fraction)`` entries applied every day;
         ``T_sup_w_schedule`` [°C], when given, sets the mains temperature of
         both the valve bypass and the makeup inlet.
-        Result: per-step DataFrame with core, subsystem and exergy columns.
-        Effects: optionally writes the CSV at ``result_save_csv_path``.
+        Result: per-step DataFrame with core, subsystem and exergy columns; a
+        step split at schedule breakpoints aggregates its pieces
+        (``n_pieces [-]``, see :mod:`enex_analysis.dynamic_context`).
+        Effects: sets ``self.pieces``; optionally writes the CSV at
+        ``result_save_csv_path``.
 
         Raises
         ------
@@ -316,7 +316,7 @@ class ElectricBoiler(StorageTankModel):
         RuntimeError
             If a step cannot be solved within tolerance.
         """
-        df = self._simulate(
+        df = self._run_dynamic(
             simulation_period_sec,
             dt_s,
             T_tank_w_init_C,
@@ -327,7 +327,6 @@ class ElectricBoiler(StorageTankModel):
             T_sup_w_schedule=T_sup_w_schedule,
             tank_level_init=tank_level_init,
         )
-        df = self.postprocess_exergy(df)
         if result_save_csv_path:
             df.to_csv(result_save_csv_path, index=False)
         return df

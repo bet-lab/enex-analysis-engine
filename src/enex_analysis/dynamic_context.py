@@ -28,6 +28,25 @@ The hot-water withdrawal ``V̇_out`` follows the three-way valve at the solved
 temperature ``T1`` and is limited to the water above the minimum level.  Any
 service demand that cannot be met is reported as unmet flow and unmet heat.
 
+Sub-steps at schedule breakpoints
+---------------------------------
+Every time schedule of a model (service-water draws, heat-source and
+collector operating windows, UV lamp switching) is piecewise constant.  A
+step ``[t, t + dt)`` that contains a breakpoint of any of them is split at
+those breakpoints into *pieces*; each piece is solved with the balances above
+(width ``dt_k``) and the piece's constant inputs, the thermostat and refill
+decisions are taken at the start of each piece, and the in-piece thermostat
+cutoff is handed to the next piece exactly as between steps.  A step without
+a breakpoint is one piece and is solved exactly as before.
+
+The reported row of a step aggregates its pieces: rates (flows, powers, heat
+and exergy rates, duties) are time averages ``Σ x_k dt_k / dt``; tank states
+are those at the start of the first and the end of the last piece; stream
+temperatures are averages weighted by their flow, so every energy balance of
+the row closes with the reported columns; residuals are summed.  Each piece's
+exergy balance closes on its own and the step's is their time average.  The
+pieces of the last run are kept as ``model.pieces``.
+
 Exergy
 ------
 Specific thermal exergy is ``b(T) = T − T0 − T0 ln(T/T0)`` per unit heat
@@ -35,7 +54,9 @@ capacity.  Stored exergy over a step is ``(B_end − B_start)/dt`` with
 ``B = C(L) b(T)``, both inventories evaluated with the dead state of that step.
 When the dead state changes between steps, the inventory revaluation caused by
 the change of ``T0`` is therefore *not* reported as storage; each step's
-balance is closed at its own dead state.
+balance is closed at its own dead state.  The dead state is constant within a
+step, so the storage of a split step is the sum of its pieces' inventory
+differences.
 """
 
 from __future__ import annotations
@@ -66,6 +87,9 @@ THERMOSTAT_TOL_K: float = 1e-9
 """Tolerance of the thermostat bounds [K]: a tank within this distance of a
 bound counts as having reached it, so a round-off below the upper bound after
 an in-step cutoff does not keep the heat source on."""
+BREAKPOINT_TOL_S: float = 1e-6
+"""Schedule breakpoints closer than this to a step boundary [s] do not split
+the step (hour windows are rounded to a microsecond)."""
 
 
 # ------------------------------------------------------------------
@@ -77,12 +101,16 @@ an in-step cutoff does not keep the heat source on."""
 class StepContext:
     """Per-timestep context (time, environment, demand, start-of-step state).
 
+    The engine builds one context per *piece* of a step (see the module
+    docstring): ``current_time_s`` and ``dt_s`` then describe the piece, and
+    no schedule changes within ``[current_time_s, current_time_s + dt_s)``.
+
     Attributes
     ----------
     n : int
         Current step index.
     current_time_s : float
-        Elapsed simulation time at the start of the step [s].
+        Elapsed simulation time at the start of the step (piece) [s].
     current_hour : float
         Elapsed simulation time [h].
     hour_of_day : float
@@ -106,7 +134,7 @@ class StepContext:
     T_sup_w_K : float
         Mains water temperature of this step [K].
     dt_s : float
-        Step width [s].
+        Step (piece) width [s].
     """
 
     n: int
@@ -123,6 +151,11 @@ class StepContext:
     I_dH: float = 0.0
     T_sup_w_K: float = 288.15
     dt_s: float = 0.0
+
+    @property
+    def mid_time_s(self) -> float:
+        """Midpoint of the step (piece) [s], where its schedules are evaluated."""
+        return self.current_time_s + 0.5 * self.dt_s
 
 
 @dataclass
@@ -178,9 +211,15 @@ class SubsystemExergy:
 class Subsystem(Protocol):
     """The single coupling contract between a tank model and a subsystem.
 
-    The host calls :meth:`step` exactly once per time step before solving the
-    tank, :meth:`assemble_results` exactly once after the solve, and
-    :meth:`calc_exergy` once during post-processing.
+    The host calls :meth:`step` exactly once per piece of a time step (see the
+    module docstring) before solving the tank, :meth:`assemble_results`
+    exactly once after that piece's solve, and :meth:`calc_exergy` once during
+    post-processing of the piece rows.  A subsystem whose behaviour follows a
+    time schedule offers ``breakpoints(t0, t1) -> list[float]``: the instants
+    in ``(t0, t1)`` [s] where it changes; the host splits the step there, so
+    within one ``step`` call the schedule is constant (evaluate it at
+    ``ctx.mid_time_s``).  ``assemble_results`` columns and ``calc_exergy``
+    columns must not reuse a column the host reports (``ValueError``).
 
     ``step`` returns a dict with
 
@@ -236,8 +275,10 @@ class PeriodicSchedule:
 
     This is the single helper through which every time schedule of the tank
     models is evaluated (service-water draws, UV lamp switching, heat-source
-    and collector operating windows), so a step ``[t, t + dt)`` sees the
-    average of the schedule over the step instead of its value at ``t``.
+    and collector operating windows).  The tank engine splits a step at the
+    schedule's :meth:`breakpoints` and evaluates each piece at its midpoint,
+    so a step ``[t, t + dt)`` sees the schedule over the whole step instead
+    of its value at ``t``; :meth:`step_average` gives the resulting average.
 
     Attributes
     ----------
@@ -305,6 +346,28 @@ class PeriodicSchedule:
             raise ValueError(f"expected {self.values.size} piece values, got {values.size}")
         cumulative = np.concatenate(([0.0], np.cumsum(values * np.diff(self.edges))))
         return replace(self, values=values, cumulative=cumulative)
+
+    def breakpoints(self, t0: float, t1: float) -> list[float]:
+        """Instants in ``(t0, t1)`` [s] where the schedule value changes, sorted.
+
+        Edges between pieces of equal value (including the period boundary
+        of a window that wraps) are not breakpoints; instants within
+        :data:`BREAKPOINT_TOL_S` of ``t0`` or ``t1`` are omitted.
+        """
+        v = self.values
+        changes = [float(self.edges[i]) for i in range(1, len(v)) if v[i] != v[i - 1]]
+        if v[0] != v[-1]:
+            changes.append(0.0)
+        if not changes:
+            return []
+        P = self.period
+        out = []
+        for k in range(math.floor(t0 / P), math.floor(t1 / P) + 1):
+            for e in changes:
+                t = k * P + e
+                if t0 + BREAKPOINT_TOL_S < t < t1 - BREAKPOINT_TOL_S:
+                    out.append(t)
+        return sorted(out)
 
     def instant(self, t: Any) -> Any:
         """Schedule value at the instants ``t`` [s] (half-open windows)."""
@@ -391,7 +454,22 @@ def hour_window_schedule(windows: Sequence[tuple[float, float]]) -> PeriodicSche
 
 def window_fraction(windows: Sequence[tuple[float, float]], t_s: float, dt: float) -> float:
     """Fraction of the step ``[t_s, t_s + dt)`` that lies inside the hour windows (0–1)."""
-    return float(_cached_hour_schedule(tuple((float(a), float(b)) for a, b in windows)).step_average(t_s, dt))
+    return float(_cached_hour_schedule(_window_key(windows)).step_average(t_s, dt))
+
+
+def window_open(windows: Sequence[tuple[float, float]], ctx: StepContext) -> bool:
+    """Whether a piece without window breakpoints lies inside the hour windows (value at its midpoint)."""
+    return bool(_cached_hour_schedule(_window_key(windows)).instant(ctx.mid_time_s) > 0)
+
+
+def window_breakpoints(windows: Sequence[tuple[float, float]], t0: float, t1: float) -> list[float]:
+    """Instants in ``(t0, t1)`` [s] where the hour windows open or close."""
+    return _cached_hour_schedule(_window_key(windows)).breakpoints(t0, t1)
+
+
+def _window_key(windows: Sequence[tuple[float, float]]) -> tuple:
+    """Hashable form of an hour-window list."""
+    return tuple((float(a), float(b)) for a, b in windows)
 
 
 _HOUR_SCHEDULE_CACHE: dict[tuple, PeriodicSchedule] = {}
@@ -1048,16 +1126,26 @@ class _SolarCollectorAdapter:
     Operating model
     ---------------
     The pump runs at the collector's rated loop flow ``dV_stc_w`` with its
-    rated power ``E_stc_pump``.  Within a step it may run only part of the
-    time: the *duty* ``f`` (0–1) is the fraction of the step the pump runs.
-    Every collector column is the step average: heat, loss, absorbed solar
+    rated power ``E_stc_pump``.  Within a piece it may run only part of the
+    time: the *duty* ``f`` (0–1) is the fraction of the piece the pump runs.
+    Every collector column is the piece average: heat, loss, absorbed solar
     and pump power are the running values times ``f``, the reported flow
     ``dV_stc`` is the average flow, and the temperatures are those while the
     pump runs.  The operating window (``schedule``, else the collector's
-    preheat hours) limits ``f`` to the part of the step inside the window.
+    preheat hours) opens and closes only at piece boundaries: the adapter
+    reports its edges through :meth:`breakpoints`, so a piece lies wholly
+    inside or wholly outside the window.  A step row aggregates its pieces
+    (duty and rates averaged, temperatures weighted by ``dV_stc``).
     """
 
     mode: str = ""
+    aggregation: dict = {  # noqa: RUF012 - read-only class constant
+        "T_stc_w_in [°C]": ("flow", "dV_stc [m3/s]"),
+        "T_stc_w_out [°C]": ("flow", "dV_stc [m3/s]"),
+        "T_stc_pump_w_out [°C]": ("flow", "dV_stc [m3/s]"),
+        "T_stc [°C]": ("flow", "dV_stc [m3/s]"),
+    }
+    """How the step row aggregates the collector columns of its pieces (see :func:`aggregate_pieces`)."""
 
     def __init__(
         self,
@@ -1089,13 +1177,19 @@ class _SolarCollectorAdapter:
         self.schedule = list(schedule) if schedule is not None else None
         self.T_max_C = float(T_max_C)
 
-    def _window_fraction(self, ctx: StepContext) -> float:
-        """Fraction of the step inside the pump's operating window (0–1)."""
+    def _windows(self) -> list[tuple[float, float]]:
+        """The pump's operating hour windows."""
         if self.schedule is not None:
-            windows = self.schedule
-        else:
-            windows = [(self.collector.preheat_start_hour, self.collector.preheat_end_hour)]
-        return window_fraction(windows, ctx.current_time_s, ctx.dt_s)
+            return self.schedule
+        return [(self.collector.preheat_start_hour, self.collector.preheat_end_hour)]
+
+    def _window_open(self, ctx: StepContext) -> bool:
+        """Whether the piece lies inside the pump's operating window."""
+        return window_open(self._windows(), ctx)
+
+    def breakpoints(self, t0: float, t1: float) -> list[float]:
+        """Instants in ``(t0, t1)`` [s] where the operating window opens or closes."""
+        return window_breakpoints(self._windows(), t0, t1)
 
     def _gains(self, ctx: StepContext, T_in_K: float, dV: float) -> bool:
         """Whether the collector absorbs sunlight and would warm water entering at ``T_in_K``."""
@@ -1195,11 +1289,11 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
 
     The pump draws tank water at the solved tank temperature at the rated
     loop flow ``dV_stc_w`` and returns it after the collector and the pump.
-    It runs for the part of the step inside its operating window, provided
-    the sun shines and the collector would warm water at the start-of-step
-    tank temperature.  Heat to the tank
-    ``f G (T_return − T_tank) = f [G (T_out − T_tank) + E_pump]`` (duty ``f``)
-    is evaluated at the end-of-step temperature.
+    It runs through a piece inside its operating window (duty ``f = 1``),
+    provided the sun shines and the collector would warm water at the
+    start-of-piece tank temperature.  Heat to the tank
+    ``f G (T_return − T_tank) = f [G (T_out − T_tank) + E_pump]`` is
+    evaluated at the end-of-piece temperature.
     """
 
     mode = "tank_circuit"
@@ -1207,8 +1301,8 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
         """Decide the pump duty and return the coupling terms (see :class:`Subsystem`)."""
         dV = float(self.collector.dV_stc_w)
-        duty = self._window_fraction(ctx)
-        if not (duty > 0 and self._gains(ctx, ctx.T_tank_w_K, dV)):
+        duty = 1.0
+        if not (self._window_open(ctx) and self._gains(ctx, ctx.T_tank_w_K, dV)):
             return dict(_IDLE_STEP)
         G = RHO_C_W * dV
 
@@ -1253,60 +1347,59 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
 class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
     """Collector on the mains makeup line (``stc_mode="mains_preheat"``).
 
-    Operation (``dV_in`` = solved tank makeup flow, ``V̇_r`` = rated loop flow
-    ``dV_stc_w``, ``w`` = part of the step inside the operating window):
+    Operation within one piece (``dV_in`` = solved tank makeup flow,
+    ``V̇_r`` = rated loop flow ``dV_stc_w``):
 
-    * The collector only runs while makeup actually flows (``dV_in > 0``),
-      the sun shines and it would warm mains water; otherwise it is idle, its
-      pump draws nothing and the tank inlet is the mains.
-    * Makeup that enters inside the window passes the collector, the rest
-      bypasses it: the tank inlet is ``w T_return + (1 − w) T_mains``.
+    * The collector only runs inside its operating window, while makeup
+      actually flows (``dV_in > 0``), the sun shines and it would warm mains
+      water; otherwise it is idle, its pump draws nothing and the tank inlet
+      is the mains.  The window opens and closes only at piece boundaries, so
+      either all makeup of a piece passes the collector or none does: there is
+      no bypass stream to mix with the collector return.
     * If ``dV_in < V̇_r`` the pump runs at its rated flow for the duty
-      ``f = w dV_in / V̇_r`` of the step (on/off operation, as a pump cannot
+      ``f = dV_in / V̇_r`` of the piece (on/off operation, as a pump cannot
       run at a fraction of its flow); the outlet temperature is that of the
       rated flow.  Otherwise the makeup flows continuously through the
-      collector (``f = w``, outlet at ``dV_in``).  The pump power and the pump
+      collector (``f = 1``, outlet at ``dV_in``).  The pump power and the pump
       heat added to the water scale with ``f``, so a tiny makeup no longer
       receives the full rated pump heat.
 
-    The average collector flow ``f · V̇_op = w · dV_in`` therefore equals the
-    makeup flow when the whole step lies in the window.
+    The average collector flow ``f · V̇_op = dV_in`` therefore equals the
+    makeup flow, and the tank inlet is the collector return.
     """
 
     mode = "mains_preheat"
 
-    def _operation(self, ctx: StepContext, window: float, T_mains_K: float, dV_in: float) -> tuple[float, float, dict]:
+    def _operation(self, ctx: StepContext, T_mains_K: float, dV_in: float) -> tuple[float, float, dict]:
         """``(duty, running flow, performance)`` for a makeup flow ``dV_in`` > 0."""
         rated = float(self.collector.dV_stc_w)
         if dV_in < rated:
-            duty, dV_op = window * dV_in / rated, rated
+            duty, dV_op = dV_in / rated, rated
         else:
-            duty, dV_op = window, dV_in
+            duty, dV_op = 1.0, dV_in
         return duty, dV_op, self._performance(ctx, T_mains_K, dV_op)
 
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
         """Decide whether the pump may run and return the flow-dependent coupling (see :class:`Subsystem`)."""
-        window = self._window_fraction(ctx)
         rated = float(self.collector.dV_stc_w)
-        if not (window > 0 and self._gains(ctx, T_tank_w_in_K, rated)):
+        if not (self._window_open(ctx) and self._gains(ctx, T_tank_w_in_K, rated)):
             return dict(_IDLE_STEP, T_mains_K=T_tank_w_in_K)
         T_mains = T_tank_w_in_K
 
         def inlet(_T_tank_K: float, dV_in: float) -> float:
             if not dV_in > 0:
                 return T_mains
-            _, _, perf = self._operation(ctx, window, T_mains, dV_in)
-            return window * perf["T_stc_pump_w_out_K"] + (1.0 - window) * T_mains
+            _, _, perf = self._operation(ctx, T_mains, dV_in)
+            return float(perf["T_stc_pump_w_out_K"])
 
         def pump(_T_tank_K: float, dV_in: float) -> float:
             if not dV_in > 0:
                 return 0.0
-            duty, _, _ = self._operation(ctx, window, T_mains, dV_in)
+            duty, _, _ = self._operation(ctx, T_mains, dV_in)
             return duty * float(self.collector.E_stc_pump)
 
         return {
             "stc_active": True,
-            "stc_window": window,
             "Q_contribution": 0.0,
             "E_subsystem": pump,
             "T_tank_w_in_override_K": inlet,
@@ -1325,7 +1418,7 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         if not (step_state.get("stc_active", False) and dV_in > 0):
             return self._columns(ctx, 0.0, None, 0.0, math.nan)
         T_mains = float(step_state["T_mains_K"])
-        duty, dV_op, perf = self._operation(ctx, float(step_state["stc_window"]), T_mains, dV_in)
+        duty, dV_op, perf = self._operation(ctx, T_mains, dV_in)
         self._check_temperature(perf)
         return self._columns(ctx, duty, perf, dV_op, T_mains)
 
@@ -1368,9 +1461,10 @@ class UVLampAdapter:
     The lamp is on ``num_switching`` times per ``period_sec`` for
     ``exposure_sec`` each, at the instants of
     :func:`tmhp.uv_treatment.calc_uv_lamp_power`.  The TMHP lamp reports its
-    power at the start of a step; this adapter reports the average power over
-    the step through :class:`PeriodicSchedule`, so the lamp energy does not
-    depend on the step width.  All electricity becomes heat in the tank.
+    power at the start of a step; this adapter reports its switching instants
+    through :meth:`breakpoints`, so the host splits a step there and each
+    piece sees a constant power, and the lamp energy does not depend on the
+    step width.  All electricity becomes heat in the tank.
     """
 
     def __init__(self, lamp: Any) -> None:
@@ -1401,9 +1495,13 @@ class UVLampAdapter:
         self.lamp = lamp
         self._schedule = PeriodicSchedule.from_windows(windows, P)
 
+    def breakpoints(self, t0: float, t1: float) -> list[float]:
+        """Instants in ``(t0, t1)`` [s] where the lamp switches."""
+        return self._schedule.breakpoints(t0, t1)
+
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
-        """Step-average lamp power; all of it is heat in the tank."""
-        E_uv = float(self._schedule.step_average(ctx.current_time_s, dt))
+        """Lamp power over the piece (constant between switching instants); all of it is heat in the tank."""
+        E_uv = float(self._schedule.instant(ctx.mid_time_s))
         return {"Q_contribution": E_uv, "E_subsystem": E_uv, "T_tank_w_in_override_K": None, "E_uv": E_uv}
 
     def assemble_results(self, ctx: StepContext, ctrl: ControlState, step_state: dict, T_solved_K: float) -> dict:
@@ -1531,12 +1629,15 @@ def _require(condition: Any, message: str) -> None:
 
 CORE_ROW_COLUMNS: frozenset[str] = frozenset(
     {
+        "step [-]",
+        "n_pieces [-]",
         "time [s]",
         "dt [s]",
         "T0 [°C]",
         "T_tank_w_start [°C]",
         "tank_level_start [-]",
         "T_tank_w [°C]",
+        "T_tank_w_out [°C]",
         "tank_level [-]",
         "T_sup_w [°C]",
         "T_tank_w_in [°C]",
@@ -1572,6 +1673,104 @@ CORE_EXERGY_COLUMNS: frozenset[str] = frozenset(
 )
 """Columns :func:`tank_core_exergy` writes (reserved for the host)."""
 
+CORE_AGGREGATION: dict = {
+    "time [s]": "first",
+    "dt [s]": "step_dt",
+    "T0 [°C]": "first",
+    "T_sup_w [°C]": "first",
+    "T_tank_w_start [°C]": "first",
+    "tank_level_start [-]": "first",
+    "T_tank_w [°C]": "last",
+    "tank_level [-]": "last",
+    "T_tank_w_in [°C]": ("flow", "dV_tank_w_in [m3/s]"),
+    "T_tank_w_out [°C]": ("flow", "dV_tank_w_out [m3/s]"),
+    "T_mix_w_out [°C]": ("flow", "dV_mix_w_out [m3/s]"),
+    "r_energy_tank [J]": "sum",
+    "r_mass_tank [m3]": "sum",
+    "solver_converged [-]": "all",
+}
+"""How a step row aggregates the core columns of its pieces (see :func:`aggregate_pieces`)."""
+
+
+def aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.DataFrame:
+    """Aggregate piece rows (column ``step [-]``) into one row per step.
+
+    Preconditions: rows of one step are consecutive; ``dt [s]`` holds the
+    piece widths; ``dt_s`` is the step width.
+    Result: one row per step with ``n_pieces [-]``.  A step of one piece is
+    its piece row unchanged.  For a step of several pieces each column
+    follows ``rules[col]``:
+
+    ``"first"`` / ``"last"``
+        value of the first / last piece (start and end states);
+    ``"sum"``
+        sum over the pieces (solver residuals);
+    ``"step_dt"``
+        the step width ``dt_s``;
+    ``"any"`` / ``"all"``
+        logical or / and (flags);
+    ``("flow", flow_col)``
+        temperature weighted by ``flow_col · dt`` (energy-consistent stream
+        temperature), the last piece's value when nothing flows;
+    ``"mean"`` (default for numbers)
+        time average ``Σ x_k dt_k / Σ dt_k``, exactly the common value when
+        all pieces agree.
+
+    Boolean columns default to ``"any"``, other non-numeric columns to
+    ``"last"``.  Ratios (efficiencies) must be recomputed by the caller.
+    No side effects.
+    """
+    step = pieces["step [-]"].to_numpy()
+    n = len(step)
+    starts = np.flatnonzero(np.r_[True, step[1:] != step[:-1]]) if n else np.array([], dtype=int)
+    counts = np.diff(np.r_[starts, n])
+    ends = starts + counts - 1
+    out = pieces.iloc[ends].drop(columns="step [-]").reset_index(drop=True)
+    out["n_pieces [-]"] = counts
+    split = counts > 1
+    if not split.any():
+        return out
+    dt = pieces["dt [s]"].to_numpy(dtype=float)
+    seg = np.repeat(np.arange(len(starts)), counts)
+    dt_sum = np.bincount(seg, dt)
+    rows = np.flatnonzero(split)
+    for col in out.columns:
+        if col == "n_pieces [-]":
+            continue
+        x = pieces[col].to_numpy()
+        kind = x.dtype.kind
+        rule = rules.get(col, "any" if kind == "b" else "mean" if kind in "fiu" else "last")
+        if rule == "last":
+            continue
+        if rule == "first":
+            vals = x[starts]
+        elif rule == "step_dt":
+            vals = np.full(len(starts), float(dt_s))
+        elif rule in ("any", "all"):
+            func = np.logical_or if rule == "any" else np.logical_and
+            vals = func.reduceat(x.astype(bool), starts)
+        else:
+            xf = x.astype(float)
+            if rule == "sum":
+                vals = np.bincount(seg, xf)
+            elif isinstance(rule, tuple) and rule[0] == "flow":
+                w = pieces[rule[1]].to_numpy(dtype=float) * dt
+                num = np.bincount(seg, np.where(w > 0, xf * w, 0.0))
+                den = np.bincount(seg, w)
+                with np.errstate(invalid="ignore", divide="ignore"):
+                    vals = np.where(den > 0, num / np.where(den > 0, den, 1.0), xf[ends])
+            elif rule == "mean":
+                same = np.maximum.reduceat(xf, starts) == np.minimum.reduceat(xf, starts)
+                vals = np.where(same, xf[starts], np.bincount(seg, xf * dt) / dt_sum)
+            else:
+                raise ValueError(f"unknown aggregation rule {rule!r} for column {col!r}")
+        column = out[col].to_numpy().copy()
+        if column.dtype.kind != np.asarray(vals).dtype.kind and column.dtype.kind in "iub":
+            column = column.astype(np.asarray(vals).dtype)
+        column[rows] = np.asarray(vals)[rows]
+        out[col] = column
+    return out
+
 
 class StorageTankModel:
     """Time-stepping driver shared by the dynamic tank models.
@@ -1580,21 +1779,26 @@ class StorageTankModel:
     [J/K], ``UA_tank`` [W/K], ``tank_level_min``, ``tank_always_full``,
     ``prevent_simultaneous_flow``, ``dV_tank_w_in_refill``,
     ``tank_level_lower_bound``, ``tank_level_upper_bound``, ``T_mix_w_out_K``,
-    ``dV_mix_w_out_max`` and ``_subsystems``; and implement
-    :meth:`_control`, :meth:`_source_columns` and :meth:`_mains_K`; and
-    list their own result columns in ``_SOURCE_COLUMNS``, ``_LEDGER_COLUMNS``
-    and ``_AUGMENT_COLUMNS`` (reserved: a subsystem reporting one of them is
-    rejected).
+    ``dV_mix_w_out_max`` and ``_subsystems``; implement :meth:`_control`,
+    :meth:`_source_columns`, :meth:`_mains_K`, :meth:`_source_windows`,
+    :meth:`_temperatures_K`, :meth:`_postprocess` and :meth:`_ratio_columns`;
+    and list their own result columns in ``_SOURCE_COLUMNS``,
+    ``_LEDGER_COLUMNS`` and ``_AUGMENT_COLUMNS`` (reserved: a subsystem
+    reporting one of them is rejected).
 
-    Each result row is built from one accepted :class:`TankStepState`; every
+    Each piece row is built from one accepted :class:`TankStepState`; every
     registered subsystem's ``step`` and ``assemble_results`` run exactly once
-    per step.
+    per piece, and each step row aggregates its pieces
+    (:func:`aggregate_pieces`).
     """
 
     _progress_desc: str = "Tank simulating"
     _SOURCE_COLUMNS: tuple[str, ...] = ()
     _LEDGER_COLUMNS: tuple[str, ...] = ()
     _AUGMENT_COLUMNS: tuple[str, ...] = ()
+    _AGGREGATION: dict = {}  # noqa: RUF012 - read-only class constant
+    pieces: pd.DataFrame | None = None
+    """Post-processed piece rows of the last ``analyze_dynamic`` run (column ``step [-]``)."""
 
     # -- configuration -----------------------------------------------------
 
@@ -1648,41 +1852,18 @@ class StorageTankModel:
             names |= set(subsystem_columns(name))
         return frozenset(names)
 
+    def _aggregation_rules(self) -> dict:
+        """Aggregation rules of the core, the model and its subsystems (see :func:`aggregate_pieces`)."""
+        rules = dict(CORE_AGGREGATION)
+        rules.update(self._AGGREGATION)
+        for sub in self._subsystems.values():
+            rules.update(getattr(sub, "aggregation", None) or {})
+        return rules
+
     # -- hooks --------------------------------------------------------------
 
-    def _temperatures_K(self) -> dict[str, float]:
-        """Component temperatures [K] checked by :meth:`validate_temperatures` (subclass hook)."""
-        return {}
-
-    def _steady_postprocess_blocker(self) -> str | None:
-        """Why a steady snapshot cannot be post-processed, or ``None`` when it can."""
-        if self._subsystems:
-            return (
-                f"subsystems {sorted(self._subsystems)} have no state in a steady snapshot "
-                "(their result columns come only from analyze_dynamic)"
-            )
-        return None
-
-    def _check_steady_postprocess(self, df: pd.DataFrame) -> None:
-        """Reject exergy post-processing of a steady snapshot the model cannot describe.
-
-        A steady snapshot (``analyze_steady`` rows, no ``T_tank_w_start``)
-        holds only the heat source and the tank; subsystem and PV columns
-        exist only in dynamic runs.
-
-        Raises
-        ------
-        ValueError
-            If ``df`` is a steady snapshot and :meth:`_steady_postprocess_blocker`
-            gives a reason.
-        """
-        if "T_tank_w_start [°C]" not in df.columns:
-            reason = self._steady_postprocess_blocker()
-            if reason is not None:
-                raise ValueError(f"postprocess_exergy does not support a steady snapshot of this model: {reason}")
-
     def _control(self, ctx: StepContext, is_on_prev: bool) -> tuple[bool, float, float | None]:
-        """Return ``(is_on, Q_capacity [W], T_cutoff_K)`` for the step (subclass hook)."""
+        """Return ``(is_on, Q_capacity [W], T_cutoff_K)`` for the piece (subclass hook)."""
         raise NotImplementedError
 
     def _source_columns(self, ctx: StepContext, is_on: bool, Q_delivered: float) -> dict:
@@ -1693,12 +1874,37 @@ class StorageTankModel:
         """Default ``(T_supply_K, T_makeup_K)`` when no supply schedule is given (subclass hook)."""
         raise NotImplementedError
 
+    def _source_windows(self) -> list[tuple[float, float]]:
+        """Hour windows in which the heat source may run (subclass hook; default always)."""
+        return [(0.0, 24.0)]
+
+    def _temperatures_K(self) -> dict[str, float]:
+        """Component temperatures [K] checked by :meth:`validate_temperatures` (subclass hook)."""
+        return {}
+
     def _augment_results(self, row: dict, ctx: StepContext, state: TankStepState) -> dict:
-        """Post-solve hook for model-level columns (e.g. electricity routing)."""
+        """Post-solve hook for model-level columns of a piece (e.g. electricity routing)."""
         return row
 
     def _reset_run_state(self) -> None:
         """Reset run-local state of the model and its devices before a run."""
+
+    def _postprocess(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Exergy columns of single-piece rows (subclass hook)."""
+        raise NotImplementedError
+
+    def _ratio_columns(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Recompute ratio columns (efficiencies) from the rate columns, in place (subclass hook)."""
+        return df
+
+    def _steady_postprocess_blocker(self) -> str | None:
+        """Why a steady snapshot cannot be post-processed, or ``None`` when it can."""
+        if self._subsystems:
+            return (
+                f"subsystems {sorted(self._subsystems)} have no state in a steady snapshot "
+                "(their result columns come only from analyze_dynamic)"
+            )
+        return None
 
     def _thermostat(
         self,
@@ -1711,10 +1917,9 @@ class StorageTankModel:
 
         Result: ``(is_on, offered capacity [W], cutoff [K])``.  The source is on
         when the thermostat (bounds ``T_tank_w_lower_bound``/``T_tank_w_upper_bound``
-        [°C]) asks for heat and part of the step lies inside ``windows`` (hour
-        windows); it then offers ``capacity`` times that part of the step, i.e.
-        the step average of an operating window that opens or closes within
-        the step.  No side effects.
+        [°C]) asks for heat and the piece lies inside ``windows`` (hour
+        windows, whose edges split the step into pieces); it then offers its
+        full ``capacity``.  No side effects.
         """
         demand = determine_heat_source_on_off(
             T_tank_w_C=cu.K2C(ctx.T_tank_w_K),
@@ -1724,11 +1929,83 @@ class StorageTankModel:
             hour_of_day=ctx.hour_of_day,
             on_schedule=[(0.0, 24.0)],
         )
-        share = window_fraction(windows, ctx.current_time_s, ctx.dt_s)
-        is_on = demand and share > 0
-        return is_on, (capacity * share if is_on else 0.0), cu.C2K(self.T_tank_w_upper_bound)
+        is_on = demand and window_open(windows, ctx)
+        return is_on, (capacity if is_on else 0.0), cu.C2K(self.T_tank_w_upper_bound)
+
+    # -- exergy -------------------------------------------------------------
+
+    def postprocess_exergy(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Exergy columns of a result frame; safe to call again on its own output.
+
+        Rows of a single piece (and every steady snapshot row) are recomputed
+        from their states.  A row aggregated from several pieces
+        (``n_pieces [-] > 1``) keeps the exergy columns integrated over its
+        pieces: averaged flows and temperatures cannot give them (exergy is
+        not linear in temperature), so its other columns are not re-read.
+        To recompute such rows, post-process the piece frame ``self.pieces``
+        and aggregate it with :func:`aggregate_pieces`.
+
+        Raises
+        ------
+        ValueError
+            For a steady snapshot of a model with dynamic devices (subsystems,
+            PV routing), whose columns exist only in dynamic runs, or for
+            aggregated rows that lack their exergy columns.
+        """
+        if df.empty:
+            return df
+        if "T_tank_w_start [°C]" not in df.columns:
+            reason = self._steady_postprocess_blocker()
+            if reason is not None:
+                raise ValueError(f"postprocess_exergy does not support a steady snapshot of this model: {reason}")
+        out = self._ratio_columns(self._postprocess(df))
+        if "n_pieces [-]" in df.columns:
+            split = df["n_pieces [-]"].to_numpy() > 1
+            if split.any():
+                missing = sorted(c for c in out.columns if c not in df.columns)
+                if missing:
+                    raise ValueError(
+                        f"rows aggregated from several pieces lack the exergy columns {missing}; "
+                        "post-process the piece frame (model.pieces) and aggregate it with aggregate_pieces"
+                    )
+                out.loc[split, list(df.columns)] = df.loc[split, list(df.columns)]
+        return out
 
     # -- driver -------------------------------------------------------------
+
+    def _run_dynamic(self, simulation_period_sec: float, dt_s: float, *args: Any, **kwargs: Any) -> pd.DataFrame:
+        """Simulate, post-process the pieces and aggregate them into step rows.
+
+        Effects: sets ``self.pieces`` (see :meth:`_simulate` for the rest).
+        Raises as :meth:`_simulate` and :meth:`postprocess_exergy`.
+        """
+        raw = self._simulate(simulation_period_sec, dt_s, *args, **kwargs)
+        pieces = self._ratio_columns(self._postprocess(raw))
+        self.pieces = pieces
+        df = aggregate_pieces(pieces, self._aggregation_rules(), float(dt_s))
+        split = df["n_pieces [-]"].to_numpy() > 1
+        if split.any():
+            fixed = self._ratio_columns(df.loc[split].copy())
+            df.loc[split, list(fixed.columns)] = fixed
+        return df
+
+    def _breakpoints(self, draw: PeriodicSchedule, t0: float, t1: float) -> list[float]:
+        """Sorted instants in ``(t0, t1)`` [s] where any schedule of the model changes.
+
+        Gathers the draw schedule, the heat-source windows and every
+        subsystem offering ``breakpoints``; instants closer than
+        :data:`BREAKPOINT_TOL_S` are merged.
+        """
+        cuts = list(draw.breakpoints(t0, t1))
+        cuts += window_breakpoints(self._source_windows(), t0, t1)
+        for sub in self._subsystems.values():
+            if hasattr(sub, "breakpoints"):
+                cuts += [float(t) for t in sub.breakpoints(t0, t1)]
+        merged: list[float] = []
+        for t in sorted(cuts):
+            if t0 + BREAKPOINT_TOL_S < t < t1 - BREAKPOINT_TOL_S and (not merged or t - merged[-1] > BREAKPOINT_TOL_S):
+                merged.append(t)
+        return merged
 
     def _simulate(
         self,
@@ -1742,7 +2019,7 @@ class StorageTankModel:
         T_sup_w_schedule: Any = None,
         tank_level_init: float = 1.0,
     ) -> pd.DataFrame:
-        """Integrate the tank over the simulation period.
+        """Integrate the tank over the simulation period, piece by piece.
 
         Preconditions: ``dt_s > 0`` divides ``simulation_period_sec``; every
         schedule has one finite value per step (irradiance >= 0 W/m², dead
@@ -1750,9 +2027,13 @@ class StorageTankModel:
         ``(start "HH:MM", end "HH:MM", fraction)`` entries applied every day;
         ``tank_level_init`` lies in ``[tank_level_min, 1]`` (exactly 1 for an
         always-full tank with simultaneous makeup).
-        Result: a raw result DataFrame (one row per step) before exergy
-        post-processing.  The service draw of a step is the average of the
-        daily schedule over ``[t, t + dt)`` (see :class:`PeriodicSchedule`).
+        Result: raw piece rows (column ``step [-]``) before exergy
+        post-processing.  Each step is split at the breakpoints of the draw
+        schedule, the heat-source windows and the subsystems
+        (:meth:`_breakpoints`); a piece takes the schedule values at its
+        midpoint, its own thermostat and refill decisions from its start
+        state, and hands its end state and thermostat cutoff to the next
+        piece.  A step without breakpoints is one piece of width ``dt_s``.
         Effects: sets ``self.time``, ``self.dt`` and ``self.w_use_frac`` (the
         step-average usage fractions); resets run-local state first, so
         repeated runs give identical results.
@@ -1764,7 +2045,7 @@ class StorageTankModel:
             temperatures, or a subsystem reporting a reserved or another
             subsystem's result column.
         RuntimeError
-            If a step cannot be solved within tolerance.
+            If a piece cannot be solved within tolerance.
         """
         if not (math.isfinite(dt_s) and dt_s > 0):
             raise ValueError(f"dt_s must be positive, got {dt_s}")
@@ -1807,12 +2088,12 @@ class StorageTankModel:
             T_makeup = T_sup
         _require(np.isfinite(T_sup) & (T_sup > 0), "mains temperature must be finite and above 0 K")
         _require(np.isfinite(T_makeup) & (T_makeup > 0), "makeup temperature must be finite and above 0 K")
-        w_use = dhw_schedule(list(dhw_usage_schedule or [])).step_average(time, float(dt_s))
+        draw = dhw_schedule(list(dhw_usage_schedule or []))
         reserved = self._host_columns()
 
         self.time = time
         self.dt = dt_s
-        self.w_use_frac = w_use
+        self.w_use_frac = draw.step_average(time, float(dt_s))
         self._reset_run_state()
 
         T = float(cu.C2K(T_tank_w_init_C))
@@ -1822,76 +2103,133 @@ class StorageTankModel:
         rows: list[dict] = []
         for n in tqdm(range(tN), desc=self._progress_desc):
             t_s = float(time[n])
-            D = float(w_use[n] * self.dV_mix_w_out_max)
-            ctx = StepContext(
-                n=n,
-                current_time_s=t_s,
-                current_hour=t_s * cu.s2h,
-                hour_of_day=(t_s % SECONDS_PER_DAY) * cu.s2h,
-                T0=float(T0[n]),
-                T0_K=float(cu.C2K(T0[n])),
-                activation_flags={},
-                T_tank_w_K=T,
-                tank_level=level,
-                dV_mix_w_out=D,
-                I_DN=float(I_DN[n]),
-                I_dH=float(I_dH[n]),
-                T_sup_w_K=float(T_sup[n]),
-                dt_s=float(dt_s),
-            )
-            is_on, Q_cap, T_cut = self._control(ctx, is_on_prev)
-            plan, is_refilling = determine_tank_refill_flow(policy, level, D > 0, is_refilling)
-            ctrl = ControlState(is_on=is_on, Q_heat_source=Q_cap, dV_tank_w_in_ctrl=plan.control_flow, makeup_plan=plan)
-            sub_states = {
-                name: dict(sub.step(ctx, ctrl, float(dt_s), float(T_makeup[n])))
-                for name, sub in self._subsystems.items()
-            }
-            inputs = TankStepInputs(
-                tank=tank,
-                T_start_K=T,
-                level_start=level,
-                dt=float(dt_s),
-                plan=plan,
-                dV_mix_req=D,
-                T_sup_K=float(T_sup[n]),
-                T_makeup_K=float(T_makeup[n]),
-                T_mix_target_K=float(self.T_mix_w_out_K),
-                T_amb_K=ctx.T0_K,
-                sub_states=sub_states,
-            )
-            state = solve_tank_step(inputs, Q_cap, T_cut if is_on else None)
-            is_refilling = update_refill_state(policy, state.level_end, is_refilling)
-
-            row = self._core_row(ctx, state)
-            row.update(self._source_columns(ctx, is_on, state.Q_source))
-            row["E_tot [W]"] = row["E_tot [W]"] + row["E_sub [W]"]
-            written: dict[str, str] = {}
-            for name, sub in self._subsystems.items():
-                sub_states[name]["solved"] = state.solved()
-                if hasattr(sub, "assemble_results"):
-                    cols = sub.assemble_results(ctx, ctrl, sub_states[name], state.T_end_K)
-                    shadow = sorted(c for c in cols if c in reserved or c in row and c not in written)
-                    if shadow:
-                        raise ValueError(
-                            f"subsystem {name!r} reports result columns {shadow} that are reserved for the host "
-                            "model; give the subsystem its own column names"
-                        )
-                    clash = sorted(c for c in cols if c in written)
-                    if clash:
-                        raise ValueError(
-                            f"subsystems {written[clash[0]]!r} and {name!r} both report {clash}; "
-                            "give each subsystem distinct result columns"
-                        )
-                    written.update(dict.fromkeys(cols, name))
-                    row.update(cols)
-            rows.append(self._augment_results(row, ctx, state))
-            # A source the thermostat cut off within the step starts the next
-            # step off; its end temperature is the bound only to round-off.
-            T, level, is_on_prev = state.T_end_K, state.level_end, is_on and not state.source_cut_off
+            bounds = [t_s, *self._breakpoints(draw, t_s, t_s + float(dt_s)), t_s + float(dt_s)]
+            for k in range(len(bounds) - 1):
+                t_k = bounds[k]
+                dt_k = float(dt_s) if len(bounds) == 2 else bounds[k + 1] - bounds[k]
+                row, state, is_on = self._solve_piece(
+                    n,
+                    t_k,
+                    dt_k,
+                    draw,
+                    T,
+                    level,
+                    is_on_prev,
+                    is_refilling,
+                    tank,
+                    policy,
+                    reserved,
+                    T0=float(T0[n]),
+                    I_DN=float(I_DN[n]),
+                    I_dH=float(I_dH[n]),
+                    T_sup_K=float(T_sup[n]),
+                    T_makeup_K=float(T_makeup[n]),
+                )
+                rows.append(row)
+                is_refilling = update_refill_state(policy, state.level_end, row.pop("_is_refilling"))
+                # A source the thermostat cut off within the piece starts the
+                # next piece off; its end temperature is the bound only to round-off.
+                T, level, is_on_prev = state.T_end_K, state.level_end, is_on and not state.source_cut_off
         return pd.DataFrame(rows)
 
+    def _solve_piece(
+        self,
+        n: int,
+        t_s: float,
+        dt_s: float,
+        draw: PeriodicSchedule,
+        T: float,
+        level: float,
+        is_on_prev: bool,
+        is_refilling: bool,
+        tank: TankProperties,
+        policy: RefillPolicy,
+        reserved: frozenset[str],
+        *,
+        T0: float,
+        I_DN: float,
+        I_dH: float,
+        T_sup_K: float,
+        T_makeup_K: float,
+    ) -> tuple[dict, TankStepState, bool]:
+        """Solve one piece ``[t_s, t_s + dt_s)`` of step ``n`` without schedule changes.
+
+        Result: ``(row, state, is_on)``; ``row`` carries the refill hysteresis
+        after the start-of-piece check under the key ``_is_refilling``.
+
+        Raises
+        ------
+        ValueError
+            If a subsystem column is reserved for the host or reported by two subsystems.
+        RuntimeError
+            Propagated from the tank solve.
+        """
+        ctx = StepContext(
+            n=n,
+            current_time_s=t_s,
+            current_hour=t_s * cu.s2h,
+            hour_of_day=(t_s % SECONDS_PER_DAY) * cu.s2h,
+            T0=T0,
+            T0_K=float(cu.C2K(T0)),
+            activation_flags={},
+            T_tank_w_K=T,
+            tank_level=level,
+            dV_mix_w_out=0.0,
+            I_DN=I_DN,
+            I_dH=I_dH,
+            T_sup_w_K=T_sup_K,
+            dt_s=dt_s,
+        )
+        D = float(draw.instant(ctx.mid_time_s) * self.dV_mix_w_out_max)
+        ctx.dV_mix_w_out = D
+        is_on, Q_cap, T_cut = self._control(ctx, is_on_prev)
+        plan, is_refilling = determine_tank_refill_flow(policy, level, D > 0, is_refilling)
+        ctrl = ControlState(is_on=is_on, Q_heat_source=Q_cap, dV_tank_w_in_ctrl=plan.control_flow, makeup_plan=plan)
+        sub_states = {name: dict(sub.step(ctx, ctrl, dt_s, T_makeup_K)) for name, sub in self._subsystems.items()}
+        inputs = TankStepInputs(
+            tank=tank,
+            T_start_K=T,
+            level_start=level,
+            dt=dt_s,
+            plan=plan,
+            dV_mix_req=D,
+            T_sup_K=T_sup_K,
+            T_makeup_K=T_makeup_K,
+            T_mix_target_K=float(self.T_mix_w_out_K),
+            T_amb_K=ctx.T0_K,
+            sub_states=sub_states,
+        )
+        state = solve_tank_step(inputs, Q_cap, T_cut if is_on else None)
+
+        row = {"step [-]": n}
+        row.update(self._core_row(ctx, state))
+        row.update(self._source_columns(ctx, is_on, state.Q_source))
+        row["E_tot [W]"] = row["E_tot [W]"] + row["E_sub [W]"]
+        written: dict[str, str] = {}
+        for name, sub in self._subsystems.items():
+            sub_states[name]["solved"] = state.solved()
+            if hasattr(sub, "assemble_results"):
+                cols = sub.assemble_results(ctx, ctrl, sub_states[name], state.T_end_K)
+                shadow = sorted(c for c in cols if c in reserved or c in row and c not in written)
+                if shadow:
+                    raise ValueError(
+                        f"subsystem {name!r} reports result columns {shadow} that are reserved for the host "
+                        "model; give the subsystem its own column names"
+                    )
+                clash = sorted(c for c in cols if c in written)
+                if clash:
+                    raise ValueError(
+                        f"subsystems {written[clash[0]]!r} and {name!r} both report {clash}; "
+                        "give each subsystem distinct result columns"
+                    )
+                written.update(dict.fromkeys(cols, name))
+                row.update(cols)
+        row = self._augment_results(row, ctx, state)
+        row["_is_refilling"] = is_refilling
+        return row, state, is_on
+
     def _core_row(self, ctx: StepContext, state: TankStepState) -> dict:
-        """Tank, valve, demand and solver columns of one accepted step."""
+        """Tank, valve, demand and solver columns of one accepted piece."""
         row = {
             "time [s]": ctx.current_time_s,
             "dt [s]": state.dt,
@@ -1902,6 +2240,7 @@ class StorageTankModel:
             "tank_level [-]": state.level_end,
             "T_sup_w [°C]": cu.K2C(state.T_sup_K),
             "T_tank_w_in [°C]": cu.K2C(state.T_in_K),
+            "T_tank_w_out [°C]": cu.K2C(state.T_end_K),
             "T_mix_w_out [°C]": cu.K2C(state.T_mix_K),
             "dV_mix_w_out_req [m3/s]": state.dV_mix_req,
             "dV_mix_w_out [m3/s]": state.dV_mix_served,

@@ -165,15 +165,21 @@ def test_preheat_runs_continuously_above_rated_flow():
     assert r["dV_stc [m3/s]"] == r["dV_tank_w_in [m3/s]"]
 
 
-def test_preheat_window_part_of_step_mixes_bypass():
-    """Makeup outside the operating window bypasses the collector."""
+def test_preheat_window_part_of_step_splits_the_step():
+    """Makeup after the window closes bypasses the collector in its own piece."""
     stc = SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=0.5)
     model = EB_STC_preheat(stc=stc, **BASE)
     r = one_step(model, frac=0.5, dt=HOUR, T_init=45.0)
-    window = 0.5
-    T_ret = r["T_stc_pump_w_out [°C]"]
-    assert r["T_tank_w_in [°C]"] == pytest.approx(window * T_ret + (1 - window) * 15.0, rel=1e-12)
-    assert r["dV_stc [m3/s]"] == pytest.approx(window * r["dV_tank_w_in [m3/s]"], rel=1e-12)
+    first, second = model.pieces.iloc[0], model.pieces.iloc[1]
+    assert r["n_pieces [-]"] == 2
+    assert first["dt [s]"] == second["dt [s]"] == HOUR / 2
+    assert first["T_tank_w_in [°C]"] == first["T_stc_pump_w_out [°C]"] > 15.0
+    assert second["T_tank_w_in [°C]"] == 15.0
+    assert second["dV_stc [m3/s]"] == 0.0
+    assert r["dV_stc [m3/s]"] == pytest.approx(first["dV_tank_w_in [m3/s]"] / 2, rel=1e-12)
+    vol = model.pieces["dV_tank_w_in [m3/s]"]
+    T_in = (vol * model.pieces["T_tank_w_in [°C]"]).sum() / vol.sum()
+    assert r["T_tank_w_in [°C]"] == pytest.approx(T_in, rel=1e-12)
     assert_closed(r.to_frame().T.infer_objects(), model)
 
 

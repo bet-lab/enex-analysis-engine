@@ -8,9 +8,11 @@ Steps split at schedule breakpoints (S1–S3), UV lamps from both import paths
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
-from test_tank_review_fixes import _Heater
-from test_tank_solar_pv import BASE, pv_model
+from tank_checks import RHO_C, flow
+from test_tank_review_fixes import _Heater, one_step, preheat
+from test_tank_solar_pv import BASE, assert_closed, collector_energy_residual, pv_model
 
 from enex_analysis.dynamic_context import SubsystemExergy
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
@@ -20,6 +22,207 @@ from enex_analysis.gas_boiler_tank import GasBoilerTank
 from enex_analysis.tmhp.subsystems import SolarThermalCollector, UVLamp
 
 HOUR = 3600
+
+
+# ------------------------------------------------ S1 collector windows split
+
+STEPS = [60, 300, 600, 900, 1800, 3600, 7200]
+
+
+def totals(df: pd.DataFrame) -> dict[str, float]:
+    """Volumes [L] and energies [J] over the run from step-average columns."""
+    dt = df["dt [s]"].to_numpy(dtype=float)
+    out = {
+        "draw_L": float((flow(df, "dV_mix_w_out_req [m3/s]") * dt).sum() * 1000),
+        "served_L": float((flow(df, "dV_mix_w_out [m3/s]") * dt).sum() * 1000),
+        "makeup_L": float((flow(df, "dV_tank_w_in [m3/s]") * dt).sum() * 1000),
+    }
+    for col, key in [
+        ("dV_stc [m3/s]", "collector_L"),
+        ("E_stc_pump [W]", "pump_J"),
+        ("Q_sol_stc [W]", "solar_J"),
+        ("E_uv [W]", "uv_J"),
+    ]:
+        if col in df.columns:
+            scale = 1000.0 if col.startswith("dV") else 1.0
+            out[key] = float((df[col].to_numpy(dtype=float) * dt).sum() * scale)
+    if "stc_duty [-]" in df.columns:
+        out["pump_s"] = float((df["stc_duty [-]"].to_numpy(dtype=float) * dt).sum())
+    return out
+
+
+@pytest.mark.parametrize("dt", [60, 900, 1800, 3600])
+def test_disjoint_collector_and_draw_windows_run_no_collector(dt):
+    """Collector 00:00–00:30 and draw 00:30–01:00 never overlap: no collector water, pump or sun."""
+    model = preheat(preheat_end_hour=0.5)
+    n = HOUR // dt
+    df = model.analyze_dynamic(HOUR, dt, 60.0, [("00:30", "01:00", 1.0)], [20.0] * n, I_DN_schedule=[800.0] * n)
+    got = totals(df)
+    assert got["collector_L"] == 0.0
+    assert got["pump_J"] == 0.0
+    assert got["solar_J"] == 0.0
+    assert got["draw_L"] == pytest.approx(180.0, rel=1e-12)
+
+
+@pytest.mark.parametrize("dt", [60, 360, 1800, 3600])
+@pytest.mark.parametrize("rated", [1e-5, 1e-4])
+def test_pump_never_runs_longer_than_the_draw(dt, rated):
+    """A 6-minute draw lets the preheat pump run at most 6 minutes, whatever the step."""
+    model = preheat(dV_stc_w=rated, preheat_end_hour=1.0)
+    n = HOUR // dt
+    df = model.analyze_dynamic(HOUR, dt, 60.0, [("00:00", "00:06", 1.0)], [20.0] * n, I_DN_schedule=[800.0] * n)
+    got = totals(df)
+    assert 0.0 < got["pump_s"] <= 360.0 + 1e-9
+    assert got["pump_J"] == pytest.approx(50.0 * got["pump_s"], rel=1e-12)
+    if rated == 1e-5:
+        # The makeup exceeds the rated flow: the pump runs exactly while water is drawn.
+        assert got["pump_s"] == pytest.approx(360.0, rel=1e-12)
+    else:
+        # Below the rated flow the pump time follows the valve, i.e. the tank
+        # trajectory, which backward Euler resolves differently per step.
+        ref = totals(
+            preheat(dV_stc_w=rated, preheat_end_hour=1.0).analyze_dynamic(
+                HOUR, 60, 60.0, [("00:00", "00:06", 1.0)], [20.0] * 60, I_DN_schedule=[800.0] * 60
+            )
+        )
+        assert got["pump_s"] == pytest.approx(ref["pump_s"], rel=5e-2)
+
+
+# -------------------------------------- S2 partial window closes the ledger
+
+
+def preheat_system_residual(r: pd.Series) -> float:
+    """System exergy boundary minus reported destruction [W] of a preheat electric boiler row."""
+    T0 = r["T0 [°C]"] + 273.15
+    Ts = r["T_sup_w [°C]"] + 273.15
+    b_sup = RHO_C * ((Ts - T0) - T0 * np.log(Ts / T0))
+    boundary = (
+        r["X_tot [W]"]
+        + r["X_sol_stc [W]"]
+        + b_sup * r["dV_tank_w_in [m3/s]"]
+        + r["X_mix_sup_w_in [W]"]
+        - r["X_mix_w_out [W]"]
+        - r["Xst_tank [W]"]
+        - r["X_l_stc [W]"]
+        - r["X_tank_loss [W]"]
+    )
+    destruction = r["Xc_stc [W]"] + r["Xc_tank [W]"] + r["Xc_mix [W]"]
+    return float(boundary - destruction)
+
+
+@pytest.mark.parametrize("rated", [1e-3, 1e-5])
+@pytest.mark.parametrize("dt", [600, 1800, 3600])
+def test_partial_collector_window_closes_the_system_exergy_ledger(dt, rated):
+    """A collector window closing inside the step leaves no unreported mixing destruction."""
+    model = preheat(preheat_end_hour=0.5, dV_stc_w=rated)
+    n = HOUR // dt
+    df = model.analyze_dynamic(
+        HOUR, dt, 60.0, [("00:00", "24:00", 0.1)], [20.0] * n, I_DN_schedule=[800.0] * n, T_sup_w_schedule=[15.0] * n
+    )
+    for _, r in df.iterrows():
+        scale = abs(r["X_tot [W]"]) + abs(r["X_sol_stc [W]"]) + abs(r["X_mix_w_out [W]"]) + 1.0
+        assert preheat_system_residual(r) == pytest.approx(0.0, abs=1e-9 * scale)
+    np.testing.assert_allclose(collector_energy_residual(df), 0.0, atol=1e-8)
+    assert_closed(df, model)
+
+
+def test_split_step_reports_piece_count_and_flow_weighted_temperatures():
+    """A step split at the window edge reports its pieces and an inlet temperature weighted by flow."""
+    model = preheat(preheat_end_hour=0.5, dV_stc_w=1e-5)
+    r = one_step(model, frac=0.1, dt=HOUR)
+    assert r["n_pieces [-]"] == 2
+    pieces = model.pieces
+    assert len(pieces) == 2
+    w = pieces["dV_tank_w_in [m3/s]"] * pieces["dt [s]"]
+    expected = (w * pieces["T_tank_w_in [°C]"]).sum() / w.sum()
+    assert r["T_tank_w_in [°C]"] == pytest.approx(expected, rel=1e-12)
+    assert r["T_tank_w [°C]"] == pieces["T_tank_w [°C]"].iloc[-1]
+    assert r["T_tank_w_start [°C]"] == pieces["T_tank_w_start [°C]"].iloc[0]
+    assert r["Xc_tank [W]"] == pytest.approx((pieces["Xc_tank [W]"] * pieces["dt [s]"]).sum() / HOUR, rel=1e-12)
+
+
+# --------------------------------------------- S3 delayed refill is per piece
+
+
+@pytest.mark.parametrize("dt", [60, 1800, 3600, 7200])
+def test_delayed_refill_is_not_suppressed_for_whole_steps(dt):
+    """Two 1-minute draws no longer block the refill for the rest of a long step."""
+    model = ElectricBoiler(
+        **{**BASE, "heater_capacity": 0.0, "UA_tank": 0.0},
+        prevent_simultaneous_flow=True,
+        dV_tank_w_in_refill=1e-4,
+    )
+    n = 7200 // dt
+    df = model.analyze_dynamic(
+        7200, dt, 20.0, [("00:30", "00:31", 1.0), ("01:30", "01:31", 1.0)], [20.0] * n, tank_level_init=0.05
+    )
+    got = totals(df)
+    assert got["makeup_L"] == pytest.approx(202.0, rel=1e-9)
+    assert got["served_L"] == pytest.approx(12.0, rel=1e-9)
+    assert df["tank_level [-]"].iloc[-1] == pytest.approx(1.0, abs=1e-12)
+    assert_closed(df, model)
+
+
+@pytest.mark.parametrize("dt", STEPS)
+def test_schedule_volumes_and_energies_do_not_depend_on_step(dt):
+    """Draw, served water, makeup, UV, pump and collector water agree for every step width."""
+
+    def run(step: int) -> dict[str, float]:
+        lamp = UVLamp(lamp_watts=100.0, exposure_sec=60.0, period_sec=3600.0, num_switching=1)
+        model = EB_STC_preheat(
+            stc=SolarThermalCollector(preheat_start_hour=0.25, preheat_end_hour=1.25, dV_stc_w=1e-5),
+            subsystems={"uv": lamp},
+            **{**BASE, "heater_capacity": 0.0, "UA_tank": 0.0, "T_mix_w_out_C": 70.0},
+        )
+        n = 7200 // step
+        df = model.analyze_dynamic(
+            7200,
+            step,
+            30.0,
+            [("00:10", "00:20", 1.0), ("01:00", "01:35", 0.4)],
+            [20.0] * n,
+            I_DN_schedule=[800.0] * n,
+            T_sup_w_schedule=[15.0] * n,
+        )
+        return totals(df)
+
+    ref, got = run(60), run(dt)
+    # A target above the tank keeps the valve fully open, so the makeup equals
+    # the draw and every total is fixed by the schedules alone.
+    for key, value in ref.items():
+        assert got[key] == pytest.approx(value, rel=1e-9, abs=1e-9), key
+    # Collector window 00:15–01:15: 5 min of the full draw and 15 min of the
+    # 40 % draw, both above the rated loop flow, so the pump runs 20 min.
+    assert ref["uv_J"] == pytest.approx(12000.0, rel=1e-12)
+    assert ref["pump_s"] == pytest.approx(1200.0, rel=1e-12)
+    assert ref["collector_L"] == pytest.approx(300 * 0.1 + 900 * 0.04, rel=1e-12)
+    assert ref["makeup_L"] == pytest.approx(600 * 0.1 + 2100 * 0.04, rel=1e-12)
+
+
+def test_unsplit_steps_report_one_piece():
+    """Grid-aligned schedules never split a step."""
+    model = preheat()
+    df = model.analyze_dynamic(1800, 60, 60.0, [("00:10", "00:20", 1.0)], [20.0] * 30, I_DN_schedule=[800.0] * 30)
+    assert (df["n_pieces [-]"] == 1).all()
+    assert len(model.pieces) == len(df)
+
+
+def test_postprocess_again_keeps_split_rows():
+    """Post-processing the result again keeps the piece-integrated exergy of split rows."""
+    model = preheat(preheat_end_hour=0.5, dV_stc_w=1e-5)
+    df = model.analyze_dynamic(7200, 3600, 60.0, [("00:00", "24:00", 0.1)], [20.0, 20.0], I_DN_schedule=[800.0, 800.0])
+    assert df["n_pieces [-]"].tolist() == [2, 1]
+    again = model.postprocess_exergy(df.copy())
+    pd.testing.assert_frame_equal(again[df.columns], df)
+
+
+def test_postprocess_of_split_rows_without_exergy_is_rejected():
+    """Averaged columns alone cannot give the exergy of a split row."""
+    model = preheat(preheat_end_hour=0.5, dV_stc_w=1e-5)
+    df = model.analyze_dynamic(3600, 3600, 60.0, [("00:00", "24:00", 0.1)], [20.0], I_DN_schedule=[800.0])
+    raw = df.drop(columns=["Xst_tank [W]", "Xc_tank [W]", "Xc_stc [W]"])
+    with pytest.raises(ValueError, match="pieces"):
+        model.postprocess_exergy(raw)
 
 
 # ------------------------------------------------- S5 reserved result names
@@ -41,7 +244,7 @@ class _Column(_Heater):
         return {self.column: 1.0}
 
 
-@pytest.mark.parametrize("column", ["T_tank_w [°C]", "E_tot [W]", "E_heater [W]", "Q_sub_tank [W]"])
+@pytest.mark.parametrize("column", ["T_tank_w [°C]", "E_tot [W]", "E_heater [W]", "Q_sub_tank [W]", "n_pieces [-]"])
 def test_subsystem_result_column_that_shadows_a_core_column_is_rejected(column):
     """A subsystem column must not overwrite a column the host reports."""
     model = ElectricBoiler(**BASE, subsystems={"c": _Column(column)})

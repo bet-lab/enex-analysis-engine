@@ -77,8 +77,9 @@ class GasBoilerTank(StorageTankModel):
         Makeup policy, see :class:`enex_analysis.dynamic_context.RefillPolicy`.
     on_schedule : list of (start_h, end_h), optional
         Burner operating windows; default always allowed.  A window that
-        opens or closes within a step offers the capacity for that part of
-        the step only.
+        opens or closes within a step splits the step there (see
+        :mod:`enex_analysis.dynamic_context`), so the burner is offered only
+        for the part of the step inside it.
     stc : SolarThermalCollector, optional
         TMHP collector, placed according to ``stc_mode``.
     uv : UVLamp, optional
@@ -282,12 +283,16 @@ class GasBoilerTank(StorageTankModel):
             "T_tank_w_upper_bound": cu.C2K(self.T_tank_w_upper_bound),
         }
 
+    def _source_windows(self) -> list[tuple[float, float]]:
+        """Burner operating windows."""
+        return self.on_schedule
+
     def _control(self, ctx: StepContext, is_on_prev: bool) -> tuple[bool, float, float | None]:
-        """Burner thermostat from the start-of-step temperature: ``(on, capacity, cutoff K)``.
+        """Burner thermostat from the start-of-piece temperature: ``(on, capacity, cutoff K)``.
 
         See :meth:`StorageTankModel._thermostat`.
         """
-        return self._thermostat(ctx, is_on_prev, self.on_schedule, self.burner_capacity)
+        return self._thermostat(ctx, is_on_prev, self._source_windows(), self.burner_capacity)
 
     def _source_columns(self, ctx: StepContext, is_on: bool, Q_delivered: float) -> dict:
         """Combustor columns for the delivered step-average heat."""
@@ -324,8 +329,10 @@ class GasBoilerTank(StorageTankModel):
         schedule has one value per step; DHW entries repeat every day;
         irradiance schedules [W/m²] feed the collector; ``T_sup_w_schedule``
         [°C] overrides the mains temperature per step.
-        Result: per-step DataFrame including exergy columns.
-        Effects: optionally writes ``result_save_csv_path``.
+        Result: per-step DataFrame including exergy columns; a step split at
+        schedule breakpoints aggregates its pieces (``n_pieces [-]``, see
+        :mod:`enex_analysis.dynamic_context`).
+        Effects: sets ``self.pieces``; optionally writes ``result_save_csv_path``.
 
         Raises
         ------
@@ -334,7 +341,7 @@ class GasBoilerTank(StorageTankModel):
         RuntimeError
             If a step cannot be solved within tolerance.
         """
-        df = self._simulate(
+        df = self._run_dynamic(
             simulation_period_sec,
             dt_s,
             T_tank_w_init_C,
@@ -345,7 +352,6 @@ class GasBoilerTank(StorageTankModel):
             T_sup_w_schedule=T_sup_w_schedule,
             tank_level_init=tank_level_init,
         )
-        df = self.postprocess_exergy(df)
         if result_save_csv_path:
             df.to_csv(result_save_csv_path, index=False)
         return df
@@ -354,23 +360,16 @@ class GasBoilerTank(StorageTankModel):
     # Exergy post-processing
     # =============================================================
 
-    def postprocess_exergy(self, df: pd.DataFrame) -> pd.DataFrame:
+    def _postprocess(self, df: pd.DataFrame) -> pd.DataFrame:
         """Compute the gas-boiler exergy columns (topology in the module docstring).
 
         Result: a copy of ``df`` with fuel, exhaust, combustor, tank, valve and
-        subsystem exergy columns.  ``X_tot = X_NG + subsystem purchased
-        exergy``; ``X_eff_sys = X_comb_w / X_tot`` (definition unchanged).
-        Safe to call again on its own output.
-
-        Raises
-        ------
-        ValueError
-            For a steady snapshot of a model with a collector or UV lamp
-            (see :meth:`StorageTankModel._check_steady_postprocess`).
+        subsystem exergy columns; ``X_tot = X_NG + subsystem purchased
+        exergy``.  The efficiency follows in :meth:`_ratio_columns`.  Public
+        entry point: :meth:`StorageTankModel.postprocess_exergy`.
         """
         if df.empty:
             return df
-        self._check_steady_postprocess(df)
         df = df.copy()
         T0_K = cu.C2K(df["T0 [°C]"])
         T_tank_K = cu.C2K(df["T_tank_w [°C]"])
@@ -387,5 +386,10 @@ class GasBoilerTank(StorageTankModel):
         X_in_tank = df["X_comb_w [W]"] + df["X_tank_w_in [W]"] + X_sub_in
         X_out_tank = df["X_tank_w_out [W]"] + df["X_tank_loss [W]"] + df["Xst_tank [W]"] + X_sub_out
         df["Xc_tank [W]"] = X_in_tank - X_out_tank
-        df["X_eff_sys [-]"] = df["X_comb_w [W]"] / df["X_tot [W]"].replace(0, np.nan)
+        return df
+
+    def _ratio_columns(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Unchanged efficiency definition ``X_eff_sys = X_comb_w / X_tot`` (in place)."""
+        if not df.empty:
+            df["X_eff_sys [-]"] = df["X_comb_w [W]"] / df["X_tot [W]"].replace(0, np.nan)
         return df
