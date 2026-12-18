@@ -94,7 +94,53 @@ def _rows_named(positions: np.ndarray) -> str:
     return f"row {shown}" + (f" and {len(positions) - 5} more" if len(positions) > 5 else "")
 
 
-def to_local_index(raw: pd.Series, timezone: str, compact: bool = False) -> pd.DatetimeIndex:
+def _row_text(raw, compact: bool) -> tuple[pd.Series, np.ndarray, str]:
+    """Return each row's time as ISO 8601 text, which rows carry a UTC offset, and the accepted forms.
+
+    A value is read as ``str(value).strip()`` and must match a full date and
+    time (:data:`_FULL_TIME`, or with ``compact`` :data:`_COMPACT_TIME`) as a
+    whole; a missing value or any other text gives ``""``. Pure.
+    """
+    series = pd.Series(raw, dtype=object).reset_index(drop=True)
+    absent = series.isna().to_numpy()
+    text = series.where(~absent, "").map(lambda v: str(v).strip())
+    if compact:
+        iso = text.map(lambda v: _compact_iso_text(_COMPACT_TIME.fullmatch(v)))
+        return iso, np.zeros(len(text), dtype=bool), COMPACT_FORM
+    matches = text.map(_FULL_TIME.fullmatch)
+    has_offset = matches.map(lambda m: m is not None and m["offset"] is not None).to_numpy(dtype=bool)
+    return matches.map(_iso_text), has_offset, TIME_FORMS
+
+
+def _nanoseconds(parsed) -> pd.DatetimeIndex:
+    """Return parsed times in nanoseconds, with ``NaT`` for a time outside the nanosecond range."""
+    index = pd.DatetimeIndex(parsed)
+    inside = index.isna() | (
+        (index >= pd.Timestamp.min.tz_localize(index.tz)) & (index <= pd.Timestamp.max.tz_localize(index.tz))
+    )
+    return index.where(inside).as_unit("ns")
+
+
+def _place_rows(iso: pd.Series, has_offset: np.ndarray, timezone: str):
+    """Place each row's ISO 8601 text in time on its own.
+
+    A time with a UTC offset is converted to ``timezone``; a time without one
+    is localized as a wall-clock time of ``timezone``. Returns ``(instants,
+    unread, naive)``: ``instants`` is a ``timezone``-aware nanosecond
+    ``DatetimeIndex`` with ``NaT`` where a row could not be read or placed;
+    ``unread`` marks the rows without a readable time; ``naive`` holds the
+    wall-clock time of each row without an offset (``NaT`` elsewhere), so the
+    local times that cannot be placed can be named. Pure.
+    """
+    aware = _nanoseconds(pd.to_datetime(iso.where(has_offset, ""), utc=True, format="ISO8601", errors="coerce"))
+    naive = _nanoseconds(pd.to_datetime(iso.where(~has_offset, ""), format="ISO8601", errors="coerce"))
+    local = naive.tz_localize(timezone, ambiguous="NaT", nonexistent="NaT")
+    instants = pd.DatetimeIndex(pd.Series(local).where(~has_offset, pd.Series(aware.tz_convert(timezone))))
+    unread = (iso == "").to_numpy() | np.where(has_offset, aware.isna(), naive.isna())
+    return instants.as_unit("ns"), unread, naive
+
+
+def to_local_index(raw, timezone: str, compact: bool = False) -> pd.DatetimeIndex:
     """Parse measurement times into a ``timezone``-aware, nanosecond ``DatetimeIndex``.
 
     Every time must be a full date and clock time in one of the forms of
@@ -116,39 +162,24 @@ def to_local_index(raw: pd.Series, timezone: str, compact: bool = False) -> pd.D
         changes; the message names those times). No row is dropped, no date or
         clock is supplied, and no guess is made about which offset was meant.
     """
-    absent = raw.isna().to_numpy()
-    text = raw.astype(object).where(~absent, "").map(lambda v: str(v).strip())
-    if compact:
-        iso = text.map(lambda v: _compact_iso_text(_COMPACT_TIME.fullmatch(v)))
-        has_offset = np.zeros(len(text), dtype=bool)
-        forms = COMPACT_FORM
-    else:
-        matches = text.map(_FULL_TIME.fullmatch)
-        iso = matches.map(_iso_text)
-        has_offset = matches.map(lambda m: m is not None and m["offset"] is not None).to_numpy(dtype=bool)
-        forms = TIME_FORMS
-    with_offset = bool(has_offset.any())
-    parsed = pd.DatetimeIndex(pd.to_datetime(iso, utc=with_offset, format="ISO8601", errors="coerce"))
-    unread = np.flatnonzero((iso == "").to_numpy() | parsed.isna())
-    if len(unread):
+    iso, has_offset, forms = _row_text(raw, compact)
+    instants, unread, naive = _place_rows(iso, has_offset, timezone)
+    unread_rows = np.flatnonzero(unread)
+    if len(unread_rows):
         raise ValueError(
-            f"Measurement times are missing or cannot be read at {_rows_named(unread)} (0-based positions in the "
-            f"response); each needs a full date and time, {forms}; no row is dropped."
+            f"Measurement times are missing or cannot be read at {_rows_named(unread_rows)} (0-based positions in "
+            f"the response); each needs a full date and time, {forms}; no row is dropped."
         )
-    if with_offset and not has_offset.all():
+    if has_offset.any() and not has_offset.all():
         raise ValueError("Measurement times mix values with and without a UTC offset; cannot place them in time.")
-    if with_offset:
-        return parsed.tz_convert(timezone).as_unit("ns")
-    naive = parsed
-    local = naive.tz_localize(timezone, ambiguous="NaT", nonexistent="NaT")
-    unplaceable = naive[local.isna() & naive.notna()]
+    unplaceable = naive[instants.isna() & naive.notna()]
     if len(unplaceable):
         shown = ", ".join(str(t) for t in unplaceable[:5])
         raise ValueError(
             f"Local times that do not exist or are ambiguous in {timezone} (daylight-saving change): {shown}"
             + (f" and {len(unplaceable) - 5} more" if len(unplaceable) > 5 else "")
         )
-    return local.as_unit("ns")
+    return instants
 
 
 def require_within_days(stamps: pd.DatetimeIndex, days: tuple[str, str], timezone: str, service: str) -> None:
@@ -160,16 +191,19 @@ def require_within_days(stamps: pd.DatetimeIndex, days: tuple[str, str], timezon
     ``Asia/Seoul``. A time outside the requested days means the answer is not
     the one asked for (another period, or mislabelled times), so the whole
     answer is refused rather than trimmed: the message names the requested
-    days and the 0-based row positions, never the times. Pure.
+    days and, for up to five offending rows, the 0-based row position with
+    the local date it lies on (``row 0 (2023-12-31)``), not the time. Pure.
     """
     first, last = (dt.date.fromisoformat(day) for day in days)
     local_days = np.asarray(pd.DatetimeIndex(stamps).tz_convert(timezone).date)
     outside = np.flatnonzero((local_days < first) | (local_days > last))
     if len(outside):
+        shown = ", ".join(f"row {i} ({local_days[i].isoformat()})" for i in outside[:5])
+        more = f" and {len(outside) - 5} more" if len(outside) > 5 else ""
         raise ValueError(
             f"{service} measurement times fall outside the requested days {days[0]} to {days[1]} ({timezone}) at "
-            f"{_rows_named(outside)} (0-based positions in the response); the answer does not match the request, "
-            "so nothing is returned or cached."
+            f"{shown}{more} (0-based positions in the response, with the local date of each); the answer does not "
+            "match the request, so nothing is returned or cached."
         )
 
 
@@ -207,14 +241,15 @@ def write_cache_atomically(frame: pd.DataFrame, path: Path) -> None:
 
     The rows are written to a temporary file in the same directory, which is
     closed and then renamed onto ``path`` with ``os.replace`` (atomic on one
-    file system). If anything fails before the rename (a full disk, an
-    interrupted write), the temporary file is removed and the error is
-    raised; no partial cache is ever left under the final name.
+    file system). If anything fails after the temporary file is created
+    (closing its descriptor, a full disk, an interrupted write, the rename),
+    the temporary file is removed and the error is raised; no partial cache
+    is ever left under the final name, and no temporary file is left beside it.
     """
     path = Path(path)
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
-    os.close(descriptor)
     try:
+        os.close(descriptor)
         frame.to_csv(temporary)
         os.replace(temporary, path)
     except BaseException:
@@ -332,7 +367,9 @@ def interpolate_limited(series: pd.Series, max_gap_hours: float) -> tuple[pd.Ser
         ``values`` is a copy of ``series`` with the bridgeable gaps filled;
         ``filled`` is a boolean series, ``True`` where a value was
         reconstructed. A filled value is ``(1 - w) * left + w * right``
-        with ``0 < w < 1``, so it lies between the two finite observations
+        with ``w = (t - t_left) / (t_right - t_left)``, both differences
+        exact ``Timedelta`` values of the gap's own neighbours (no other row
+        changes ``w``), and ``0 < w < 1``, so it lies between the two finite observations
         and is itself finite (the midpoint of -1e308 and 1e308 is 0, not
         the ``inf`` that ``right - left`` would give). A reconstructed
         value that is not finite (a caller passed an ``inf`` observation;
@@ -371,19 +408,20 @@ def interpolate_limited(series: pd.Series, max_gap_hours: float) -> tuple[pd.Ser
             span = observed_at[right[inside]] - observed_at[right[inside] - 1]
             bridge[inside] = np.asarray(span <= limit, dtype=bool)
 
-    # Interpolation weights only: elapsed hours through Timedelta arithmetic, so
-    # they do not depend on the index resolution (``asi8`` counts in its own unit).
-    stamps = np.asarray((index - index[0]) / pd.Timedelta(hours=1), dtype=float)
-    observed_t = stamps[~missing]
+    # Interpolation weights: w = (missing - left) / (right - left), both differences taken
+    # between the neighbouring times as exact Timedeltas (integers in the index's own unit)
+    # before they are divided, so no other row enters. Elapsed float hours since the first
+    # row would round distinct times together (0, 1 and 2 ns after a row five months
+    # earlier are the same double) and change the fill.
     observed_v = values.to_numpy()[~missing]
-    gap_t = stamps[missing]
+    before = np.clip(right - 1, 0, len(observed_at) - 1)
+    after = np.clip(right, 0, len(observed_at) - 1)
+    elapsed = np.asarray((index[missing] - observed_at[before]).asi8, dtype=float)
+    span_t = np.asarray((observed_at[after] - observed_at[before]).asi8, dtype=float)
+    weight = np.divide(elapsed, span_t, out=np.zeros_like(elapsed), where=span_t > 0)
 
     # Convex combination of the two bracketing observations: never forms their difference, so it
     # cannot overflow (numpy.interp computes ``right - left``, which is inf for -1e308 and 1e308).
-    before = np.clip(right - 1, 0, len(observed_t) - 1)
-    after = np.clip(right, 0, len(observed_t) - 1)
-    span_t = observed_t[after] - observed_t[before]
-    weight = np.divide(gap_t - observed_t[before], span_t, out=np.zeros_like(gap_t), where=span_t > 0)
     with np.errstate(over="ignore", invalid="ignore"):
         reconstructed = (1.0 - weight) * observed_v[before] + weight * observed_v[after]
     # Bounded by the two observations, so finite; a value that is not (a rounding at the edge of

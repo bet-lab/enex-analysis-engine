@@ -1648,3 +1648,106 @@ def test_a_time_repeated_inside_the_first_page_stops_the_paging(loader, tmp_path
         load("2024-01-01", "2024-01-01")
     assert len(http.calls) == 1
     assert list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------------ interpolation weights
+
+
+@pytest.mark.parametrize("earlier_row", [False, True], ids=["alone", "after-a-january-row"])
+def test_fill_weight_depends_only_on_the_neighbouring_times(nier_http, earlier_row):
+    """2, missing, 8 at 0, 1 and 2 ns after 2024-06-01 00:00 fill 5, also after a 2024-01-01 row, and cache 5.
+
+    Before, the weight came from float hours since the first row: with a row
+    five months earlier the three times rounded to the same double, and the
+    gap was filled with 2 (flagged and cached).
+    """
+    rows = [{"msrDate": f"2024-06-01 00:00:00.00000000{i}", "M38": v} for i, v in enumerate(["2", None, "8"])]
+    if earlier_row:
+        rows.insert(0, {"msrDate": "2024-01-01 00:00:00", "M38": "7"})
+    http = nier_http([nier_page(rows)], strict=True)
+    fresh = nier_loader.get_nier_water_temp("2024-01-01", "2024-06-01")
+    cached = nier_loader.get_nier_water_temp("2024-01-01", "2024-06-01")
+    lead = [7.0] if earlier_row else []
+    assert fresh["Ts_C"].tolist() == [*lead, 2.0, 5.0, 8.0]
+    assert fresh["Ts_filled"].tolist() == [False] * len(lead) + [False, True, False]
+    assert_same_frame(cached, fresh)
+    assert len(http.calls) == 1
+
+
+def test_interpolation_weight_is_exact_for_nanosecond_gaps_far_from_the_first_row():
+    """The helper fills 5 between 2 and 8 one nanosecond either side, whatever row precedes them."""
+    from enex_analysis.external_api._quality import interpolate_limited
+
+    for lead in ([], ["2000-01-01"]):
+        stamps = [*lead, "2024-06-01 00:00:00", "2024-06-01 00:00:00.000000001", "2024-06-01 00:00:00.000000002"]
+        index = pd.DatetimeIndex(stamps).tz_localize("Asia/Seoul").as_unit("ns")
+        values, filled = interpolate_limited(pd.Series([7.0] * len(lead) + [2.0, np.nan, 8.0], index=index), 3.0)
+        assert values.iloc[-2] == 5.0 and bool(filled.iloc[-2])
+
+
+# --------------------------------------------------- atomic cache write failures
+
+
+@pytest.mark.parametrize("stage", ["close", "write", "replace"])
+def test_failed_cache_write_keeps_the_old_file_and_leaves_no_temporary(tmp_path, monkeypatch, stage):
+    """A failure while closing, writing or renaming the temporary file removes it and keeps the existing cache.
+
+    Before, a failing ``os.close`` right after ``mkstemp`` left an empty
+    ``.tmp`` file behind, because the close was outside the cleanup.
+    """
+    import os
+
+    from enex_analysis.external_api import _quality
+
+    path = tmp_path / "cache.csv"
+    path.write_text("datetime,v\nold\n")
+    before = path.read_bytes()
+    frame = pd.DataFrame({"v": [1.0, 2.0]}, index=pd.date_range("2024-01-01", periods=2, freq="h", name="datetime"))
+    with monkeypatch.context() as patched:
+        if stage == "close":
+            real_close = os.close
+
+            def failing_close(descriptor):
+                real_close(descriptor)
+                raise OSError("simulated close failure")
+
+            patched.setattr(_quality.os, "close", failing_close)
+        elif stage == "write":
+
+            def failing_write(self, target, *args, **kwargs):
+                with open(target, "w") as handle:
+                    handle.write("datetime,v\n")
+                raise OSError("simulated write failure")
+
+            patched.setattr(pd.DataFrame, "to_csv", failing_write)
+        else:
+            patched.setattr(_quality.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("simulated rename")))
+        with pytest.raises(OSError, match="simulated"):
+            _quality.write_cache_atomically(frame, path)
+    assert path.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["cache.csv"]
+
+
+# ------------------------------------------------ out-of-range dates are named
+
+
+@pytest.mark.parametrize(
+    ("stamps", "shown"),
+    [
+        (["2023-12-31T14:59:59.999999999Z", "2023-12-31T16:00:00Z"], "row 0 (2023-12-31)"),
+        (["2024-01-01 00:00", "2024-01-02 00:00"], "row 1 (2024-01-02)"),
+        (["2023-02-09 01:00", "2024-01-01 00:00", "2025-01-01 00:00"], "row 0 (2023-02-09), row 2 (2025-01-01)"),
+    ],
+    ids=["last-nanosecond-of-the-day-before", "day-after", "both-sides"],
+)
+def test_time_outside_the_requested_days_is_named_with_its_local_date(service, tmp_path, stamps, shown):
+    """The message names each stray row's position and the local (Asia/Seoul) date it lies on.
+
+    ``2023-12-31T14:59:59.999999999Z`` is 23:59:59.999999999 on 2023-12-31 in
+    Seoul. Before, the message gave the requested days and ``row 0`` only.
+    """
+    name, load, page, install = service
+    install([page(time_rows(name, stamps))])
+    with pytest.raises(ValueError, match=rf"outside the requested days 2024-01-01 to 2024-01-01.*{re.escape(shown)}"):
+        load("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []

@@ -166,7 +166,8 @@ differently (``1`` and ``1.0``) or two readings for one hour, raises
 
 A row whose measurement time is missing, incomplete or cannot be read, a NIER
 row whose date or hour field is blank (each is checked before they are joined,
-so a blank hour is never read as midnight), a row outside the requested days,
+so a blank hour is never read as midnight), a row outside the requested days
+(the message also gives the local date of each such row),
 or a KMA time that is not on the hour, raises ``ValueError`` naming the row
 position instead of being dropped (an off-hour KMA time is shown with all its
 fractional seconds, for example ``01:00:00.500``); a KMA answer in which none
