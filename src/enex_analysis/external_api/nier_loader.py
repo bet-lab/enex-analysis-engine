@@ -11,7 +11,6 @@ import logging
 import urllib.parse
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import requests  # noqa: F401  (tests replace requests.get through this module)
 
@@ -21,6 +20,7 @@ from ._http import check_result_code, fetch_json
 from ._quality import (
     DEFAULT_MAX_GAP_HOURS,
     cache_token,
+    finite_readings,
     interpolate_limited,
     missing_fraction,
     normalize_day,
@@ -148,7 +148,8 @@ def build_nier_frame(
         Index: the measurement times (``datetime64[ns, Asia/Seoul]``), sorted,
         first row kept when a time repeats. Times with a UTC offset are
         converted; times without one are local. Columns: ``Ts_C``, ``Ts_K`` (NaN where unknown),
-        ``Ts_missing`` (no finite raw reading), ``Ts_filled`` (interpolated).
+        ``Ts_missing`` (no finite numeric raw reading: blank, text, ``±inf`` and
+        booleans count as missing), ``Ts_filled`` (interpolated).
 
     Raises
     ------
@@ -168,9 +169,8 @@ def build_nier_frame(
 
     df = df.assign(_t=_parse_timestamps(df)).drop_duplicates("_t").set_index("_t").sort_index()
 
-    raw = pd.to_numeric(df[temp_col], errors="coerce")
-    # A non-finite reading (``inf``) is not an observation: it is missing like a blank.
-    raw = raw.where(np.isfinite(raw.astype(float)))
+    # A non-finite or boolean reading is not an observation: it is missing like a blank.
+    raw = finite_readings(df[temp_col])
     fraction = missing_fraction(raw)
     if fraction == 1.0:
         raise ValueError(

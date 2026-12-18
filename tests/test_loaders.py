@@ -822,3 +822,44 @@ def test_kma_rows_without_a_time_field_are_a_value_error_not_a_key_error(kma_htt
         kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
     assert caught.value.__context__ is None
     assert list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------------------------------------- booleans
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_boolean_reading_is_missing_and_follows_the_gap_rules(loader, flag):
+    """JSON ``true``/``false`` is not a temperature: it is flagged missing and, as a short gap, filled.
+
+    Before, ``true`` was read as 1 °C and reported as observed.
+    """
+    load, page, item, install = loader
+    rows = [item(0, 1.0), item(1, 1.0), item(2, 3.0)]
+    for row in rows[1:2]:
+        row["ta" if "ta" in row else "M38"] = flag
+    install([page(rows)])
+    df = load("2024-01-01", "2024-01-01")
+    missing = df["T0_missing" if "T0_missing" in df else "Ts_missing"]
+    filled = df["T0_filled" if "T0_filled" in df else "Ts_filled"]
+    celsius = df["T0_K"] - 273.15 if "T0_K" in df else df["Ts_C"]
+    assert celsius.tolist() == pytest.approx([1.0, 2.0, 3.0])
+    assert missing.tolist() == [False, True, False]
+    assert filled.tolist() == [False, True, False]
+
+
+def test_kma_boolean_irradiance_is_missing(kma_http):
+    """A boolean irradiance is unknown (NaN, flagged), not 1 or 0 MJ/m²."""
+    rows = [kma_item(0, 1.0, 0), kma_item(1, 2.0, 0), kma_item(2, 3.0, 0)]
+    rows[1]["icsr"] = True
+    kma_http([kma_page(rows)])
+    df = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert np.isnan(df["ghi"].iloc[1])
+    assert df["ghi_missing"].tolist() == [False, True, False]
+
+
+def test_column_of_only_booleans_is_entirely_missing(nier_http, tmp_path):
+    """Every reading boolean: nothing was observed, so the loader raises and caches nothing."""
+    nier_http([nier_page([{**nier_item(h, None), "M38": True} for h in range(3)])])
+    with pytest.raises(ValueError, match="NaN"):
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []

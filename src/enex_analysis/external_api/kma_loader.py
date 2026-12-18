@@ -22,6 +22,7 @@ from ._http import check_result_code, fetch_json
 from ._quality import (
     DEFAULT_MAX_GAP_HOURS,
     cache_token,
+    finite_readings,
     interpolate_limited,
     missing_fraction,
     normalize_day,
@@ -154,8 +155,9 @@ def build_kma_frame(
         Index: complete hourly ``Asia/Seoul`` grid (``datetime64[ns, Asia/Seoul]``)
         from the first to the last row, so absent hours are visible. Times
         with a UTC offset are converted; times without one are local. Columns: ``T0_K``, ``ghi`` (W/m²,
-        NaN when unknown), ``T0_missing`` (no finite raw reading), ``T0_filled``
-        (interpolated), ``ghi_missing`` (no finite, non-negative raw irradiance),
+        NaN when unknown), ``T0_missing`` (no finite numeric raw reading: blank,
+        text, ``±inf`` and booleans count as missing), ``T0_filled``
+        (interpolated), ``ghi_missing`` (no finite, non-negative numeric raw irradiance),
         ``ghi_night_assumed``.
 
     Raises
@@ -188,18 +190,17 @@ def build_kma_frame(
     grid = pd.date_range(df.index.min(), df.index.max(), freq="h")
     df = df.reindex(grid)
 
-    raw_temp = pd.to_numeric(df["ta"], errors="coerce") if "ta" in df.columns else pd.Series(np.nan, index=df.index)
-    # A non-finite reading (``inf``) is not an observation: it is missing like a blank.
-    raw_temp = raw_temp.where(np.isfinite(raw_temp.astype(float)))
+    # A non-finite or boolean reading is not an observation: it is missing like a blank.
+    raw_temp = finite_readings(df["ta"]) if "ta" in df.columns else pd.Series(np.nan, index=df.index)
     fraction = missing_fraction(raw_temp)
     if fraction == 1.0:
         raise ValueError("KMA response contains no valid temperature reading; nothing to report.")
     warn_if_mostly_missing(fraction, "KMA temperature")
     temp_c, temp_filled = interpolate_limited(raw_temp, max_gap_hours)
 
-    raw_icsr = pd.to_numeric(df["icsr"], errors="coerce") if "icsr" in df.columns else pd.Series(np.nan, index=df.index)
-    # Negative values are missing-data sentinels, and non-finite ones are not observations.
-    raw_icsr = raw_icsr.where(np.isfinite(raw_icsr.astype(float)) & (raw_icsr >= 0))
+    raw_icsr = finite_readings(df["icsr"]) if "icsr" in df.columns else pd.Series(np.nan, index=df.index)
+    # Negative values are missing-data sentinels; non-finite and boolean ones are not observations.
+    raw_icsr = raw_icsr.where(raw_icsr >= 0)
     ghi_missing = raw_icsr.isna()
     ghi = raw_icsr * cu.MJ2J * cu.s2h
     night = pd.Series(False, index=df.index)

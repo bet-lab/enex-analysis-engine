@@ -112,6 +112,20 @@ def require_filled(values: pd.Series, field: str, service: str) -> None:
         )
 
 
+def finite_readings(values: pd.Series) -> pd.Series:
+    """Return ``values`` as floats with every entry that is not a finite number set to NaN.
+
+    Text that is not a number, blanks, ``±inf`` and booleans (JSON
+    ``true``/``false``, which ``pandas.to_numeric`` would read as 1 and 0) are
+    not observations: they become NaN, i.e. missing, so the missing flags and
+    the gap rules apply to them. Pure function.
+    """
+    series = pd.Series(values)
+    boolean = series.map(lambda v: isinstance(v, (bool, np.bool_))).to_numpy(dtype=bool)
+    numbers = pd.to_numeric(series.mask(boolean), errors="coerce").astype(float)
+    return numbers.where(np.isfinite(numbers))
+
+
 def read_cached_frame(path, timezone: str, flag_columns) -> pd.DataFrame:
     """Read a loader cache file back into the frame that was written.
 
