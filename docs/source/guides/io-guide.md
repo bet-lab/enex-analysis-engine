@@ -520,7 +520,7 @@ The `Pump` class has predefined pump data:
 - `get_efficiency(pump, dV_pmp)`: Get efficiency at given flow rate
 - `get_power(pump, V_pmp, dP_pmp)`: Get power consumption for given flow rate and pressure difference. Both operands are converted to Python `float` first: NumPy `float16`/`float32` values give the result of the equal Python float (`np.float16(0.001)` used to give a NaN efficiency and a `ValueError`), and `bool`, `None`, strings, complex numbers and arrays raise `TypeError`. The pressure rise must be finite and non-negative, checked before the zero-flow shortcut (`get_power(pump1, 0.001, inf)` used to return inf, and zero flow 0 W for an infinite or NaN pressure rise); a zero pressure rise gives 0 W. The flow must be 0 or a finite flow in the catalog range.
 
-`Pump.get_efficiency`, `Fan.get_efficiency` and `Fan.get_pressure` take a scalar or an array under one rule: a scalar as above; a NumPy array must have an integer or float dtype, checked before it is widened to float64 (`array([True])`, `array([0.001+2j])` and string arrays raise `TypeError`); a list or tuple is checked element by element. A NaN or infinite flow is outside the catalog range and raises `ValueError`.
+`Pump.get_efficiency`, `Fan.get_efficiency` and `Fan.get_pressure` take a scalar or an array under one rule: a scalar as above; a NumPy array must have an integer or float dtype, checked before it is widened to float64 (`array([True])`, `array([0.001+2j])`, string arrays and object arrays raise `TypeError`); a list or tuple is checked element by element. A NaN or infinite flow is outside the catalog range and raises `ValueError`.
 - `show_graph()`: Display performance curves
 
 ---

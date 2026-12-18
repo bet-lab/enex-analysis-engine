@@ -185,7 +185,15 @@ def test_fan_power_rejects_a_non_real_scalar(bad):
         FAN.get_power(FAN.fan1, bad)
 
 
-NON_REAL_ARRAYS = [np.array([True]), np.array(["1"]), np.array([1 + 2j]), [True, 1.5], [1.5, "2"]]
+NON_REAL_ARRAYS = [
+    np.array([True]),
+    np.array(["1"]),
+    np.array([1 + 2j]),
+    np.array([1.5], dtype=object),
+    np.array([], dtype=object),
+    [True, 1.5],
+    [1.5, "2"],
+]
 
 
 @pytest.mark.parametrize("bad", NON_REAL_ARRAYS, ids=repr)

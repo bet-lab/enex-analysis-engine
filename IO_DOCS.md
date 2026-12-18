@@ -501,7 +501,7 @@ $$P = P(\dot{V}_{min}) \left(\frac{\dot{V}}{\dot{V}_{min}}\right)^3$$
 
 두 입력은 먼저 Python `float` 로 바뀝니다(NumPy `float16` 등 실수는 같은 값의 Python float 와 같은 결과이고, `bool`·`None`·문자열·복소수·배열은 `TypeError`). 예전에는 `np.float16(0.001)` 유량이 효율 다항식을 float16 으로 계산해 NaN 이 되어 `ValueError` 였습니다. 압력 상승은 유한한 0 이상이어야 하고, 유량 0 의 지름길보다 먼저 검사합니다(예전에는 `get_power(pump1, 0.001, inf)` 가 inf, 유량 0 에서는 inf·NaN 압력에도 0 W 였습니다). 압력 상승 0 은 0 W 입니다. 유량은 0 이거나 카탈로그 범위 안의 유한한 값이어야 합니다.
 
-스칼라와 배열을 모두 받는 `Pump.get_efficiency`, `Fan.get_efficiency`, `Fan.get_pressure` 는 한 규칙을 씁니다: 스칼라는 위와 같고, NumPy 배열은 float64 로 넓히기 전에 dtype 이 정수·실수인지 확인하며(`array([True])`·`array([0.001+2j])`·문자열 배열은 `TypeError`), 리스트·튜플은 원소마다 스칼라 규칙을 적용합니다. NaN·무한대 유량은 카탈로그 범위 밖으로 `ValueError` 입니다.
+스칼라와 배열을 모두 받는 `Pump.get_efficiency`, `Fan.get_efficiency`, `Fan.get_pressure` 는 한 규칙을 씁니다: 스칼라는 위와 같고, NumPy 배열은 float64 로 넓히기 전에 dtype 이 정수·실수인지 확인하며(`array([True])`·`array([0.001+2j])`·문자열 배열·object 배열은 `TypeError`), 리스트·튜플은 원소마다 스칼라 규칙을 적용합니다. NaN·무한대 유량은 카탈로그 범위 밖으로 `ValueError` 입니다.
 
 **출력:**
 - `float`: 전력 [W]
