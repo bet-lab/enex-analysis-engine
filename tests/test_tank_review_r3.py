@@ -12,7 +12,7 @@ import re
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import RHO_C
+from tank_checks import RHO_C, energy_residual
 from test_tank_review_fixes import one_step, preheat
 from test_tank_review_r2 import SPLIT_RUN, _Column, _Exergy, _Rule, preheat_system_residual
 from test_tank_solar_pv import BASE, assert_closed, pv_model
@@ -435,3 +435,97 @@ def test_idle_streams_keep_their_undefined_temperatures():
     r = one_step(ElectricBoiler(**BASE), frac=0.0)
     assert np.isnan(r["T_mix_w_out [°C]"])
     assert r["solver_converged [-]"]
+
+
+# --------------------------------------- T9 aggregation and piece witnesses
+
+
+def test_unequal_pieces_close_the_row_energy_balance():
+    """Flow-weighted outlet temperature needs the piece duration (176,596 J error without it)."""
+    model = ElectricBoiler(**BASE)
+    df = model.analyze_dynamic(HOUR, HOUR, 55.0, [("00:00", "00:07", 1.0), ("00:07", "00:30", 0.4)], [20.0])
+    assert df["n_pieces [-]"].iloc[0] == 3
+    widths = model.pieces["dt [s]"].to_numpy()
+    out = model.pieces["dV_tank_w_out [m3/s]"].to_numpy()
+    assert len(set(widths)) == 3 and (out[:2] > 0).all()
+    assert abs(energy_residual(df, model, "E_heater [W]")[0]) < 1e-2
+    assert_closed(df, model)
+
+
+def test_row_residuals_are_the_sum_of_piece_residuals():
+    """Solver residuals add up over the pieces (an average hid 62 % of the energy residual)."""
+    model = ElectricBoiler(**BASE)
+    df = model.analyze_dynamic(HOUR, HOUR, 55.0, [("00:00", "00:07", 1.0), ("00:07", "00:30", 0.4)], [20.0])
+    for col in ["r_energy_tank [J]", "r_mass_tank [m3]"]:
+        assert df[col].iloc[0] == pytest.approx(model.pieces[col].sum(), rel=1e-12, abs=1e-300)
+    assert model.pieces["r_energy_tank [J]"].abs().sum() > 0
+
+
+def test_breakpoints_within_a_microsecond_are_merged():
+    """Cuts 0.5 μs apart are one breakpoint; a 0.5 μs piece is not solved."""
+
+    class _Cuts(_Exergy):
+        def breakpoints(self, t0, t1):
+            return [t0, t0 + 1e-7, 60.0, 60.0 + 5e-7, 60.0 + 2e-6, t1 - 1e-7, t1]
+
+    model = ElectricBoiler(**BASE, subsystems={"cuts": _Cuts("Xc_cuts [W]", 0.0)})
+    model.analyze_dynamic(120, 120, 45.0, [], [20.0])
+    np.testing.assert_allclose(model.pieces["dt [s]"], [60.0, 2e-6, 60.0 - 2e-6], rtol=0, atol=1e-9)
+
+
+def test_level_band_refill_resumes_after_a_draw_within_the_step():
+    """The refill hysteresis carries from piece to piece: it pauses for the draw and then reaches 0.9."""
+    model = ElectricBoiler(
+        **{
+            **BASE,
+            "heater_capacity": 0.0,
+            "UA_tank": 0.0,
+            "tank_always_full": False,
+            "tank_level_lower_bound": 0.4,
+            "tank_level_upper_bound": 0.9,
+            "prevent_simultaneous_flow": True,
+            "dV_tank_w_in_refill": 1e-4,
+        }
+    )
+    model.analyze_dynamic(1800, 1800, 20.0, [("00:05", "00:06", 1.0)], [20.0], tank_level_init=0.4)
+    np.testing.assert_allclose(model.pieces["tank_level [-]"], [0.55, 0.52, 0.9], rtol=1e-12)
+    assert model.pieces["dV_tank_w_in [m3/s]"].iloc[1] == 0.0
+
+
+def test_cutoff_inside_a_step_switches_the_next_piece_off(monkeypatch):
+    """Without the thermostat tolerance only the cutoff state keeps the burner off (12,578 W otherwise)."""
+    monkeypatch.setattr(dc, "THERMOSTAT_TOL_K", 0.0)
+    model = GasBoilerTank(stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=15.0, dV_mix_w_out_max=1e-4)
+    model.analyze_dynamic(7200, 7200, 45.0, [("01:00", "02:00", 1.0)], [20.0], I_DN_schedule=[120.0])
+    p = model.pieces
+    assert len(p) == 2
+    assert p["T_tank_w [°C]"].iloc[0] < 65.0
+    assert p["Q_comb_w [W]"].iloc[0] > 0
+    assert p["Q_comb_w [W]"].iloc[1] == 0.0
+
+
+def test_reprocessing_corrects_single_rows_of_an_edited_mixed_frame():
+    """Single rows are recomputed from their states; the split row keeps its integrated value."""
+    model = ElectricBoiler(**BASE)
+    df = model.analyze_dynamic(2 * HOUR, HOUR, 45.0, SPLIT_RUN[3], [20.0, 20.0])
+    df["X_mix_w_out [W]"] = -1.0
+    assert model.postprocess_exergy(df)["X_mix_w_out [W]"].tolist() == [-1.0, 0.0]
+
+
+def test_partial_window_collector_outlet_is_flow_weighted():
+    """An idle last piece must not make the step's collector outlet NaN (15.3725 °C)."""
+    model = preheat(preheat_end_hour=0.5)
+    r = one_step(model, frac=0.1, dt=HOUR)
+    p = model.pieces
+    w = p["dV_stc [m3/s]"] * p["dt [s]"]
+    assert np.isnan(p["T_stc_w_out [°C]"].iloc[-1])
+    for col in ["T_stc_w_in [°C]", "T_stc_w_out [°C]", "T_stc_pump_w_out [°C]", "T_stc [°C]"]:
+        assert r[col] == pytest.approx((p[col] * w).sum() / w.sum(), rel=1e-12)
+    assert r["T_stc_w_out [°C]"] == pytest.approx(15.3725, abs=1e-4)
+
+
+def test_rule_for_another_subsystems_exergy_column_is_rejected():
+    """b may not aggregate a's exergy column Xc_aux (summed to 3 W otherwise)."""
+    model = ElectricBoiler(**BASE, subsystems={"a": _Exergy("Xc_aux [W]", 1.0), "b": _Rule("x", {"Xc_aux [W]": "sum"})})
+    with pytest.raises(ValueError, match="belongs to subsystem 'a'"):
+        model.analyze_dynamic(*SPLIT_RUN)
