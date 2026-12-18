@@ -778,6 +778,61 @@ def test_air_exergy_whose_temperature_ratio_rounds_to_zero_is_a_named_error():
     assert "ln(T_K/T0_K) is undefined" not in message
 
 
+# --- A run replaces every result of the previous one ----------------------------------------------
+
+
+@pytest.mark.parametrize("load", [0.0, 6000.0], ids=["off", "on"])
+@pytest.mark.parametrize("cls", MODELS)
+def test_every_result_of_a_run_is_removed_by_the_next_run(cls, load):
+    """A result added later must be cleared by a new run as well, or a failed run would keep it."""
+    from enex_analysis.enex_engine import _ASHP_RUN_OUTPUTS
+
+    model = _model(cls, {"Q_r_int": load})
+    model.system_update()
+    assert set(vars(model)) - set(cls._SCALAR_INPUTS) - {"fan_int", "fan_ext"} == set(_ASHP_RUN_OUTPUTS)
+
+
+@pytest.mark.parametrize(
+    ("cls", "change", "computed", "failed_at"),
+    [
+        (AirSourceHeatPump_cooling, {"T0": 1e20, "COP_ref": 0.01, "Q_r_int": 1e-18}, "COP", "X_a_int_in"),
+        (AirSourceHeatPump_heating, {"Q_r_int": 1e9}, "COP", "dV_int"),
+        (AirSourceHeatPump_cooling, {"Q_r_max": -1.0}, None, "T_a_int_in"),
+        (AirSourceHeatPump_heating, {"Q_r_max": -1.0}, None, "T_a_int_in"),
+    ],
+    ids=[
+        "cooling, in the air exergy",
+        "heating, at the indoor fan",
+        "cooling, before the temperatures",
+        "heating, before the temperatures",
+    ],
+)
+def test_a_failed_rerun_keeps_nothing_of_an_earlier_successful_run(cls, change, computed, failed_at):
+    """A cooling unit run once and rerun at ``T0 = 1e20`` C, ``COP_ref = 0.01`` and ``Q_r_int = 1e-18`` W failed in
+    the air exergy but kept ``X_eff = 0.166`` and ``X_a_int_in = 143`` W of the first run beside its own
+    ``COP = 6.05e-21``.  The failed rerun now holds what the same failed run holds on a new model."""
+    from enex_analysis.enex_engine import _ASHP_RUN_OUTPUTS
+
+    model = cls()
+    model.system_update()
+    assert model.X_eff > 0
+    vars(model).update(change)
+    with pytest.raises(ValueError):
+        model.system_update()
+    fresh = _model(cls, change)
+    with pytest.raises(ValueError):
+        fresh.system_update()
+
+    kept = {name: getattr(model, name) for name in _ASHP_RUN_OUTPUTS if hasattr(model, name)}
+    assert kept == {name: getattr(fresh, name) for name in _ASHP_RUN_OUTPUTS if hasattr(fresh, name)}
+    for name in (failed_at, "X_eff", "exergy_balance"):
+        assert name not in kept, name
+    if computed is None:
+        assert kept == {}
+    else:
+        assert computed in kept
+
+
 def test_air_exergy_whose_x_is_not_finite_is_named_and_not_returned_as_nan():
     """``x = (T - T0)/T0_K`` overflows when ``T0_K`` is tiny and the air hot: ``log1p(inf) = inf`` would have made the
     exergy ``inf - inf = nan``.  No combination of model inputs that passes the COP and fan checks was found to reach

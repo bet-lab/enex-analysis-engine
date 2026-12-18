@@ -325,11 +325,56 @@ _OFF_ZERO = (
     "X_r_ext",
 )
 
+# Everything ``system_update`` derives or computes on an air-source heat pump: the derived temperatures and every
+# Kelvin value, the state, the operating outputs and the exergy terms.  A run removes it all first, so a run that
+# fails keeps only what it derived from the current inputs, never an ``X_eff``, a balance or a flow of an earlier run.
+_ASHP_RUN_OUTPUTS = (
+    "T_a_int_in",
+    "T_a_ext_in",
+    *_DERIVED_TEMPERATURES,
+    "T0_K",
+    "T_a_room_K",
+    "T_a_int_in_K",
+    "T_a_int_out_K",
+    "T_r_int_K",
+    "T_a_ext_in_K",
+    "T_a_ext_out_K",
+    "T_r_ext_K",
+    "hp_is_on",
+    *_OFF_ZERO,
+    "X_a_int_in",
+    "X_a_int_out",
+    "X_a_ext_in",
+    "X_a_ext_out",
+    "X_in_int",
+    "X_out_int",
+    "X_c_int",
+    "X_in_r",
+    "X_out_r",
+    "X_c_r",
+    "X_in_ext",
+    "X_out_ext",
+    "X_c_ext",
+    "X_c_exh",
+    "X_in",
+    "X_out",
+    "X_c",
+    "X_eff",
+    "exergy_balance",
+)
+
 
 def _start_update(hp):
     """Derive temperatures and handle the Off state; return True when the heat pump runs.
 
-    Every scalar input is first replaced by the Python ``float`` of equal value
+    A run first removes every result of an earlier run (``_ASHP_RUN_OUTPUTS``: the derived temperatures and
+    their Kelvin values, ``hp_is_on``, the operating outputs, the exergy terms, ``X_eff`` and ``exergy_balance``),
+    so a run that fails holds only what it derived from the current inputs.  A rerun that failed used to keep the
+    ``X_eff`` and the air exergies of the earlier run beside its own ``COP`` (a cooling unit run once, then rerun
+    with ``T0 = 1e20`` °C, ``COP_ref = 0.01`` and ``Q_r_int = 1e-18`` W, kept ``X_eff = 0.166`` and
+    ``X_a_int_in = 143`` W next to ``COP = 6.05e-21``).
+
+    Every scalar input is then replaced by the Python ``float`` of equal value
     (:func:`as_python_floats`; a non-real input raises :class:`TypeError`), so
     the result does not depend on the NumPy type the caller used.  Every scalar
     input except the reference ``COP_ref`` (the COP guard rejects that one when
@@ -354,6 +399,8 @@ def _start_update(hp):
     values.  A derived temperature that is not finite is rejected before the
     Off branch (:func:`_set_kelvin`).
     """
+    for name in _ASHP_RUN_OUTPUTS:
+        hp.__dict__.pop(name, None)
     as_python_floats(hp, hp._SCALAR_INPUTS)
     # COP_ref is not a physical operating point and Off never evaluates the correlation: it is checked by the
     # COP guard, with its own message, only when the unit runs.
