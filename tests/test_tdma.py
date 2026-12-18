@@ -375,7 +375,7 @@ def test_solution_is_within_the_derived_forward_error_bound(seed, decades, entry
     m = dense(lower, main, upper, pos)
     _, _, kappa, bound = bound_terms(m)
     if bound >= 1:
-        with pytest.raises(ValueError, match="no digit"):
+        with pytest.raises(ValueError, match="conservative cutoff"):
             solve(lower, main, upper, rhs, pos)
         return
     x = exact_solve(m, rhs)
@@ -483,8 +483,8 @@ def test_entry_that_breaks_dominance_of_a_dominant_band_is_rejected():
         # Diagonal slot: exact margins [2^-54, 0]; folding 1 + 2^-54 = 1 first named row 0.
         pytest.param(([1.0], [1.0, 1.0], [1.0], [1.0, 1.0], 0, 0, 2.0**-54), "row 1 of the matrix is not", id="diag"),
         # Upper slot: |1 - 2^-55| leaves margin 2^-55 > 0; folded it read 0. κ is huge instead.
-        pytest.param(([0.0], [1.0, 1.0], [1.0], [1.0, 1.0], 0, 1, -(2.0**-55)), "no digit", id="upper"),
-        pytest.param(([1.0], [1.0, 1.0], [0.0], [1.0, 1.0], 1, 0, -(2.0**-55)), "no digit", id="lower"),
+        pytest.param(([0.0], [1.0, 1.0], [1.0], [1.0, 1.0], 0, 1, -(2.0**-55)), "conservative cutoff", id="upper"),
+        pytest.param(([1.0], [1.0, 1.0], [0.0], [1.0, 1.0], 1, 0, -(2.0**-55)), "conservative cutoff", id="lower"),
         # Diagonal slot: |1 - 2^-53 + 3·2^-55| = 1 - 2^-55 < |L| + |U| = 1 - 2^-56; folded it read 1.
         pytest.param(
             ([7 * 2.0**-56, 0.0], [1.0, 1.0 - 2.0**-53, 1.0], [0.0, 1.0 - 2.0**-53], [1.0] * 3, 1, 1, 3 * 2.0**-55),
@@ -493,11 +493,15 @@ def test_entry_that_breaks_dominance_of_a_dominant_band_is_rejected():
         ),
         # Exact κ = 1.88139932213910e14 > κ*, E = 1.0052: was accepted after folding.
         pytest.param(
-            ([0.0], [1.0, 1.0], [1.0 - 96 * 2.0**-53], [1.0, 1.0], 0, 0, -(2.0**-55)), "no digit", id="above-limit"
+            ([0.0], [1.0, 1.0], [1.0 - 96 * 2.0**-53], [1.0, 1.0], 0, 0, -(2.0**-55)),
+            "conservative cutoff",
+            id="above-limit",
         ),
         # Exact margin 2^-54 with rows summed one coefficient at a time it rounded to 0.
         pytest.param(
-            ([0.5, 0.0], [1.0, 1.0, 1.0], [0.0, math.nextafter(0.5, 0.0)], [1.0] * 3, 0, 0, 0.0), "no digit", id="fsum"
+            ([0.5, 0.0], [1.0, 1.0, 1.0], [0.0, math.nextafter(0.5, 0.0)], [1.0] * 3, 0, 0, 0.0),
+            "conservative cutoff",
+            id="fsum",
         ),
     ],
 )
@@ -556,7 +560,7 @@ def test_relative_error_bound_rejects_exactly_when_it_reaches_one(factor):
     if bound < 1:
         np.testing.assert_allclose(TDMA([0.0], [1.0, 1.0], [upper], [1.0, 1.0]), [1.0 - upper, 1.0])
     else:
-        with pytest.raises(ValueError, match="no digit of the solution would be guaranteed"):
+        with pytest.raises(ValueError, match="conservative cutoff"):
             TDMA([0.0], [1.0, 1.0], [upper], [1.0, 1.0])
 
 
@@ -571,7 +575,7 @@ def test_condition_limit_neighbours():
     assert check_guarantee([0.0], [1.0, below], [0.0], [1.0, 1.0], None)
     first_above = math.nextafter(float(KAPPA_LIMIT), math.inf)
     for k in (KAPPA_MAX, math.nextafter(KAPPA_MAX, math.inf), float(KAPPA_LIMIT), first_above):
-        with pytest.raises(ValueError, match="no digit"):
+        with pytest.raises(ValueError, match="conservative cutoff"):
             TDMA([0.0], [1.0, k], [0.0], [1.0, 1.0])
 
 
@@ -636,3 +640,103 @@ def test_zero_entry_equals_the_plain_solve():
     args = ([1.0, -2.0, 0.5], [6.0, 7.0, -8.0, 5.0], [-1.0, 2.0, 1.5], [1.0, -2.0, 3.0, 4.0])
     for row, col in ((0, 3), (2, 0), (1, 1), (1, 2)):
         np.testing.assert_array_equal(solve_tridiagonal_with_entry(*args, row, col, 0.0), TDMA(*args))
+
+
+# ---------------------------------------------------------------------------
+# Fourth review: masked arrays, conservative-guard diagnostics, pinned checks
+# ---------------------------------------------------------------------------
+
+MASK_ARGS = {"a": [0.0], "b": [1.0, 1.0], "c": [0.0], "d": [1.0, 2.0]}
+
+
+@pytest.mark.parametrize("name", "abcd")
+def test_masked_coefficients_are_rejected_by_name(name):
+    """A masked entry used to become None and leak TypeError from abs(); it has no value to solve with."""
+    args = dict(MASK_ARGS)
+    args[name] = np.ma.array(args[name], mask=[i == len(args[name]) - 1 for i in range(len(args[name]))])
+    with pytest.raises(ValueError, match=rf"TDMA argument {name} .*mask"):
+        TDMA(*args.values())
+    with pytest.raises(ValueError, match=rf"TDMA argument {name} .*mask"):
+        solve_tridiagonal_with_entry(*args.values(), 0, 0, 0.0)
+
+
+def test_masked_extra_coefficient_is_rejected_by_name():
+    with pytest.raises(ValueError, match="extra coefficient value .*mask"):
+        solve_tridiagonal_with_entry([0.0], [2.0, 2.0], [0.0], [1.0, 1.0], 0, 1, np.ma.masked)
+
+
+def test_masked_array_without_masked_entries_is_an_array():
+    d = np.ma.array([1.0, 2.0], mask=[False, False])
+    np.testing.assert_array_equal(TDMA([0.0], [1.0, 1.0], [0.0], d), [1.0, 2.0])
+
+
+def test_padding_skips_value_checks_only_after_type_checks():
+    """NaN and inf pads are never read; a string pad is still not a real number."""
+    np.testing.assert_array_equal(TDMA([np.nan, 0.0], [1.0, 1.0], [0.0, np.inf], [1.0, 2.0]), [1.0, 2.0])
+    with pytest.raises(ValueError, match="TDMA argument a must hold real numbers"):
+        TDMA(["ignored", 0.0], [1.0, 1.0], [0.0, 0.0], [1.0, 1.0])
+
+
+def error_message(func, *args):
+    with pytest.raises(ValueError) as info:
+        func(*args)
+    return str(info.value)
+
+
+def test_row_sum_guard_names_its_conservative_limit():
+    """b = max, d = 0: the row sum is max exactly, it does not overflow; only the guard max/(1+u)^5 fails."""
+    message = error_message(TDMA, [], [sys.float_info.max], [], [0.0])
+    assert "row 0" in message and repr(BOUND_MAX) in message and "conservative" in message
+    assert "overflow" not in message
+
+
+def test_row_sum_guard_reports_an_actual_overflow():
+    message = error_message(TDMA, [1.7e308], [4.0, 1.7e308], [1.0], [1.0, 1.0])
+    assert "row 1" in message and "overflows" in message and repr(BOUND_MAX) in message
+
+
+def test_solution_guard_names_the_failing_term_and_its_limit():
+    """b = 1, d = max/4: Γ = 2(1 + κ)D = max exactly; only the allowance (1+u)^5 fails."""
+    message = error_message(TDMA, [], [1.0], [], [sys.float_info.max / 4])
+    assert "2(1+kappa)D" in message and repr(sys.float_info.max) in message and repr(BOUND_MAX) in message
+    assert "overflow" not in message
+    message = error_message(TDMA, [], [2.0**-10], [], [1e306])
+    assert "3D/delta = inf" in message and "overflows" in message and repr(BOUND_MAX) in message
+
+
+def test_condition_guard_does_not_claim_the_bound_reaches_one():
+    """diag(1, 187649984473770.44) has E = 0.9999999999999998 < 1; it fails the rounded cutoff only."""
+    k = 187649984473770.44
+    assert bound_terms(dense([0.0], [1.0, k], [0.0]))[-1] < 1
+    message = error_message(TDMA, [0.0], [1.0, k], [0.0], [1.0, 1.0])
+    assert "conservative cutoff" in message and repr(KAPPA_MAX) in message
+    assert "reaches" not in message
+
+
+def test_row_sum_guard_is_one_correctly_rounded_sum():
+    """B + 2t, t = 0.375 ulp(B), rounds to B + ulp(B) > limit; summed left to right it stays at B."""
+    b = BOUND_MAX
+    t = 0.375 * math.ulp(b)
+    assert sum([b, t, t]) == b and math.fsum([b, t, t]) > b
+    with pytest.raises(ValueError, match="row 1 .*too large"):
+        TDMA([t, 0.0], [b, b, b], [0.0, t], [1.0, 1.0, 1.0])
+
+
+@pytest.mark.parametrize(
+    "value", [np.timedelta64(3, "ns"), np.timedelta64(3, "D"), np.timedelta64("NaT")], ids=["ns", "days", "NaT"]
+)
+def test_durations_are_not_coefficients(value):
+    """np.timedelta64(3, 'ns') is a NumPy integer; inside an object list it used to be read as 3."""
+    with pytest.raises(ValueError, match="TDMA argument b must hold real numbers"):
+        TDMA([], [value], [], [3.0])
+
+
+def test_two_dimensional_main_diagonal_is_rejected_by_name():
+    with pytest.raises(ValueError, match="TDMA argument b must be one-dimensional"):
+        TDMA([], [[2.0]], [], [1.0])
+
+
+def test_non_finite_lower_diagonal_is_rejected_by_name():
+    """A used NaN in a is a bad argument, not a row whose sum overflows."""
+    with pytest.raises(ValueError, match="TDMA argument a contains non-finite coefficients"):
+        TDMA([np.nan], [1.0, 1.0], [0.0], [1.0, 1.0])

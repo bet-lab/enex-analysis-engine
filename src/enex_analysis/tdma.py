@@ -8,28 +8,33 @@ Provides ``TDMA`` (Thomas algorithm), ``solve_tridiagonal_with_entry``
 Off-diagonal conventions. ``a`` (lower) and ``c`` (upper) of an N×N matrix with
 main diagonal ``b`` are either compact, ``len(a) == len(c) == N - 1`` with
 ``A[i + 1, i] = a[i]`` and ``A[i, i + 1] = c[i]``, or padded,
-``len(a) == len(c) == N`` with ``A[i, i - 1] = a[i]`` and ``A[i, i + 1] = c[i]``
-(``a[0]`` and ``c[N - 1]`` are ignored, whatever they hold). Anything else raises
-``ValueError``.
+``len(a) == len(c) == N`` with ``A[i, i - 1] = a[i]`` and ``A[i, i + 1] = c[i]``.
+Anything else raises ``ValueError``. The pads ``a[0]`` and ``c[N - 1]`` pass the
+type and exact-conversion checks below like every coefficient; only their
+finiteness and value are then ignored (a NaN pad is fine, a string pad is not).
 
 Inputs. Every coefficient must be real and convert to binary64 exactly: complex
 values, booleans, strings, and integers, long doubles or fractions that binary64 would
 round raise ``ValueError`` naming the argument; float16/32/64 and integers up to
-2⁵³ convert exactly. Below, all data are binary64. Positions must be integers.
+2⁵³ convert exactly. A masked array with a masked entry raises ``ValueError``
+naming the argument: a masked entry has no value. Below, all data are binary64.
+Positions must be integers.
 
 Contract. ``M`` is the band ``A`` plus ``value`` at ``(row, col)``,
 ``δ_i = |M_ii| - Σ_{j≠i} |M_ij|`` its row margins, ``δ = min_i δ_i``,
 ``κ = ‖M‖∞ / δ`` and ``D = ‖d‖∞``. With ``u = 2⁻⁵³``, ``γ_k = ku / (1 - ku)``,
-``η = 2(1+u)²γ_4``, ``f = u + (1+u)γ_3`` and ``E = (3ηκ + f) / (1 - 3ηκ)``, a
-system is solved only if
+``η = 2(1+u)²γ_4`` and ``f = u + (1+u)γ_3``, a system is solved only if
 
 (a) every ``δ_i > 0`` (strict row dominance) and ``δ ≥ 2⁻¹⁰²²`` (the smallest
     normal number);
-(b) ``E < 1``, i.e. ``κ < κ* = (1 - f) / (6η) ≈ 1.876e14``;
+(b) ``κ < κ* = (1 - f) / (6η) ≈ 1.876e14``;
 (c) ``Γ = max(2(1+κ)D, 3D/δ, (1+u)²‖M‖∞)`` does not exceed the largest float;
 
-otherwise ``ValueError`` names the first failing row or the failing bound. For
-every system solved the result ``x̂`` is finite and, with ``x`` the exact solution::
+otherwise ``ValueError`` names the first failing row or the failing check. For
+``3ηκ < 1`` let ``E = (3ηκ + f) / (1 - 3ηκ)``; it increases with κ, and ``E < 1``
+exactly when ``κ < κ*`` (for ``3ηκ ≥ 1`` the formula has no meaning and no bound
+is claimed). For every system solved the result ``x̂`` is finite and, with ``x``
+the exact solution::
 
     ‖x̂ - x‖∞ ≤ E ‖x‖∞ + 2⁻¹⁰⁷⁴ (1/δ + 4κ + 2).
 
@@ -47,7 +52,9 @@ which a margin is computed exactly) are exact. (b) and (c) use the rounded norm
 underflows). The solver therefore
 requires ``κ̂ < κ*/(1+u)³`` and each float term ``≤ max/(1+u)⁵``, both limits
 rounded down from exact fractions at import: a few values just below a limit
-are rejected, none above it.
+are rejected, none above it. Such a rejection does not mean that the exact
+``κ`` reaches ``κ*`` or that anything overflows, only that the rounded quantity
+fails the conservative cutoff; the message names that check and the cutoff.
 
 Proof. Thomas factors a band ``B``: ``A``, or for an entry inside the band ``A``
 with ``fl(A_rc + value)`` in its cell, one rounding, ``|B_rc - M_rc| ≤ u|M_rc|``.
@@ -175,9 +182,14 @@ def _real_array(name, value):
     complex scalars, also inside lists and object arrays), as are booleans in
     every such form, strings and other non-numbers. A value that float64 would round (an integer beyond 2⁵³
     without an exact float, a long double, a fraction such as 1/3) is refused
-    before any NumPy dtype inference can drop its bits. Finiteness and shape are
-    left to the caller.
+    before any NumPy dtype inference can drop its bits. A masked array with a
+    masked entry is refused, before any cast or reduction would replace that
+    entry by ``None`` or NaN. Finiteness and shape are left to the caller.
     """
+    if np.ma.is_masked(value):
+        raise ValueError(f"{name} is a masked array with masked entries; a masked entry has no value to use")
+    if isinstance(value, np.ma.MaskedArray):
+        value = np.ma.getdata(value)  # no entry is masked: the data are the values
     if not isinstance(value, np.ndarray):
         try:
             value = np.asarray(value, dtype=object)  # keeps Python ints and other objects as they are
@@ -281,7 +293,12 @@ def _check_system(lower, main, upper, rhs, entry):
         except OverflowError:
             row_sum = math.inf
         if not row_sum <= _BOUND_MAX:
-            raise ValueError(f"row {i} of the matrix: the coefficients are too large, their absolute sum overflows")
+            raise ValueError(
+                f"row {i} of the matrix: the coefficients are too large, their absolute sum "
+                + ("overflows" if row_sum == math.inf else f"{row_sum!r} is above")
+                + f" the conservative limit {_BOUND_MAX!r} (largest float / (1+u)^5, rounded down, "
+                "which keeps every rounded term of the a priori bound Gamma representable)"
+            )
         if not margin > 0.0:
             raise ValueError(
                 f"row {i} of the matrix is not strictly diagonally dominant: "
@@ -296,17 +313,19 @@ def _check_system(lower, main, upper, rhs, entry):
     kappa = norm / delta
     if not kappa < _KAPPA_MAX:
         raise ValueError(
-            f"||M||inf / min margin = {kappa:.6g} reaches the limit (1 - f) / (6 eta) = "
-            f"{float(_KAPPA_LIMIT):.6g}: the error bound reaches 1, so no digit of the "
-            "solution would be guaranteed"
+            f"the rounded ratio ||M||inf / min margin = {kappa!r} is not below the conservative cutoff "
+            f"{_KAPPA_MAX!r} (kappa* = (1 - f) / (6 eta) = {float(_KAPPA_LIMIT)!r} divided by (1+u)^3 "
+            "for the rounding of the ratio, rounded down), so the relative error bound E < 1 "
+            "cannot be guaranteed"
         )
     big = max(abs(x) for x in rhs)
-    if not (2.0 * (1.0 + kappa) * big <= _BOUND_MAX and 3.0 * (big / delta) <= _BOUND_MAX):
-        raise ValueError(
-            f"the a priori bound on the solution and its intermediates, max(2(1+kappa)D, 3D/delta) "
-            f"with D = ||d||inf = {big:.3g}, overflows: the right-hand side is too large for "
-            "the smallest row margin"
-        )
+    for label, term in (("2(1+kappa)D", 2.0 * (1.0 + kappa) * big), ("3D/delta", 3.0 * (big / delta))):
+        if not term <= _BOUND_MAX:
+            raise ValueError(
+                f"the right-hand side is too large for the smallest row margin: the a priori bound term "
+                f"{label} = {term!r} with D = ||d||inf = {big!r}{' (it overflows)' if term == math.inf else ''} "
+                f"is above the conservative limit {_BOUND_MAX!r} (largest float / (1+u)^5, rounded down)"
+            )
 
 
 def _factor(lower, main, upper):
@@ -392,10 +411,13 @@ def TDMA(a, b, c, d):
         If an argument is complex (also inside an object array), non-numeric,
         not exactly representable in float64 or not one-dimensional, the
         lengths match neither convention or each other, a used coefficient is
-        not finite; if a row is not strictly diagonally dominant, has a margin
-        below 2⁻¹⁰²² or an absolute sum that overflows (the message names the
-        first such row); if ``‖A‖∞ / min margin`` is so large that the error
-        bound reaches 1; or if the a priori bound on the solution overflows.
+        not finite, or a masked array has a masked entry; if a row is not
+        strictly diagonally dominant, has a margin below 2⁻¹⁰²² or an absolute
+        sum above the conservative limit ``max/(1+u)⁵`` (the message names the
+        first such row); if ``‖A‖∞ / min margin`` does not pass the
+        conservative cutoff below ``κ*``; or if a term of the a priori bound on
+        the solution exceeds ``max/(1+u)⁵``. Each message names the check that
+        failed and its cutoff.
     """
     return _solve(*_normalize_tridiagonal(a, b, c, d))
 
@@ -409,7 +431,10 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     with one factorization give ``y = A⁻¹ d`` and ``z = A⁻¹ value·e_row`` and
     ``x = y - z · y[col] / (1 + z[col])`` (Sherman–Morrison, O(N)), with
     ``1 + z[col] > 0`` guaranteed. ``value == 0`` is the plain ``TDMA`` solve.
-    The closed-loop matrices of ``StratifiedTankTDMA`` pass the checks.
+    The closed-loop matrices of ``StratifiedTankTDMA`` are strictly dominant
+    when assembled in exact arithmetic; their rounded coefficients can still
+    fail the checks at extreme inputs (see ``update_tank_temp``), and then the
+    step raises instead of solving.
 
     Parameters
     ----------
