@@ -7,6 +7,8 @@ reconstructed so a caller can exclude them.
 
 from __future__ import annotations
 
+import datetime as dt
+import re
 import warnings
 
 import numpy as np
@@ -25,7 +27,20 @@ def cache_token(value: float) -> str:
     return repr(float(value))
 
 
-_OFFSET_SUFFIX = r"(?:Z|[+-]\d{2}:?\d{2})$"
+# A measurement time is a full calendar date and a clock time, nothing less:
+#   date   YYYY-MM-DD, YYYY/MM/DD or YYYYMMDD (one separator throughout)
+#   then   "T" or one space
+#   clock  HH:MM, HH:MM:SS or HH:MM:SS.f (one to nine fraction digits)
+#   offset optional: Z, +HH:MM or +HHMM (or -)
+# Each row is matched and parsed on its own, so rows may differ in fraction
+# and offset spelling. Anything else (a clock alone, a date alone, a bare hour,
+# month names, zone names) is not completed with today's date or midnight.
+_FULL_TIME = re.compile(
+    r"(?P<year>\d{4})(?P<sep>[-/]?)(?P<month>\d{2})(?P=sep)(?P<day>\d{2})"
+    r"[T ](?P<clock>\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?)"
+    r"(?P<offset>Z|[+-]\d{2}:?\d{2})?"
+)
+TIME_FORMS = "YYYY-MM-DD HH:MM[:SS[.fff]] (also YYYY/MM/DD or YYYYMMDD, T or a space, optional Z or ±HH:MM)"
 
 
 def normalize_day(value, label: str) -> str:
@@ -47,38 +62,62 @@ def normalize_day(value, label: str) -> str:
     return stamp.strftime("%Y-%m-%d")
 
 
+def _iso_text(match: re.Match[str] | None) -> str:
+    """Return the ISO 8601 spelling of a matched measurement time, or ``""`` when it did not match."""
+    if match is None:
+        return ""
+    return f"{match['year']}-{match['month']}-{match['day']}T{match['clock']}{match['offset'] or ''}"
+
+
+def _rows_named(positions: np.ndarray) -> str:
+    """Return ``"row 1, 4"`` style text for at most five 0-based positions, with a count of the rest."""
+    shown = ", ".join(str(i) for i in positions[:5])
+    return f"row {shown}" + (f" and {len(positions) - 5} more" if len(positions) > 5 else "")
+
+
 def to_local_index(raw: pd.Series, timezone: str, fmt: str | None = None) -> pd.DatetimeIndex:
     """Parse measurement times into a ``timezone``-aware, nanosecond ``DatetimeIndex``.
 
-    Times that carry a UTC offset (``+09:00``, ``Z``) are converted to
-    ``timezone``; times without one are read as local wall-clock times of
-    ``timezone``. Pure function.
+    Every time must be a full date and clock time in one of the forms of
+    :data:`TIME_FORMS` (or, when ``fmt`` is given, exactly that
+    ``strftime`` format); each row is matched and parsed on its own as ISO
+    8601, so rows may differ in fraction and offset spelling. Times that carry
+    a UTC offset (``+09:00``, ``Z``) are converted to ``timezone``; times
+    without one are read as local wall-clock times of ``timezone``. Pure
+    function.
 
     Raises
     ------
     ValueError
-        If a time is missing (``None``, NaN, blank) or cannot be parsed (the
-        message names the row positions, not the text), the column mixes times
-        with and without an offset, or a local time does not exist or is
+        If a time is missing (``None``, NaN, blank), is not a full date and
+        time (a clock alone, a date alone, a bare hour) or cannot be parsed
+        (the message names the row positions, not the text), the column mixes
+        times with and without an offset, or a local time does not exist or is
         ambiguous in ``timezone`` (the 1987–1988 Korean daylight-saving
-        changes; the message names those times). No row is dropped and no
-        guess is made about which offset was meant.
+        changes; the message names those times). No row is dropped, no date or
+        clock is supplied, and no guess is made about which offset was meant.
     """
     absent = raw.isna().to_numpy()
-    text = raw.astype(str).str.strip().where(~absent, "")
-    has_offset = text.str.contains(_OFFSET_SUFFIX, regex=True, na=False).to_numpy()
-    if has_offset.any() and not has_offset[text.to_numpy() != ""].all():
-        raise ValueError("Measurement times mix values with and without a UTC offset; cannot place them in time.")
+    text = raw.astype(object).where(~absent, "").map(lambda v: str(v).strip())
+    if fmt is None:
+        matches = text.map(_FULL_TIME.fullmatch)
+        iso = matches.map(_iso_text)
+        has_offset = matches.map(lambda m: m is not None and m["offset"] is not None).to_numpy(dtype=bool)
+        parsed_format = "ISO8601"
+    else:
+        iso = text
+        has_offset = np.zeros(len(text), dtype=bool)
+        parsed_format = fmt
     with_offset = bool(has_offset.any())
-    parsed = pd.DatetimeIndex(pd.to_datetime(text, utc=with_offset, format=fmt, errors="coerce"))
-    unread = np.flatnonzero(parsed.isna())
+    parsed = pd.DatetimeIndex(pd.to_datetime(iso, utc=with_offset, format=parsed_format, errors="coerce"))
+    unread = np.flatnonzero((iso == "").to_numpy() | parsed.isna())
     if len(unread):
-        shown = ", ".join(str(i) for i in unread[:5])
         raise ValueError(
-            f"Measurement times are missing or cannot be read at row {shown}"
-            + (f" and {len(unread) - 5} more" if len(unread) > 5 else "")
-            + " (0-based positions in the response); no row is dropped."
+            f"Measurement times are missing or cannot be read at {_rows_named(unread)} (0-based positions in the "
+            f"response); each needs a full date and time, {TIME_FORMS}; no row is dropped."
         )
+    if with_offset and not has_offset.all():
+        raise ValueError("Measurement times mix values with and without a UTC offset; cannot place them in time.")
     if with_offset:
         return parsed.tz_convert(timezone).as_unit("ns")
     naive = parsed
@@ -91,6 +130,28 @@ def to_local_index(raw: pd.Series, timezone: str, fmt: str | None = None) -> pd.
             + (f" and {len(unplaceable) - 5} more" if len(unplaceable) > 5 else "")
         )
     return local.as_unit("ns")
+
+
+def require_within_days(stamps: pd.DatetimeIndex, days: tuple[str, str], timezone: str, service: str) -> None:
+    """Raise ``ValueError`` unless every time lies on a local day from ``days[0]`` to ``days[1]`` (inclusive).
+
+    ``stamps`` are aware times in response order; ``days`` are ISO calendar
+    days (as :func:`normalize_day` returns them). The local calendar day in
+    ``timezone`` is compared, so ``2023-12-31T15:00Z`` is on 2024-01-01 in
+    ``Asia/Seoul``. A time outside the requested days means the answer is not
+    the one asked for (another period, or mislabelled times), so the whole
+    answer is refused rather than trimmed: the message names the requested
+    days and the 0-based row positions, never the times. Pure.
+    """
+    first, last = (dt.date.fromisoformat(day) for day in days)
+    local_days = np.asarray(pd.DatetimeIndex(stamps).tz_convert(timezone).date)
+    outside = np.flatnonzero((local_days < first) | (local_days > last))
+    if len(outside):
+        raise ValueError(
+            f"{service} measurement times fall outside the requested days {days[0]} to {days[1]} ({timezone}) at "
+            f"{_rows_named(outside)} (0-based positions in the response); the answer does not match the request, "
+            "so nothing is returned or cached."
+        )
 
 
 def require_filled(values: pd.Series, field: str, service: str) -> None:

@@ -26,6 +26,7 @@ from ._quality import (
     normalize_day,
     read_cached_frame,
     require_filled,
+    require_within_days,
     to_local_index,
     warn_if_mostly_missing,
 )
@@ -110,10 +111,17 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
 def _parse_timestamps(df: pd.DataFrame) -> pd.DatetimeIndex:
     """Return the measurement time of each row (``Asia/Seoul``), trying the known column layouts.
 
+    Layouts: ``msrDate`` + ``msrTime`` (a date and an hour, joined as
+    ``<date> <HH>:00:00``); a single ``msrDate`` (or ``MSR_DATE``) holding a
+    full date and time; ``msr_dt`` as ``YYYYMMDDHHMM``; otherwise the first
+    column whose name contains ``date`` or ``time``, which must also hold a
+    full date and time.
+
     Raises ``ValueError`` when no date column can be found, a date or hour
     field is missing or blank (checked separately, before they are joined, and
-    named with the row positions), or a time cannot be
-    placed (see :func:`~enex_analysis.external_api._quality.to_local_index`).
+    named with the row positions), a time is not a full date and time (a
+    clock or a date alone is never completed), or a time cannot be placed
+    (see :func:`~enex_analysis.external_api._quality.to_local_index`).
     """
     for date_col, time_col in (("msrDate", "msrTime"), ("MSR_DATE", "MSR_TIME")):
         if date_col in df.columns and time_col in df.columns:
@@ -134,7 +142,10 @@ def _parse_timestamps(df: pd.DataFrame) -> pd.DatetimeIndex:
 
 
 def build_nier_frame(
-    items: list[dict], station_code: str = "", max_gap_hours: float = DEFAULT_MAX_GAP_HOURS
+    items: list[dict],
+    station_code: str = "",
+    max_gap_hours: float = DEFAULT_MAX_GAP_HOURS,
+    days: tuple[str, str] | None = None,
 ) -> pd.DataFrame:
     """Turn raw NIER rows into a quality-flagged water-temperature frame.
 
@@ -148,6 +159,9 @@ def build_nier_frame(
     max_gap_hours:
         Largest time between the two observed values that bracket a gap that
         may be interpolated.
+    days:
+        First and last requested day (ISO ``YYYY-MM-DD``, local). When given,
+        every row must lie on one of those local days.
 
     Returns
     -------
@@ -162,7 +176,9 @@ def build_nier_frame(
     ------
     ValueError
         If there is no temperature column, every reading is missing, a date
-        or hour field is blank, or a time is missing or cannot be placed.
+        or hour field is blank, a time is missing, is not a full date and
+        time or cannot be placed, or, with ``days``, a time lies outside the
+        requested days.
 
     Effects
     -------
@@ -174,7 +190,10 @@ def build_nier_frame(
     if temp_col is None:
         raise ValueError("Could not dynamically find water temperature column in NIER API response")
 
-    df = df.assign(_t=_parse_timestamps(df)).drop_duplicates("_t").set_index("_t").sort_index()
+    stamps = _parse_timestamps(df)
+    if days is not None:
+        require_within_days(stamps, days, TIMEZONE, "NIER")
+    df = df.assign(_t=stamps).drop_duplicates("_t").set_index("_t").sort_index()
 
     # A non-finite or boolean reading is not an observation: it is missing like a blank.
     raw = finite_readings(df[temp_col])
@@ -250,7 +269,7 @@ def get_nier_water_temp(
 
     key = get_nier_api_key(api_key)
     items = _fetch_nier_items(start_day, end_day, station_code, key)
-    frame = build_nier_frame(items, station_code=station_code, max_gap_hours=max_gap_hours)
+    frame = build_nier_frame(items, station_code=station_code, max_gap_hours=max_gap_hours, days=(start_day, end_day))
     frame.index.name = "datetime"
     frame.to_csv(cache_path)
     return frame

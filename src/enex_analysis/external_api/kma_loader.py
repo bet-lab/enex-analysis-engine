@@ -27,6 +27,7 @@ from ._quality import (
     missing_fraction,
     normalize_day,
     read_cached_frame,
+    require_within_days,
     to_local_index,
     warn_if_mostly_missing,
 )
@@ -138,6 +139,7 @@ def build_kma_frame(
     max_gap_hours: float = DEFAULT_MAX_GAP_HOURS,
     latitude: float | None = None,
     longitude: float | None = None,
+    days: tuple[str, str] | None = None,
 ) -> pd.DataFrame:
     """Turn raw KMA rows into a quality-flagged hourly frame.
 
@@ -153,6 +155,9 @@ def build_kma_frame(
         Station position in degrees. When both are given, a missing
         irradiance in an hour with the sun below the horizon is set to 0 and
         flagged ``ghi_night_assumed``; without them no night is assumed.
+    days:
+        First and last requested day (ISO ``YYYY-MM-DD``, local). When given,
+        every row must lie on one of those local days.
 
     Returns
     -------
@@ -169,8 +174,10 @@ def build_kma_frame(
     ------
     ValueError
         If no row has a ``tm`` field, no temperature was read at all, a time
-        is missing or cannot be placed (see :func:`~enex_analysis.external_api._quality.to_local_index`),
-        or a time is not on the hour (it would vanish from the hourly grid).
+        is missing, is not a full date and time or cannot be placed (see
+        :func:`~enex_analysis.external_api._quality.to_local_index`), a time
+        is not on the hour (it would vanish from the hourly grid), or, with
+        ``days``, a time lies outside the requested days.
 
     Effects
     -------
@@ -181,6 +188,8 @@ def build_kma_frame(
     if "tm" not in df.columns:
         raise ValueError("KMA response has no 'tm' (measurement time) field in any row; cannot place the readings.")
     stamps = to_local_index(df["tm"], TIMEZONE)
+    if days is not None:
+        require_within_days(stamps, days, TIMEZONE, "KMA")
     off_grid = (stamps.minute != 0) | (stamps.second != 0) | (stamps.microsecond != 0) | (stamps.nanosecond != 0)
     if off_grid.any():
         shown = ", ".join(t.strftime("%Y-%m-%d %H:%M:%S") for t in stamps[off_grid][:5])
@@ -286,7 +295,9 @@ def get_kma_weather_data(
 
     key = get_kma_api_key(api_key)
     items = _fetch_kma_items(start_day, end_day, stn_id, key)
-    frame = build_kma_frame(items, max_gap_hours=max_gap_hours, latitude=latitude, longitude=longitude)
+    frame = build_kma_frame(
+        items, max_gap_hours=max_gap_hours, latitude=latitude, longitude=longitude, days=(start_day, end_day)
+    )
     frame.index.name = "datetime"
     frame.to_csv(cache_path)
     return frame

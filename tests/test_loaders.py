@@ -928,6 +928,7 @@ def test_cache_reader_accepts_mixed_fractional_second_text(tmp_path):
     assert str(frame.index.dtype) == "datetime64[ns, Asia/Seoul]"
     assert frame["Ts_missing"].tolist() == [False, True, False]
 
+
 # ------------------------------------------------------------------ repeated pages
 
 
@@ -999,3 +1000,125 @@ def test_page_number_that_is_not_a_whole_number_is_a_fixed_response_error(loader
         load("2024-01-01", "2024-01-01", api_key=key)
     assert_fixed_response_error(caught, key)
     assert list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------------------- incomplete and stray times
+
+
+def time_rows(service: str, stamps: list, field: str | None = None) -> list[dict]:
+    """Return one row per time in ``stamps`` with readings 1, 2, ...; ``field`` names the NIER time field."""
+    if service == "kma":
+        return [{"tm": t, "ta": str(i + 1), "icsr": "0"} for i, t in enumerate(stamps)]
+    return [{field or "msrDate": t, "M38": str(i + 1)} for i, t in enumerate(stamps)]
+
+
+SERVICES = {
+    "kma": (kma_loader.get_kma_weather_data, kma_page),
+    "nier": (nier_loader.get_nier_water_temp, nier_page),
+}
+
+
+@pytest.fixture(params=sorted(SERVICES))
+def service(request, kma_http, nier_http):
+    """Return ``(name, load, page, install)`` for each loader with its fake HTTP layer."""
+    load, page = SERVICES[request.param]
+    install = kma_http if request.param == "kma" else nier_http
+    return request.param, load, page, install
+
+
+@pytest.mark.parametrize(
+    "stamps",
+    [
+        ["2024-01-01 00:00", "11:00"],
+        ["2024-01-01 00:00", "2024-01-01"],
+        ["2024-01-01 00:00", "01-01 01:00"],
+        ["2024-01-01 00:00", "2024-01-01 1"],
+        ["2024-01-01 00:00", "Jan 1 2024 01:00"],
+        ["2024-01-01 00:00", "2024-01-01 01:00 KST"],
+        ["2024-01-01 00:00", "2024-01/01 01:00"],
+    ],
+    ids=["clock-only", "date-only", "no-year", "bare-hour", "month-name", "zone-name", "mixed-separators"],
+)
+def test_time_without_a_full_date_and_clock_is_rejected_naming_the_row(service, tmp_path, stamps):
+    """A time is a full date and a clock time; nothing is completed with today's date or midnight.
+
+    Before, ``11:00`` became 11:00 on the day of the run and ``2024-01-01``
+    became midnight (and then a duplicate of the midnight row).
+    """
+    name, load, page, install = service
+    install([page(time_rows(name, stamps))])
+    with pytest.raises(ValueError, match=r"missing or cannot be read.*row 1\b.*full date and time"):
+        load("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("stamp", ["11:00", "11", "2024-01-01"], ids=["clock", "hour", "date"])
+def test_nier_single_time_field_must_hold_a_full_date_and_time(nier_http, tmp_path, stamp):
+    """A NIER answer whose only time field is ``msrTime`` (or ``msrDate``) needs a full date and time in it."""
+    field = "msrDate" if "-" in stamp else "msrTime"
+    nier_http([nier_page(time_rows("nier", ["2024-01-01 00:00", stamp], field))])
+    with pytest.raises(ValueError, match=r"row 1\b"):
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "stamps",
+    [
+        ["2024-01-01 00:00", "2024-01-01 01:00"],
+        ["2024-01-01T00:00", "2024-01-01T01:00:00"],
+        ["2024/01/01 00:00", "2024/01/01 01:00:00.000"],
+        ["20240101 00:00", "20240101 01:00"],
+        ["2023-12-31T15:00:00Z", "2023-12-31T16:00:00.000Z"],
+        ["2024-01-01T00:00:00+09:00", "2024-01-01T01:00:00.000+0900"],
+    ],
+    ids=["space", "T", "slashes-and-fraction", "compact-date", "utc-mixed-fraction", "offset-mixed-forms"],
+)
+def test_accepted_time_forms_are_read_row_by_row(service, stamps):
+    """Every accepted form gives the same two instants; rows may differ in fraction and offset spelling.
+
+    Before, ``...T00:00:00Z`` followed by ``...T01:00:00.000Z`` was a
+    ``ValueError``: the first row's format was imposed on the second.
+    """
+    name, load, page, install = service
+    install([page(time_rows(name, stamps))])
+    df = load("2024-01-01", "2024-01-01")
+    expected = pd.DatetimeIndex(["2024-01-01 00:00", "2024-01-01 01:00"]).tz_localize("Asia/Seoul").as_unit("ns")
+    pd.testing.assert_index_equal(without_freq(df.index), expected, exact=False, check_names=False)
+
+
+@pytest.mark.parametrize(
+    "stamps",
+    [
+        ["2024-01-01 00:00", "2023-02-09 01:00"],
+        ["2024-01-01 00:00", "2024-04-02 00:00"],
+        ["2023-12-31T15:00:00Z", "2023-12-31T14:00:00Z"],
+        ["2023-12-31T15:00:00Z", "2024-04-01T15:00:00Z"],
+    ],
+    ids=["earlier-year", "day-after-the-end", "utc-before-the-first-local-day", "utc-after-the-last-local-day"],
+)
+def test_time_outside_the_requested_days_is_rejected_and_not_cached(service, tmp_path, stamps):
+    """Every row must lie on a requested local day; a stray row means the answer is not the one asked for.
+
+    Before, a 2023-02-09 row was returned and cached in a 2024-01-01 to
+    2024-04-01 query.
+    """
+    name, load, page, install = service
+    install([page(time_rows(name, stamps))])
+    with pytest.raises(ValueError, match=r"outside the requested days 2024-01-01 to 2024-04-01.*row 1\b"):
+        load("2024-01-01", "2024-04-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "stamps",
+    [["2024-01-01 00:00", "2024-01-02 23:00"], ["2023-12-31T15:00:00Z", "2024-01-02T14:00:00Z"]],
+    ids=["local", "utc"],
+)
+def test_times_on_the_first_and_last_requested_local_days_are_kept(service, stamps):
+    """The range is inclusive local days: 00:00 on the first day and 23:00 on the last are inside."""
+    name, load, page, install = service
+    install([page(time_rows(name, stamps))])
+    df = load("2024-01-01", "2024-01-02")
+    assert df.index[0] == pd.Timestamp("2024-01-01 00:00", tz="Asia/Seoul")
+    assert df.index[-1] == pd.Timestamp("2024-01-02 23:00", tz="Asia/Seoul")
