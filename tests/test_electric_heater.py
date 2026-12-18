@@ -645,6 +645,9 @@ def test_a_power_below_what_float64_resolves_in_the_body_balance_says_no_step_lo
     reported = str(raised.value).split("A*K_cond * ulp(T_hb) = ")[1].split(" W")[0]
     independent = 2 * heater.H * heater.W * heater.k / (heater.D / 2) * math.ulp(heater.T_hb)
     assert reported == f"{independent:.3g}"
+    storage = str(raised.value).split("C*V/dt * ulp(T_hb) = ")[1].split(" W")[0]
+    capacity = heater.c * heater.rho * heater.H * heater.W * heater.D
+    assert storage == f"{capacity / heater.dt * math.ulp(heater.T_hb):.3g}"
 
 
 def _sensitivity_message(power: float, dt: float, **inputs: float) -> str:
