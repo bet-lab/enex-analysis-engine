@@ -289,7 +289,7 @@ def interpolate_limited(series: pd.Series, max_gap_hours: float) -> tuple[pd.Ser
     else:
         try:
             limit: pd.Timedelta | None = pd.Timedelta(hours=max_gap_hours)
-        except OverflowError:  # inf, or beyond the Timedelta range: no bound
+        except (OverflowError, ValueError):  # inf or beyond the Timedelta range (pandas 3: OutOfBoundsTimedelta)
             limit = None
         if limit is not None:
             span = observed_at[right[inside]] - observed_at[right[inside] - 1]
