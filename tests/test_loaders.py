@@ -2190,9 +2190,10 @@ def test_nier_window_edges_are_the_same_on_both_pandas(nier_http, tmp_path, day,
     Seoul's, with either sign: ``1908-03-31T10:32:08-05:00`` and
     ``1908-03-31T16:32:08+01:00`` are the lower bound (Seoul ``00:02:08+08:30``,
     cached as ``1908-03-31 15:32:08+00:00``) and ``2099-12-31T10:00:00-05:00``
-    the upper one. Dropping the sign of a negative offset, or reading any
-    non-zero offset as a wall clock, would refuse the first two and let the
-    last one past the window check.
+    the upper one. Dropping the sign of a negative offset would refuse the
+    ``-05:00`` lower bound; reading any non-zero offset as a wall clock would
+    refuse both lower bounds. Either would let the ``-05:00`` upper bound
+    past the window check.
 
     Before 1908-04-01 00:02:08 (+08:30, 1908-03-31T15:32:08Z) Seoul kept local
     mean time, +08:28 in pandas 2 (pytz) and +08:27:52 in pandas 3

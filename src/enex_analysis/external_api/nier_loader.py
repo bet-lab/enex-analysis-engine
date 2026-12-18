@@ -71,7 +71,7 @@ CACHE_DIR = Path("00_data/.api_cache")
 # either side, after a row months earlier); they are never read.
 # v11: files written by v10 may hold a time wrapped from 2262 to 1677 by pandas 2's UTC
 # conversion, or a fill whose small weight at the far end of a long gap was lost to ``1 - w``
-# (1.0 where 0.0 belongs); they are never read.
+# (0.0 where 1.0 belongs); they are never read.
 # v12: files written by v11 may hold times before 1908-04-01 00:02:08 (Seoul's local mean time),
 # placed at an instant that depends on the time-zone database of the pandas that wrote them
 # (+08:28 or +08:27:52), or a fill of 0 between observations so far apart that the sum of the
