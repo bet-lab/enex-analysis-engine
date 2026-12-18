@@ -113,8 +113,8 @@ class ElectricBoiler(StorageTankModel):
         subsystems: dict | None = None,
     ) -> None:
         """Store and validate the configuration (see class docstring)."""
-        if heater_capacity < 0:
-            raise ValueError(f"heater_capacity must be >= 0, got {heater_capacity}")
+        if not (np.isfinite(heater_capacity) and heater_capacity >= 0):
+            raise ValueError(f"heater_capacity must be finite and >= 0, got {heater_capacity}")
         self.heater_capacity: float = heater_capacity
         self.V_tank_full: float = V_tank_full
         self.T_sup_w: float = T_sup_w_C

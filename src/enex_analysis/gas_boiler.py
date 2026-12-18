@@ -36,8 +36,9 @@ class GasBoiler:
     Raises
     ------
     ValueError
-        If ``T_comb_setpoint`` does not exceed ``T_sup_w`` (the boiler could
-        not heat the mains water).
+        If ``eta_comb`` is not in (0, 1], a temperature or the service flow is
+        not finite, the service flow is negative, or ``T_comb_setpoint`` does
+        not exceed ``T_sup_w`` (the boiler could not heat the mains water).
     """
 
     def __init__(
@@ -49,6 +50,18 @@ class GasBoiler:
         T_comb_setpoint=60.0,  # Boiler outlet setpoint [°C]
         dV_w_serv_m3s=0.0001,  # Maximum service flow rate [m³/s]
     ):
+        if not 0 < eta_comb <= 1:
+            raise ValueError(f"eta_comb must be in (0, 1], got {eta_comb}")
+        for name, value in (
+            ("T_serv_w", T_serv_w),
+            ("T_sup_w", T_sup_w),
+            ("T_exh", T_exh),
+            ("T_comb_setpoint", T_comb_setpoint),
+        ):
+            if not (math.isfinite(value) and cu.C2K(value) > 0):
+                raise ValueError(f"{name} must be finite and above 0 K, got {value}")
+        if not (math.isfinite(dV_w_serv_m3s) and dV_w_serv_m3s >= 0):
+            raise ValueError(f"dV_w_serv_m3s must be finite and >= 0, got {dV_w_serv_m3s}")
 
         self.eta_comb = eta_comb
         self.T_serv_w = T_serv_w
@@ -114,8 +127,8 @@ class GasBoiler:
         T_serv_w_actual = cu.K2C(T_serv_w_actual_K)
         T_w_comb_out = self.T_comb_setpoint
 
-        # --- Combustion chamber ---
-        E_NG = Q_comb_load / self.eta_comb if self.eta_comb > 0 else 0.0
+        # --- Combustion chamber (0 < eta_comb <= 1 is checked at construction) ---
+        E_NG = Q_comb_load / self.eta_comb
         Q_w_comb_out = c_w * rho_w * dV_w_sup_comb * (self.T_comb_setpoint_K - T0_K)
         Q_exh = (1 - self.eta_comb) * E_NG
         Q_w_sup = c_w * rho_w * dV_w_sup_comb * (self.T_sup_w_K - T0_K)
@@ -370,9 +383,10 @@ class GasBoiler:
         T0_schedule : array-like
             Dead-state temperature per time step [°C].
         heater_capacity_const : float, optional
-            Maximum heat delivered to the water [W] (not fuel input).
+            Maximum heat delivered to the water [W] (not fuel input); finite
+            and >= 0.  Without either capacity argument the heat is unlimited.
         heater_capacity_schedule : array-like, optional
-            Time-varying maximum delivered heat [W], one value per step.
+            Time-varying maximum delivered heat [W], one finite value >= 0 per step.
         result_save_csv_path : str, optional
             Path to save result CSV.
 
@@ -390,9 +404,12 @@ class GasBoiler:
         Raises
         ------
         ValueError
-            For a non-divisible period, mismatched schedules, negative
-            capacities or both capacity arguments at once.
+            For a non-divisible period, mismatched schedules, negative or
+            non-finite capacities or dead-state temperatures, or both
+            capacity arguments at once.
         """
+        if not (math.isfinite(dt_s) and dt_s > 0):
+            raise ValueError(f"dt_s must be positive, got {dt_s}")
         if simulation_period_sec % dt_s != 0:
             raise ValueError("simulation_period_sec must be divisible by dt_s")
         if self.dV_w_serv_m3s < 0:
@@ -407,14 +424,19 @@ class GasBoiler:
         T0_schedule = np.array(T0_schedule, dtype=float)
         if len(T0_schedule) != tN:
             raise ValueError(f"T0_schedule length ({len(T0_schedule)}) must match time array length ({tN})")
+        if not (np.isfinite(T0_schedule).all() and (cu.C2K(T0_schedule) > 0).all()):
+            raise ValueError("T0_schedule must hold finite temperatures above 0 K")
         if heater_capacity_schedule is not None:
             capacity = np.asarray(heater_capacity_schedule, dtype=float).reshape(-1)
             if capacity.size != tN:
                 raise ValueError(f"heater_capacity_schedule length ({capacity.size}) must be {tN}")
+        elif heater_capacity_const is not None:
+            capacity = np.full(tN, float(heater_capacity_const))
         else:
-            capacity = np.full(tN, np.inf if heater_capacity_const is None else float(heater_capacity_const))
-        if (capacity < 0).any():
-            raise ValueError("heater capacity must be >= 0")
+            capacity = np.full(tN, np.inf)
+        limited = heater_capacity_schedule is not None or heater_capacity_const is not None
+        if limited and not (np.isfinite(capacity).all() and (capacity >= 0).all()):
+            raise ValueError("heater capacity must be finite and >= 0")
 
         results_data = []
         self.time = time

@@ -95,8 +95,8 @@ class GasBoilerTank(StorageTankModel):
     Raises
     ------
     ValueError
-        For an invalid efficiency, makeup policy, tank description or
-        ``stc_mode``.
+        For an invalid efficiency, capacity, makeup policy, tank description
+        or ``stc_mode``.
     """
 
     _progress_desc = "GasBoilerTank Simulating"
@@ -140,10 +140,10 @@ class GasBoilerTank(StorageTankModel):
         T_stc_w_max_C: float = STC_T_W_MAX_C,
     ):
         """Store and validate the configuration (see class docstring)."""
-        if eta_comb <= 0 or eta_comb > 1:
+        if not 0 < eta_comb <= 1:
             raise ValueError(f"eta_comb must be in (0, 1], got {eta_comb}")
-        if burner_capacity < 0:
-            raise ValueError(f"burner_capacity must be >= 0, got {burner_capacity}")
+        if not (math.isfinite(burner_capacity) and burner_capacity >= 0):
+            raise ValueError(f"burner_capacity must be finite and >= 0, got {burner_capacity}")
         self.eta_comb: float = eta_comb
         self.T_exh: float = T_exh
         self.T_exh_K: float = cu.C2K(T_exh)
