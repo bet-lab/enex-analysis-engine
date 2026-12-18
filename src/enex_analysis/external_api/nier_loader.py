@@ -105,7 +105,9 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
     same page, the times read as :func:`build_nier_frame` reads them (so the
     hours ``"0"``, ``"00"``, ``"0 "`` and the integer 0 of one date are one time);
     a page served again costs one request, and the rows are then returned
-    for the frame builder to refuse. No
+    for the frame builder to refuse. Paging also stops at the first page
+    holding a time that cannot be read, which the frame builder refuses too.
+    No
     message or exception chain contains the key: the request URL is never
     shown, and a service error is reported by its result code with a message
     written in this package, never with text from the response.

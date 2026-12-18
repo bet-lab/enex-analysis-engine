@@ -171,7 +171,9 @@ Paging stops at the first page that holds a time already received (or one
 repeated within that page), compared after the times are read as above, so
 ``2024-01-01T00:00+09:00`` and ``2023-12-31T15:00:00Z``, or the NIER hours
 ``"0"``, ``"00"`` and ``"0 "`` of one date, stop it; a page served again costs one
-request whatever total count the service announces.
+request whatever total count the service announces. Paging also stops at the
+first page holding a time that cannot be read (incomplete, blank, or a local
+time that does not exist), since the whole answer is refused for it.
 
 A row whose measurement time is missing, incomplete or cannot be read, a NIER
 row whose date or hour field is blank (each is checked before they are joined,

@@ -1769,6 +1769,47 @@ def test_one_row_pages_stop_at_the_first_repeated_time(loader, tmp_path, hours, 
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize(
+    ("stamp", "message"),
+    [
+        ("11:00", r"cannot be read at row {row}\b"),
+        ("", r"cannot be read at row {row}\b"),
+        ("1987-05-10 02:30", r"1987-05-10 02:30"),
+    ],
+    ids=["clock-only", "blank", "nonexistent-local-time"],
+)
+@pytest.mark.parametrize("readable_first", [False, True], ids=["first-page", "second-page"])
+def test_paging_stops_at_the_first_page_with_a_time_that_cannot_be_read(
+    service, tmp_path, stamp, message, readable_first
+):
+    """A page holding a time that cannot be read is the last one requested, whatever total is announced.
+
+    The frame builder refuses any answer with such a time, so further pages
+    cannot change the outcome. Before, such rows were left out of the repeat
+    check: the same unreadable page served again under a large total was
+    requested until the service ran dry.
+    """
+    name, load, page, install = service
+    readable = [page(time_rows(name, ["2024-01-01 00:00"]), total=9_999_999)] if readable_first else []
+    unreadable = [page(time_rows(name, [stamp]), total=9_999_999) for _ in range(12)]
+    http = install(readable + unreadable, strict=True)
+    with pytest.raises(ValueError, match=message.format(row=len(readable))):
+        load("2024-01-01", "2024-01-01")
+    assert len(http.calls) == len(readable) + 1
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_nier_paging_stops_at_a_row_whose_time_fields_form_no_scheme(nier_http, tmp_path):
+    """A NIER row without the hour of its date (no time scheme of its own) ends the paging; the answer is refused."""
+    first = nier_page([{"msrDate": "2024-01-01", "msrTime": "0", "M38": "7"}], total=9_999_999)
+    hourless = [nier_page([{"msrDate": "2024-01-01", "M38": "7"}], total=9_999_999) for _ in range(12)]
+    http = nier_http([first, *hourless], strict=True)
+    with pytest.raises(ValueError, match=r"'msrTime' is absent from row 1\b"):
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert len(http.calls) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
 # ------------------------------------------------ interpolation weights
 
 

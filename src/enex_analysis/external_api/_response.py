@@ -134,11 +134,14 @@ def collect_pages(
     measurement time as the frame builder reads it (any hashable value that
     is equal for equal instants, ``None`` for a row whose time cannot be
     read). At the first page holding a time already received, on an earlier
-    page or earlier on the same page, no further page is requested and the
-    rows so far are returned without the total check. The frame builder
-    reads the same rows to the same instants, so it is certain to refuse
-    that answer and to name the repeated time and its 0-based positions; the
-    caller must therefore always pass the rows to it.
+    page or earlier on the same page, or a time that cannot be read, no
+    further page is requested and the rows so far are returned without the
+    total check. The frame builder reads the same rows to the same instants,
+    so it is certain to refuse that answer, naming the repeated time or the
+    unreadable row with its 0-based positions; the caller must therefore
+    always pass the rows to it. An unreadable time ends the paging because
+    it cannot be compared: a page of such rows served again would otherwise
+    keep the paging going up to the announced total.
     """
     collected: list[dict] = []
     announced: int | None = None
@@ -157,10 +160,9 @@ def collect_pages(
         collected.extend(items)
         if instants is not None:
             for instant in instants(items):
-                if instant is None:
-                    continue
-                if instant in received:
-                    return collected  # a repeated time: the frame builder refuses the answer, so stop here
+                if instant is None or instant in received:
+                    # An unreadable or repeated time: the frame builder refuses the answer, so stop here.
+                    return collected
                 received.add(instant)
         if len(collected) >= announced:
             break
