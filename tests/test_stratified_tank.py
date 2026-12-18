@@ -1056,6 +1056,14 @@ def test_subnormal_derived_geometry_is_outside_the_supported_domain(overrides, m
         make_tank(1, **overrides)
 
 
+def test_subnormal_reference_conductance_is_allowed():
+    """K = k_w A / dh is not used by the balance: r0 = 1e-151, H = 1e10 gives K ≈ 1.9e-312 W/K, still a valid tank."""
+    tank = make_tank(1, H=1e10, r0=1e-151)
+    assert 0.0 < tank.K < 2.0**-1022 and tank.V > 2.0**-1022
+    T_next = tank.update_tank_temp([300.0], 60.0, 290.0, 0.0, 290.0, 280.0)
+    assert np.all(np.isfinite(T_next))
+
+
 def test_smallest_scale_tank_stores_its_heater_power():
     """H = r0 = 1e-102 m: V = π r0² H ≈ 3.1e-306 m³ is normal and the stored power matches the heater.
 
