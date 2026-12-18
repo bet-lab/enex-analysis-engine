@@ -707,3 +707,88 @@ def test_refinement_that_would_spoil_a_correct_component_is_rejected(system, ent
     assert actual[component] == pytest.approx(expected[component], rel=1e-12, abs=0.0)
     # still normwise accurate
     np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-13 * np.abs(expected).max())
+
+
+@pytest.mark.parametrize("d0", [0.75 * 1.2e308, -0.75 * 1.79e308, 0.75 * 1.2e300])
+@pytest.mark.parametrize("path", ["sherman-morrison", "dense", "tdma"])
+def test_refinement_still_runs_when_the_solution_is_near_the_overflow_limit(monkeypatch, path, d0):
+    """b766b90 summed ``|d| + |A||x|`` unscaled: with x0 = 1.2e308 it overflowed, the backward
+    error became inf and the refinement was skipped (x3 off by 6e-8). Sherman–Morrison also
+    overflowed its own residual check and fell back to the normalized retry, where x3 is
+    subnormal. Rows are now normalized by their largest term before either is formed."""
+    main, rhs = [0.75, 1.0, 1.0, -(2.0**58)], [d0, 1.0, 1.0, 1e-3]
+    zeros = [0.0, 0.0, 0.0]
+    if path == "tdma":
+        main[2], rhs[2] = main[0], rhs[0]
+        expected = _diagonal_plus_entry_exact(main, rhs, 3, 2, _SUBNORMAL_VALUE)
+        actual = TDMA([0.0, 0.0, _SUBNORMAL_VALUE], main, zeros, rhs)
+    else:
+        if path == "dense":
+            monkeypatch.setattr(tdma, "_sherman_morrison_solver", lambda *args: None)
+        expected = _diagonal_plus_entry_exact(main, rhs, 3, 0, _SUBNORMAL_VALUE)
+        actual = solve_tridiagonal_with_entry(zeros, main, zeros, rhs, 3, 0, _SUBNORMAL_VALUE)
+    np.testing.assert_allclose(actual, expected, rtol=4 * np.finfo(float).eps, atol=0)
+
+
+def test_backward_error_and_correction_do_not_overflow():
+    big = np.finfo(float).max
+    residual = tdma._Residual(np.array([0.75, -0.5]), np.array([1024, 0]), 0.0)
+    # The residual 0.75 · 2**1024 is not representable; the correction 0.25 of it is.
+    correction = tdma._correction(lambda r: 0.25 * r, residual)
+    np.testing.assert_array_equal(correction, [0.75 * 2.0**1022, -0.125])
+    eq = tdma._equilibrate_rows(np.zeros(1), np.array([1.0, 1.0]), np.zeros(1), np.array([big, -big]))
+    assert tdma._scaled_residual(eq, np.array([big, -big])).backward_error == 0.0
+
+
+def test_backward_error_of_a_row_whose_terms_sum_beyond_the_overflow_limit():
+    """|d0| + |0.75 x0| ≈ 2e308 is not representable; the ratio must still be exact.
+
+    ``0.75 x0`` is exact and ``d0`` lies 2**-40 above it, so the residual is exact too.
+    """
+    x0 = 1.5 * 2.0**1023
+    product = 0.75 * x0
+    d0 = product * (1.0 + 2.0**-40)
+    eq = tdma._equilibrate_rows(np.zeros(1), np.array([0.75, 0.75]), np.zeros(1), np.array([d0, 0.75]))
+    expected = float((Fraction(d0) - Fraction(product)) / (Fraction(d0) + Fraction(product)))
+    assert expected > 0.0
+    actual = tdma._scaled_residual(eq, np.array([x0, 1.0])).backward_error
+    assert actual == pytest.approx(expected, rel=1e-12, abs=0.0)
+
+
+# Refinements that must still be taken. In the first system rows 2 and 3 have exact
+# solutions below the subnormal range, so every representable solution violates them to
+# order one; a test on the largest row error never saw row 0 improve from 1e-7 to 1e-16.
+# In the second the row scaling flushes d2 = 3.7e-174 to zero; measured against that zero,
+# the correct refined solution seemed to violate row 2. Found by
+# verify-C3/refine_regression_search.py (seeds 0 and 2).
+REFINEMENTS_TO_TAKE = [
+    pytest.param(
+        (
+            [1.5319520070464098e-294, -4.987509716846996e-290, -1.4105979320332915e41],
+            [1.356111443171043e72, 8.01409712062333e-309, -5.236907930952143e63, -1.6318996420227412e35],
+            [2.9016616153273834e48, 1.185475399377618e-300, 8.659275588280387e-289],
+            [-5.515408082119011e-300, -5.611381821264734e-298, 3.62889976121145e-309, 1.0043583367709265e-297],
+        ),
+        None,
+        0,
+        id="unsatisfiable-rows",
+    ),
+    pytest.param(
+        (
+            [-3.971852605484479e92, 0.0, 0.0],
+            [-2.1242841646721263e-109, 1.6442046385030942e299, 1.4788087415287153e175, 2.332377568589978e159],
+            [1.875598608e-314, 1.8969991682224328e31, 1.8969164681108263e-201],
+            [-3.3728836495472145e-82, -3.746964729498335e-279, 3.670970234588589e-174, 7.650594665431876e-225],
+        ),
+        (3, 0, -6.718912641202876e-176),
+        3,
+        id="flushed-right-hand-side",
+    ),
+]
+
+
+@pytest.mark.parametrize(("system", "entry", "component"), REFINEMENTS_TO_TAKE)
+def test_refinement_is_taken_when_no_row_gets_worse(system, entry, component):
+    expected = _exact_solution(*system, entry)
+    actual = TDMA(*system) if entry is None else solve_tridiagonal_with_entry(*system, *entry)
+    assert actual[component] == pytest.approx(expected[component], rel=1e-12, abs=0.0)

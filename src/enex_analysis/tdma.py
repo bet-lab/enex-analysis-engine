@@ -45,12 +45,17 @@ is rounded to the subnormal range, and the correction is solved with the
 same factorization. A solution component that depends on such a coefficient
 (``1e-299 · x0 + 2.9e17 · x3 = 9e-158`` next to ``x0 = 4.6e219``) is then
 correct to working precision instead of to the 8 digits the subnormal
-coefficient keeps. The refined solution is kept only if it lowers the
-componentwise backward error ``max_i |d - A x|_i / (|d| + |A| |x|)_i``: when
-the rounded coefficient made one component wrong by orders of magnitude, the
-correction can pass through a pivot row where it is the difference of large
-terms and spoil a component that was right, and the unrefined solution is
-then kept (it is no worse by that measure). Right-hand side entries are rounded likewise only when
+coefficient keeps. The refined solution is kept only if no equation
+is satisfied worse than before: each row's componentwise backward error
+``|d - A x|_i / (|d| + |A| |x|)_i`` (formed after dividing the row by its
+largest term, so that nothing overflows when ``x`` is near the overflow
+limit) must stay below the larger of twice its previous value and
+``1024 eps``, and the error of some row above that tolerance must at least
+halve.
+When the rounded coefficient made one component wrong by orders of
+magnitude, the correction can pass through a pivot row where it is the
+difference of large terms and spoil a component that was right; that row's
+error rises to order one and the unrefined solution is kept. Right-hand side entries are rounded likewise only when
 the scaled entry is subnormal; arithmetic on such an entry has the absolute
 precision 2**-1074, so a component computed from it can keep fewer digits
 (``x0 = -3.58e-308`` from ``d0 = 5.1e-322`` came back 5e-12 off, relative,
@@ -115,6 +120,9 @@ __all__ = ["TDMA", "solve_tridiagonal_with_entry"]
 
 _EPS = float(np.finfo(float).eps)
 _TINY = float(np.finfo(float).tiny)  # smallest normal double
+# A refinement step may leave a row's componentwise backward error up to this
+# (rounding level of a backward-stable tri-diagonal solve), see ``_refine``.
+_REFINE_ROW_TOLERANCE = 1024 * _EPS
 # Accepted normwise backward error of the Sherman–Morrison solution, in units
 # of N·eps; a backward-stable solve stays well below it.
 _RESIDUAL_TOL_FACTOR = 64.0
@@ -231,7 +239,7 @@ class _Equilibrated(NamedTuple):
     ``rhs`` is ``R d · 2**-rhs_exponent`` with the row scaling ``R =
     diag(2**shift)``; ``rhs_top`` is the exponent that puts the largest entry
     of ``R d`` into [0.5, 1) (``_normalized_rhs``). ``original`` holds the
-    unscaled ``(lower, main, upper, entry)``; ``rounded`` is True when a
+    unscaled ``(lower, main, upper, entry, rhs)``; ``rounded`` is True when a
     scaled coefficient lost digits (it is subnormal or flushed to zero), in
     which case the solution is refined (``_refine``).
     """
@@ -336,77 +344,122 @@ def _equilibrate_rows(lower, main, upper, rhs, entry=None):
         rhs_exponent,
         rhs_top,
         shift,
-        (lower, main, upper, entry),
+        (lower, main, upper, entry, rhs),
         rounded,
     )
 
 
-def _scaled_residual(eq, x):
-    """Return ``(r, size)``: ``r = eq.rhs - R A x`` for the scaled solution ``x``, and ``|R d| + |R A| |x|``.
+class _Residual(NamedTuple):
+    """``eq.rhs - R A x`` row by row as ``normalized · 2**exponent`` (``_scaled_residual``)."""
 
-    Both come from the original coefficients. Each product
-    ``2**shift_i · a_ij · x_j`` is formed from the mantissas and exponents of
-    ``a_ij`` and ``x_j`` with one rounding, so a coefficient that the row
-    scaling would have taken into the subnormal range enters with all its
-    digits.
+    normalized: np.ndarray
+    exponent: np.ndarray
+    row_errors: np.ndarray  # |d - A x|_i / (|d| + |A| |x|)_i, inf where it cannot be formed
+
+    @property
+    def backward_error(self):
+        """Componentwise backward error ``max_i row_errors_i`` (Oettli–Prager)."""
+        return float(self.row_errors.max())
+
+
+def _scaled_residual(eq, x):
+    """Residual of the scaled system for the scaled solution ``x``, from the original coefficients.
+
+    Each product ``2**shift_i · a_ij · x_j`` is formed from the mantissas and
+    exponents of ``a_ij`` and ``x_j`` with one rounding, so a coefficient that
+    the row scaling would have taken into the subnormal range enters with all
+    its digits; so does ``2**(shift_i - rhs_exponent) · d_i``. Every row is then divided by ``2**E_i``, ``E_i`` the binary
+    exponent of its largest term (right-hand side included), so that its
+    terms are at most 1 and neither the residual nor ``|d| + |A| |x|``
+    overflows, whatever the size of ``x``. The componentwise backward error
+    ``max_i |d - A x|_i / (|d| + |A| |x|)_i`` (Oettli–Prager) is formed from
+    these normalized rows; ``row_errors`` keeps it row by row.
     """
-    lower, main, upper, entry = eq.original
+    lower, main, upper, entry, rhs = eq.original
     shift = eq.shift
+    n = x.size
+    missing = np.int64(-(2**62))
     with np.errstate(over="ignore", under="ignore", invalid="ignore"):
         mx, ex = np.frexp(x)
         ex = ex.astype(np.int64)
 
-        def term(coef, m, e, sh):
+        def product(coef, m, e, sh):
             mc, ec = np.frexp(coef)
-            return np.ldexp(mc * m, ec.astype(np.int64) + e + sh)
+            return mc * m, ec.astype(np.int64) + e + sh
 
-        terms = [
-            (slice(None), term(main, mx, ex, shift)),
-            (slice(1, None), term(lower, mx[:-1], ex[:-1], shift[1:])),
-            (slice(None, -1), term(upper, mx[1:], ex[1:], shift[:-1])),
+        parts = [
+            (slice(None), *product(main, mx, ex, shift)),
+            (slice(1, None), *product(lower, mx[:-1], ex[:-1], shift[1:])),
+            (slice(None, -1), *product(upper, mx[1:], ex[1:], shift[:-1])),
         ]
         if entry is not None:
             row, col, value = entry
-            terms.append((row, term(np.float64(value), mx[col], ex[col], shift[row])))
-        r = eq.rhs.copy()
-        size = np.abs(eq.rhs)
-        for where, t in terms:
-            r[where] -= t
+            m, e = product(np.float64(value), mx[col], ex[col], shift[row])
+            parts.append((slice(row, row + 1), np.atleast_1d(m), np.atleast_1d(e)))
+        # From the unscaled d as well: the row scaling may have flushed R d to zero.
+        rhs_m, rhs_e = np.frexp(rhs)
+        rhs_e = rhs_e.astype(np.int64) + shift - eq.rhs_exponent
+        exponent = np.where(rhs_m != 0.0, rhs_e, missing)
+        for where, m, e in parts:
+            exponent[where] = np.maximum(exponent[where], np.where(m != 0.0, e, missing))
+        exponent = np.where(exponent == missing, np.int64(0), exponent)
+        normalized = np.ldexp(rhs_m, rhs_e - exponent)
+        size = np.abs(normalized)
+        for where, m, e in parts:
+            t = np.ldexp(m, e - exponent[where])
+            normalized[where] -= t
             size[where] += np.abs(t)
-    return r, size
+        ratio = np.divide(np.abs(normalized), size, out=np.zeros(n), where=size > 0.0)
+    ratio = np.where(np.isfinite(normalized) & np.isfinite(ratio), ratio, np.inf)
+    return _Residual(normalized, exponent, ratio)
 
 
-def _componentwise_backward_error(r, size):
-    """``max_i |r_i| / (|d| + |A| |x|)_i`` (Oettli–Prager); ``inf`` if it cannot be formed."""
-    if not (np.all(np.isfinite(r)) and np.all(np.isfinite(size))):
-        return np.inf
-    if np.any((size == 0.0) & (r != 0.0)):
-        return np.inf
-    with np.errstate(invalid="ignore", divide="ignore"):
-        ratio = np.where(size > 0.0, np.abs(r) / np.where(size > 0.0, size, 1.0), 0.0)
-    return float(ratio.max())
+def _correction(apply_inverse, residual):
+    """Solve for the residual ``normalized · 2**exponent`` without letting it overflow.
+
+    The residual is used as it is when it is finite; otherwise it is divided
+    by the power of two that brings its largest entry below 2**1022 and the
+    correction is multiplied back.
+    """
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        r = np.ldexp(residual.normalized, residual.exponent)
+        if np.all(np.isfinite(r)):
+            return apply_inverse(r)
+        m, e = np.frexp(residual.normalized)
+        top = int(np.max(np.where(m != 0.0, e.astype(np.int64) + residual.exponent, np.int64(-(2**62)))))
+        down = top - 1022
+        return np.ldexp(apply_inverse(np.ldexp(residual.normalized, residual.exponent - down)), down)
 
 
 def _refine(x, apply_inverse, eq):
     """One step of iterative refinement against the unrounded coefficients (``_scaled_residual``).
 
     ``apply_inverse(r)`` solves the scaled (rounded) system for ``r``. The
-    refined solution is returned only if its componentwise backward error
-    with respect to the original coefficients is smaller than that of ``x``.
-    A correction that has to undo a large error in one component can pass
-    through a pivot row where it is the difference of large terms and spoil
-    another component that was right; both solutions then leave a row
-    violated to order one, and ``x`` is kept.
+    refined solution is returned only if no equation is satisfied worse than
+    before and one is satisfied better, judged row by row with the original
+    coefficients. A row is worse if its componentwise backward error exceeds
+    the larger of twice its value for ``x`` and ``_REFINE_ROW_TOLERANCE``
+    (twice: a component in the subnormal range moves the error of its row by
+    a unit of that range). A row is better if its error was above the
+    tolerance and at least halves. A correction that has to undo a large error in
+    one component can pass through a pivot row where it is the difference of
+    large terms and spoil another component that was right; that row's error
+    then rises to order one and ``x`` is kept. Rows whose exact solution lies
+    below the subnormal range have an error of order one for every
+    representable solution; they neither block nor force the step. When
+    every row that was off stays as far off, the step only moves the error
+    between components and ``x`` is kept.
     """
-    r, size = _scaled_residual(eq, x)
-    error = _componentwise_backward_error(r, size)
-    if not np.isfinite(error):
-        return x
+    residual = _scaled_residual(eq, x)
     with np.errstate(over="ignore", invalid="ignore"):
-        refined = x + apply_inverse(r)
+        refined = x + _correction(apply_inverse, residual)
     if not np.all(np.isfinite(refined)):
         return x
-    return refined if _componentwise_backward_error(*_scaled_residual(eq, refined)) < error else x
+    before = residual.row_errors
+    after = _scaled_residual(eq, refined).row_errors
+    worse = after > np.maximum(2.0 * before, _REFINE_ROW_TOLERANCE)
+    better = (before > _REFINE_ROW_TOLERANCE) & (after <= 0.5 * before)
+    return refined if not np.any(worse) and np.any(better) else x
 
 
 def _normalized_rhs(eq, rhs):
@@ -704,8 +757,12 @@ def _sherman_morrison_solver(lower, main, upper, rhs, row, col, value):
     if not 1.0 / (updated_anorm * updated_inverse_norm) >= threshold:
         return None
     with np.errstate(over="ignore", invalid="ignore"):
-        residual = np.abs(_apply_with_entry(lower, main, upper, row, col, value, x) - rhs).max()
-        scale = updated_anorm * np.abs(x).max() + np.abs(rhs).max()
+        # On x/8 and d/8 (exact up to subnormal rounding, irrelevant to a normwise test):
+        # the rows hold at most four coefficients of size ≤ 1, so nothing overflows
+        # even when x is near the overflow limit.
+        x8, rhs8 = x * 0.125, rhs * 0.125
+        residual = np.abs(_apply_with_entry(lower, main, upper, row, col, value, x8) - rhs8).max()
+        scale = updated_anorm * np.abs(x8).max() + np.abs(rhs8).max()
     if not (np.isfinite(residual) and np.isfinite(scale)):
         raise _SolutionOverflow("Sherman–Morrison residual left the floating-point range")
     if residual > _RESIDUAL_TOL_FACTOR * threshold * scale:
