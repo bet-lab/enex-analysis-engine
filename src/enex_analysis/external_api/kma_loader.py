@@ -83,7 +83,10 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
     a total count or page number that is not a whole number in range, a page
     that reports another page number than requested, or a number of rows
     different from the announced total (a partial answer); ``ValueError`` on
-    an answer that announces and holds no rows. No
+    an answer that announces and holds no rows. Paging stops at the first
+    page that repeats a measurement time already received (raw time fields
+    compared), so a page served again costs one request; the rows are then
+    returned for the frame builder to refuse. No
     message or exception chain contains the key: the request URL is never
     shown, and a service error is reported by its result code with a message
     written in this package, never with text from the response.
@@ -122,7 +125,7 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
             rows("KMA", items), total_count("KMA", body.get("totalCount")), page_number("KMA", body.get("pageNo"))
         )
 
-    all_items = collect_pages("KMA", fetch_page)
+    all_items = collect_pages("KMA", fetch_page, row_key=lambda row: row.get("tm"))
     if not all_items:
         raise ValueError(f"No KMA data found for {start_date} to {end_date}.")
     return all_items

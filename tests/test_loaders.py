@@ -1621,3 +1621,30 @@ def test_cache_round_trip_keeps_every_float_bit_for_bit(kma_http):
     cached = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
     assert_same_frame(cached, fresh)
     assert cached["ghi"].iloc[0] == fresh["ghi"].iloc[0]
+
+
+def test_a_page_served_again_stops_the_paging_at_once(loader, tmp_path):
+    """The first page served again under a huge announced total costs one extra request, not thousands.
+
+    Paging stops at the first page that repeats a measurement time already
+    received; the frame builder then refuses the answer naming the time.
+    Before this guard (after the page-fingerprint check was removed) the loader
+    would keep requesting until ten million rows had arrived.
+    """
+    load, page, item, install = loader
+    body = page([item(0, 1.0), item(1, 2.0)], total=10_000_000)
+    http = install([body] * 5)
+    with pytest.raises(ValueError, match=r"repeat.*2024-01-01T00:00:00\+09:00 at rows 0, 2"):
+        load("2024-01-01", "2024-01-01")
+    assert len(http.calls) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_time_repeated_inside_the_first_page_stops_the_paging(loader, tmp_path):
+    """A first page that already repeats a time is not followed by more requests, whatever total it announces."""
+    load, page, item, install = loader
+    http = install([page([item(0, 1.0), item(1, 2.0), item(0, 1.0)], total=10_000_000)] * 3)
+    with pytest.raises(ValueError, match=r"repeat.*at rows 0, 2"):
+        load("2024-01-01", "2024-01-01")
+    assert len(http.calls) == 1
+    assert list(tmp_path.iterdir()) == []

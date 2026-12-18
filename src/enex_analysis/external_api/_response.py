@@ -107,7 +107,9 @@ class Page(NamedTuple):
     number: int | None = None
 
 
-def collect_pages(service: str, fetch_page: Callable[[int], Page]) -> list[dict]:
+def collect_pages(
+    service: str, fetch_page: Callable[[int], Page], row_key: Callable[[dict], Any] | None = None
+) -> list[dict]:
     """Request pages ``1, 2, ...`` until the announced total is reached, and return all rows.
 
     ``fetch_page(n)`` returns the rows of page ``n``, the total count that page
@@ -120,13 +122,21 @@ def collect_pages(service: str, fetch_page: Callable[[int], Page]) -> list[dict]
 
     Each page must also be the page asked for: a reported page number other
     than ``n`` raises ``ServiceResponseError`` before anything is returned.
-    Rows are not compared here. A page served again (in the same or another
-    order, or with numbers spelled differently) repeats measurement times,
-    and the frame builders refuse any answer in which a time occurs twice
+    A page served again (in the same or another order, or with numbers
+    spelled differently) repeats measurement times, and the frame builders
+    refuse any answer in which a time occurs twice
     (:func:`~enex_analysis.external_api._quality.require_unique_times`).
+    So that such a page does not keep the paging going up to a large
+    announced total, ``row_key(row)`` (the row's raw measurement-time
+    fields) is compared across rows: at the first page holding a key already
+    received, no further page is requested and the rows so far are returned
+    without the total check. Equal raw time fields parse to the same time,
+    so the caller's frame builder is certain to refuse that answer and to
+    name the repeated time; it must therefore always pass the rows to it.
     """
     collected: list[dict] = []
     announced: int | None = None
+    keys: set[str] = set()
     page = 1
     while True:
         items, total, number = fetch_page(page)
@@ -139,6 +149,11 @@ def collect_pages(service: str, fetch_page: Callable[[int], Page]) -> list[dict]
         if not items:
             break
         collected.extend(items)
+        if row_key is not None:
+            page_keys = [repr(row_key(row)) for row in items]
+            if keys.intersection(page_keys) or len(set(page_keys)) < len(page_keys):
+                return collected  # a repeated time: the frame builder refuses the answer, so stop here
+            keys.update(page_keys)
         if len(collected) >= announced:
             break
         page += 1

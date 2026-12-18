@@ -63,6 +63,7 @@ TIME_SCHEMES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("MSR_DATE",), "full date and time"),
     (("msr_dt",), "YYYYMMDDHHMM"),
 )
+_TIME_FIELDS = tuple(sorted({field for fields, _ in TIME_SCHEMES for field in fields}))
 # Names under which the service reports the water temperature (°C); an answer uses exactly one.
 TEMPERATURE_FIELDS = ("M38", "m38", "ITEM_TEMP")
 PAGE_SIZE = 999
@@ -93,7 +94,10 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
     a total count or page number that is not a whole number in range, a page
     that reports another page number than requested, or a number of rows
     different from the announced total (a partial answer); ``ValueError`` on
-    an answer that announces and holds no rows. No
+    an answer that announces and holds no rows. Paging stops at the first
+    page that repeats a measurement time already received (raw time fields
+    compared), so a page served again costs one request; the rows are then
+    returned for the frame builder to refuse. No
     message or exception chain contains the key: the request URL is never
     shown, and a service error is reported by its result code with a message
     written in this package, never with text from the response.
@@ -125,7 +129,7 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
             page_number("NIER", root.get("pageNo")),
         )
 
-    all_items = collect_pages("NIER", fetch_page)
+    all_items = collect_pages("NIER", fetch_page, row_key=lambda row: tuple(row.get(f) for f in _TIME_FIELDS))
     if not all_items:
         raise ValueError(f"No NIER data found for {start_date} to {end_date}.")
     return all_items
