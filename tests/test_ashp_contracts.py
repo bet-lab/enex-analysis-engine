@@ -322,3 +322,54 @@ def test_lowest_balancing_flow_is_found_in_a_narrow_window(unit: str, dT_air: fl
     lowest = next(q for q in flows if capacity * q >= coil_heat + Fan().get_power(fan, q))
     assert dV == pytest.approx(lowest, abs=2 * flows[1])
     assert capacity * dV == pytest.approx(coil_heat + E_fan, rel=1e-9)
+
+
+# Heating at T0 = -35 C and this load gives exactly COP = 1 from the correlation.
+COP_ONE_OUTDOOR = -35.0
+COP_ONE_LOAD = 7829.0179185593
+
+
+def _assert_cop_one_heating(model: Any) -> None:
+    """Hand values at COP = 1: compressor work equals the indoor coil heat."""
+    assert model.COP == 1.0
+    assert model.E_cmp == model.Q_r_int
+    assert model.Q_r_ext == 0.0
+    # The outdoor coil carries no heat, so the outdoor unit moves no air.
+    assert model.dV_ext == 0.0
+    assert model.E_fan_ext == 0.0
+    assert model.Q_a_ext == 0.0
+    assert model.E_tot == model.E_cmp + model.E_fan_int
+    # The indoor unit still runs and its air carries coil heat plus fan heat.
+    assert model.dV_int > 0.0
+    assert _air_heat_gain(model, "int") == pytest.approx(model.Q_r_int + model.E_fan_int, rel=1e-9)
+    # All electricity ends up as room heat.
+    assert model.Q_a_int == pytest.approx(model.E_tot, rel=1e-12)
+    # Refrigerant loop destroys E_cmp - Q*(1 - T0/T_r_int) = Q*T0/T_r_int.
+    assert model.X_c_r == pytest.approx(model.Q_r_int * model.T0_K / model.T_r_int_K, rel=1e-12)
+    for name in ("X_r_ext", "X_c_ext", "X_c_exh", "X_a_ext_in", "X_a_ext_out"):
+        assert getattr(model, name) == 0.0, name
+    for name, ledger in model.exergy_balance.items():
+        residual = sum(ledger["in"].values()) - sum(ledger["con"].values()) - sum(ledger["out"].values())
+        assert residual == pytest.approx(0.0, abs=1e-9 * model.Q_r_int), name
+    assert model.X_in == pytest.approx(model.X_out + model.X_c, rel=1e-12)
+
+
+def test_heating_correlation_at_cop_one_runs_with_an_idle_outdoor_unit():
+    """COP = 1 is the physical floor, not an error.
+
+    The outdoor flow solver used to raise "fan heat 0 W cancels the coil heat
+    -0 W", and the simulation worker returned E_tot = 0 for this point.
+    """
+    from enex_analysis.simulation_runner import simulate_ashp_step
+
+    _assert_cop_one_heating(_solved(AirSourceHeatPump_heating, T0=COP_ONE_OUTDOOR, load=COP_ONE_LOAD))
+    row = simulate_ashp_step((0, -COP_ONE_LOAD, COP_ONE_OUTDOOR))
+    assert "Error" not in row
+    assert row["E_tot"] == row["E_cmp"] + row["E_fan_int"] > 0.0
+
+
+def test_heating_cop_exactly_one_is_accepted(monkeypatch):
+    import enex_analysis.enex_engine as engine
+
+    monkeypatch.setattr(engine, "calc_ASHP_heating_COP", lambda *args, **kwargs: 1.0)
+    _assert_cop_one_heating(_solved(AirSourceHeatPump_heating))

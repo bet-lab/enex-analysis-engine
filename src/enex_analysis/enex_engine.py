@@ -128,6 +128,9 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
     ``r >= 0`` skipped that piece and returned a larger flow or no flow.  The
     factor 16 keeps a 30-fold margin, and the tolerance stays near 1e-12 W at
     a few hundred watts, far below any physical meaning.
+
+    A coil heat of exactly 0 (for example the outdoor coil at heating
+    ``COP = 1``) balances at ``dV = 0`` with no fan power.
     """
     capacity = c_a * rho_a * dT_air
     sign = 1.0 if coil_heat_to_air > 0 else -1.0
@@ -152,16 +155,11 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
             f"cannot be carried by any air flow in the fan catalog range [0, {q_max}] m3/s"
         )
     if first == 0 or residuals[first] < 0:
-        # Balanced at the breakpoint itself, within rounding.
+        # Balanced at the breakpoint itself, within rounding (dV = 0 only for zero coil heat).
         dV = points[first]
     else:
         dV = brentq(imbalance, points[first - 1], points[first], xtol=1e-15, rtol=4 * np.finfo(float).eps)
     E_fan = fan_model.get_power(fan, dV)
-    if not sign * (coil_heat_to_air + E_fan) > 0:
-        raise ValueError(
-            f"{unit} fan heat {E_fan:.6g} W cancels the coil heat {coil_heat_to_air:.6g} W; "
-            "no air flow gives the prescribed outlet temperature"
-        )
     return dV, E_fan
 
 

@@ -159,6 +159,13 @@ def test_power_floor_kink_tangency():
     _assert_lowest_tangent(fan, coil, dT, x_star)
 
 
+@pytest.mark.parametrize("coil", [0.0, -0.0])
+def test_zero_coil_heat_needs_no_air_flow(coil):
+    """At heating COP = 1 the outdoor coil carries no heat: no flow, no fan power."""
+    for fan in FAN.fan_list:
+        assert _air_flow_with_fan_heat(fan, coil, 10.0, "external unit") == (0.0, 0.0)
+
+
 @pytest.mark.parametrize("fan_index", [0, 1, 2])
 def test_lowest_flow_matches_an_independent_dense_scan(fan_index):
     """Random loads and air temperature changes against a 20 001-point scan."""
