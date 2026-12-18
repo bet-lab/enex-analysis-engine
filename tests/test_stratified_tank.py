@@ -783,7 +783,7 @@ NON_INTEGER_LAYER_COUNTS = [
     pytest.param(np.True_, id="numpy-bool"),
     pytest.param(np.timedelta64(3, "ns"), id="timedelta-ns"),
     pytest.param(np.timedelta64(3, "D"), id="timedelta-days"),
-    pytest.param(np.timedelta64("NaT"), id="timedelta-NaT"),
+    pytest.param(np.timedelta64("NaT", "ns"), id="timedelta-NaT"),
     pytest.param(np.datetime64(3, "D"), id="datetime"),
 ]
 

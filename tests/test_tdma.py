@@ -737,7 +737,7 @@ def test_row_sum_guard_is_one_correctly_rounded_sum():
 
 
 @pytest.mark.parametrize(
-    "value", [np.timedelta64(3, "ns"), np.timedelta64(3, "D"), np.timedelta64("NaT")], ids=["ns", "days", "NaT"]
+    "value", [np.timedelta64(3, "ns"), np.timedelta64(3, "D"), np.timedelta64("NaT", "ns")], ids=["ns", "days", "NaT"]
 )
 def test_durations_are_not_coefficients(value):
     """np.timedelta64(3, 'ns') is a NumPy integer; inside an object list it used to be read as 3."""
