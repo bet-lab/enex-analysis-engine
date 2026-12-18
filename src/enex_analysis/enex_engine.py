@@ -163,7 +163,13 @@ def _correlation_cop(hp, mode):
       exergy.  The rounded quotient admitted COPs above the limit where it is
       subnormal: cooling a room at -273.1499999999999 °C with ``T0 = 1.7e308``
       °C has an exact limit of 3.3437e-322, which rounds to the stored COP
-      3.36e-322 (0.48% above it), and ran at ``X_eff = 1.00476``.
+      3.36e-322 (0.48% above it), and ran at ``X_eff = 1.00476``.  At or
+      below the limit the efficiency is exactly at most 1, and rounding can
+      put ``X_eff`` above 1 and ``X_c`` below 0 by at most ``beta + 10*u`` of
+      ``X_in``: ``beta = 16*eps*(Q_r_int + E_fan_int + carried)/|Q_a_int|`` is
+      how far the indoor flow balance lets the carried heat exceed
+      ``Q_a_int``, and ``X_out`` scales with the flow (up to 32 float64
+      spacings observed with a subnormal flow, 2 with a normal one).
     """
     inputs = f"T0={hp.T0} °C, T_a_room={hp.T_a_room} °C, Q_r_int={hp.Q_r_int} W, Q_r_max={hp.Q_r_max} W" + (
         f", COP_ref={hp.COP_ref}" if mode == "cooling" else ""

@@ -2121,11 +2121,9 @@ def test_air_cooled_below_half_its_kelvin_temperature_near_absolute_zero_takes_t
         assert getattr(model, name) >= 0.0, name
 
 
-def test_a_cop_within_a_few_roundings_of_the_carnot_cop_keeps_the_efficiency_within_one_spacing_of_one():
-    """A cooling COP 2.3e-16 below the exact Carnot COP of the inputs runs at an ideal efficiency of 1, so the
-    rounded flows, powers and exergies can put ``X_eff`` one float64 spacing above 1 and ``X_c`` about 1e-16 of
-    ``X_in`` below 0.  This is the documented bound, not a clip: no more than one spacing and one epsilon."""
-    inputs = {
+_NEAR_CARNOT = {
+    # COP 2.3e-16 below the exact Carnot COP: X_eff one spacing above 1.
+    "far from the dead state": {
         "T0": 3.10435566721324e165,
         "T_a_room": 1.0347852224044133e165,
         "dT_a_int": 3.0589104669671854e79,
@@ -2134,14 +2132,58 @@ def test_a_cop_within_a_few_roundings_of_the_carnot_cop_keeps_the_efficiency_wit
         "dT_r_ext": 5.689703339087816e44,
         "Q_r_int": 1.3861545662376023e-195,
         "COP_ref": 4.2736629685302254e163,
-    }
+    },
+    # A subnormal indoor flow, 7.9e-310 m3/s: X_eff 31 spacings above 1, the carried heat 7.1e-15 above Q_a_int.
+    "subnormal flow": {
+        "T0": 3e25,
+        "T_a_room": 1e25,
+        "dT_a_int": 0.2573692996386538,
+        "dT_r_int": 0.5147385992773076,
+        "dT_a_ext": 0.5147385992773076,
+        "dT_r_ext": 1.0294771985546152,
+        "Q_r_int": 2.5078230140280104e-307,
+        "COP_ref": 4.13e23,
+    },
+    # Ordinary temperatures and a normal flow, 4.7e-56 m3/s: X_eff two spacings above 1.
+    "ordinary temperatures": {
+        "T0": 31.639071805101636,
+        "T_a_room": 17.020695925390747,
+        "dT_a_int": 2.3914840805188644e-22,
+        "dT_r_int": 4.782968161037729e-22,
+        "dT_a_ext": 4.782968161037729e-22,
+        "dT_r_ext": 9.565936322075458e-22,
+        "Q_r_int": 1.3836108795391935e-74,
+        "COP_ref": 33.998628682713225,
+    },
+}
+
+
+@pytest.mark.parametrize("inputs", list(_NEAR_CARNOT.values()), ids=list(_NEAR_CARNOT))
+def test_a_cop_at_the_carnot_cop_keeps_the_efficiency_within_the_bound_of_the_flow_balance(inputs):
+    """A cooling COP within a few roundings below the exact Carnot COP runs at an ideal efficiency of 1.  The indoor
+    flow balance admits carried heat up to ``beta`` above ``Q_a_int`` and ``X_out`` scales with the flow, so ``X_eff``
+    can exceed 1 and ``X_c`` fall below 0 by ``beta + 10*u`` of ``X_in`` (:func:`_excess_bound`), not by one spacing:
+    the subnormal flow is 31 spacings above 1 (32 observed).  ``X_eff`` is ``X_out/X_in`` rounded, not clipped, ``X_out`` matches a
+    250-digit Decimal at the model's flow, and the flow meets the balance bound as the solver evaluates it."""
     model = _model(AirSourceHeatPump_cooling, inputs)
     model.system_update()
     with localcontext() as context:
-        context.prec = 60
-        room = Decimal(model.T_a_room)
-        lift = Decimal(model.T0) - room + Decimal(model.dT_r_int) + Decimal(model.dT_r_ext)
-        carnot = (room - Decimal(model.dT_r_int) + Decimal(273.15)) / lift
-        assert abs(float(Decimal(model.COP) / carnot - 1)) < 1e-15
-    assert model.X_eff <= 1.0 + 2.0**-52
-    assert model.X_c >= -(2.0**-52) * model.X_in
+        context.prec = 250
+        kelvin = Decimal(273.15)
+        room, T0, d = Decimal(model.T_a_room), Decimal(model.T0), -Decimal(model.dT_a_int)
+        lift = T0 - room + Decimal(model.dT_r_int) + Decimal(model.dT_r_ext)
+        carnot = (room - Decimal(model.dT_r_int) + kelvin) / lift
+        assert Decimal(model.COP) <= carnot
+        assert Decimal(model.COP) / carnot - 1 > Decimal(-1e-15)
+        change = (
+            Decimal(c_a) * Decimal(rho_a) * Decimal(model.dV_int) * (d - (T0 + kelvin) * (1 + d / (room + kelvin)).ln())
+        )
+    assert model.X_out == pytest.approx(float(change), rel=4 * U, abs=0)
+    assert model.X_eff == model.X_out / model.X_in
+    bound = _excess_bound(model)
+    assert model.X_eff <= 1.0 + bound
+    assert model.X_c >= -bound * model.X_in
+    carried = c_a * rho_a * model.dT_a_int * model.dV_int
+    assert abs(carried - (model.Q_r_int - model.E_fan_int)) <= BALANCE_TOLERANCE * (
+        model.Q_r_int + model.E_fan_int + carried
+    )
