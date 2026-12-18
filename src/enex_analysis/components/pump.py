@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass
 from functools import cache
 
@@ -83,9 +84,10 @@ class Pump:
         # flow overflowed the polynomial (NaN efficiency).  An array is widened to float64 after its
         # dtype is checked (``as_float64``): a complex array used to lose its imaginary part.
         q = as_float64("dV_pmp", dV_pmp)
-        if np.any(q < q_min) or np.any(q > q_max):
+        # Written so that NaN fails it too: get_efficiency(pump1, array([nan])) returned [nan].
+        if not np.all((q >= q_min) & (q <= q_max)):
             raise ValueError(
-                f"pump flow {dV_pmp} m3/s is outside the catalog flow range [{q_min}, {q_max}] m3/s; "
+                f"pump flow {dV_pmp} m3/s is not a finite flow in the catalog flow range [{q_min}, {q_max}] m3/s; "
                 "the fitted efficiency curve is not valid there"
             )
         self.efficiency_coeffs = _fit_efficiency(
@@ -117,13 +119,16 @@ class Pump:
         Raises
         ------
         ValueError
-            If ``V_pmp`` is outside the catalog flow range (and not zero) or
-            ``dP_pmp`` is negative.
+            If ``V_pmp`` is not zero and not a finite flow in the catalog flow
+            range, or ``dP_pmp`` is not finite and non-negative.  The pressure
+            rise is checked before the zero-flow shortcut: ``get_power(pump1,
+            0.001, inf)`` returned inf and ``get_power(pump1, 0, nan)`` 0 W.  A
+            zero pressure rise is valid and gives 0 W.
         """
         V_pmp = as_python_float("V_pmp", V_pmp)
         dP_pmp = as_python_float("dP_pmp", dP_pmp)
-        if dP_pmp < 0:
-            raise ValueError(f"pump pressure rise {dP_pmp} Pa must be non-negative")
+        if not (math.isfinite(dP_pmp) and dP_pmp >= 0):
+            raise ValueError(f"pump pressure rise {dP_pmp} Pa must be finite and non-negative")
         if V_pmp == 0:
             return 0.0
         efficiency = self.get_efficiency(pump, V_pmp)

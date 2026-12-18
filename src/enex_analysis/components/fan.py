@@ -172,9 +172,10 @@ class Fan:
     def _check_in_catalog(fan, dV_fan):
         q_min, q_max = _flow_domain(fan)
         q = np.asarray(dV_fan, dtype=float)
-        if np.any(q < q_min) or np.any(q > q_max):
+        # Written so that NaN fails it too: ``nan < q_min`` is false, so get_pressure(fan, nan) returned NaN.
+        if not np.all((q >= q_min) & (q <= q_max)):
             raise ValueError(
-                f"fan flow {dV_fan} m3/s is outside the catalog flow range [{q_min}, {q_max}] m3/s; "
+                f"fan flow {dV_fan} m3/s is not a finite flow in the catalog flow range [{q_min}, {q_max}] m3/s; "
                 "the fitted curve is not valid there"
             )
 

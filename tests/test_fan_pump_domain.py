@@ -226,3 +226,40 @@ def test_breakpoints_reject_a_non_real_slope(bad):
     with pytest.raises(TypeError, match="slope"):
         FAN.monotone_breakpoints(FAN.fan1, bad)
 
+
+# --- Non-finite operands are rejected, never returned ---------------------------------------
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, np.array([np.nan]), np.array([1.5, np.inf])], ids=repr)
+def test_fan_curves_reject_non_finite_flows(bad):
+    """``get_pressure(fan1, nan)`` returned NaN: ordered comparisons are false for NaN."""
+    for method in (FAN.get_pressure, FAN.get_efficiency):
+        with pytest.raises(ValueError, match="fan flow"):
+            method(FAN.fan1, bad)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf, np.array([np.nan])], ids=repr)
+def test_pump_efficiency_rejects_non_finite_flows(bad):
+    """``get_efficiency(pump1, array([nan]))`` returned ``[nan]``."""
+    with pytest.raises(ValueError, match="pump flow"):
+        PUMP.get_efficiency(PUMP.pump1, bad)
+
+
+@pytest.mark.parametrize("flow", [0.001, 0.0])
+@pytest.mark.parametrize("pressure", [np.inf, np.nan, -1.0])
+def test_pump_power_rejects_an_invalid_pressure_rise_even_at_zero_flow(flow, pressure):
+    """``get_power(pump1, 0.001, inf)`` returned inf, and the zero-flow shortcut returned 0 W for inf or NaN."""
+    with pytest.raises(ValueError, match="pressure rise"):
+        PUMP.get_power(PUMP.pump1, flow, pressure)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_pump_power_rejects_a_non_finite_flow(bad):
+    with pytest.raises(ValueError, match="pump flow"):
+        PUMP.get_power(PUMP.pump1, bad, 50_000.0)
+
+
+def test_pump_power_at_zero_pressure_rise_is_zero():
+    """A zero pressure rise is a valid operating point: no hydraulic work, 0 W."""
+    assert PUMP.get_power(PUMP.pump1, 0.001, 0.0) == 0.0
+    assert PUMP.get_power(PUMP.pump2, 0.0, 0.0) == 0.0
