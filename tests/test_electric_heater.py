@@ -414,3 +414,33 @@ def test_surface_threshold_is_what_ends_the_march(monkeypatch):
         monkeypatch.setattr(module, "_SURFACE_ATOL", atol)
         steps[atol] = len(_heater(E_heater=564.8, dt=8576.0, T_init=51.7, c=50.0, D=0.0005).time)
     assert steps[1e-2] < steps[1e-6] < steps[1e-10]
+
+
+# --- Invalid physical inputs ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dt", [0.0, -10.0, math.inf, math.nan])
+def test_a_time_step_that_is_not_finite_and_positive_is_rejected(dt):
+    """``dt = inf`` returned a history of ``[nan, inf]`` times; ``dt = 0`` raised ``ZeroDivisionError``."""
+    heater = ElectricHeater()
+    heater.dt = dt
+    with pytest.raises(ValueError, match=r"ElectricHeater\.dt"):
+        heater.system_update()
+
+
+@pytest.mark.parametrize("name", ["T0", "T_mr", "T_init", "T_a_room"])
+@pytest.mark.parametrize("celsius", [-280.0, -273.15])
+def test_a_temperature_at_or_below_absolute_zero_is_rejected(name, celsius):
+    """``T0 = -280`` C ran and returned -19.9 W of body exergy destruction."""
+    heater = ElectricHeater()
+    setattr(heater, name, celsius)
+    with pytest.raises(ValueError, match=rf"ElectricHeater\.{name} .*absolute zero"):
+        heater.system_update()
+
+
+@pytest.mark.parametrize("name", list(ElectricHeater._SCALAR_INPUTS))
+def test_a_non_finite_heater_input_is_rejected_naming_it(name):
+    heater = ElectricHeater()
+    setattr(heater, name, math.nan)
+    with pytest.raises(ValueError, match=rf"ElectricHeater\.{name} must be finite"):
+        heater.system_update()

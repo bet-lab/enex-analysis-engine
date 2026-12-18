@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import brentq
 
-from .._inputs import as_python_floats
+from .._inputs import as_python_floats, require_finite
 from ..tmhp import calc_util as cu
 from ..tmhp.constants import sigma
 from ..tmhp.heat_transfer import calc_h_vertical_plate
@@ -99,7 +99,12 @@ class ElectricHeater:
         value (a non-real input raises :class:`TypeError`): with a NumPy
         ``float32`` ``E_heater`` the body temperature became float32 and the
         march stopped after 487 steps with a 1.6 W body energy error instead of
-        837 steps and 3e-9 W.
+        837 steps and 3e-9 W.  Every scalar input must then be finite, ``E_heater``
+        and ``dt`` positive, and ``T0``, ``T_mr``, ``T_init`` and ``T_a_room``
+        above absolute zero; otherwise :class:`ValueError` names the input
+        (``dt = inf`` returned a history of NaN times, ``dt = 0`` raised
+        :class:`ZeroDivisionError`, and ``T0 = -280`` °C ran to a negative body
+        exergy destruction of -19.9 W).
 
         Steady state is decided from the power the body still stores, which
         does not depend on ``dt``: the march ends when
@@ -119,8 +124,17 @@ class ElectricHeater:
         to reach steady state in that many steps raises it as well.
         """
         as_python_floats(self, self._SCALAR_INPUTS)
-        if not (math.isfinite(self.E_heater) and self.E_heater > 0):
+        require_finite(self, self._SCALAR_INPUTS)
+        if not self.E_heater > 0:
             raise ValueError(f"ElectricHeater.E_heater must be a positive finite power, got {self.E_heater} W")
+        if not self.dt > 0:
+            raise ValueError(f"ElectricHeater.dt must be a positive finite time step, got {self.dt} s")
+        for name in ("T0", "T_mr", "T_init", "T_a_room"):
+            if not cu.C2K(getattr(self, name)) > 0:
+                raise ValueError(
+                    f"ElectricHeater.{name} = {getattr(self, name)} °C is at or below absolute zero; "
+                    "absolute temperatures must be positive"
+                )
         # Temperature [K]
         self.T0_K = cu.C2K(self.T0)
         self.T_mr_K = cu.C2K(self.T_mr)
