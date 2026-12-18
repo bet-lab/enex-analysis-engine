@@ -31,7 +31,9 @@ from ._quality import (
 logger = logging.getLogger(__name__)
 
 CACHE_DIR = Path("00_data/.api_cache")
-CACHE_VERSION = "v3"
+# v4: files written by v3 may hold gaps bridged beyond max_gap_hours (pandas 3 indexes in
+# us/ms/s were measured as if in ns) and a fixed-offset index; they are never read.
+CACHE_VERSION = "v4"
 PAGE_SIZE = 999
 REQUEST_TIMEOUT_S = 30
 URL = "https://apis.data.go.kr/1480523/WaterQualityService/getRealTimeWaterQualityList"
@@ -204,7 +206,7 @@ def get_nier_water_temp(
     -------
     Reads or writes ``CACHE_DIR`` (the file name carries the format version and
     ``max_gap_hours``, so a call with another limit never reuses another call's
-    frame; caches from the older filling algorithm are not reused) and may issue HTTP requests.
+    frame; caches written by earlier format versions, including v3 files that may hold over-bridged gaps, are not reused) and may issue HTTP requests.
     A cache file whose ``Ts_C`` is entirely NaN is treated as a miss: it is
     deleted (with a log warning) and the data are fetched again.
 
