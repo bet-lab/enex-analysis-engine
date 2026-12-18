@@ -158,3 +158,14 @@ def test_fan_curves_of_a_numpy_flow_equal_the_python_float(name, kind):
     assert FAN.get_efficiency(fan, flow) == FAN.get_efficiency(fan, float(flow))
     assert FAN.get_pressure(fan, flow) == FAN.get_pressure(fan, float(flow))
     assert FAN.get_power(fan, flow) == FAN.get_power(fan, float(flow))
+
+
+@pytest.mark.parametrize("name", ["fan1", "fan2"])
+def test_fan_curves_of_a_narrow_array_are_evaluated_in_float64(name):
+    """An array flow is widened to float64 as well: a float16 array overflowed the cubic to inf/NaN."""
+    fan = FANS[name]
+    flows = np.array([1.5, 2.0], dtype=np.float16)
+    for method in (FAN.get_efficiency, FAN.get_pressure):
+        result = method(fan, flows)
+        assert result.dtype == np.float64
+        np.testing.assert_array_equal(result, method(fan, flows.astype(float)))
