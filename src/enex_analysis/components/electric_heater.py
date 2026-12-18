@@ -201,10 +201,12 @@ class ElectricHeater:
         balance does not close, the message gives that sensitivity and its
         conduction part ``A*K_cond * ulp(T_hb)``, which does not depend on
         ``dt`` (1.8e-9 W at 290 K for the default body).  The sensitivity is a
-        diagnostic, not a verdict: with the default body 10 mW solves at every
-        step from 3 s up, 3 mW (conduction part 6 times its 3e-10 W tolerance)
-        solves at 3 to 3600 s but not at 1 s or 1e5 s, and 1 mW at none of
-        1e-5 to 1e12 s.
+        diagnostic, not a verdict, and convergence near it holds step by step,
+        not over intervals of ``dt``: with the default body 3 mW (conduction
+        part 6 times its 3e-10 W tolerance) solved at ``dt`` = 3, 10, 30, 100
+        and 3600 s but not at 1, 3.5, 7, 777, 3500 or 1e5 s; 10 mW solved at
+        each of the 12 steps tried from 3 s to 1e12 s, and 1 mW at none of the
+        11 tried from 1e-5 s to 1e12 s.
         """
         as_python_floats(self, self._SCALAR_INPUTS)
         require_finite(self, self._SCALAR_INPUTS)
@@ -249,7 +251,7 @@ class ElectricHeater:
         )
         # Sensitivity of the body balance to one float64 spacing of the body temperature (a diagnostic, not a
         # bound on every rounding error): C*V/dt from the storage term, A*K_cond from the conduction term.
-        # Above the limit the balance may still close by rounding (3 mW closes at dt = 3 to 3600 s although
+        # Above the limit the balance may still close by rounding (3 mW closed at dt = 10 s but not at 7 s although
         # A*K_cond*ulp is 6 times the limit), so the message states the sensitivity and claims no outcome.
         spacing = math.ulp(self.T_hb)
         shift, floor = (a + b) * spacing, b * spacing
