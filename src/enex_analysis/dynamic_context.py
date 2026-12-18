@@ -2262,7 +2262,10 @@ def restored_on_failure() -> Iterator[None]:
     replacement is recorded and,
     on any exception, put back in reverse order before the exception
     propagates: a rejected configuration leaves every attribute as it was.
-    A nested block joins the outer one.  Effects: none when the block passes.
+    Undoing goes on past an entry that cannot be undone, so the others are
+    still put back; the block's own exception propagates (on Python 3.11+
+    with a note naming each attribute that could not be put back).  A
+    nested block joins the outer one.  Effects: none when the block passes.
     """
     if _STORE_JOURNAL.get() is not None:
         yield
@@ -2271,12 +2274,17 @@ def restored_on_failure() -> Iterator[None]:
     token = _STORE_JOURNAL.set(journal)
     try:
         yield
-    except BaseException:
+    except BaseException as exc:
         for owner, attr, old in reversed(journal):
-            if old is _ABSENT:
-                delattr(owner, attr)
-            else:
-                setattr(owner, attr, old)
+            try:
+                if old is _ABSENT:
+                    delattr(owner, attr)
+                else:
+                    setattr(owner, attr, old)
+            except Exception as undo:  # noqa: BLE001 - keep undoing the others
+                add_note = getattr(exc, "add_note", None)
+                if add_note is not None:
+                    add_note(f"could not put back {type(owner).__name__}.{attr}: {undo!r}")
         raise
     finally:
         _STORE_JOURNAL.reset(token)
@@ -2287,12 +2295,14 @@ def set_restorable(owner: Any, attr: str, value: Any) -> None:
 
     Outside such a block it is a plain assignment.  Every state a
     configuration check changes goes through here; an attribute that did not
-    exist before is removed again.
+    exist before is removed again.  The change is recorded only once the
+    assignment has succeeded, so a failed assignment leaves nothing to undo.
     """
+    old = getattr(owner, attr, _ABSENT)
+    setattr(owner, attr, value)
     journal = _STORE_JOURNAL.get()
     if journal is not None:
-        journal.append((owner, attr, getattr(owner, attr, _ABSENT)))
-    setattr(owner, attr, value)
+        journal.append((owner, attr, old))
 
 
 def store_real_numbers(
