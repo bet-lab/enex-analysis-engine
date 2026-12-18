@@ -1,16 +1,257 @@
-"""EB Scenario: Electric Boiler driven by PV + ESS with Grid/Dump integration."""
+"""Electric boiler supplied by PV + battery (ESS) through an inverter, with grid backup.
+
+Electricity routing per piece of a step (after the tank solve of that piece,
+which does not depend on it)::
+
+    PV → charge controller → DC bus ─┬→ inverter (η_inv) → AC load (heater + subsystems)
+                                     ├→ battery charge
+                                     └→ dump
+    battery discharge → DC bus;  grid → AC load (separate bus, not through the inverter)
+
+``E_inv_out = η_inv · E_dc_to_inv``; the grid covers ``load − E_inv_out``.
+A shortfall within :func:`grid_tolerance` of the load is round-off of the
+``/η · η`` round trip and is reported as no grid import; efficiencies whose
+denominator lies within that tolerance are NaN.
+"""
 
 from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from functools import partial
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from .dynamic_context import (
+    DESTRUCTION_TOL_W,
+    StepContext,
+    TankStepState,
+    _RunColumns,
+    finite_float,
+    store_real_numbers,
+)
 from .electric_boiler import ElectricBoiler
 from .tmhp import calc_util as cu
 from .tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
 
+#: Destruction columns summed into ``Xc_sys_tot``: the host's terms and
+#: ``Xc_sub``, the sum of the destructions every subsystem declares
+#: (:attr:`~enex_analysis.dynamic_context.SubsystemExergy.Xc`, e.g. a solar
+#: collector's ``Xc_stc``), each added exactly once.
+SYSTEM_DESTRUCTION_COLUMNS: tuple[str, ...] = (
+    "Xc_tank [W]",
+    "Xc_mix [W]",
+    "Xc_sub [W]",
+    "X_c_pv [W]",
+    "X_c_ctrl [W]",
+    "X_c_ess [W]",
+    "X_c_inv [W]",
+)
+
+GRID_REL_TOL: float = 1e-9
+"""Relative tolerance of the grid import against the AC load [-]."""
+
+PV_FRACTIONS: tuple[str, ...] = ("eta_pv", "eta_ctrl", "alp_pv")
+"""PV conversion efficiencies and absorptance, each finite in (0, 1]."""
+PV_POSITIVE: tuple[str, ...] = ("A_pv", "h_o", "T_ref_pv_K", "T_ctrl_K")
+"""PV area [m²], film coefficient [W/(m²K)] and temperatures [K], each finite and > 0."""
+PV_FINITE: tuple[str, ...] = ("beta_pv",)
+"""PV temperature coefficient [1/K], finite."""
+ESS_FRACTIONS: tuple[str, ...] = ("eta_ess_chg", "eta_ess_dis")
+"""Battery charge and discharge efficiencies, each finite in (0, 1]."""
+ESS_POSITIVE: tuple[str, ...] = ("C_ess_max", "T_ess_K")
+"""Battery capacity [J] and loss temperature [K], each finite and > 0."""
+ESS_SOC: tuple[str, ...] = ("SOC_min", "SOC_max", "SOC_init")
+"""Battery state-of-charge bounds and initial state, real numbers with ``0 <= SOC_min <= SOC_init <= SOC_max <= 1``."""
+PV_RESULT_KEYS: tuple[str, ...] = (
+    "I_sol_pv",
+    "T_pv_K",
+    "E_pv_out",
+    "E_ctrl_out",
+    "X_sol",
+    "X_pv_out",
+    "X_ctrl_out",
+    "X_c_pv",
+    "X_c_ctrl",
+    "X_l_pv",
+    "X_l_ctrl",
+)
+"""Terms read from the PV performance result, each a finite real number."""
+ESS_RESULT_KEYS: tuple[str, ...] = ("E_ess_chg", "E_ess_dis", "SOC_ess", "X_c_ess", "X_l_ess")
+"""Terms read from the battery charge or discharge result, each a finite real number."""
+
+
+def grid_tolerance(load: Any) -> Any:
+    """Grid-import tolerance [W]: ``GRID_REL_TOL · max(load, 1 W)``."""
+    return GRID_REL_TOL * np.maximum(load, 1.0)
+
+
+def _result_floats(device: str, result: Mapping[str, Any], keys: tuple[str, ...], where: str) -> dict[str, float]:
+    """The terms ``keys`` of a device result as Python floats, each checked as returned.
+
+    The type is checked before the conversion (:func:`finite_float`): a
+    NumPy ``float16`` output is read as its float (compared at its own
+    precision it would round the load it is compared with), and ``True``, a
+    complex number, a time span, NaN or infinity stops the run instead of
+    being published as a number.
+
+    Raises
+    ------
+    ValueError
+        If a term is missing or is not a finite real number; the message
+        names ``device``, the term and the piece (``where``).
+    """
+    out = {}
+    for key in keys:
+        if key not in result:
+            raise ValueError(f"{device} result lacks {key} {where}")
+        value = result[key]
+        number = finite_float(value)
+        if number is None:
+            raise ValueError(
+                f"{device} result {key} = {value!r} ({type(value).__name__}) is not a finite real number {where}"
+            )
+        out[key] = number
+    return out
+
+
+def _check_device(
+    prefix: str,
+    fractions: tuple[str, ...],
+    positive: tuple[str, ...],
+    finite: tuple[str, ...],
+    values: dict[str, float],
+) -> None:
+    """Range checks of a PV or battery's numbers, on the floats :func:`store_real_numbers` checked.
+
+    Raises
+    ------
+    ValueError
+        For a value outside its range (the message names ``prefix.field``) or,
+        for the battery, ``SOC_init`` outside [SOC_min, SOC_max].
+    """
+    for name in fractions:
+        value = values[name]
+        if not (math.isfinite(value) and 0.0 < value <= 1.0):
+            raise ValueError(f"{prefix}.{name} must be finite and in (0, 1], got {value}")
+    for name in positive:
+        value = values[name]
+        if not (math.isfinite(value) and value > 0.0):
+            raise ValueError(f"{prefix}.{name} must be finite and > 0, got {value}")
+    for name in finite:
+        value = values[name]
+        if not math.isfinite(value):
+            raise ValueError(f"{prefix}.{name} must be finite, got {value}")
+    if prefix != "ess":
+        return
+    soc_min, soc_max, soc_init = (values[n] for n in ESS_SOC)
+    if not 0.0 <= soc_min < soc_max <= 1.0:
+        raise ValueError(
+            f"ess.SOC_min and ess.SOC_max must satisfy 0 <= SOC_min < SOC_max <= 1, got ({soc_min}, {soc_max})"
+        )
+    if not soc_min <= soc_init <= soc_max:
+        raise ValueError(f"ess.SOC_init ({soc_init}) must lie in [SOC_min, SOC_max] = [{soc_min}, {soc_max}]")
+
 
 class EB_PV_ESS(ElectricBoiler):
+    """``ElectricBoiler`` whose electric load is served by PV, a battery and the grid.
+
+    Parameters
+    ----------
+    pv : PhotovoltaicSystem
+        TMHP PV + charge-controller model.
+    ess : EnergyStorageSystem, optional
+        Battery; by default a TMHP battery starting at its minimum state of
+        charge.  Its ``SOC_init`` must lie in ``[SOC_min, SOC_max]``; the state
+        of charge is reset to ``SOC_init`` at the start of every run.
+    eta_inv : float
+        Inverter efficiency in (0, 1].
+    T_inv_K : float
+        Inverter loss temperature [K]; finite and above 0 K.
+
+    Every device value the routing passes to TMHP is checked at
+    construction and at every run, the message naming the field
+    (``pv.eta_ctrl``, ``ess.SOC_max`` …): efficiencies and the PV
+    absorptance finite in (0, 1] (:data:`PV_FRACTIONS`,
+    :data:`ESS_FRACTIONS`), areas, capacity, film coefficient and
+    temperatures finite and above 0 (:data:`PV_POSITIVE`,
+    :data:`ESS_POSITIVE`), ``beta_pv`` finite and
+    ``0 <= SOC_min < SOC_max <= 1``.  ``pv_tilt`` and ``pv_azimuth`` are not
+    read by the pinned TMHP ``calc_performance``.
+    **kwargs
+        :class:`ElectricBoiler` parameters.
+
+    ``pv``, ``ess``, ``eta_inv`` and ``T_inv_K`` stay public attributes; they
+    are read and checked at the start of every run (a reassigned device or a
+    changed setting applies from the next run).
+
+    Raises
+    ------
+    TypeError
+        If ``pv`` is not a ``PhotovoltaicSystem``.
+    ValueError
+        For an invalid PV or battery rating, an infeasible initial state of
+        charge, inverter efficiency or inverter temperature.
+
+    Notes
+    -----
+    The routing runs once per piece of a step (pieces only differ when a
+    schedule changes within the step): the battery is charged or discharged
+    for each piece's width and ``SOC_ess`` of a step row is its end state.
+    Before a piece is published its PV, battery and inverter ledger values
+    must be finite, the charge-controller, battery and inverter destructions
+    not negative beyond :data:`~enex_analysis.dynamic_context.DESTRUCTION_TOL_W`
+    and the state of charge within its bounds; otherwise the run stops.  The
+    PV cell destruction ``X_c_pv`` is only checked for finiteness: the pinned
+    TMHP radiation-entropy correlation makes it slightly negative at
+    near-zero irradiance (−2.3e-6 W at 1e-6 W/m² direct and diffuse).
+    ``Xc_sub`` is the sum of the destructions the subsystems declare
+    (:attr:`~enex_analysis.dynamic_context.SubsystemExergy.Xc`).
+    A run that fails leaves the battery at the state of charge it had before.
+    A steady snapshot (``analyze_steady``) carries no PV or battery state, so
+    it has no exergy columns.
+    """
+
+    _progress_desc = "EB_PV_ESS Simulating"
+    _AUGMENT_COLUMNS = (
+        "I_sol_pv [W/m2]",
+        "T_pv [°C]",
+        "E_pv_out [W]",
+        "E_ctrl_out [W]",
+        "X_sol [W]",
+        "X_pv_out [W]",
+        "X_ctrl_out [W]",
+        "X_c_pv [W]",
+        "X_c_ctrl [W]",
+        "X_l_pv [W]",
+        "X_l_ctrl [W]",
+        "E_ess_chg [W]",
+        "E_ess_dis [W]",
+        "SOC_ess [-]",
+        "X_c_ess [W]",
+        "X_l_ess [W]",
+        "E_dc_to_inv [W]",
+        "E_inv_out [W]",
+        "E_grid_import [W]",
+        "E_dump [W]",
+        "X_c_inv [W]",
+        "X_l_inv [W]",
+    )
+    _LEDGER_COLUMNS = (
+        *ElectricBoiler._LEDGER_COLUMNS,
+        "Xc_sub [W]",
+        "X_tot_sys [W]",
+        "Xc_sys_tot [W]",
+        "cop_grid [-]",
+        "ex_eff_sys [-]",
+    )
+    _AGGREGATION = {"SOC_ess [-]": "last"}  # noqa: RUF012 - read-only class constant
+    _RATIO_COLUMNS = (*ElectricBoiler._RATIO_COLUMNS, "cop_grid [-]", "ex_eff_sys [-]")
+    _STEP_TOTAL_COLUMNS = ("X_tot_sys [W]", "Xc_sys_tot [W]")
+    _SUBSYSTEM_DESTRUCTION_COLUMN = "Xc_sub [W]"
+
     def __init__(
         self,
         *,
@@ -20,104 +261,222 @@ class EB_PV_ESS(ElectricBoiler):
         T_inv_K: float = 313.15,
         **kwargs,
     ) -> None:
-        if not isinstance(pv, PhotovoltaicSystem):
-            raise TypeError("pv must be a PhotovoltaicSystem instance")
-        super().__init__(**kwargs)
-        self._pv = pv
-        self._ess = ess if ess is not None else EnergyStorageSystem()
-        self._eta_inv = eta_inv
-        self._T_inv_K = T_inv_K
+        """Store the electrical devices and build (and validate) the electric boiler."""
         self.pv = pv
+        self.ess = ess if ess is not None else EnergyStorageSystem(SOC_init=EnergyStorageSystem.SOC_min)
+        self.eta_inv = eta_inv
+        self.T_inv_K = T_inv_K
+        super().__init__(**kwargs)
 
-    def _needs_solar_input(self) -> bool:
-        return True
+    def _validate_parameters(self) -> None:
+        """Electric-boiler parameters plus the PV, battery and inverter settings (at every run).
 
-    def _get_activation_flags(self, hour_of_day: float) -> dict[str, bool]:
-        return {}
+        Raises
+        ------
+        TypeError
+            If ``pv`` is not a ``PhotovoltaicSystem`` or ``ess`` not an
+            ``EnergyStorageSystem``.
+        ValueError
+            For a PV or battery number that is not a real number or lies
+            outside its range (see the class docstring; the message names the
+            field), ``eta_inv`` outside (0, 1] or ``SOC_init`` outside
+            [SOC_min, SOC_max].  The device's numbers are checked as given,
+            then range-checked as floats, and only then is a number that is
+            not already a plain Python ``float`` or ``int`` stored back on
+            the device as its Python float (:func:`store_real_numbers` with
+            ``device``), so the TMHP device computes with the floats, a
+            device rejected by its own check is left as it was, and a later
+            failure leaves the numbers already stored as their floats
+            (``float(value)``, the same value for every NumPy float).
+        """
+        super()._validate_parameters()
+        if not isinstance(self.pv, PhotovoltaicSystem):
+            raise TypeError(f"pv must be a PhotovoltaicSystem instance, got {type(self.pv)!r}")
+        if not isinstance(self.ess, EnergyStorageSystem):
+            raise TypeError(f"ess must be an EnergyStorageSystem instance, got {type(self.ess)!r}")
+        if not 0 < self.eta_inv <= 1:
+            raise ValueError(f"eta_inv must be in (0, 1], got {self.eta_inv}")
+        for prefix, device, fractions, positive, finite in (
+            ("pv", self.pv, PV_FRACTIONS, PV_POSITIVE, PV_FINITE),
+            ("ess", self.ess, ESS_FRACTIONS, ESS_POSITIVE, ()),
+        ):
+            names = (*fractions, *positive, *finite, *(ESS_SOC if prefix == "ess" else ()))
+            check = partial(_check_device, prefix, fractions, positive, finite)
+            store_real_numbers(device, {name: f"{prefix}.{name}" for name in names}, check=check, device=True)
 
-    def _run_subsystems(self, ctx, ctrl, dt, T_tank_w_in_K) -> dict[str, dict]:
-        self._current_dt = dt
-        return {}
+    def _number_fields(self) -> dict[str, str]:
+        """Electric-boiler numbers plus the inverter efficiency and loss temperature."""
+        return {**super()._number_fields(), "eta_inv": "eta_inv", "T_inv_K": "T_inv_K"}
 
-    def _augment_results(self, base_result: dict, ctx, ctrl, sub_states: dict, T_solved_K: float) -> dict:
-        eb_res = super()._augment_results(base_result, ctx, ctrl, sub_states, T_solved_K)
+    def _temperatures_K(self) -> dict[str, float]:
+        """Electric-boiler temperatures plus the inverter loss temperature [K]."""
+        return {**super()._temperatures_K(), "T_inv_K": self.T_inv_K}
 
-        e_heater = float(eb_res.get("E_heater [W]", 0.0))
-        E_eb_load = 0.0 if np.isnan(e_heater) else e_heater
+    def _steady_exergy_blocker(self) -> str | None:
+        """The PV, battery and inverter routing exists only in dynamic runs."""
+        return super()._steady_exergy_blocker() or (
+            "the PV, battery and inverter routing (X_sol, E_grid_import, ...) is computed only by analyze_dynamic"
+        )
 
-        dt = getattr(self, "_current_dt", 3600.0)
+    def _reset_run_state(self) -> None:
+        """Restore the battery to its initial state of charge before a run."""
+        self.ess.SOC_ess = self.ess.SOC_init
+
+    def _save_run_state(self) -> Any:
+        """The battery and its state of charge before the run (``None`` for a device that is no battery)."""
+        return (self.ess, self.ess.SOC_ess) if isinstance(self.ess, EnergyStorageSystem) else None
+
+    def _restore_run_state(self, saved: Any) -> None:
+        """Put the battery back to the state of charge it had before a failed run."""
+        if saved is not None:
+            ess, soc = saved
+            ess.SOC_ess = soc
+
+    def _augment_results(self, row: dict, ctx: StepContext, state: TankStepState) -> dict:
+        """Route the piece's AC load (``E_tot``) through PV, battery and grid.
+
+        Result: ``row`` with PV, battery and routing columns.  Effects: updates
+        the battery state of charge (one charge or discharge call per piece,
+        over the piece width ``state.dt``).  The terms read from the PV
+        performance and from the charge or discharge result are checked as
+        returned and used as their Python floats (:func:`_result_floats`) by
+        the routing, the DC balance, the state-of-charge bounds and the row.
+
+        Raises
+        ------
+        ValueError
+            If a PV or battery result term is missing or not a finite real
+            number, or the ledger fails :meth:`_check_ledger`.
+        """
+        load = float(row["E_tot [W]"])
+        dt = state.dt
         T0_K = ctx.T0_K
-        pv_r = self._pv.calc_performance(ctx.I_DN, ctx.I_dH, T0_K)
-        E_ctrl_out: float = pv_r["E_ctrl_out"]
+        where = f"in the piece starting at {ctx.current_time_s} s"
+        pv_r = _result_floats(
+            "PV performance", self.pv.calc_performance(ctx.I_DN, ctx.I_dH, T0_K), PV_RESULT_KEYS, where
+        )
+        E_ctrl_out = pv_r["E_ctrl_out"]
+        E_dc_req: float = load / self.eta_inv
 
-        E_dc_req: float = E_eb_load / self._eta_inv if self._eta_inv > 0 else 0.0
-
-        if E_eb_load == 0.0:
-            E_dc_to_inv = 0.0
-            ess_r = self._ess.charge(E_ctrl_out, dt, T0_K)
-            E_dump = max(0.0, E_ctrl_out - ess_r["E_ess_chg"])
-            E_grid_import = 0.0
-        elif E_ctrl_out >= E_dc_req:
+        if E_ctrl_out >= E_dc_req:
             E_dc_to_inv = E_dc_req
-            E_dc_excess = E_ctrl_out - E_dc_req
-            ess_r = self._ess.charge(E_dc_excess, dt, T0_K)
-            E_dump = max(0.0, E_dc_excess - ess_r["E_ess_chg"])
-            E_grid_import = 0.0
+            ess_r = _result_floats(
+                "battery charge", self.ess.charge(E_ctrl_out - E_dc_req, dt, T0_K), ESS_RESULT_KEYS, where
+            )
+            E_dump = max(0.0, E_ctrl_out - E_dc_req - ess_r["E_ess_chg"])
         else:
-            E_dc_to_inv_from_pv = E_ctrl_out
-            E_ess_needed = E_dc_req - E_dc_to_inv_from_pv
-            ess_r = self._ess.discharge(E_ess_needed, dt, T0_K)
-            E_dc_to_inv = E_dc_to_inv_from_pv + ess_r["E_ess_dis"]
+            ess_r = _result_floats(
+                "battery discharge", self.ess.discharge(E_dc_req - E_ctrl_out, dt, T0_K), ESS_RESULT_KEYS, where
+            )
+            E_dc_to_inv = E_ctrl_out + ess_r["E_ess_dis"]
             E_dump = 0.0
-            E_inv_out_available = self._eta_inv * E_dc_to_inv
-            E_grid_import = max(0.0, E_eb_load - E_inv_out_available)
+        E_inv_out = self.eta_inv * E_dc_to_inv
+        E_grid_import = load - E_inv_out
+        if E_grid_import <= grid_tolerance(load):
+            # PV and battery cover the load; any remainder is round-off of load/η·η.
+            E_grid_import = 0.0
 
-        E_inv_out = min(self._eta_inv * E_dc_to_inv + E_grid_import, E_eb_load)
-        Q_l_inv = (1.0 - self._eta_inv) * E_dc_to_inv
-        S_l_inv = Q_l_inv / self._T_inv_K
-        X_l_inv = Q_l_inv - S_l_inv * T0_K
-        X_c_inv = S_l_inv * T0_K
+        Q_l_inv = (1.0 - self.eta_inv) * E_dc_to_inv
+        S_l_inv = Q_l_inv / self.T_inv_K
+        ledger = {
+            **{c: pv_r[c] for c in ("I_sol_pv", "E_pv_out", "X_sol", "X_pv_out", "X_ctrl_out", "X_l_pv", "X_l_ctrl")},
+            **{c: ess_r[c] for c in ("E_ess_chg", "E_ess_dis", "X_l_ess")},
+            "T_pv_K": pv_r["T_pv_K"],
+            "E_ctrl_out": E_ctrl_out,
+            "E_dc_to_inv": E_dc_to_inv,
+            "E_inv_out": E_inv_out,
+            "E_grid_import": E_grid_import,
+            "E_dump": E_dump,
+            "X_c_pv": pv_r["X_c_pv"],
+        }
+        destruction = {"X_c_ctrl": pv_r["X_c_ctrl"], "X_c_ess": ess_r["X_c_ess"], "X_c_inv": S_l_inv * T0_K}
+        self._check_ledger(ctx, ledger, destruction, ess_r["SOC_ess"])
+        row.update(
+            {
+                "I_sol_pv [W/m2]": pv_r["I_sol_pv"],
+                "T_pv [°C]": cu.K2C(pv_r["T_pv_K"]),
+                "E_pv_out [W]": pv_r["E_pv_out"],
+                "E_ctrl_out [W]": E_ctrl_out,
+                "X_sol [W]": pv_r["X_sol"],
+                "X_pv_out [W]": pv_r["X_pv_out"],
+                "X_ctrl_out [W]": pv_r["X_ctrl_out"],
+                "X_c_pv [W]": pv_r["X_c_pv"],
+                "X_c_ctrl [W]": pv_r["X_c_ctrl"],
+                "X_l_pv [W]": pv_r["X_l_pv"],
+                "X_l_ctrl [W]": pv_r["X_l_ctrl"],
+                "E_ess_chg [W]": ess_r["E_ess_chg"],
+                "E_ess_dis [W]": ess_r["E_ess_dis"],
+                "SOC_ess [-]": ess_r["SOC_ess"],
+                "X_c_ess [W]": ess_r["X_c_ess"],
+                "X_l_ess [W]": ess_r["X_l_ess"],
+                "E_dc_to_inv [W]": E_dc_to_inv,
+                "E_inv_out [W]": E_inv_out,
+                "E_grid_import [W]": E_grid_import,
+                "E_dump [W]": E_dump,
+                "X_c_inv [W]": S_l_inv * T0_K,
+                "X_l_inv [W]": Q_l_inv - S_l_inv * T0_K,
+            }
+        )
+        return row
 
-        pv_cols = {
-            "I_sol_pv [W/m2]": pv_r["I_sol_pv"],
-            "T_pv [°C]": cu.K2C(pv_r["T_pv_K"]),
-            "E_pv_out [W]": pv_r["E_pv_out"],
-            "E_ctrl_out [W]": E_ctrl_out,
-            "X_sol [W]": pv_r["X_sol"],
-            "X_pv_out [W]": pv_r["X_pv_out"],
-            "X_ctrl_out [W]": pv_r["X_ctrl_out"],
-            "X_c_pv [W]": pv_r["X_c_pv"],
-            "X_c_ctrl [W]": pv_r["X_c_ctrl"],
-            "X_l_pv [W]": pv_r["X_l_pv"],
-            "X_l_ctrl [W]": pv_r["X_l_ctrl"],
-        }
-        ess_cols = {
-            "E_ess_chg [W]": ess_r["E_ess_chg"],
-            "E_ess_dis [W]": ess_r["E_ess_dis"],
-            "SOC_ess [-]": ess_r["SOC_ess"],
-            "X_c_ess [W]": ess_r["X_c_ess"],
-            "X_l_ess [W]": ess_r["X_l_ess"],
-        }
-        route_cols = {
-            "E_inv_out [W]": E_inv_out,
-            "E_grid_import [W]": E_grid_import,
-            "E_dump [W]": E_dump,
-            "X_c_inv [W]": X_c_inv,
-            "X_l_inv [W]": X_l_inv,
-        }
-        eb_res.update(pv_cols)
-        eb_res.update(ess_cols)
-        eb_res.update(route_cols)
-        return eb_res
+    def _check_ledger(self, ctx: StepContext, ledger: dict, destruction: dict, soc: float) -> None:
+        """Reject a piece whose PV, battery or inverter ledger is not physical, before it is published.
 
-    def _postprocess(self, df: pd.DataFrame) -> pd.DataFrame:
+        Raises
+        ------
+        ValueError
+            If a ledger value or destruction is not finite, a destruction is
+            negative beyond :data:`DESTRUCTION_TOL_W`, or the state of charge
+            leaves ``[SOC_min, SOC_max]`` beyond round-off (the message names
+            the value and the piece).
+        """
+        where = f"in the piece starting at {ctx.current_time_s} s"
+        for name, value in {**ledger, **destruction}.items():
+            if not math.isfinite(value):
+                raise ValueError(f"PV/battery ledger value {name} is not finite ({value}) {where}")
+        for name, value in destruction.items():
+            if value < -DESTRUCTION_TOL_W:
+                raise ValueError(
+                    f"PV/battery destruction {name} = {value:.6g} W is negative beyond the round-off tolerance "
+                    f"{DESTRUCTION_TOL_W} W {where}"
+                )
+        lo, hi = self.ess.SOC_min, self.ess.SOC_max
+        if not (math.isfinite(soc) and lo - 1e-12 <= soc <= hi + 1e-12):
+            raise ValueError(f"battery SOC_ess = {soc} left [SOC_min, SOC_max] = [{lo}, {hi}] {where}")
+
+    def _postprocess(self, df: pd.DataFrame, columns: _RunColumns, *, snapshot: bool = False) -> pd.DataFrame:
+        """Electric-boiler exergy plus the system totals of :meth:`_system_totals`."""
         if df.empty:
             return df
-        df = super()._postprocess(df)
-        df["X_tot_sys [W]"] = df["X_sol [W]"].fillna(0) + df["E_grid_import [W]"].fillna(0)
-        if "X_uv [W]" in df.columns:
-            df["X_tot_sys [W]"] += df["X_uv [W]"].fillna(0)
-        df["Xc_sys_tot [W]"] = df.filter(regex=r"^Xc_").sum(axis=1)
-        df["cop_grid [-]"] = df["Q_tank_w_out [W]"] / df["E_grid_import [W]"].replace(0, np.nan)
-        df["ex_eff_sys [-]"] = (df["Xst_tank [W]"] + df["X_mix_w_out [W]"]) / df["X_tot_sys [W]"].replace(0, np.nan)
+        return self._system_totals(super()._postprocess(df, columns, snapshot=snapshot))
+
+    def _system_totals(self, df: pd.DataFrame) -> pd.DataFrame:
+        """System input and destruction totals of every row (in place).
+
+        Result: ``X_tot_sys = X_sol + E_grid_import`` and ``Xc_sys_tot`` the
+        sum of :data:`SYSTEM_DESTRUCTION_COLUMNS` (a NaN in any term gives
+        NaN, it is never skipped): the host's tank, valve, PV,
+        charge-controller, battery and inverter destructions and ``Xc_sub``,
+        the destructions every subsystem declared.  Both are linear in their
+        terms, so on a split row they equal the time average of the pieces'
+        totals exactly.
+        """
+        df["X_tot_sys [W]"] = df["X_sol [W]"] + df["E_grid_import [W]"]
+        df["Xc_sys_tot [W]"] = df[list(SYSTEM_DESTRUCTION_COLUMNS)].sum(axis=1, skipna=False)
+        return df
+
+    def _ratio_columns(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Electric-boiler efficiency plus ``cop_grid`` and ``ex_eff_sys`` (definitions unchanged).
+
+        Both are NaN where their denominator is within :func:`grid_tolerance`
+        of the row's load.
+        """
+        if df.empty:
+            return df
+        df = super()._ratio_columns(df)
+        tol = grid_tolerance(df["E_tot [W]"])
+        grid = df["E_grid_import [W]"].where(df["E_grid_import [W]"].abs() > tol)
+        x_tot = df["X_tot_sys [W]"].where(df["X_tot_sys [W]"].abs() > tol)
+        df["cop_grid [-]"] = df["Q_tank_w_out [W]"] / grid
+        df["ex_eff_sys [-]"] = (df["Xst_tank [W]"] + df["X_mix_w_out [W]"]) / x_tot
         return df

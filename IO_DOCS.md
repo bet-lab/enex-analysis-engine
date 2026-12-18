@@ -85,87 +85,51 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 
 ### `ElectricBoiler`
 
-전기 히터를 사용하는 온수 보일러 시스템을 모델링합니다. 시스템은 온수 탱크와 혼합 밸브로 구성됩니다.
+`enex_analysis.electric_boiler.ElectricBoiler` — 전기 히터가 완전혼합 저탕조를 데우고 3방 혼합 밸브가 상수(mains) 우회수와 섞어 급탕하는 모델입니다. 동적 해석은 아래 [동적 저장 탱크 모델](#동적-저장-탱크-모델)의 공용 엔진을 씁니다.
 
-#### 입력 파라미터 (`__post_init__`)
+#### 생성자 (키워드 전용)
 
-**온도 파라미터 [°C]:**
-- `T_w_tank` (float, 기본값: 60): 탱크 내 온수 온도
-- `T_w_sup` (float, 기본값: 10): 공급수 온도
-- `T_w_serv` (float, 기본값: 45): 사용 온수 온도
-- `T0` (float, 기본값: 0): 기준 온도 (환경 온도)
+- `heater_capacity` [W], `V_tank_full` [m³], `T_sup_w_C` (밸브 우회 상수 온도) [°C], `T_tank_w_lower_bound_C`·`T_tank_w_upper_bound_C` (온도조절기 하한·상한) [°C], `T_tank_w_in_C` (보충수 입구) [°C], `T_mix_w_out_C` (급탕 목표) [°C], `dV_mix_w_out_max` (사용 비율 1일 때 급탕 유량) [m³/s] — 필수.
+- `UA_tank` [W/K] (기본 0), `on_schedule` (`{"winter": [(시작_h, 끝_h), …]}`, 기본 하루 종일). 운전 창이 스텝 중간에 열리거나 닫히면 그 시각에서 스텝을 나누므로, 히터는 창 안의 구간에서만 켜질 수 있습니다(아래 [부분 구간](#스텝-안의-부분-구간)).
+- 벽 열용량: `C_tank_empty` [J/K] 는 수위에 비례하지 않는 벽 열용량입니다. `M_tank_empty` [kg] 는 `c_tank_wall` [J/(kg·K)] 와 함께 줄 때만 열용량(`M·c`)으로 더해지며, 물의 비열을 곱하지 않습니다. `c_tank_wall` 없이 `M_tank_empty` 만 주면 `ValueError` 입니다.
+- 보충 정책: `tank_always_full` (기본 `True`), `prevent_simultaneous_flow` (기본 **`False`**), `dV_tank_w_in_refill` [m³/s], `tank_level_lower_bound`·`tank_level_upper_bound` (기본 0.2·0.8), `tank_level_min` (기본 0.05). 지연 보충 모드(`prevent_simultaneous_flow=True` 또는 `tank_always_full=False`)에서는 양수 `dV_tank_w_in_refill` 이 없으면 생성 시 `ValueError` 입니다. `tank_always_full=False` 에서 `tank_level_lower_bound` 가 `tank_level_min` 보다 낮아도 `ValueError` 입니다(유출이 `tank_level_min` 에서 멈춰 보충이 시작되지 않으므로).
+- `subsystems` — `{이름: 서브시스템}` (예: TMHP `UVLamp`). 결합 계약은 아래 동적 절을 따릅니다. 집열기와 UV 램프는 종류마다 하나만 받습니다. 같은 종류를 둘 주면 결과 열 이름이 겹쳐 서로 덮이므로 생성 시 `ValueError` 입니다. 이름이 만드는 열(`Q_sub_<이름> [W]`, `E_sub_<이름> [W]`)이 공통 결과 열과 같아도(예: 이름 `tank` → `Q_sub_tank [W]`) 생성 시 `ValueError` 입니다. 공개 속성 `subsystems` 로 남으며, 실행마다 그 장치와 현재 정격을 읽어 같은 검사를 합니다.
+- 구성요소 온도(`T_sup_w_C`, `T_tank_w_in_C`, `T_mix_w_out_C`, 온도조절기 하한·상한)는 유한하고 0 K 초과여야 하며, 하한이 상한보다 높으면 안 됩니다. 밸브가 섞을 수 있으면(우회 상수 `T_sup_w_C` 가 급탕 목표 `T_mix_w_out_C` 보다 낮으면) 보충수 `T_tank_w_in_C` 는 우회 상수보다 차가우면 안 됩니다. 더 차가운 보충수는 스텝 수지에 끝 온도를 여럿 허용하므로(아래 [3방 혼합 밸브](#3방-혼합-밸브)), 두 온도와 그 이유를 담은 `ValueError` 입니다. 우회 상수가 목표 이상이면 밸브가 섞지 않으므로 보충수 온도를 묻지 않습니다. 생성 시와 `analyze_steady`·`analyze_dynamic` 호출마다 설정 전체를 다시 검사하므로(`validate_configuration`), 생성 뒤 속성을 바꿔도 `ValueError` 로 걸립니다. 검사 대상은 탱크 제원, 보충 방식, 구성요소 온도, 급탕 유량 `dV_mix_w_out_max`, 히터 출력 `heater_capacity` 이고, `GasBoilerTank` 은 `T_exh`·보충수 입구 `T_tank_w_in_K`·`eta_comb`·`burner_capacity`, `EB_PV_ESS` 는 `T_inv_K`·인버터 효율·초기 충전 상태도 같은 검사를 받습니다. 장치 설정도 실행마다 공개 속성에서 새로 읽고 그때 검사합니다. 모델이 따로 복사해 두는 장치 설정은 없습니다. `subsystems`, `stc`·`uv`·`stc_mode`·`stc_schedule`(`SolarAssistedGasBoiler` 는 `preheat_schedule`)·`T_stc_w_max_C`, `pv`·`ess`·`eta_inv`·`T_inv_K`, 집열기 정격 `dV_stc_w`(양수·유한)·`E_stc_pump`(유한·0 이상), UV 램프의 출력·노출 시간·점등 횟수, 운전 창(히터·버너 `on_schedule`, 집열기 `stc_schedule`·`preheat_schedule`)이 그렇습니다. 점등 횟수 `num_switching` 은 정수로 바꾸기 전에 유한한 0 이상의 정수인지 보므로 −1, 1.9, 무한대는 `ValueError` 이고 0 은 됩니다. 운전 창은 `analyze_steady` 도 거치는 공통 검사에서 보므로, 시각이 NaN 인 창은 정상·동적 호출 모두 그 설정 이름을 담은 `ValueError` 입니다. 그래서 장치를 바꿔 끼우거나 정격을 바꾸면 다음 실행부터 그 값을 쓰고, 잘못된 값이면 그 속성 이름을 담은 `ValueError`(장치 종류가 틀리면 `TypeError`)입니다. 켈빈 값(`T_sup_w_K` 등)은 섭씨 속성에서 그때그때 계산하므로, 섭씨 속성을 바꾸면 다음 호출부터 그 값을 씁니다. `analyze_steady` 는 인자 `T_tank_w`·`T0` 도 유한하고 0 K 초과여야 하고 `Q_heat_target` 은 유한해야 합니다. 온도와 정격(히터·버너 출력, 연소 효율, PV·배터리 값, `eta_inv`)은 범위를 보기 전에 실수인지 봅니다. 섭씨로 주는 온도(`T_sup_w_C`·`T_exh` 등, `analyze_steady` 의 `T_tank_w`·`T0`, `analyze_dynamic` 의 `T_tank_w_init_C`)는 켈빈으로 바꾸기 전에 봅니다(`True + 273.15` 가 274.15 K 로 통과하지 않게). `bool`, 문자열, `None`, 복소수는 그 이름과 `must be a real number` 를 담은 `ValueError` 입니다(문자열 `'0.9'` 가 변환 뒤 범위 검사를 지나 동적 실행에서 이름 없는 `TypeError` 로 멈추던 일을 막음). `int`·`float` 와 NumPy 정수·실수는 됩니다.
+- `C_tank` 속성은 가득 찬 탱크의 총 열용량 `C_wall + ρ c V_full` [J/K] 입니다.
 
-**유량 파라미터:**
-- `dV_w_serv` (float, 기본값: 1.2): 사용 유량 [L/min]
+#### `analyze_steady(T_tank_w, T0, Q_heat_target, return_dict=True)`
 
-**탱크 기하학적 파라미터:**
-- `r0` (float, 기본값: 0.2): 탱크 내부 반경 [m]
-- `H` (float, 기본값: 0.8): 탱크 높이 [m]
+정격 출력 스냅숏입니다. `Q_heat_target > 0` 이면 히터가 정격 `heater_capacity` 로 켜지고(출력 변조 없음), 탱크 수지는 풀지 않으며 손실은 0 으로 보고합니다. 스냅숏에는 엑서지 열이 이미 들어 있습니다(dict 와 `return_dict=False` 의 한 행 DataFrame 모두, 열과 순서가 같음). 시작 상태가 없으므로 `Xst_tank = 0` 이고, 유량이 없으므로(NaN) 유량에 기대는 항(`Xc_tank`, `X_eff_sys` 등)은 NaN 입니다. 서브시스템(집열기·UV 램프)이 붙었거나 PV 배선이 있는 모델(`EB_PV_ESS`)은 그 장치의 상태가 동적 해석에서만 생기므로 스냅숏에 엑서지 열을 넣지 않습니다(값을 지어내지 않음).
 
-**탱크 열적 파라미터:**
-- `x_shell` (float, 기본값: 0.01): 쉘 두께 [m]
-- `x_ins` (float, 기본값: 0.10): 단열재 두께 [m]
-- `k_shell` (float, 기본값: 25): 쉘 열전도율 [W/mK]
-- `k_ins` (float, 기본값: 0.03): 단열재 열전도율 [W/mK]
-- `h_o` (float, 기본값: 15): 전체 열전달 계수 [W/m²K]
+#### `analyze_dynamic(simulation_period_sec, dt_s, T_tank_w_init_C, dhw_usage_schedule, T0_schedule, I_DN_schedule=None, I_dH_schedule=None, T_sup_w_schedule=None, tank_level_init=1.0, result_save_csv_path=None)`
 
-#### 출력 속성 (`system_update()` 후)
+- `simulation_period_sec` 는 `dt_s` 로 나누어떨어져야 합니다(아니면 `ValueError`). 둘 다 어떤 계산보다 먼저 실수인지 보고(`bool`·문자열은 `ValueError`), 유한한 양수여야 합니다. 정수(`int`, NumPy 정수)는 Python `int` 로, 그 밖의 실수는 Python `float` 로 바꿔 나누어떨어짐·시간 격자·`time`·`dt` 에 그 값만 씁니다. 예전에는 `dt_s = np.float16(600)` 이면 `7201 % np.float16(600)` 이 0.0 이라 7,201 s 가 7,200 s 로 돌았고, 하루(86,400 s)는 float16 범위를 넘어 실패했습니다. 직화식 `GasBoiler` 도 같습니다.
+- 모든 스케줄은 스텝마다 유한한 값 하나이며, 길이가 맞지 않거나 NaN·무한대가 있으면 `ValueError` 입니다. 일사(`I_DN`·`I_dH`)는 0 이상, 사점·상수 온도는 0 K 초과여야 합니다.
+- `T_sup_w_schedule` [°C] 를 주면 그 스텝의 상수 온도가 밸브 우회수와 보충수 입구에 함께 쓰입니다(없으면 생성자의 `T_sup_w_C`·`T_tank_w_in_C`). 이때 보충수와 우회수가 같으므로 보충수 조건은 늘 맞습니다.
+- 히터는 각 부분 구간의 시작 온도로 켜고 끄며, 구간 안에서 상한에 닿으면 꺼집니다. 보고하는 `E_heater` 는 구간 전력의 스텝 시간 평균입니다. 구간 안에서 꺼진 히터는 다음 구간(스텝)을 꺼진 상태로 시작합니다. 온도조절기 경계 비교에는 1e-9 K 허용오차를 둡니다.
+- 엑서지 효율 `X_eff_sys = X_mix_w_out / X_tot` (정의는 바꾸지 않았습니다. `X_tot = E_heater + 서브시스템 구입 전력`).
 
-**계산된 유량:**
-- `dV_w_sup_tank` (float): 탱크로 공급되는 유량 [m³/s]
-- `dV_w_sup_mix` (float): 혼합 밸브로 공급되는 유량 [m³/s]
-- `alp` (float): 유량 비율 [-]
+#### 하이브리드
 
-**에너지 항목:**
-- `E_heater` (float): 전기 히터 입력 전력 [W]
-- `Q_w_tank` (float): 탱크에서 나가는 열전달률 [W]
-- `Q_w_sup_tank` (float): 탱크로 들어가는 열전달률 [W]
-- `Q_l_tank` (float): 탱크 열손실 [W]
-- `Q_w_serv` (float): 사용 온수의 열전달률 [W]
-
-**엑서지 효율:**
-- `X_eff` (float): 전체 엑서지 효율 [-]
-
-**밸런스 딕셔너리:**
-- `energy_balance` (dict): 에너지 밸런스 (서브시스템별)
-- `entropy_balance` (dict): 엔트로피 밸런스 (서브시스템별)
-- `exergy_balance` (dict): 엑서지 밸런스 (서브시스템별)
-
-**밸런스 구조:**
-```python
-balance = {
-    "subsystem_name": {
-        "in": {"term1": value1, "term2": value2, ...},
-        "out": {"term3": value3, ...},
-        "con": {"term4": value4, ...},  # exergy만 해당
-        "gen": {"term5": value5, ...}   # entropy만 해당
-    }
-}
-```
-
-#### 물리적 의미
-
-전기 보일러 시스템의 에너지 밸런스:
-
-$$E_{heater} + Q_{w,sup,tank} = Q_{w,tank} + Q_{l,tank}$$
-
-엑서지 소멸은 엔트로피 생성과 관련됩니다:
-
-$$X_c = T_0 \cdot S_g$$
+- `EB_STC_tank(stc=SolarThermalCollector, T_stc_w_max_C=100.0, **kwargs)` — 집열기가 탱크 물을 순환(`tank_circuit`).
+- `EB_STC_preheat(stc=SolarThermalCollector, T_stc_w_max_C=100.0, **kwargs)` — 집열기가 보충 상수를 예열(`mains_preheat`). 집열기는 운전 창 안에서 실제 보충 유량이 0 보다 클 때만 돌고, 그 밖에는 펌프 0 W 로 쉽니다. 보충 유량이 정격 유량 `dV_stc_w` 보다 작으면 펌프가 정격 유량으로 `stc_duty = dV_tank_w_in / dV_stc_w` 의 시간 비율만 돕니다(부분 운전). 이때 출구 온도는 정격 유량에서 구하고, 펌프 전력과 펌프 열은 이 비율을 곱합니다. 보충이 정격보다 크면 실제 유량으로 계속 돕니다. 집열기가 도는 구간에서는 평균 집열기 유량 `dV_stc` = `dV_tank_w_in` 이고, `T_stc_w_in` = 상수, `T_stc_w_out` = 펌프 전, `T_stc_pump_w_out` = 펌프 후 = `T_tank_w_in` 입니다. 이 등식은 구간마다 성립합니다. 운전 창이 스텝 일부만 덮는 나뉜 스텝 행은 두 유량을 스텝 전체로 평균하므로, 창 밖 구간에도 보충이 있었으면(그 물은 데워지지 않음) `dV_stc` 가 `dV_tank_w_in` 보다 작고, 없었으면 둘이 같습니다. 예를 들어 창이 스텝의 절반을 덮으면 그 행의 `dV_stc` 는 2.934e-6 m³/s, `dV_tank_w_in` 은 6.043e-6 m³/s 이고, `T_stc_pump_w_out` 은 15.384 °C, `T_tank_w_in` 은 15.187 °C 입니다. 운전 창이 스텝 일부만 덮으면 창 경계에서 스텝을 나눕니다. 창 안 구간의 보충수는 모두 집열기를 지나고, 창 밖 구간의 보충수는 상수 온도로 들어갑니다. 스텝 행의 `T_tank_w_in` 은 두 구간의 보충 유량 가중 평균입니다. 한 구간 안에서 집열기를 지난 물과 우회한 물이 섞이는 일은 없으므로 우회 혼합 파괴 항도 없습니다.
+- 두 집열기 모드 모두 `T_stc_w_max_C` [°C] 를 넘는 집열기 출구 온도가 나오면 `RuntimeError` 로 멈춥니다. 액체 물 모델이 설명하지 못하는 상태이기 때문입니다. 집열기 열 항목(`Q_sol_stc`, `Q_l_stc`, `E_stc_pump`, `dV_stc` 등)은 운전 비율 `stc_duty [-]` 를 곱한 구간 값의 스텝 시간 평균이고, 온도는 운전 중의 값(나뉜 스텝에서는 집열기 유량 가중 평균)입니다. 정격 유량 `dV_stc_w` 가 양수·유한이 아니거나 펌프 전력 `E_stc_pump` 가 음수·비유한이면 생성 시와 실행마다 그 이름을 담은 `ValueError` 입니다. TMHP 성능 계산이 읽는 집열기 계수도 같은 때 범위를 봅니다. `A_stc_pipe`·`h_o_stc`·`h_r_stc`·`k_ins_stc`·`x_air_stc`·`x_ins_stc` 는 유한한 양수, `alpha_stc` 는 (0, 1] 이어야 하며, 어기면 `collector h_o_stc must be ...` 처럼 이름을 담은 `ValueError` 입니다(예전에는 NaN `alpha_stc` 가 「일사 없음」으로 읽혀 0 W 로 수렴했고, `h_o_stc = 0` 은 `ZeroDivisionError` 로 새었습니다). `A_stc`·`stc_tilt`·`stc_azimuth` 는 TMHP 가 읽지 않아 형만 봅니다. 어댑터가 읽는 집열기 성능 값(`Q_sol_stc`, `S_sol_stc`, `X_sol_stc`, `Q_stc_w_in`, `Q_stc_w_out`, `Q_stc_pump_w_out`, `Q_l_stc`, `T_stc_w_out_K`, `T_stc_pump_w_out_K`, `T_stc_K`)이 유한하지 않으면 `collector performance Q_sol_stc is not finite`, 빠져 있으면 `collector performance lacks T_stc_K` 처럼 멈춥니다. 어댑터가 읽지 않는 값(설명 문자열, 쓰지 않는 NaN 항 등)은 보지 않습니다. 어댑터의 `T_max_C`(`T_stc_w_max_C`)는 생성 뒤 바꿔도 검사할 때마다 다시 보고 float 로 저장합니다.
+- `EB_PV_ESS(pv=PhotovoltaicSystem, ess=None, eta_inv=0.95, T_inv_K=313.15, **kwargs)` — 전기 부하(`E_tot`)를 PV → 충전 제어기 → DC 버스 → 인버터, 배터리, 계통 순으로 공급합니다. `E_inv_out = η_inv · E_dc_to_inv` 이고 계통 전력 `E_grid_import` 는 인버터 출력에 포함되지 않습니다. 기본 배터리는 `SOC_min` 에서 시작하며, 주어진 배터리의 `SOC_init` 이 `[SOC_min, SOC_max]` 밖이면 `ValueError` 입니다. 실행마다 `SOC_init` 으로 되돌리고, 실패한 실행은 배터리를 실행 전 충전 상태로 되돌립니다. `Xc_sys_tot` 은 호스트 항 `Xc_tank`, `Xc_mix`, `X_c_pv`, `X_c_ctrl`, `X_c_ess`, `X_c_inv` 와 서브시스템 파괴 합 `Xc_sub [W]` 의 합이고, 그중 하나라도 NaN 이면 NaN 입니다. `Xc_sub` 은 `calc_exergy` 를 가진 모든 서브시스템이 선언한 파괴(`SubsystemExergy.Xc`, 아래 [결합 계약](#서브시스템-결합-계약))를 구간마다 한 번씩 더한 값이고, `calc_exergy` 가 없는 서브시스템은 0 을 보탭니다(그 파괴는 `Xc_tank` 안에 있음). 그래서 내장 집열기든 사용자 장치든 같은 규칙으로 한 번만 들어갑니다. 예를 들어 탱크 안 전기 보조 히터를 사용자 서브시스템으로 붙인 3시간 실행에서 `Xc_sys_tot` 은 두 스텝에서 5,150.430 W, 4,132.955 W 로 경계 수지(입력 엑서지 − 생산물 − 손실 − 저장)와 같습니다. PV·배터리 값은 붙일 때와 실행마다 검사하며, 틀리면 그 필드 이름(`pv.eta_ctrl` 등)을 담은 `ValueError` 입니다. 효율(`eta_pv`, `eta_ctrl`, `alp_pv`, `eta_ess_chg`, `eta_ess_dis`)은 유한하고 (0, 1], 면적·용량(`A_pv`, `C_ess_max`)과 `h_o` 는 유한한 양수, 온도(`T_ref_pv_K`, `T_ctrl_K`, `T_ess_K`)는 유한하고 0 K 초과, `beta_pv` 는 유한, 충전 상태 한계는 `0 ≤ SOC_min < SOC_max ≤ 1` 이어야 합니다. 모든 값은 먼저 실수여야 하고(`'0.9'`, `True`, `None` 은 `pv.eta_ctrl must be a real number` 처럼 이름을 담은 `ValueError`), `SOC_min`·`SOC_max`·`SOC_init` 은 셋 다 실수인지 본 뒤에 비교합니다. `SOC_min = SOC_init = 0` 은 됩니다. PV 성능 결과와 배터리 충방전 결과에서 읽는 항(`E_ctrl_out`, `X_c_ctrl`, `SOC_ess` 등)은 돌려받은 그대로 유한한 실수인지 보고, 그 Python float 로 배선 분기·DC 수지·충전 상태 한계 비교·결과 행을 계산합니다. 항이 빠졌거나 `bool`·복소수·시간 간격·NaN·무한대이면 `battery discharge result SOC_ess = True (bool) is not a finite real number in the piece starting at 0.0 s` 처럼 장치·항·구간을 담은 `ValueError` 입니다(예전에는 `np.float16` 제어기 출력 3,000 W 가 3,000.5 W 부하와 그 정밀도로 비교되어 DC 수지에서 0.5 W 가 사라졌고, `True` 충전 상태가 1.0 으로 공개되었습니다). 결과를 내기 전에 장부도 검사합니다. 장부 값이 유한하지 않거나, 충전 제어기·배터리·인버터 파괴(`X_c_ctrl`, `X_c_ess`, `X_c_inv`)가 `−1e-6 W`(`DESTRUCTION_TOL_W`)보다 작거나, 충전 상태가 한계를 벗어나면 그 항목 이름을 담은 `ValueError` 로 멈춥니다. `X_c_pv` 는 유한성만 봅니다. 고정된 TMHP PV 모델의 복사 엔트로피 상관식(`k·I^0.9`) 때문에 일사가 거의 0 일 때 유효한 입력에서도 조금 음수가 나오기 때문입니다(직달·확산 1e-6 W/m² 에서 −2.312e-6 W). 이 값은 TMHP 쪽 문제이고 여기서 고치지 않습니다. PV·배터리가 부하를 덮고 남은 차이가 `1e-9 · max(부하, 1 W)` 이하이면 `/η·η` 반올림 오차로 보고 `E_grid_import = 0` 으로 둡니다. 분모가 이 허용오차 이하인 `cop_grid`·`ex_eff_sys` 는 NaN 입니다.
 
 ---
 
 ### `GasBoiler`
 
-가스 보일러의 성능 계산 및 동적 시뮬레이션을 수행하는 고급 모델입니다. (저탕조 없이 직접 급탕 공급)
+저탕조 없이 연소실이 상수를 `T_comb_setpoint` 까지 데우고 혼합 밸브로 `T_serv_w` 를 급탕하는 모델입니다.
 
 #### 정적/동적 해석 메서드
-- `analyze_steady(T0, dV_w_serv, return_dict=True)`: 주어진 외기온도와 온수 수요에서 정상상태 해석
-- `analyze_dynamic(simulation_period_sec, dt_s, schedule_entries, T0_schedule, ...)`: 스케줄을 통한 동적 시뮬레이션 수행 및 결과 저장
+- `analyze_steady(T0, Q_heat_target, return_dict=True)`: `Q_heat_target` [W] 은 물에 전달하는 열입니다. 점화 하한 `Q_comb_load_threshold`(기본 100 W) 이하는 정지 상태입니다. 이 하한은 생성 뒤 바꿔도 호출마다 검사하며, 유한하고 0 이상의 실수가 아니면 `ValueError` 입니다(예전에는 NaN 하한에서 −1,000 W 목표가 켜져 음의 유량과 −984.947 W 파괴가 나왔습니다). 켜진 경우 연소실 유량을 목표 열에서 `dV = Q / (ρ c (T_set − T_sup))` 로, 급탕 유량을 밸브 비율에서 구하므로 에너지·엔트로피·엑서지 수지가 닫힙니다.
+- 생성자는 `0 < eta_comb ≤ 1`, 유한한 온도와 0 이상의 급탕 유량을 요구합니다(아니면 `ValueError`). `analyze_steady`·`analyze_dynamic` 도 호출마다 같은 검사를 다시 하고(`validate_configuration`), 켈빈 값은 섭씨 속성에서 계산하므로 생성 뒤 `T_sup_w` 등을 바꾸면 그 값을 씁니다. `analyze_steady` 의 `T0` 는 유한하고 0 K 초과, `Q_heat_target` 은 유한해야 합니다.
+- `analyze_dynamic(simulation_period_sec, dt_s, dhw_usage_schedule, T0_schedule, heater_capacity_const=None, heater_capacity_schedule=None, result_save_csv_path=None)`: `dhw_usage_schedule` 은 매일 반복되며 스텝마다 그 스텝 구간의 평균을 씁니다. 용량 인자는 물에 전달하는 최대 열 [W] (연료 입력이 아님)이며 둘 중 하나만 줄 수 있습니다. 준 용량은 유한하고 0 이상이어야 합니다(NaN·무한대는 `ValueError`). 둘 다 주지 않으면 용량 제한이 없습니다. `T0_schedule` 은 유한하고 0 K 초과여야 합니다. 저탕조가 없으므로 용량은 스텝 평균 수요가 아니라 그 순간의 급탕 수요에 걸립니다. 스텝 안에 급탕 비율이 다른 구간이 여럿이면 구간마다 `min(수요, 용량)` 을 구해 시간 평균합니다. 그래서 2시간 스텝에 용량을 넘는 1시간 피크와 1시간 무급탕이 있으면, 피크 동안의 부족분이 스텝 평균으로 보고됩니다(평균 수요가 용량 아래여도 숨지 않습니다). 용량이 수요보다 작으면 출구·급탕 온도는 유지하고 급탕 유량을 줄이며, 부족분을 `dV_w_serv_unmet [m3/s]` 와 `Q_w_serv_unmet [W]` 로 보고합니다. `Q_w_serv_unmet` 은 목표 급탕 열 `ρ c dV_req (T_serv − T_sup)` 에서 실제로 공급한 열을 뺀 값이라, `T_comb_setpoint` 가 `T_serv_w` 보다 낮아 덜 데운 물도 부족 열로 셉니다. `T_comb_setpoint ≤ T_sup_w` 이면 생성 시 `ValueError` 입니다.
 
 #### 주요 출력 속성 (결과 DataFrame 내)
-- **에너지 항목**: `E_NG` (가스 입력), `Q_exh` (배기 손실), `Q_comb_w` (수측 열전달)
-- **엑서지 항목**: `X_NG`, `X_exh`, `X_c_comb` (연소실 엑서지 파괴)
+- **에너지 항목**: `E_NG` (가스 입력), `Q_exh` (배기 손실), `Q_w_comb_out`·`Q_w_sup` (연소실 출입 물의 에너지)
+- **엑서지 항목**: `X_NG = 0.93 E_NG`, `X_exh`, `X_c_comb` (연소실 엑서지 파괴)
 
 ---
 
@@ -186,39 +150,16 @@ $$X_c = T_0 \cdot S_g$$
 
 ### `SolarAssistedGasBoiler`
 
-태양열 집열기와 가스 보일러를 결합한 시스템을 모델링합니다.
+`enex_analysis.solar_assisted_gas_boiler.SolarAssistedGasBoiler` 는 `GasBoilerTank` 의 얇은 하위 클래스입니다(물리 구현은 하나). 생성자는 `GasBoilerTank` 인자에 `stc` (TMHP `SolarThermalCollector`), `stc_mode` (`"tank_circuit"` 또는 `"mains_preheat"`; 그 밖의 값은 `ValueError`), `preheat_schedule` (펌프 운전 창, 기본 `[(6, 18)]`), 기본 일사 스케줄 `I_DN_schedule`·`I_dH_schedule` 을 더합니다. `analyze_dynamic(simulation_period_sec, dt_s, T_tank_w_init_C, dhw_usage_schedule, T0_schedule, I_DN_schedule=None, I_dH_schedule=None, tank_level_init=1.0, result_save_csv_path=None, T_sup_w_schedule=None)`.
 
-#### 입력 파라미터
+### `GasBoilerTank`
 
-**태양열 파라미터:**
-- `alpha` (float, 기본값: 0.95): 집열기 흡수율 [-]
-- `I_DN` (float, 기본값: 500): 직달 일사량 [W/m²]
-- `I_dH` (float, 기본값: 200): 확산 일사량 [W/m²]
-- `A_stc` (float, 기본값: 2): 태양열 집열기 면적 [m²]
+`enex_analysis.gas_boiler_tank.GasBoilerTank` — 연소실 열 `Q_comb_w = η E_NG` (`burner_capacity` 는 물에 전달하는 열 [W])로 저탕조를 데우는 동적 모델입니다. `stc=`·`stc_mode=`·`stc_schedule=` 로 집열기를, `uv=` 로 UV 램프를 붙입니다. `C_tank_wall` [J/K] (기본 0), `tank_level_min` (기본 0.05), `T_stc_w_max_C` (집열기 최대 수온, 기본 100 °C) 를 받습니다. 보충 정책과 결과 열은 아래 동적 절과 같습니다. `analyze_steady` 결과에는 `T_tank_w_in [°C]` (상수), `T_mix_w_out [°C]`, 유량 열(`dV_mix_w_out`, `dV_tank_w_out`, `dV_tank_w_in`, `dV_mix_sup_w_in`; 흐름이 없으므로 NaN)이 있습니다. `analyze_dynamic(..., T0_schedule, tank_level_init=1.0, result_save_csv_path=None, *, I_DN_schedule=None, I_dH_schedule=None, T_sup_w_schedule=None)`.
 
-**열전달 파라미터:**
-- `h_r` (float, 기본값: 2): 공기층 복사 열전달 계수 [W/m²K]
-- `x_air` (float, 기본값: 0.01): 공기층 두께 [m]
-- `x_ins` (float, 기본값: 0.05): 단열재 두께 [m]
-- `k_ins` (float, 기본값: 0.03): 단열재 열전도율 [W/mK]
-
-**온도 파라미터 [°C]:**
-- `T_w_comb` (float, 기본값: 60): 연소실 온수 온도
-- 기타: `GasBoiler`와 동일
-
-#### 출력 속성
-
-**태양열 관련:**
-- `Q_sol` (float): 태양열 흡수 열전달률 [W]
-- `T_w_stc_out` (float): 집열기 출구 온수 온도 [K]
-- `T_stc` (float): 집열기 평균 온도 [K]
-- `Q_l` (float): 집열기 열손실 [W]
-
-**엑서지 항목:**
-- `X_sol` (float): 태양열 엑서지 [W]
-- `X_c_stc` (float): 집열기 엑서지 소멸 [W]
-
-**밸런스:** 서브시스템별로 구성 (태양열 패널, 연소실, 혼합 밸브)
+엑서지 위상:
+- 연소실(열전달 경계): `Xc_comb = X_NG − X_exh − X_comb_w`, `X_NG = 0.93 E_NG`, `X_comb_w = Q_comb_w (1 − T0/T_tank)`. 상수는 연소실을 지나지 않으므로 탱크 입구에서 한 번만 셉니다.
+- 탱크: `Xc_tank = X_comb_w + X_tank_w_in + 서브시스템 유입 − X_tank_w_out − X_tank_loss − Xst_tank − 서브시스템 유출`.
+- 효율 `X_eff_sys = X_comb_w / X_tot` (정의 변경 없음, `X_tot = X_NG + 서브시스템 구입 전력`).
 
 #### 물리적 의미
 
@@ -506,24 +447,75 @@ $$P = \frac{\Delta P \cdot \dot{V}}{\eta}$$
 
 ## 동적 시스템 모델
 
-### `ElectricBoiler_Dynamic`
+### 동적 저장 탱크 모델
 
-전기 보일러의 동적 시뮬레이션을 수행합니다. 시간에 따른 시스템 상태 변화를 계산합니다.
+`ElectricBoiler` (와 `EB_STC_tank`·`EB_STC_preheat`·`EB_PV_ESS`), `GasBoilerTank`, `SolarAssistedGasBoiler` 는 `enex_analysis.dynamic_context` 의 공용 엔진(`StorageTankModel`)을 씁니다.
 
-#### 입력 파라미터
+#### 탱크 모델과 풀이
 
-**시간 파라미터:**
-- `dt` (float, 기본값: 60): 시간 간격 [s]
-- `Sim_time` (float, 기본값: 86400): 시뮬레이션 시간 [s] (24시간)
+- 완전혼합 1절점 탱크, 벽은 물 온도와 같습니다. 열용량 `C(L) = C_wall + ρ c V_full L` (벽 열용량은 수위에 비례하지 않음).
+- 스텝마다 후진 오일러로 `C(L1) T1 − C(L0) T0 = dt [Q_source + Q_sub + ρ c (V̇_in T_in − V̇_out T1) − UA (T1 − T0_air)]`, `(L1 − L0) V_full = dt (V̇_in − V̇_out)` 를 풉니다(Brent 법). 보충수가 우회 상수보다 차갑지 않고(밸브가 섞을 때) 장치 열이 탱크 온도와 함께 늘지 않으면, 이 수지는 끝 온도에 대해 순증가하므로 근이 많아야 하나입니다(아래 [3방 혼합 밸브](#3방-혼합-밸브)). 수지 전체(모든 장치 열과 보충수 입구 덮어쓰기 포함)가 끝 온도에 대해 연속이고 풀이가 넓혀 잡은 구간 양끝에서 부호가 바뀌면 근이 있습니다. 이것은 근이 있기 위한 충분조건이며, 연속을 미리 요구하거나 검사하지는 않습니다. 장치 열이나 입구 덮어쓰기가 계단처럼 뛰면 0 을 건너뛸 수 있습니다. 그때는 받아들인 끝 온도의 잔차가 허용오차를 넘을 때만 풀이 뒤 잔차 검사가 `RuntimeError` 로 멈춥니다. 1 kW 계단은 멈추지만, 급탕 없고 손실 없는 탱크에서 시작 온도를 지나며 +1e-5 W 에서 −1e-5 W 로 바뀌는 열은 0 을 건너뛰고도 잔차 −0.036028 J(허용오차 0.266 J 안)로 받아들입니다. 풀이는 그 하나의 근을 받고, 근을 고르는 탐색은 없습니다.
+- 온도조절기가 스텝 안에서 상한에 닿으면, 수지가 열원에 대해 선형(`r(T, Q) = r(T, 0) − dt Q`)이고 끝 온도에 대해 증가하므로, 상한에서 끝나게 하는 스텝 평균 출력 `Q = r(T_상한, 0)/dt` 가 정격보다 작습니다. 이 값이 0 이하이면 열원 없이도(보충수나 장치의 열로) 상한을 넘는다는 뜻이므로 열원 0 으로 풀고, 끝 온도는 상한 이상입니다. 풀이 뒤 「정격보다 작은 출력」, 「상한에서 `1e-6` K 안(열원 0 이면 상한 이상)」을 검사하고 어기면 `RuntimeError` 입니다. 열원 0 인 스텝은 상한에 닿기 전까지 열원이 돌았을 에너지를 놓치며, 그 양은 0 과 `(다른 열원의 순 열) × dt` 사이입니다(스텝을 줄이면 0 으로 갑니다).
+- 풀이 뒤 **스케일하지 않은** 에너지 잔차 [J] 와 질량 잔차 [m³], 수위 범위 `[tank_level_min, 1]` 를 검사하고, 벗어나면 `RuntimeError` 로 멈춥니다. 수위를 풀이 뒤에 잘라내지 않습니다. 결과에는 `r_energy_tank [J]`, `r_mass_tank [m3]`, `solver_converged [-]` 가 남습니다.
+- 한 구간 행의 모든 유량·수위·입구 온도·밸브 상태는 같은 풀이 상태(구간 끝 온도)에서 만듭니다. 구간이 하나인 스텝 행도 그렇고, 나뉜 스텝 행은 구간 행을 모은 값입니다(아래 「스텝 안의 부분 구간」). 같은 인스턴스로 다시 실행하면 같은 결과가 나옵니다.
+- `dhw_usage_schedule` 은 하루 안의 시각으로 해석되어 매일 반복됩니다. 끝 시각이 시작보다 이르면 자정을 넘는 창입니다(예: `("23:55", "00:05", f)`).
+- 시간 일정(급탕 사용 비율, UV 램프 점등, 히터·버너·집열기 운전 창)은 모두 구간별 상수인 `PeriodicSchedule` 로 평가합니다.
 
-**기타 파라미터:** `ElectricBoiler`와 동일
+#### 스텝 안의 부분 구간
 
-#### 출력 속성
+- 스텝 `[t, t+dt)` 안에 어느 일정이든 값이 바뀌는 시각(경계)이 있으면 그 시각들에서 스텝을 **부분 구간**으로 나눕니다. 경계는 급탕 일정, 히터·버너 운전 창, 서브시스템(집열기 운전 창, UV 램프 점등)이 알려 줍니다. 스텝 양끝에서 `1e-6` s 안의 경계와 서로 `1e-6` s 안의 경계는 하나로 봅니다.
+- 각 구간은 위의 후진 오일러 수지를 그 구간 폭 `dt_k` 와 그 구간의 상수 입력으로 풉니다. 온도조절기와 지연 보충은 구간 시작 상태로 정하고, 구간 안에서 상한에 닿아 꺼진 열원은 다음 구간을 꺼진 채로 시작합니다(스텝 사이와 같음). 그래서 급탕이 끝나는 순간 가능해진 보충은 같은 스텝 안에서 시작합니다.
+- 경계가 없는 스텝은 구간 하나이고, 예전과 똑같이 스텝 전체를 한 번에 풉니다(일정이 스텝 격자에 맞으면 결과가 비트 단위로 같습니다). 풀이 횟수는 구간 수만큼 늘어납니다.
+- 스텝 행은 구간들을 모아 만듭니다. 유량·전력·열·엑서지율·운전 비율은 시간 평균 `Σ x_k dt_k / dt`, 탱크 상태는 첫 구간 시작(`T_tank_w_start`, `tank_level_start`)과 마지막 구간 끝(`T_tank_w`, `tank_level`), 흐름 온도(`T_tank_w_in`, `T_tank_w_out`, `T_mix_w_out`, 집열기 온도)는 그 흐름의 유량 가중 평균, 잔차는 합입니다. 그래서 행의 에너지 수지는 보고된 열들로 닫힙니다. 비율 열(`X_eff_sys`, `cop_grid`, `ex_eff_sys` 등)은 평균한 값에서 다시 계산하고, 배터리 `SOC_ess` 는 스텝 끝 값입니다.
+- 합산과 시간 평균의 산술은 그대로이므로, 유한한 항끼리의 합이나 평균도 float64 끝 근처에서는 넘칠 수 있습니다(장치 둘이 각 1e308 W 를 신고하거나, 300 s 두 구간의 1e306·5e305 W 를 `x_k dt_k` 로 더할 때). 그래서 결과 행을 내거나 CSV 를 쓰기 전에 이름이 `[W]` 로 끝나는 열(전력·열·엑서지·파괴와 그 합계. 앞의 공백은 있어도 없어도 됩니다)을 수로 읽어 검사합니다. 읽는 변환은 시간 평균과 같으므로(값마다 `float()`), 장치가 `"mean"` 으로 평균하게 한 `object` 열의 Python float·`Fraction`·`Decimal` 과 `Float64` 열도 담긴 수로 읽습니다. 결측과 `float()` 가 읽지 못하는 값은 NaN 으로 봅니다. 구간 행의 호스트 열은 모두 유한해야 하고, 스텝 행의 `[W]` 열은 그 스텝의 구간 값이 모두 유한했으면 유한해야 합니다. 반대 부호의 넘침은 무한대가 아니라 NaN 이 되기 때문입니다(300 s 두 구간의 1e306·−1e306 W 는 `x_k dt_k` 가 각각 넘쳐 `inf + −inf`). 집계 규칙이 `"ratio"` 인 열만 그 규칙이 만드는 NaN 을 그대로 두고 무한대를 넘침으로 봅니다. 이름이 문자열이 아닌 열은 보지 않습니다. 어기면 `result column 'X_tot [W]' is inf in step 0` 처럼 열 이름과 스텝을 담은 `ValueError` 이고, 실패한 실행처럼 `pieces` 와 CSV 를 내지 않습니다. 서브시스템이 스스로 보고한 결과·엑서지 열은 그 장치의 보고이므로 구간 행에서는 보지 않고 스텝 행으로 모은 값만 봅니다. 정의되지 않을 때 NaN 인 열은 단위가 `[W]` 가 아니어서 이 검사에 들지 않습니다. 급탕이 없을 때의 `T_mix_w_out [°C]`, 집열기가 쉴 때의 집열기 온도(`T_stc`, `T_stc_w_in`, `T_stc_w_out`, `T_stc_pump_w_out` [°C]), 분모가 0 인 효율(`X_eff_sys`, `cop_grid`, `ex_eff_sys` [-])이 그렇습니다.
+- `n_pieces [-]` 열이 구간 수를 알려 줍니다. `model.pieces` 는 읽기 전용 진단 자료입니다. 마지막으로 성공한 실행의 구간 행(열 `step [-]` 로 스텝 번호 표시)을 복사해, 실행 전체가 성공한 뒤에만 넣습니다. 실패한 실행은 이전 `pieces`·`time`·`dt`·`w_use_frac` 을 그대로 둡니다. `result_save_csv_path` 의 CSV 저장도 실행의 일부라, 저장이 실패하면 실행이 실패한 것으로 다룹니다. 저장은 그 경로에 `pandas.DataFrame.to_csv` 를 그대로 부릅니다. 그래서 기존 파일을 비우고 그 자리에 쓰며, 쓰는 도중 실패하면(디스크 부족 등) 그때까지 쓴 내용이 파일에 남습니다. 이 값을 고쳐도 다음 결과는 바뀌지 않으며, 다시 입력으로 받는 함수도 없습니다.
 
-**시간 배열:**
-- `time` (numpy.ndarray): 시간 배열 [s]
+#### 보충 정책
 
-**기타:** `ElectricBoiler`와 유사하지만, 시간에 따른 변화를 고려합니다.
+| `tank_always_full` | `prevent_simultaneous_flow` | 동작 |
+|---|---|---|
+| `True` | `False` (기본) | 같은 스텝에서 보충 = 유출, 수위 1 유지 (`tank_level_init` 은 1 이어야 함) |
+| `True` | `True` | 급탕 중에는 보충 없음; 급탕이 없을 때 `min(dV_tank_w_in_refill, 부족 부피/dt)` 로 가득 찰 때까지 (부분 보충) |
+| `False` | 둘 다 | 수위가 `tank_level_lower_bound` 이하가 되면 `tank_level_upper_bound` 까지 `min(rate, 부족 부피/dt + 같은 구간의 유출)` 로 보충. 급탕 중에도 보충하면(`False`) 그 구간에 빠져나가는 물만큼 더 넣어 구간 끝 수위가 정확히 상한에서 멈춥니다; `True` 면 급탕 중 보충 중지 |
+
+모든 모드에서 유출은 `tank_level_min` 위의 물로 제한됩니다. 공급하지 못한 급탕은 `dV_mix_w_out_unmet [m3/s]` (요청 `dV_mix_w_out_req` − 공급 `dV_mix_w_out`)와 `Q_mix_w_out_unmet [W]` (상수 기준 목표 급탕 열 − 실제 공급 열)로 보고합니다. 탱크 온도가 목표보다 낮아 생기는 온도 부족도 `Q_mix_w_out_unmet` 에 들어갑니다.
+
+#### 서브시스템 결합 계약
+
+`step(ctx, ctrl, dt, T_tank_w_in_K)` 는 부분 구간마다 한 번(`dt` 는 구간 폭), `assemble_results` 는 그 구간의 풀이 뒤 한 번, `calc_exergy` 는 실행 안에서 그 실행의 구간 행 전체에 한 번 호출됩니다. 장치는 모든 구간에서 같은 결과 열을 내야 하고(내장 집열기·UV 램프는 선언한 열 그대로), `calc_exergy` 는 그 실행에서 보고된 열만 읽을 수 있으며, `aggregation` 의 유량 가중 `("flow", 열)` 도 보고된 열이어야 합니다. 어기면 장치 이름과 열 이름을 담은 `ValueError` 입니다. 서브시스템은 `breakpoints(t0, t1)` 로 자기 일정의 경계를, `aggregation` 으로 자기 열을 스텝 행에 모으는 규칙(기본은 시간 평균)을 줄 수 있습니다. `aggregation` 은 그 서브시스템이 내는 열에만 줄 수 있습니다. 호스트 열이나 다른 서브시스템의 열에 규칙을 주거나, 두 서브시스템이 같은 열에 규칙을 주면 `ValueError` 입니다. `step` 의 반환값:
+- `Q_contribution` — 탱크 물로 들어가는 열 [W] (수 또는 `f(T_tank_K, dV_tank_w_in)`), 에너지 수지에 한 번 들어갑니다. 탱크 온도가 오를 때 늘면 안 됩니다(스텝 수지의 근이 많아야 하나라는 조건). 이 열을 포함한 수지 전체(다른 장치의 열과 입구 덮어쓰기도 포함)가 탱크 온도에 대해 연속이고 구간 양끝에서 부호를 바꾸면 근이 있습니다(충분조건). 연속은 요구하지 않으며, 계단은 위 [탱크 모델과 풀이](#탱크-모델과-풀이)처럼 잔차가 허용오차를 넘을 때만 멈춥니다. 두 조건 모두 미리 검사하지 않습니다. UV 램프(일정 출력)와 탱크 순환 집열기(`G (T_out − T_tank)`, 연속이고 탱크가 데워질수록 줄어듦)는 둘 다 만족합니다. 값(함수면 그 결과)은 유한한 실수여야 하고, 풀이가 평가할 때마다 봅니다. 문자열·`bool`·`None`·복소수·`np.timedelta64`·NaN·무한대면 장치 이름과 항 이름을 담은 `ValueError`(`subsystem 'load' returned Q_contribution = ...; it must be a finite real number`)로 멈추고 결과를 내지 않습니다(예전에는 `np.timedelta64(3000, 'ns')` 가 3,000 W 로 더해졌고, NaN·무한대 전력이 `solver_converged=True` 인 행으로 나왔습니다).
+- `E_subsystem` — 구입 전력 [W] (수 또는 `f(T_tank_K, dV_tank_w_in)`, 예: 보충 유량에 따라 운전 시간이 달라지는 예열 펌프). `E_tot`·`X_tot` 에 한 번 들어갑니다(탱크 에너지 수지에는 직접 들어가지 않음). `Q_contribution` 과 같이 유한한 실수인지 봅니다.
+- `T_tank_w_in_override_K` — 보충수 입구 온도(수 또는 함수, 예: 상수 예열). 서브시스템은 모두 같은 상수 온도를 받으므로, 한 구간에서 이 값을 `None` 이 아닌 값으로 돌려주는 서브시스템은 하나뿐이어야 합니다. 둘 이상이면 그 구간에서 `ValueError` 입니다(마지막 값만 남아 다른 장치의 열이 탱크 수지에서 빠지기 때문). 서로 다른 구간에서 번갈아 쓰는 것은 괜찮습니다. 밸브가 섞을 수 있으면 이 값도 우회 상수보다 차가우면 안 됩니다. 풀이가 평가하는 모든 탱크 온도(구간을 넓혀 잡는 점 포함)에서 그렇습니다. 풀이가 평가하는 값마다 보고(유한한 실수이고 0 K 초과인지, 그리고 이 조건), 어기면 장치 이름을 담은 `ValueError` 입니다. 또 `Q_contribution` 처럼, 이 값이 우회 상수 위로 더하는 열 `ρc · dV_tank_w_in · (T_in − T_sup)` 가 탱크 온도가 오를 때 늘면 안 됩니다. 늘면 수지가 내려가는 구간이 생겨 근이 여럿일 수 있습니다(`T_sup + 2·max(0, T_tank − T_sup)` 를 돌려주는 함수는 `tests/test_tank_review_r6.py` 의 설정에서 근이 10.579358 °C 와 121.677915 °C 둘입니다). 이 조건은 검사하지 않습니다. 상수 예열 집열기는 두 조건을 모두 만족합니다. 상수를 데울 때만 돌고, 출구 온도가 탱크 온도와 무관하며, 보충 유량이 늘 때 열이 줄지 않고, 그 유량은 탱크가 데워질수록 늘지 않습니다.
+`calc_exergy` 는 `SubsystemExergy(columns, Xc, X_tot_add=0, X_in_tank_add=0, X_out_tank_add=0)` 을 돌려줍니다. `Xc` 는 그 장치 자신의 엑서지 파괴 [W] 로, 기본값이 없어 빠뜨리면 만들 때 `TypeError` 입니다(항이 조용히 빠지지 않게). 구간 행과 같은 인덱스의 실수 Series 또는 실수(불리언과 NumPy 시간 간격 `np.timedelta64` 는 실수가 아닙니다)이고, 호스트가 실행마다 검사합니다. 불리언·복소수·날짜·시간 간격·object·category 형의 Series 는 변환하기 전에 거부합니다(변환하면 `complex(1, NaN)` 이 1 W, 시각이 1,767,225,600 W 가 되기 때문). 모양(인덱스)이 다르거나, 유한하지 않거나, `−DESTRUCTION_TOL_W` (`1e-6 W`)보다 작으면 그 장치 이름을 담은 `ValueError` 입니다. 허용오차는 다섯째 검토의 573 실행, 27,746 행에서 잰 가장 낮은 파괴 −1.968e-11 W(킬로와트 항 수지의 반올림)에 다섯 자릿수 여유를 둔 값입니다. 시스템 파괴 합을 내는 모델은 이 값을 구간마다 한 번만 더합니다(`EB_PV_ESS` 의 `Xc_sub`). 내장 집열기는 `Xc_stc` 를 `Xc` 로 선언합니다. 장부 항 `X_tot_add`·`X_in_tank_add`·`X_out_tank_add` 는 부호가 있어도 되지만(장치가 엑서지를 돌려줄 수 있음), `Xc` 와 같은 형 검사를 받고 유한해야 합니다. 어기면 더하기 전에 `subsystem 'meter' declares its X_tot_add ...` 처럼 장치와 항 이름을 담은 `ValueError` 입니다(예전에는 NaN 장부 항이 `X_tot`·`Xc_tank` 를 NaN 으로 만든 채 수렴한 결과로 나왔습니다). `breakpoints` 는 시각의 모음(리스트 등)을 돌려줘야 하고(`None`·수 하나·문자열이면 `subsystem 'clock' returned breakpoints = ...`), 각 시각도 유한한 실수여야 하며, 아니면 `subsystem 'clock' returned a breakpoint ...` 입니다. 장치가 돌려주는 열·전력·장부 항·시각에서 float 범위를 넘는 정수(`10**400`)도 유한하지 않은 값으로 다룹니다.
+`calc_exergy` 가 없거나 `None` 을 돌려주는 서브시스템(예: `UVLamp`)은 탱크 안에서 소산되는 전기 부하로 봅니다(열 = 전력이어야 함). TMHP `UVLamp` 는 `UVLampAdapter` 로 감싸 점등·소등 시각에서 스텝을 나누고, 구간마다 그 구간의 전력을 씁니다. 출력이 0 W 인 램프도 `E_uv [W]` 열을 0 으로 냅니다. `tmhp.subsystems.UVLamp` 로 가져온 램프도 `enex_analysis.tmhp.subsystems.UVLamp` 와 같은 클래스라 같은 어댑터로 감쌉니다. 결과 열: `Q_sub_tank [W]`, `E_sub [W]`, `Q_sub_<이름> [W]`, `E_sub_<이름> [W]`. 서브시스템 결과 열이나 엑서지 열이 호스트 모델이 쓰는 열(공통 결과·엑서지 열, 열원·모델 열)과 같거나, 두 서브시스템이 같은 열을 내면(서로 다른 스텝에서 내더라도) 실행 중 `ValueError` 입니다. 엑서지 열이 어느 서브시스템의 결과 열(`assemble_results`)과 같아도 덮어쓰지 않고 `ValueError` 입니다.
+
+집열기(`SolarThermalCollector`)는 `tank_circuit` 또는 `mains_preheat` 어댑터로 감쌉니다. 펌프는 운전 창 안의 구간에서 일사가 있고 집열기가 물을 데울 때(구간 시작 상태로 판단)만 돕니다. 운전 창 경계는 스텝을 나누므로 창 밖 구간에서는 돌지 않습니다. `mains_preheat` 는 여기에 더해 실제 보충 유량이 있어야 하고, 정격보다 작은 보충에서는 부분 운전합니다(위 `EB_STC_preheat`). 쉬는 집열기는 열·유량 0, 온도 NaN 으로 보고합니다.
+
+#### 3방 혼합 밸브
+
+밸브는 온수 포트가 탱크, 냉수 포트가 상수인 온도조절식 혼합 밸브입니다. 상수가 목표 온도 이상이면 상수만으로 목표를 채우므로 탱크 물을 꺼내지 않습니다(온수 비율 0, 그래서 유출에 따른 보충도 없음. 지연 보충 모드에서 수위가 낮아 진행 중인 보충은 그대로 이어집니다). 탱크 온도와 상관없이 그렇습니다. 예를 들어 히터 정지, 탱크 20 °C, 상수·목표 40 °C 이면 40 °C 상수를 공급하고 모자란 열은 0 입니다. 상수가 목표보다 차가우면 온수 비율은 `(T_target − T_sup)/(T_tank − T_sup)` 를 [0, 1] 로 자른 값입니다. 탱크 물만으로도 목표에 못 미치면(탱크가 상수 이하인 경우 포함) 온수 포트를 끝까지 열어 탱크 물만 내보냅니다. 이때 급탕 온도는 목표보다 낮고, 모자란 열은 `Q_mix_w_out_unmet` 으로 보고합니다. 이 규칙에서 온수 비율은 탱크 온도에 대해 연속입니다. 상수가 목표보다 차가우면 탱크가 목표를 지나는 곳에서 비율이 1 이고, 상수가 목표 이상이면 0 으로 일정합니다. 그래서 스텝 안에서 탱크가 목표를 지나도 탱크 수지가 끝 온도에 대해 연속이고 근을 찾을 수 있습니다. 상수 예열기가 있어도 밸브 냉수 포트는 예열 전 상수이고, 예열된 물은 보충수 입구로만 들어갑니다.
+
+섞는 쪽(우회 상수 `T_c` < 목표 `T_t` < 탱크 `T`)에서 유출 `α D` 를 같은 양의 보충수 `T_in` 이 채우면, 보충수가 우회 상수 위로 더하는 열을 `P = ρc·dV_in·(T_in − T_c)` 라 할 때 스텝 수지의 끝 온도 기울기는 `C + dt·UA − dt·d(Q_sub + P)/dT` 입니다. 보충수 온도가 일정하면 `−dt·dP/dT = ρc·dt·D (T_t − T_c)(T_in − T_c)/(T − T_c)²` 이고, `T_in ≥ T_c` 이면 음수가 아닙니다(`T_in = T_c` 이면 0 이고, 그때도 기울기는 `C + dt·UA > 0` 입니다). 장치가 바꾼 입구 `T_in(T)` 는 `−ρc·dt·dV_in·dT_in/dT` 를 더하므로 그 `P` 도 탱크 온도에 따라 늘면 안 됩니다(위 결합 계약). 수위 대역 보충은 빈 부피로 들어가는 일정한 유량을 더하는데, 이것도 음수가 아닌 기울기를 더합니다. 보충 유량이 고정이거나 보충이 없으면 유출 항이 서로 지워지고, 상한에 걸린 유출은 일정합니다. 순증가는 근이 많아야 하나임을 보일 뿐입니다. 수지가 연속이고 구간 양끝에서 부호가 바뀌면 근이 있습니다(충분조건이며, 연속은 요구하지 않습니다. 위 [탱크 모델과 풀이](#탱크-모델과-풀이)). 보충수가 우회 상수보다 차가우면 `−dt·dP/dT` 가 음수가 되어 수지가 근을 셋까지 가질 수 있습니다. 예를 들어 50 °C 에서 시작해 우회 35 °C, 보충 10 °C, 5,641.3 W 로 한 시간을 풀면 49.980 °C(120 L 유출)와 32.910 °C(360 L) 가 모두 근입니다. 같은 입력에 끝 상태가 여럿이므로 이 조합은 입력 오류로 거부합니다(위 [생성자](#생성자-키워드-전용)). 우회 상수가 목표 이상이면 밸브는 섞지 않습니다.
+
+#### 이전 호출 형식에서 옮기기
+
+- `determine_tank_refill_flow(dt, tank_level, dV_tank_w_out, V_tank_full, tank_always_full, prevent_simultaneous_flow, tank_level_lower_bound, tank_level_upper_bound, dV_tank_w_in_refill, is_refilling)` 는 `determine_tank_refill_flow(policy, level0, draw_requested, is_refilling) -> (MakeupPlan, is_refilling)` 로 바뀌었습니다. 보충 설정은 `RefillPolicy(tank_always_full, prevent_simultaneous_flow, dV_refill, level_lower, level_upper, level_min)` 로 한 번 만듭니다. 예전 반환값(보충 유량 또는 `None`)은 `plan.control_flow` 입니다. 그 스텝의 실제 보충 유량은 유출에 따라 달라지므로 `plan.inflow(dV_out, level0, V_full, dt)` 로 구합니다.
+- `tank_mass_energy_residual(x, ctx, ctrl, dt, …)` (`[r_energy/C, r_mass]` 를 돌려주던 `fsolve` 용 함수)는 `tank_mass_energy_residual(T_end_K, inputs: TankStepInputs, Q_source) -> TankStepState` 로 바뀌었습니다. 한 스텝을 풀려면 `solve_tank_step(inputs, Q_source, T_cutoff_K)` 를 씁니다. 이 독립 함수들도 모델과 같은 규칙으로 수를 받습니다. `Q_source`(유한하고 0 이상), `T_cutoff_K`(`None` 또는 유한하고 0 K 초과), `tank_mass_energy_residual` 의 `T_end_K`·`Q_source`·`alp`, `TankStepInputs`·`TankProperties`·`RefillPolicy`·`MakeupPlan` 의 수 필드, `determine_tank_refill_flow` 의 `level0`, `update_refill_state` 의 `level_end`, `plan.inflow`·`plan.outflow_capacity` 의 인자, `determine_heat_source_on_off`·`check_hp_schedule_active` 의 온도·시각·창, `check_makeup_against_bypass` 의 온도, `TankProperties.heat_capacity` 의 수위, `valve_hot_fraction` 의 세 온도는 받은 그대로 검사한 뒤 Python float 로만 계산합니다. 그중 다음 값은 범위도 모델의 설정 검사와 같습니다. 절대온도(`TankStepInputs` 의 `T_start_K`·`T_sup_K`·`T_makeup_K`·`T_mix_target_K`·`T_amb_K`, `tank_mass_energy_residual` 의 `T_end_K`, `valve_hot_fraction` 의 온도)는 유한하고 0 K 초과, 온도조절기의 섭씨 온도·시각·창 시각과 `heat_capacity` 의 수위, 잔차의 `Q_source`·`alp` 는 유한해야 합니다. `TankStepInputs` 의 수위 `level_start` 가 유한하지 않으면 풀이가 부르는 `heat_capacity` 가 `level must be finite` 로 거부합니다. 그래서 `T_mix_target_K = NaN` 인 풀이가 같은 양을 인출하고 미충족 열 0 W 를 내거나, `(0, inf)` 창이 히터를 켜거나, NaN 시각이 히터를 끄지 않고 그 이름을 담은 `ValueError` 입니다. 급탕 요구 유량 `dV_mix_req` 는 아직 따로 검사하지 않습니다. 그래서 NaN·무한대·음수를 주면 입력과 보충 방식에 따라 수위 오류(`level must be finite`)나 `RuntimeError`(구간 탐색 실패, 수위 범위 이탈)로 끝나거나, 오류 없이 잘못된 값을 돌려줄 수 있습니다. 예를 들어 보충 방식 `match_outflow` 에서 −1e-6 m³/s 는 음의 인출 유량(약 −8.2e-7 m³/s)을, 보충 없음(`MakeupPlan("none")`)에서 무한대는 인출 상한까지 꺼낸 끝 수위 0.05 와 무한대의 미충족 열을 돌려줍니다. 창은 창마다 형과 유한성을 함께 보므로 오류는 첫 번째로 틀린 창의 번호를 담습니다. 온도조절기는 켜짐·꺼짐 상태와 관계없이 시각과 창을 늘 검사합니다. `TankStepInputs` 의 `dt` 와 `plan.inflow`·`plan.outflow_capacity` 의 `dt` 는 유한한 양수여야 하며, 0 이면 이름 없는 `ZeroDivisionError` 대신 `dt must be finite and positive` 입니다. 그래서 `solve_tank_step(inputs, np.float32(3000))` 은 Python float 와 같은 28.509628470332 °C(독립 잔차 약 2.6e-8 J)를 내고, `np.float16` 출력이 Brent 법에 NaN 으로 들어가지 않으며, `True` 는 이름을 담은 `ValueError` 입니다. 데이터클래스는 수 필드를 float 로 저장합니다. 수위는 질량 수지에서 바로 나오므로 미지수가 아닙니다. 예전 함수는 서브시스템 전력을 열로 두 번 더하고 열용량을 `C_tank · level` 로 비례시켰습니다. 그래서 같은 이름의 호환 래퍼는 두지 않았습니다(그 결과를 재현하면 고친 오류가 되살아납니다).
+- 결과 프레임을 다시 받는 공개 경로(`postprocess_exergy`, `steps_from_pieces`, `aggregate_pieces`, `is_dynamic_frame`, `tank_core_exergy`)는 없앴고 호환 래퍼도 두지 않았습니다. `analyze_dynamic` 의 결과와 `analyze_steady` 스냅숏에 엑서지 열이 이미 들어 있으므로 후처리를 따로 부를 필요가 없습니다. 다만 서브시스템(집열기·UV 램프)이 붙었거나 PV 배선이 있는 모델(`EB_PV_ESS`)의 `analyze_steady` 스냅숏에는 엑서지 열이 없습니다. 그 장치의 상태가 동적 해석에서만 생기기 때문이며, 엑서지는 `analyze_dynamic` 으로 구합니다(위 [`analyze_steady`](#analyze_steadyt_tank_w-t0-q_heat_target-return_dicttrue)). 엑서지 보조 함수 `aggregate_subsystem_exergy`·`electricity_to_exergy` 도 실행 안에서만 쓰는 내부 함수(`_aggregate_subsystem_exergy`, `_electricity_to_exergy`)로 바꿨고 공개 별칭은 두지 않았습니다. 다른 사점에서 평가하려면 다른 `T0_schedule`(정상 스냅숏은 `T0`)로 다시 실행합니다. `T0` 는 탱크 열손실의 주위 온도이기도 하므로, 사점만 바꿔 같은 결과를 재평가하는 것은 같은 물리가 아닙니다. 고친 구간 행에서 스텝 행을 다시 만드는 경로도 없습니다. `model.pieces` 는 진단용으로만 읽습니다.
+- 밸브가 섞을 수 있을 때(우회 상수 < 급탕 목표) 우회 상수보다 차가운 보충수는 이제 `ValueError` 입니다. 생성할 때, `analyze_dynamic`·`analyze_steady` 를 부를 때마다, `solve_tank_step` 에 넘기는 `TankStepInputs` 를 만들 때, 장치의 `T_tank_w_in_override_K` 를 평가할 때 봅니다. 예전에는 이런 입력에서 근을 셋까지 갖는 수지 가운데 하나를 골랐습니다. 보충수를 우회 상수 이상으로 두거나(같은 상수면 같게) `T_sup_w_schedule` 을 쓰면 됩니다. 저장소의 예제·README 는 모두 보충수와 우회 상수가 같아 결과가 그대로입니다.
+- 정격·효율·용량·온도·온도조절기 경계와 탱크 값에 문자열·`bool`·`None`·복소수·NumPy 시간 간격(`np.timedelta64`)·날짜를 주면 이제 생성·호출 때 이름을 담은 `ValueError` 입니다(예전에는 생성과 정상 검사를 지나 동적 실행에서 이름 없는 `TypeError`, 또는 `True` 가 1 로 쓰였습니다). 값은 받은 그대로 검사한 뒤 Python `float` 로 바꿔 그 속성에 다시 넣고, 계산은 그 float 만 씁니다. 그래서 `np.float16`·`np.float32` 정격과 경계도 같은 값의 Python float 와 결과가 비트 단위로 같고, 실행 뒤 그 속성의 형은 `float` 입니다. 집열기(`dV_stc_w`, `E_stc_pump`, TMHP 집열기 계수)·UV 램프(`lamp_watts`, `exposure_sec`, `period_sec`)·PV·ESS 값도 받은 그대로 검사하고, Python `float`·`int` 가 아닌 값(NumPy 수 등)만 장치 객체에 그 값의 float 로 다시 넣습니다. 이미 Python 수인 값은 건드리지 않으므로, 클래스 기본값을 가리는 인스턴스 속성을 새로 만들지 않습니다. 장치 하나의 값 가운데 하나라도 그 장치 검사에서 거부되면 그 장치의 값은 하나도 바꾸지 않습니다. 다만 설정 검사 전체가 나중 단계에서 실패해도 앞 단계에서 이미 받아들인 수는 되돌리지 않습니다. 그래서 거부된 설정이 모델·장치의 수를 `float(값)` 으로 바꿔 둔 채 남길 수 있습니다. NumPy·Python 실수와 크기 2**53 이하의 정수는 값이 그대로이고 형만 바뀝니다. 그보다 큰 정수나 `Fraction` 같은 다른 정확한 수는 가장 가까운 float 로 반올림되는데, 받아들인 설정도 늘 그 float 로 계산합니다. UV 램프 어댑터의 점등 일정은 검사할 때마다 램프의 현재 값으로 다시 만들므로, 거부된 설정 뒤에는 그 현재 값을 따를 수 있습니다(실행은 늘 다시 검사한 뒤 일정을 읽으므로 결과에는 영향이 없습니다). 다시 넣는 대상은 위에 적은 속성뿐입니다. 운전 창 시각(`on_schedule`, `stc_schedule`, 집열기 `preheat_start_hour`·`preheat_end_hour`)은 검사만 하고 다시 넣지 않으며, 쓸 때마다 그 float 로 읽습니다. `analyze_steady` 의 인자(`T_tank_w`, `T0`, `Q_heat_target`)는 검사한 float 로 계산하고, `Q_heat_target` 은 켜짐·꺼짐(직화식은 목표 열)을 정하는 데만 쓰여 탱크 스냅숏에는 나오지 않습니다. 켈빈 속성 설정자(`T_sup_w_K`, 가스의 `T_mix_w_out_K`·`T_tank_w_in_K`)는 받은 값을 바꾸기 전에 검사하고, 실수가 아니면 그 자리에서 `ValueError` 입니다. 일정(`T0_schedule`, `T_sup_w_schedule`, `I_DN_schedule`, `I_dH_schedule`, 급탕 비율, 운전 창 시각)은 형 변환 전에 원소마다 검사하고, 일정 이름과 첫 번째로 어긴 위치를 담은 `ValueError` 입니다(예전에는 `[True]` 가 1 °C, `'20'` 이 20 °C, `complex(20, NaN)` 이 허수부를 버린 20 °C 로 쓰였습니다). 리스트·튜플은 배열을 만들기 전에 원소를 보므로, 안에 든 리스트·배열·0차원 배열(`[np.array([np.timedelta64(20, 'ns')])]` 등)은 그 위치를 담아 거부합니다. 마스크된 원소가 있는 NumPy 마스크 배열은 `T0_schedule[2] is masked` 처럼 거부하고(가려진 값이 쓰이지 않게), 마스크된 원소가 없으면 그 데이터로 씁니다. 마스크는 원소의 형보다 먼저 보므로, 마스크된 원소가 있으면 그 앞 원소의 형 오류보다 마스크 오류가 먼저 보고됩니다(`np.ma.array(['oops', 4], dtype=object, mask=[False, True])` 은 `T0_schedule[1] is masked`). 날짜(`datetime64`)·시간 간격(`timedelta64`) 형 배열과 Series 는 통째로 거부합니다. 열 하나짜리 `DataFrame` 은 배열처럼 그 값으로 읽고(예전에는 열 이름이 일정이 되었습니다), dict 같은 매핑은 거부합니다. float 범위를 넘는 정수(`10**400`)는 그 위치를 담은 `... must be a real number within the float range` 입니다. 운전 창 오류는 창 번호를 담습니다(`on_schedule[1] start hour must be a real number`, `on_schedule[1] hours must be finite`). 직화식 `GasBoiler` 도 같은 규칙입니다. 장치가 선언한 파괴 `Xc` 가 실수가 아닌 Series(불리언·복소수·날짜·object 등)이거나 실수가 아닌 값(`np.timedelta64` 포함)이어도 `ValueError` 입니다.
+- `calc_exergy` 를 가진 사용자 서브시스템은 이제 자기 엑서지 파괴를 `SubsystemExergy(..., Xc=...)` 로 선언해야 합니다(위 [결합 계약](#서브시스템-결합-계약)). 예전처럼 `Xc` 없이 만들면 `TypeError` 입니다. 장치가 따로 파괴를 내지 않으면 `Xc=0.0` 을 줍니다. `EB_PV_ESS` 의 `Xc_sys_tot` 은 집열기 `Xc_stc` 만 따로 더하던 규칙 대신 이 선언의 합(`Xc_sub`)을 더하므로, 집열기만 붙은 실행의 값은 같고 다른 파괴 장치를 붙인 실행은 그 파괴가 새로 들어갑니다.
+
+#### 결과 열 (공통)
+
+`time [s]`, `dt [s]`, `n_pieces [-]` (부분 구간 수), `T0 [°C]`, `T_tank_w_start [°C]`, `tank_level_start [-]`, `T_tank_w [°C]` (스텝 끝), `tank_level [-]`, `T_sup_w [°C]`, `T_tank_w_in [°C]` (실제 보충수 입구), `T_tank_w_out [°C]` (밸브 온수 포트로 나간 탱크 물, 유출 유량 가중; 구간이 하나면 `T_tank_w` 와 같음), `T_mix_w_out [°C]` (급탕이 없으면 NaN), `dV_mix_w_out_req`, `dV_mix_w_out`, `dV_mix_w_out_unmet`, `dV_tank_w_out`, `dV_tank_w_in`, `dV_mix_sup_w_in` [m³/s] (0 유량은 0 으로 보고), `Q_mix_w_out_unmet`, `Q_tank_loss`, `Q_sub_tank`, `E_sub`, `E_tot` [W].
+
+#### 엑서지
+
+- 비엑서지 `b(T) = T − T0 − T0 ln(T/T0)` (열용량당). 저장 엑서지 `Xst_tank = (C(L1) b(T1) − C(L0) b(T0_start)) / dt` 로 첫 스텝과 수위 변화를 포함합니다. 두 재고 모두 그 스텝의 사점 온도로 평가하므로, 사점 온도가 스텝 사이에 바뀔 때 생기는 재고 재평가분은 저장으로 보고하지 않습니다(각 스텝 수지는 그 스텝의 사점에서 닫힘).
+- `Xc_mix = X_tank_w_out + X_mix_sup_w_in − X_mix_w_out`, `Xc_tank` 는 위 모델별 정의. 모든 구성요소 파괴의 합은 경계 수지(입력 엑서지 − 생산물 − 손실 − 저장)와 같습니다.
+- 엑서지는 부분 구간마다 구간 상태로 계산한 뒤 시간 평균합니다(엑서지는 온도에 대해 선형이 아니라 평균 온도로는 구할 수 없음). 사점은 스텝 안에서 일정하므로 나뉜 스텝의 `Xst_tank` 는 구간 재고 차의 합, 곧 스텝 처음과 끝 재고의 차입니다. 엑서지는 실행 안에서 한 번만 계산합니다. 나뉜 행(`n_pieces > 1`)의 엑서지 열은 구간에서 적분한 값이고, 선형 합계(`X_tot_sys`, `Xc_sys_tot`)는 그 행의 항으로 다시 더하며, 비율 열(`X_eff_sys`, `cop_grid`, `ex_eff_sys`)은 구간 비율을 평균하지 않고 그 행의 적분한 율에서 다시 계산합니다. 결과 프레임을 다시 받아 엑서지를 계산하는 공개 함수는 없습니다(아래 「이전 호출 형식에서 옮기기」).
+- 전기 → 엑서지 복사는 허용 목록(`E_heater`, `E_uv`, `E_stc_pump`)만 적용하며 연료 열(`E_NG`)은 바꾸지 않습니다. 복사로 생긴 열(`X_heater`, `X_uv`, `X_stc_pump`)은 원래 전력 열의 주인(호스트 또는 그 전력을 낸 서브시스템) 것입니다. 다른 서브시스템이 같은 이름의 결과 열·엑서지 열을 내거나 그 열의 집계 규칙을 주면 `ValueError` 입니다. 집열기는 자기 `X_stc_pump` 를 엑서지 열로 낼 수 있습니다.
 
 ---
 
@@ -726,6 +718,8 @@ X_c_tank: 555.56 [W]
 5. **밸런스 딕셔너리**: 밸런스 딕셔너리는 `system_update()` 호출 후에 생성됩니다.
 
 6. **동적 모델**: `ElectricHeater`와 같은 동적 모델은 시간 이력을 리스트로 저장하므로, 메모리 사용량에 주의하세요.
+
+7. **저장 탱크 모델**: `ElectricBoiler`·`GasBoilerTank`·`SolarAssistedGasBoiler`·`EB_*` 는 `system_update()` 가 없습니다. `analyze_steady`·`analyze_dynamic` 의 반환값을 씁니다(위 [동적 저장 탱크 모델](#동적-저장-탱크-모델)).
 
 
 ## 신재생 에너지 시스템 및 열저장 모델
