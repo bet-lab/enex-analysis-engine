@@ -299,6 +299,59 @@ def test_the_message_says_which_evaluation_of_the_balance_failed(who, T_hs, expe
     assert _trial_point(T_hs, who, 287.15, upper) == expected
 
 
+@pytest.mark.parametrize(
+    ("inputs", "root"),
+    [
+        ({"T_mr": -273.0, "k": 1e-15, "E_heater": 1e-9}, 0.2252158352),
+        ({"T_mr": -273.0, "dt": 1e16, "E_heater": 1e-8}, 0.5832942951),
+    ],
+    ids=["k=1e-15", "dt=1e16"],
+)
+def test_the_surface_bracket_stays_above_absolute_zero(inputs, root):
+    """Room surfaces at -273 C are 0.15 K, and the lower end of the first surface bracket was 1 K below it, -0.85 K:
+    the fourth power of the radiation made the residual negative there, as at the upper end, and SciPy's bare
+    ``f(a) and f(b) must have different signs`` came out of the first step.  The lower end is now half the coldest
+    temperature when 1 K would reach below it, and the first surface temperature is the positive root, which an
+    independent solve of the same balance put at ``root`` K.  The march then ends at the step limit, not in a bracket
+    failure."""
+    heater = ElectricHeater()
+    for name, value in inputs.items():
+        setattr(heater, name, value)
+    with pytest.raises(RuntimeError, match="did not reach steady state within") as raised:
+        heater.system_update()
+    assert "different signs" not in str(raised.value)
+    assert heater.time[0] == heater.dt
+    assert heater.T_hs_list[0] == pytest.approx(root, rel=0, abs=1e-10)
+
+
+def test_a_bracket_whose_ends_do_not_enclose_the_root_is_named_before_brent(monkeypatch):
+    """No input was found whose surface residual is negative at both ends of the bracket: above 2 K the lower end is
+    1 K below the coldest of body, room air and room surfaces, below 2 K half of it, and every heat flow into the
+    surface is non-negative there.  The check is run here with a residual shifted down by 1 MW, which SciPy used to
+    report only as ``f(a) and f(b) must have different signs``; the message names the step, both ends and both
+    residuals, and no sample is kept."""
+    heater = ElectricHeater()
+    surface_balance = heater._surface_balance
+
+    def shifted(*args):
+        terms = surface_balance(*args)
+        return (*terms[:-1], terms[-1] - 1e6)
+
+    monkeypatch.setattr(heater, "_surface_balance", shifted)
+    with pytest.raises(ValueError) as raised:
+        heater.system_update()
+    message = str(raised.value)
+    assert message.startswith(
+        "ElectricHeater: the surface balance has no root in its bracket in step 1, from the initial state "
+        "T_init = 20.0 °C = 293.15 K: the residual is "
+    ), message
+    assert re.search(
+        r"W at the lower end 287\.15 K and -[0-9.e+]+ W at the upper end 294\.15 K, both negative$", message
+    )
+    assert "different signs" not in message
+    _assert_complete_samples(heater, 0)
+
+
 def test_only_step_1_is_said_to_start_from_the_initial_state():
     heater = ElectricHeater()
     heater.T_init = 20.0

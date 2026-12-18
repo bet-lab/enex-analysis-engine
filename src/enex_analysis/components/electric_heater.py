@@ -243,11 +243,18 @@ class ElectricHeater:
         Brent's method never receives a NaN (``dt = 1e-302`` s: ``C*V/dt =
         1.56e306`` W/K times 293.15 K; ``k = 1e303`` W/mK: ``A*K_cond =
         6.4e305`` W/K times 294.15 K; ``W = 1e306`` m with ``k = c = 1e-5`` and
-        100 °C: the convection heat at 374.15 K, the upper end of the bracket,
-        where Brent's method used to stop at 333.15 K with "function value ...
-        is NaN").  The steady surface balance after each step is checked the
-        same way.  A ``dt`` whose timestamp ``(k + 1) * dt`` overflows (``dt = 1e308`` returned
-        ``time = inf``) raises it before step ``k`` runs.  Every value a step
+        ``T_init = T_mr = 100`` °C: the convection heat at 374.15 K, the upper
+        end of the bracket, where Brent's method used to stop at 333.15 K with
+        "function value ... is NaN").  The steady surface balance after each
+        step is checked the same way.  The surface bracket starts 1 K below the
+        coldest of body, room air and room surfaces, or at half of it when that
+        is below 2 K (1 K below room surfaces at 0.15 K was -0.85 K, and ``T_mr
+        = -273`` °C with ``k = 1e-15`` W/mK and ``E_heater = 1e-9`` W ended in
+        SciPy's bare "f(a) and f(b) must have different signs").  A bracket
+        whose residual is negative at both ends raises :class:`ValueError`
+        naming the step, both ends and both residuals before Brent's method
+        runs.  A ``dt`` whose timestamp ``(k + 1) * dt`` overflows (``dt =
+        1e308`` returned ``time = inf``) raises it before step ``k`` runs.  Every value a step
         stores (temperatures, energy, entropy and exergy rates, gross radiation
         included) must be finite before its sample is appended; otherwise
         :class:`ValueError` names the step, the value, its formula and the
@@ -760,13 +767,24 @@ class ElectricHeater:
                     self._surface_balance_failure(terms, T_hs, a, b, T_hb_old, rad, T_mr, where)
                 return residual
 
-            # The residual decreases strictly with T_hs, so the root is unique.
-            lower = min(T_hb_old, self.T_a_room_K, T_mr) - 1.0
+            # The residual decreases strictly with T_hs, so the root is unique.  The lower end stays above absolute
+            # zero: 1 K below a 0.15 K room surface is -0.85 K, where the fourth power of the radiation makes the
+            # residual negative and the bracket missed the positive root.
+            coldest = min(T_hb_old, self.T_a_room_K, T_mr)
+            lower = max(coldest - 1.0, coldest / 2)
             upper = max(T_hb_old, self.T_a_room_K, T_mr) + 1.0
             who = "bracket"
-            while surface_residual(upper, (who, lower, upper)) > 0:
+            while (upper_residual := surface_residual(upper, (who, lower, upper))) > 0:
                 upper += 2 * (upper - lower)
                 who = "widened"
+            lower_residual = surface_residual(lower, ("brent", lower, upper))
+            if lower_residual < 0 and upper_residual < 0:
+                raise ValueError(
+                    "ElectricHeater: the surface balance has no root in its bracket "
+                    f"{self._step_origin(step, T_hb_old)}: "
+                    f"the residual is {lower_residual!r} W at the lower end {lower!r} K and {upper_residual!r} W at "
+                    f"the upper end {upper!r} K, both negative"
+                )
             T_hs_new = brentq(
                 lambda T_hs, ends=(lower, upper): surface_residual(T_hs, ("brent", *ends)),
                 lower,
