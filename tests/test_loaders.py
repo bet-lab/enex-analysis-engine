@@ -495,7 +495,7 @@ def test_slash_dates_are_normalized_for_the_cache_and_the_request(kma_http, nier
     nier_loader.get_nier_water_temp("2024/01/01", "2024/01/02")
     params = http_n.calls[0]["params"]
     assert (params["startDate"], params["endDate"]) == ("20240101000000", "20240102235959")
-    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v7_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
+    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v8_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
 
 
 def test_unparseable_date_is_a_value_error(kma_http):
@@ -508,7 +508,7 @@ def test_unparseable_date_is_a_value_error(kma_http):
 
 def test_nier_cache_with_no_valid_temperature_is_a_miss(nier_http, tmp_path):
     """A cache file whose Ts_C is all NaN is discarded and the data are fetched again (as on main)."""
-    stale = tmp_path / "nier_v7_S04005_2024-01-01_2024-01-01_gap3.0.csv"
+    stale = tmp_path / "nier_v8_S04005_2024-01-01_2024-01-01_gap3.0.csv"
     stale.write_text(
         "datetime,Ts_C,Ts_K,Ts_missing,Ts_filled\n"
         "2024-01-01 00:00:00+09:00,,,True,False\n2024-01-01 01:00:00+09:00,,,True,False\n"
@@ -1219,3 +1219,20 @@ def test_nier_compact_twelve_digit_times_are_read(nier_http):
         pd.Timestamp("2024-01-01 00:00", tz="Asia/Seoul"),
         pd.Timestamp("2024-01-01 23:30", tz="Asia/Seoul"),
     ]
+
+
+def test_nier_v7_cache_that_may_hold_a_misread_compact_time_is_not_reused(nier_http, tmp_path):
+    """A NIER v7 file may hold an ``msr_dt`` of ten or eleven digits read with a guessed time; it is never read.
+
+    The stale file puts the reading at 00:01 (``2024010101`` read as
+    ``YYYYMMDDHHM``); the fresh answer is fetched and refused.
+    """
+    (tmp_path / "nier_v7_S04005_2024-01-01_2024-01-01_gap3.0.csv").write_text(
+        "datetime,Ts_C,Ts_K,Ts_missing,Ts_filled\n"
+        "2024-01-01 00:00:00+09:00,1.0,274.15,False,False\n"
+        "2024-01-01 00:01:00+09:00,2.0,275.15,False,False\n"
+    )
+    http = nier_http([nier_page([{"msr_dt": "202401010000", "M38": "1"}, {"msr_dt": "2024010101", "M38": "2"}])])
+    with pytest.raises(ValueError, match=r"row 1\b"):
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert len(http.calls) == 1

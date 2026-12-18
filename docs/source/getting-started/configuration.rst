@@ -151,7 +151,7 @@ so a blank hour is never read as midnight), a row outside the requested days,
 or a KMA time that is not on the hour, raises ``ValueError`` naming the row
 position instead of being dropped; so does a KMA answer in which no row has a
 ``tm`` time field. Nothing is cached when a loader raises. Cache files carry
-the format version ``v7`` in their name; files of earlier versions are never
+the format version in their name (``v7`` for KMA, ``v8`` for NIER); files of earlier versions are never
 read, because they may hold answers the current checks refuse. They are read
 back with their times parsed as ISO 8601 entry by entry, so fractional seconds
 survive the round trip.
