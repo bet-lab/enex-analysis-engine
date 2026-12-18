@@ -443,6 +443,13 @@ def _air_exergy(dV, T, T0, T0_K, stream, hp):
     keeps no digit of a ratio below half the float64 spacing at 1, so
     ``log1p(x)`` meets ``x = -1`` (``T0 = 1e20`` °C with a running unit: 20 °C
     air has ``T_K/T0_K = 2.9315e-18``, whose logarithm -40.37 is finite).
+
+    A finite ``x`` can still give an exergy that is not finite: the product
+    overflows (cooling at ``T_a_room = 1e306`` °C, ``dT_r_int = 1e306`` K and
+    ``COP_ref = 2e304``: ``x = 3.277e303`` at the indoor inlet, and both
+    indoor exergies were inf, ``X_eff`` NaN).  The evaluated exergy is checked
+    before it is returned, and :class:`ValueError` names the stream, its flow,
+    its temperatures and ``x``.
     """
     if dV == 0:
         return 0.0
@@ -461,7 +468,65 @@ def _air_exergy(dV, T, T0, T0_K, stream, hp):
             f"T_K/T0_K = {cu.C2K(T) / T0_K:.6g} (precision lost in the T_K/T0_K - 1 form), and log1p(x) is "
             f"undefined at x <= -1 (flow {dV} m3/s, Q_r_int={hp.Q_r_int} W)"
         )
-    return c_a * rho_a * dV * T0_K * (x - math.log1p(x))
+    exergy = c_a * rho_a * dV * T0_K * (x - math.log1p(x))
+    if not math.isfinite(exergy):
+        raise ValueError(
+            f"{type(hp).__name__}: the exergy of the {stream} air at T={T} °C relative to the dead state "
+            f"T0={T0} °C (T0_K={T0_K} K), c_a*rho_a*dV*T0_K*(x - log1p(x)) with x = (T - T0)/T0_K = {x!r}, "
+            f"is {exergy!r}, not a finite float64 (flow {dV!r} m3/s, Q_r_int={hp.Q_r_int} W)"
+        )
+    return exergy
+
+
+# Every float result of a run, in the order it is computed, with its formula (for the message when one is not
+# finite).  The derived temperatures are checked when they are derived (``_set_kelvin``).
+_ASHP_RESULT_FORMULAS = {
+    "COP": "the COP correlation",
+    "E_cmp": "Q_r_int / COP",
+    "Q_r_ext": "Q_r_int + E_cmp (cooling) or Q_r_int - E_cmp (heating)",
+    "dV_int": "the indoor air flow",
+    "E_fan_int": "the indoor fan power at dV_int",
+    "dV_ext": "the outdoor air flow",
+    "E_fan_ext": "the outdoor fan power at dV_ext",
+    "Q_a_int": "Q_r_int - E_fan_int (cooling) or Q_r_int + E_fan_int (heating)",
+    "Q_a_ext": "Q_r_ext + E_fan_ext (cooling) or Q_r_ext - E_fan_ext (heating)",
+    "E_tot": "E_fan_int + E_cmp + E_fan_ext",
+    "COP_sys": "Q_r_int / (E_fan_int + E_fan_ext + E_cmp)",
+    "X_r_int": "-Q_r_int * (1 - T0_K/T_r_int_K) (cooling) or Q_r_int * (1 - T0_K/T_r_int_K) (heating)",
+    "X_r_ext": "Q_r_ext * (1 - T0_K/T_r_ext_K) (cooling) or -Q_r_ext * (1 - T0_K/T_r_ext_K) (heating)",
+    "X_a_int_in": "c_a*rho_a*dV_int*T0_K*(x - log1p(x)) at T_a_int_in",
+    "X_a_int_out": "c_a*rho_a*dV_int*T0_K*(x - log1p(x)) at T_a_int_out",
+    "X_a_ext_in": "c_a*rho_a*dV_ext*T0_K*(x - log1p(x)) at T_a_ext_in",
+    "X_a_ext_out": "c_a*rho_a*dV_ext*T0_K*(x - log1p(x)) at T_a_ext_out",
+    "X_in_int": "E_fan_int + X_r_int",
+    "X_out_int": "X_a_int_out - X_a_int_in",
+    "X_c_int": "X_in_int - X_out_int",
+    "X_in_r": "E_cmp",
+    "X_out_r": "X_r_int + X_r_ext",
+    "X_c_r": "X_in_r - X_out_r",
+    "X_in_ext": "E_fan_ext + X_r_ext",
+    "X_out_ext": "X_a_ext_out - X_a_ext_in",
+    "X_c_ext": "X_in_ext - X_out_ext",
+    "X_c_exh": "X_a_ext_out - X_a_ext_in",
+    "X_in": "E_fan_int + E_cmp + E_fan_ext",
+    "X_out": "X_a_int_out - X_a_int_in",
+    "X_c": "X_in - X_out",
+    "X_eff": "X_out / X_in",
+}
+
+
+def _require_finite_results(hp, results):
+    """Raise :class:`ValueError` naming the first of ``results`` (name to value, in computing order) that is not finite.
+
+    The first non-finite result is where float64 failed; every later one only inherits it.
+    """
+    for name, value in results.items():
+        if not math.isfinite(value):
+            raise ValueError(
+                f"{type(hp).__name__}: {name} = {_ASHP_RESULT_FORMULAS[name]} = {value!r} is not a finite float64, "
+                f"so the run is not returned as a success (T0={hp.T0} °C, T_a_room={hp.T_a_room} °C, "
+                f"Q_r_int={hp.Q_r_int} W)"
+            )
 
 
 def _air_exergy_and_balance(hp):
@@ -472,35 +537,49 @@ def _air_exergy_and_balance(hp):
     Components: internal unit, refrigerant loop, external unit and the mixing
     of the outdoor exhaust air with the environment.  Their destructions add
     up to ``X_c = X_in - X_out``.  ``X_eff = X_out / X_in`` is unchanged.
+
+    Before anything of the balance is published, every float result of the run
+    (operating outputs, air exergies, component terms and ``X_eff``) must be
+    finite (:func:`_require_finite_results`): finite air exergies of nearly
+    1.8e308 W can still add or subtract past float64.  Otherwise
+    :class:`ValueError` names the first that is not finite, and the run holds
+    no exergy term, ``X_eff`` or balance.
     """
     hp.X_a_int_in = _air_exergy(hp.dV_int, hp.T_a_int_in, hp.T0, hp.T0_K, "indoor-unit inlet", hp)
     hp.X_a_int_out = _air_exergy(hp.dV_int, hp.T_a_int_out, hp.T0, hp.T0_K, "indoor-unit outlet", hp)
     hp.X_a_ext_in = _air_exergy(hp.dV_ext, hp.T_a_ext_in, hp.T0, hp.T0_K, "outdoor-unit inlet", hp)
     hp.X_a_ext_out = _air_exergy(hp.dV_ext, hp.T_a_ext_out, hp.T0, hp.T0_K, "outdoor-unit outlet", hp)
 
+    terms = {}
     # Internal unit
-    hp.X_in_int = hp.E_fan_int + hp.X_r_int
-    hp.X_out_int = hp.X_a_int_out - hp.X_a_int_in
-    hp.X_c_int = hp.X_in_int - hp.X_out_int
+    terms["X_in_int"] = X_in_int = hp.E_fan_int + hp.X_r_int
+    terms["X_out_int"] = X_out_int = hp.X_a_int_out - hp.X_a_int_in
+    terms["X_c_int"] = X_in_int - X_out_int
 
     # Closed refrigerant loop
-    hp.X_in_r = hp.E_cmp
-    hp.X_out_r = hp.X_r_int + hp.X_r_ext
-    hp.X_c_r = hp.X_in_r - hp.X_out_r
+    terms["X_in_r"] = X_in_r = hp.E_cmp
+    terms["X_out_r"] = X_out_r = hp.X_r_int + hp.X_r_ext
+    terms["X_c_r"] = X_in_r - X_out_r
 
     # External unit
-    hp.X_in_ext = hp.E_fan_ext + hp.X_r_ext
-    hp.X_out_ext = hp.X_a_ext_out - hp.X_a_ext_in
-    hp.X_c_ext = hp.X_in_ext - hp.X_out_ext
+    terms["X_in_ext"] = X_in_ext = hp.E_fan_ext + hp.X_r_ext
+    terms["X_out_ext"] = X_out_ext = hp.X_a_ext_out - hp.X_a_ext_in
+    terms["X_c_ext"] = X_in_ext - X_out_ext
 
     # Exhaust air leaving the external unit relaxes to T0 in the environment
-    hp.X_c_exh = hp.X_a_ext_out - hp.X_a_ext_in
+    terms["X_c_exh"] = hp.X_a_ext_out - hp.X_a_ext_in
 
     # Total exergy of ASHP
-    hp.X_in = hp.E_fan_int + hp.E_cmp + hp.E_fan_ext
-    hp.X_out = hp.X_a_int_out - hp.X_a_int_in
-    hp.X_c = hp.X_in - hp.X_out
-    hp.X_eff = hp.X_out / hp.X_in if hp.hp_is_on else 0.0
+    terms["X_in"] = X_in = hp.E_fan_int + hp.E_cmp + hp.E_fan_ext
+    terms["X_out"] = X_out = hp.X_a_int_out - hp.X_a_int_in
+    terms["X_c"] = X_in - X_out
+    terms["X_eff"] = X_out / X_in if hp.hp_is_on else 0.0
+
+    # Nothing of the balance is published unless every result of the run is finite.
+    computed = [name for name in _ASHP_RESULT_FORMULAS if name not in terms]
+    _require_finite_results(hp, {name: getattr(hp, name) for name in computed} | terms)
+    for name, value in terms.items():
+        setattr(hp, name, value)
 
     ## Exergy Balance ========================================
     hp.exergy_balance = {

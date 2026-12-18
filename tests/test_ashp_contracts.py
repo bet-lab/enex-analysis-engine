@@ -906,3 +906,95 @@ def test_a_run_after_off_that_fails_before_derivation_keeps_no_run_output(cls):
     with pytest.raises(ValueError, match=re.escape("Q_r_max=-1.0 W must be a positive rated capacity")):
         model.system_update()
     assert [name for name in _ASHP_RUN_OUTPUTS if hasattr(model, name)] == []
+
+
+# --- No run succeeds with a value that is not finite --------------------------------------------------------------
+
+
+def test_an_air_exergy_that_overflows_is_named_and_a_rerun_keeps_no_x_eff():
+    """Cooling at ``T_a_room = 1e306`` C with ``dT_r_int = 1e306`` K and ``COP_ref = 2e304`` runs at COP 0.7626 with a
+    finite ``x = 3.277e303`` at the indoor inlet, but ``c_a*rho_a*dV*T0_K*(x - log1p(x))`` overflows: both indoor air
+    exergies were inf, ``X_c_int``, ``X_c`` and ``X_eff`` NaN, and the exergy balance was published."""
+    model = AirSourceHeatPump_cooling()
+    model.system_update()
+    assert math.isfinite(model.X_eff)
+    vars(model).update(T_a_room=1e306, dT_r_int=1e306, COP_ref=2e304)
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            "AirSourceHeatPump_cooling: the exergy of the indoor-unit inlet air at T=1e+306 °C relative to the dead "
+            "state T0=32.0 °C (T0_K=305.15 K), c_a*rho_a*dV*T0_K*(x - log1p(x)) with x = (T - T0)/T0_K = "
+            "3.2770768474520733e+303, is inf, not a finite float64"
+        ),
+    ) as raised:
+        model.system_update()
+    assert f"(flow {model.dV_int!r} m3/s, Q_r_int=6000.0 W)" in str(raised.value)
+    assert model.COP == 0.7625826131164208
+    for name in ("X_a_int_in", "X_a_int_out", "X_out_int", "X_c_int", "X_c", "X_eff", "exergy_balance"):
+        assert not hasattr(model, name), name
+
+
+@pytest.mark.parametrize(
+    ("cls", "load", "exergies", "named"),
+    [
+        (
+            AirSourceHeatPump_cooling,
+            6000.0,
+            {"indoor-unit inlet": -1.7e308, "indoor-unit outlet": 1.7e308},
+            "X_out_int = X_a_int_out - X_a_int_in = inf",
+        ),
+        (
+            AirSourceHeatPump_heating,
+            6000.0,
+            {"outdoor-unit inlet": -1.7e308, "outdoor-unit outlet": 1.7e308},
+            "X_out_ext = X_a_ext_out - X_a_ext_in = inf",
+        ),
+        (AirSourceHeatPump_heating, 1e-9, {"indoor-unit outlet": 1e300}, "X_eff = X_out / X_in = inf"),
+    ],
+    ids=["indoor product", "outdoor product", "efficiency"],
+)
+def test_an_exergy_result_that_is_not_finite_is_named_before_the_run_succeeds(monkeypatch, cls, load, exergies, named):
+    """Finite air exergies can still combine past float64 (differences of two near 1.8e308 W, or a 1e300 W product
+    over the 3e-10 W input of a 1e-9 W load).  The first result that is not finite is named, and the run publishes no
+    exergy term, ``X_eff`` or balance."""
+    import enex_analysis.enex_engine as module
+
+    evaluate = module._air_exergy
+
+    def patched(dV, T, T0, T0_K, stream, hp):
+        return exergies.get(stream, evaluate(dV, T, T0, T0_K, stream, hp))
+
+    monkeypatch.setattr(module, "_air_exergy", patched)
+    model = _model(cls, {"Q_r_int": load})
+    with pytest.raises(ValueError, match=re.escape(f"{cls.__name__}: {named} is not a finite float64")):
+        model.system_update()
+    for name in ("X_in_int", "X_out_int", "X_c", "X_eff", "exergy_balance"):
+        assert not hasattr(model, name), name
+
+
+def test_every_float_result_of_a_run_is_checked_before_it_succeeds():
+    """A float output added later must be added to the checked results as well."""
+    from enex_analysis.enex_engine import _ASHP_RESULT_FORMULAS, _ASHP_RUN_OUTPUTS
+
+    model = AirSourceHeatPump_cooling()
+    model.system_update()
+    temperatures = {name for name in _ASHP_RUN_OUTPUTS if name.startswith("T")}
+    floats = {name for name in _ASHP_RUN_OUTPUTS if isinstance(getattr(model, name), float)} - temperatures
+    assert set(_ASHP_RESULT_FORMULAS) == floats
+
+
+@pytest.mark.parametrize("position", range(31))
+def test_each_result_is_named_when_it_is_the_first_that_is_not_finite(position):
+    """The results are checked in the order they are computed: the first non-finite one is where float64 failed."""
+    from types import SimpleNamespace
+
+    from enex_analysis.enex_engine import _ASHP_RESULT_FORMULAS, _require_finite_results
+
+    names = list(_ASHP_RESULT_FORMULAS)
+    assert len(names) == 31
+    results = {name: (1.0 if index < position else math.inf) for index, name in enumerate(names)}
+    hp = SimpleNamespace(T0=32.0, T_a_room=20.0, Q_r_int=6000.0)
+    name = names[position]
+    with pytest.raises(ValueError, match=re.escape(f"{name} = {_ASHP_RESULT_FORMULAS[name]} = inf is not a finite")):
+        _require_finite_results(hp, results)
+    _require_finite_results(hp, dict.fromkeys(names, 1.0))
