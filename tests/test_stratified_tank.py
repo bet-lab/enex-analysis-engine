@@ -153,15 +153,17 @@ def test_constructor_rejects_a_tank_whose_capacity_overflows(r0, match):
 
 
 @pytest.mark.parametrize("small", [1e-10, 1e-13])
-def test_small_conductivity_and_film_reach_side_wall_and_end_discs_alike(small):
-    """A tiny insulation conductivity and outer film enter side wall and end discs unchanged.
+@pytest.mark.parametrize("name", ["k_shell", "k_ins", "h_w", "h_o"])
+def test_small_conductivity_and_film_reach_side_wall_and_end_discs_alike(name, small):
+    """A tiny conductivity or film coefficient, each on its own, enters side wall and end discs unchanged.
 
     The pinned TMHP side-wall helper, no longer called here, replaced values below
-    1e-10 by 1e-10 on the side wall only; 1e-13 checks that no such floor remains.
+    1e-10 by 1e-10 on the side wall only; 1e-13 checks that no such floor remains
+    for any of the four (a floor on one of them alone inflates the side UA about 1000x).
     """
     geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
-    tank = make_tank(3, k_ins=small, h_o=small)
-    expected, _ = analytic_total_ua(**{**geometry, "k_ins": small, "h_o": small})
+    tank = make_tank(3, **{name: small})
+    expected, _ = analytic_total_ua(**{**geometry, name: small})
     np.testing.assert_allclose(tank.UA.sum(), expected, rtol=1e-12)
 
 
@@ -801,9 +803,12 @@ def reference_node_ua(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     dz = Fraction(H) / N
 
     def ln_ratio(x, r):
-        if x / r > 2**1000:  # float(x / r) would overflow; ln(1 + q) = ln q to far below an ulp
+        q = x / r
+        if q < Fraction(1, 2**60):  # float(q) may round to 0; two series terms leave an error below q^3
+            return q - q * q / 2
+        if q > 2**1000:  # float(q) may overflow; ln(1 + q) = ln q to far below an ulp
             return Fraction(math.log(float(x)) - math.log(float(r)))
-        return Fraction(math.log1p(float(x / r)))
+        return Fraction(math.log1p(float(q)))
 
     r_side = (
         1 / (h_w * 2 * pi * r0 * dz)
@@ -841,11 +846,23 @@ LOST_RESISTANCE_GEOMETRIES = [
         | {"h_w": 1e10, "h_o": 1e10},
         id="shell-ratio-below-2^-60",
     ),
-    # x_shell / r0 = 1e302 > 2^1000: the ratio has no float, its logarithm does (and dominates).
+    # x_shell / r0 = 1e302 > 2^1000: ln q is taken from the exact numerator and denominator (and dominates).
     pytest.param(
         {"H": 1.0, "N": 3, "r0": 1e-150, "x_shell": 1e152, "x_ins": 0.0, "k_shell": 1e144, "k_ins": 1.0}
         | {"h_w": 1e300, "h_o": 1e300},
         id="shell-ratio-above-2^1000",
+    ),
+    # x_shell / r0 = 5e-424 rounds to 0 as a float; its resistance q / k_shell = 1e-100 equals the film's.
+    pytest.param(
+        {"H": 3.0, "N": 3, "r0": 1e100, "x_shell": 5e-324, "x_ins": 0.0, "k_shell": 5e-324, "k_ins": 1.0}
+        | {"h_w": 1.0, "h_o": 1.0},
+        id="shell-ratio-rounds-to-zero",
+    ),
+    # x_shell / r0 = 2^-41, between the two series cutoffs: ln(1 + q) differs from q by 2048 ulps of q.
+    pytest.param(
+        {"H": 3.0, "N": 3, "r0": 1.0, "x_shell": 2.0**-41, "x_ins": 0.0, "k_shell": 1e-10, "k_ins": 1.0}
+        | {"h_w": 1e10, "h_o": 1e10},
+        id="shell-ratio-between-the-series-and-log1p",
     ),
     # The same for the insulation over the shell.
     pytest.param(
@@ -918,16 +935,24 @@ def test_unrepresentable_rayleigh_number_raises_value_error_naming_the_inputs():
     assert not hasattr(tank, "k_eff")
 
 
-def test_rayleigh_number_is_evaluated_when_only_dh_cubed_overflows():
-    """dh = 1e103 m: dh³ overflows, Ra ≈ 1e306 does not; k_eff follows the turbulent branch."""
+@pytest.mark.parametrize("stable", [False, True], ids=["unstable", "stable"])
+def test_rayleigh_number_is_evaluated_when_only_dh_cubed_overflows(stable):
+    """dh = 1e103 m: dh³ overflows, Ra ≈ 8e305 does not, for either order of the pair (Ra uses |ΔT|).
+
+    Lower warmer: the turbulent branch. Upper warmer: the stable branch at the
+    same Ra, 2.8e74 W/(m K); a signed Ra would fall back to molecular 0.606.
+    """
     from enex_analysis.tmhp.constants import beta, g, mu_w
 
     tank = make_tank(2, H=2e103)
     upper, lower = 320.0, math.nextafter(320.0, math.inf)
+    if stable:
+        upper, lower = lower, upper
     nu, alpha = Fraction(mu_w) / Fraction(rho_w), Fraction(k_w) / (Fraction(rho_w) * Fraction(c_w))
-    ra = Fraction(g) * Fraction(beta) * (Fraction(lower) - Fraction(upper)) * Fraction(tank.dh) ** 3 / (nu * alpha)
+    ra = Fraction(g) * Fraction(beta) * abs(Fraction(lower) - Fraction(upper)) * Fraction(tank.dh) ** 3 / (nu * alpha)
     assert float(ra) > 1e300
-    np.testing.assert_allclose(tank.effective_conductivity(upper, lower), k_w * 0.1 * float(ra) ** 0.33, rtol=1e-13)
+    expected = k_w * (1.0 + 0.1 * (float(ra) / 1708) ** 0.25) if stable else k_w * 0.1 * float(ra) ** 0.33
+    np.testing.assert_allclose(tank.effective_conductivity(upper, lower), expected, rtol=1e-13)
 
 
 def test_overflowing_conduction_coefficient_raises_value_error_naming_the_pair():
