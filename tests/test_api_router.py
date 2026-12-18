@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import gzip
+import os
 from pathlib import Path
 
 import numpy as np
@@ -96,6 +98,33 @@ def test_season_profile_with_missing_file_names_the_file(monkeypatch, tmp_path):
         router_mod.simulate_ashpb(router_mod.ASHPBSimulationRequest(season_profile="Mild"))
     assert caught.value.status_code == 404
     assert DHW_FILE in caught.value.detail
+    assert str(tmp_path) not in caught.value.detail
+
+
+def unreadable(path: Path) -> bool:
+    """Remove every permission bit of ``path`` and report whether reading it now fails (not as root)."""
+    path.chmod(0)
+    try:
+        path.read_bytes()
+    except PermissionError:
+        return True
+    return False
+
+
+def test_unreadable_profile_file_is_a_422_naming_only_the_file(monkeypatch, tmp_path):
+    """A DHW profile that exists but cannot be opened is 422 with its base name, not a 500."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    configure_data(monkeypatch, tmp_path)
+    try:
+        if not unreadable(tmp_path / DHW_FILE):
+            pytest.skip("permission bits do not stop this user from reading")
+        with pytest.raises(HTTPException) as caught:
+            router_mod.simulate_ashpb(router_mod.ASHPBSimulationRequest(season_profile="Mild"))
+    finally:
+        (tmp_path / DHW_FILE).chmod(0o600)
+    assert caught.value.status_code == 422
+    assert DHW_FILE in caught.value.detail and "PermissionError" in caught.value.detail
+    assert str(tmp_path) not in caught.value.detail
 
 
 def test_short_profile_is_rejected_instead_of_padded(monkeypatch, tmp_path):
@@ -275,6 +304,81 @@ def test_annual_route_with_missing_file_is_404(monkeypatch, tmp_path):
     with pytest.raises(HTTPException) as caught:
         router_mod.get_annual_data()
     assert caught.value.status_code == 404
+    assert "absent.csv" in caught.value.detail and str(tmp_path) not in caught.value.detail
+
+
+def annual_route_error(monkeypatch, path: Path) -> HTTPException:
+    """Point the router at ``path`` and return the HTTP error of ``/annual-data``."""
+    monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
+    with pytest.raises(HTTPException) as caught:
+        router_mod.get_annual_data()
+    return caught.value
+
+
+def test_annual_file_without_read_permission_is_422(monkeypatch, tmp_path):
+    """An annual file that exists but cannot be opened is 422 naming only its base name."""
+    path = tmp_path / "annual_results.csv"
+    path.write_text("time_h,E_tot [W]\n0,1000\n1,1000\n")
+    try:
+        if not unreadable(path):
+            pytest.skip("permission bits do not stop this user from reading")
+        error = annual_route_error(monkeypatch, path)
+    finally:
+        path.chmod(0o600)
+    assert error.status_code == 422
+    assert "annual_results.csv" in error.detail and "PermissionError" in error.detail
+    assert str(tmp_path) not in error.detail
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (b"ab", "BadGzipFile"),
+        (gzip.compress(b"time_h,E_tot [W]\n0,1000\n1,1000\n" * 50)[:40], "EOFError"),
+    ],
+    ids=["not-gzip", "truncated-gzip"],
+)
+def test_corrupt_compressed_annual_file_is_422(monkeypatch, tmp_path, content, reason):
+    """A ``.csv.gz`` that is not gzip, or is cut short, is 422 naming the file and the failure."""
+    path = tmp_path / "annual_results.csv.gz"
+    path.write_bytes(content)
+    error = annual_route_error(monkeypatch, path)
+    assert error.status_code == 422
+    assert "annual_results.csv.gz" in error.detail and reason in error.detail
+    assert str(tmp_path) not in error.detail
+
+
+def test_annual_file_that_cannot_be_examined_is_422(monkeypatch, tmp_path):
+    """An ``OSError`` other than "not found" from ``stat`` is 422, not a 500."""
+    path = tmp_path / "annual_results.csv"
+    path.write_text("time_h,E_tot [W]\n0,1000\n1,1000\n")
+    real_stat = Path.stat
+
+    def failing_stat(self, *args, **kwargs):
+        if self.name == path.name:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", failing_stat)
+    error = annual_route_error(monkeypatch, path)
+    assert error.status_code == 422
+    assert "annual_results.csv" in error.detail and str(tmp_path) not in error.detail
+
+
+def test_annual_file_removed_while_being_read_is_404(monkeypatch, tmp_path):
+    """A file that disappears between the existence check and the read is reported as absent."""
+    path = tmp_path / "annual_results.csv"
+    path.write_text("time_h,E_tot [W]\n0,1000\n1,1000\n")
+    real_read_csv = router_mod.pd.read_csv
+
+    def read_after_removal(source, *args, **kwargs):
+        os.unlink(source)
+        return real_read_csv(source, *args, **kwargs)
+
+    monkeypatch.setattr(router_mod.pd, "read_csv", read_after_removal)
+    error = annual_route_error(monkeypatch, path)
+    assert error.status_code == 404
+    assert "annual_results.csv" in error.detail and str(tmp_path) not in error.detail
 
 
 @pytest.mark.parametrize("pulse_row", [0, 1, 14, 16, 100])
@@ -336,6 +440,8 @@ def test_annual_table_without_power_column_is_rejected(monkeypatch, tmp_path):
         "time_h,E_tot [W]\n1,1000\n0,1000\n",
         "time_h,E_tot [W]\n0,1000\ninf,1000\n",
         'time_h,E_tot [W]\n0,"1000\n1,0\n',
+        "time_h,E_tot [W]\n0,1e307\n1,1e307\n",
+        "time_h,E_tot [W]\n0,1000\n1e306,1000\n",
     ],
     ids=[
         "empty",
@@ -347,10 +453,17 @@ def test_annual_table_without_power_column_is_rejected(monkeypatch, tmp_path):
         "decreasing",
         "inf-time",
         "quote",
+        "energy-overflow",
+        "width-overflow",
     ],
 )
 def test_unusable_annual_file_is_a_422_naming_only_the_file(monkeypatch, tmp_path, content):
-    """Unreadable CSV, non-numeric or non-finite values, and non-increasing time are 422, never 500."""
+    """Unreadable or ambiguous CSV, non-numeric, boolean or non-finite values, and non-increasing time are 422.
+
+    Ambiguous means a repeated column name (pandas would rename the second
+    copy) or rows with more fields than names (pandas would move the first
+    field into the index). Energy that overflows to infinity is also 422.
+    """
     path = tmp_path / "annual_results.csv"
     path.write_text(content)
     monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))

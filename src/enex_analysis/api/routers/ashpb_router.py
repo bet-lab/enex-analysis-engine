@@ -11,15 +11,20 @@ Data files are configured explicitly:
   column.
 
 Nothing is assumed when a file is absent or unusable: the routes answer with an
-explicit HTTP error (503 not configured, 404 absent, 422 unreadable or invalid
-content, naming only the file's base name) instead of simulating with
-placeholder weather and zero draw.
+explicit HTTP error (503 not configured, 404 absent, 422 unreadable, unopenable
+or invalid content, naming only the file's base name) instead of simulating
+with placeholder weather and zero draw.
 """
 
 from __future__ import annotations
 
 import io
+import lzma
 import os
+import tarfile
+import warnings
+import zipfile
+import zlib
 from pathlib import Path
 from typing import Literal
 
@@ -117,25 +122,69 @@ def _data_dir() -> Path:
     return Path(configured)
 
 
+def _not_found(path: Path) -> ProfileDataError:
+    """Return the 404 error for ``path``, naming only its base name."""
+    return ProfileDataError(404, f"Profile file not found: {path.name}.")
+
+
 def _require_file(path: Path) -> Path:
-    """Return ``path`` or raise ``ProfileDataError`` (404) naming it."""
-    if not path.is_file():
-        raise ProfileDataError(404, f"Profile file not found: {path.name} (looked in {path.parent}).")
+    """Return ``path``, or raise ``ProfileDataError``: 404 if it is not a file, 422 if it cannot be examined.
+
+    Messages name only the base name; the server's directory is not disclosed.
+    """
+    failure: str | None = None
+    exists = False
+    try:
+        exists = path.is_file()
+    except OSError as exc:  # e.g. PermissionError on a parent directory
+        failure = type(exc).__name__
+    if failure is not None:
+        raise ProfileDataError(422, f"{path.name} cannot be accessed ({failure}).")
+    if not exists:
+        raise _not_found(path)
     return path
 
 
-def _read_csv(path: Path, **kwargs) -> pd.DataFrame:
-    """Read ``path`` as CSV, or raise ``ProfileDataError`` (422) naming its base name.
+# Everything ``pandas.read_csv`` raises for content or access it cannot use:
+# parse errors, undecodable text, unopenable files (``PermissionError``), and
+# corrupt or truncated compressed files (``gzip.BadGzipFile`` is an ``OSError``).
+_READ_FAILURES: tuple[type[BaseException], ...] = (
+    pd.errors.EmptyDataError,
+    pd.errors.ParserError,
+    pd.errors.ParserWarning,
+    UnicodeDecodeError,
+    ValueError,
+    OSError,
+    EOFError,
+    zlib.error,
+    lzma.LZMAError,
+    zipfile.BadZipFile,
+    tarfile.TarError,
+)
 
-    An empty file, a malformed table, undecodable text or any other parse
-    failure is reported by file name and exception class only; the server's
-    directory is not disclosed.
+
+def _read_csv(path: Path, strict: bool = False, **kwargs) -> pd.DataFrame:
+    """Read ``path`` as CSV, or raise ``ProfileDataError`` naming its base name.
+
+    A file that disappeared since it was checked is 404. An empty file, a
+    malformed table, undecodable text, a file that cannot be opened, a corrupt
+    compressed file or any other read failure is 422, reported by file name and
+    exception class only; the server's directory is not disclosed. With
+    ``strict``, a pandas ``ParserWarning`` (e.g. rows with more fields than the
+    header under ``index_col=False``) is a failure too.
     """
     failure: str | None = None
     try:
-        return pd.read_csv(path, **kwargs)
-    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError, ValueError) as exc:
+        with warnings.catch_warnings():
+            if strict:
+                warnings.simplefilter("error", pd.errors.ParserWarning)
+            return pd.read_csv(path, **kwargs)
+    except FileNotFoundError:
+        failure = None
+    except _READ_FAILURES as exc:
         failure = type(exc).__name__
+    if failure is None:
+        raise _not_found(path)
     raise ProfileDataError(422, f"{path.name} cannot be read as a CSV table ({failure}).")
 
 
@@ -324,15 +373,27 @@ def _annual_path() -> Path:
 def _load_annual_df() -> pd.DataFrame:
     """Read the annual table, cached per file identity (path, mtime, size).
 
-    Raises ``ProfileDataError`` when the file is unconfigured (503), absent
-    (404) or cannot be read as CSV (422).
+    Raises ``ProfileDataError`` when the file is unconfigured (503), absent or
+    removed while being read (404), or cannot be examined, opened or read as a
+    CSV table (422).
     """
     path = _require_file(_annual_path())
-    stat = path.stat()
+    failure: str | None = None
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        failure = "FileNotFoundError"
+    except OSError as exc:
+        failure = type(exc).__name__
+    if failure == "FileNotFoundError":
+        raise _not_found(path)
+    if failure is not None:
+        raise ProfileDataError(422, f"{path.name} cannot be accessed ({failure}).")
     key = (str(path), stat.st_mtime_ns, stat.st_size)
     if key not in _ANNUAL_CACHE:
+        table = _read_csv(path)
         _ANNUAL_CACHE.clear()
-        _ANNUAL_CACHE[key] = _read_csv(path)
+        _ANNUAL_CACHE[key] = table
     return _ANNUAL_CACHE[key]
 
 
@@ -346,8 +407,9 @@ def _annual_series(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray
     ------
     ProfileDataError
         (422) if ``time_h`` or ``E_tot [W]`` is missing, either holds a
-        non-numeric, missing or non-finite value, the table has fewer than two
-        rows, or the times are not strictly increasing.
+        non-numeric, missing or non-finite value, the table has fewer
+        than two rows, the times are not strictly increasing, or a row width
+        in seconds overflows to infinity.
     """
     for column in ("time_h", POWER_COLUMN):
         if column not in df.columns:
@@ -356,9 +418,12 @@ def _annual_series(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray
         raise ProfileDataError(422, "Annual table needs at least two rows.")
     time_h = _numeric(df["time_h"], "Annual table column time_h")
     power_w = _numeric(df[POWER_COLUMN], f"Annual table column {POWER_COLUMN}")
-    steps = np.diff(time_h) * 3600.0
+    with np.errstate(over="ignore"):
+        steps = np.diff(time_h) * 3600.0
     if not (steps > 0).all():
         raise ProfileDataError(422, "Annual table time_h must be strictly increasing.")
+    if not np.isfinite(steps).all():
+        raise ProfileDataError(422, "Annual table time_h steps are too large: a row width overflows.")
     return time_h, power_w, np.append(steps, steps[-1])
 
 
@@ -391,7 +456,8 @@ def summarize_annual(df: pd.DataFrame, step: int = ANNUAL_THIN_STEP) -> dict:
     Raises
     ------
     ProfileDataError
-        See ``_annual_series``.
+        See ``_annual_series``; also (422) when a derived value (end time,
+        cumulative energy, block mean) overflows to infinity.
     """
     time_h, power, widths = _annual_series(df)
     positions = np.arange(0, len(df), step)
@@ -399,11 +465,15 @@ def summarize_annual(df: pd.DataFrame, step: int = ANNUAL_THIN_STEP) -> dict:
     kept = [c for c in cols_to_keep if c in df.columns]
     out = df[kept].iloc[positions].reset_index(drop=True)
     out["original_idx"] = positions
-    out["time_end_h"] = time_h[positions] + widths[positions] / 3600.0
-
-    cumulative = _cumulative_kwh(power, widths)
+    with np.errstate(over="ignore", invalid="ignore"):
+        end_h = time_h[positions] + widths[positions] / 3600.0
+        cumulative = _cumulative_kwh(power, widths)
+        block_mean = np.add.reduceat(power * widths, positions) / np.add.reduceat(widths, positions)
+    if not (np.isfinite(end_h).all() and np.isfinite(cumulative).all() and np.isfinite(block_mean).all()):
+        raise ProfileDataError(422, "Annual table values are too large: the derived energy is not finite.")
+    out["time_end_h"] = end_h
     out["cumulative_energy [kWh]"] = cumulative[positions]
-    out["E_tot_block_mean [W]"] = np.add.reduceat(power * widths, positions) / np.add.reduceat(widths, positions)
+    out["E_tot_block_mean [W]"] = block_mean
 
     out = out.replace({np.nan: None, np.inf: None, -np.inf: None})
     return {"results": out.to_dict(orient="records"), "total_energy_kWh": float(cumulative[-1])}
@@ -432,8 +502,9 @@ class CycleDiagramRequest(BaseModel):
 def generate_cycle_diagram(req: CycleDiagramRequest):
     """Render the P–h and T–h diagrams of one annual-table row as SVG.
 
-    Raises ``HTTPException``: 503/404 for an unconfigured or absent annual
-    file, 400 for an index outside the table, 500 if plotting fails.
+    Raises ``HTTPException``: 503/404/422 for an unconfigured, absent or
+    unusable annual file, 400 for an index outside the table, 500 if plotting
+    fails.
     """
     try:
         annual = _load_annual_df()
