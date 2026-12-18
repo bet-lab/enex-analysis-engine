@@ -478,7 +478,7 @@ def test_slash_dates_are_normalized_for_the_cache_and_the_request(kma_http, nier
     http = kma_http([kma_page([kma_item(0, 0.0, 0), kma_item(1, 1.0, 0)])])
     kma_loader.get_kma_weather_data("2024/01/01", "2024/01/02")
     assert (http.calls[0]["params"]["startDt"], http.calls[0]["params"]["endDt"]) == ("20240101", "20240102")
-    assert [p.name for p in tmp_path.glob("kma_*")] == ["kma_v4_108_2024-01-01_2024-01-02_gap3.0_nopos.csv"]
+    assert [p.name for p in tmp_path.glob("kma_*")] == ["kma_v5_108_2024-01-01_2024-01-02_gap3.0_nopos.csv"]
     kma_loader.get_kma_weather_data("2024-01-01", "20240102")
     assert len(http.calls) == 1
 
@@ -486,7 +486,7 @@ def test_slash_dates_are_normalized_for_the_cache_and_the_request(kma_http, nier
     nier_loader.get_nier_water_temp("2024/01/01", "2024/01/02")
     params = http_n.calls[0]["params"]
     assert (params["startDate"], params["endDate"]) == ("20240101000000", "20240102235959")
-    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v4_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
+    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v5_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
 
 
 def test_unparseable_date_is_a_value_error(kma_http):
@@ -499,7 +499,7 @@ def test_unparseable_date_is_a_value_error(kma_http):
 
 def test_nier_cache_with_no_valid_temperature_is_a_miss(nier_http, tmp_path):
     """A cache file whose Ts_C is all NaN is discarded and the data are fetched again (as on main)."""
-    stale = tmp_path / "nier_v4_S04005_2024-01-01_2024-01-01_gap3.0.csv"
+    stale = tmp_path / "nier_v5_S04005_2024-01-01_2024-01-01_gap3.0.csv"
     stale.write_text(
         "datetime,Ts_C,Ts_K,Ts_missing,Ts_filled\n"
         "2024-01-01 00:00:00+09:00,,,True,False\n2024-01-01 01:00:00+09:00,,,True,False\n"
@@ -606,3 +606,33 @@ def test_nier_follows_pagination_and_keeps_the_rows_of_every_page(nier_http, mon
     assert [c["params"]["pageNo"] for c in http.calls] == [1, 2]
     assert df["Ts_C"].tolist() == [10.0, 11.0, 12.0]
     assert [t.hour for t in df.index] == [0, 1, 2]
+
+
+def test_v4_caches_that_may_hold_unchecked_values_are_not_reused(kma_http, nier_http, tmp_path):
+    """A v4 file was written before non-finite readings became missing and bad times were rejected; it is never read.
+
+    Each stale file holds an infinite temperature reported as observed, the
+    kind of value the current loaders no longer produce.
+    """
+    kma_v4 = tmp_path / "kma_v4_108_2024-01-01_2024-01-01_gap3.0_nopos.csv"
+    kma_v4.write_text(
+        "datetime,T0_K,ghi,T0_missing,T0_filled,ghi_missing,ghi_night_assumed\n"
+        "2024-01-01 00:00:00+09:00,274.15,0.0,False,False,False,False\n"
+        "2024-01-01 01:00:00+09:00,inf,0.0,False,False,False,False\n"
+        "2024-01-01 02:00:00+09:00,276.15,0.0,False,False,False,False\n"
+    )
+    nier_v4 = tmp_path / "nier_v4_S04005_2024-01-01_2024-01-01_gap3.0.csv"
+    nier_v4.write_text(
+        "datetime,Ts_C,Ts_K,Ts_missing,Ts_filled\n"
+        "2024-01-01 00:00:00+09:00,10.0,283.15,False,False\n"
+        "2024-01-01 01:00:00+09:00,inf,inf,False,False\n"
+        "2024-01-01 02:00:00+09:00,12.0,285.15,False,False\n"
+    )
+    http = kma_http([kma_page([kma_item(0, 1.0, 0), kma_item(1, "inf", 0), kma_item(2, 3.0, 0)])])
+    df = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert len(http.calls) == 1
+    assert np.isfinite(df["T0_K"]).all() and df["T0_missing"].tolist() == [False, True, False]
+    http_n = nier_http([nier_page([nier_item(0, 10.0), nier_item(1, "inf"), nier_item(2, 12.0)])])
+    df_n = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert len(http_n.calls) == 1
+    assert np.isfinite(df_n["Ts_C"]).all() and df_n["Ts_missing"].tolist() == [False, True, False]
