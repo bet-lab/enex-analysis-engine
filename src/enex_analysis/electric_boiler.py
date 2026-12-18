@@ -39,7 +39,12 @@ class ElectricBoiler(StorageTankModel):
     T_tank_w_lower_bound_C, T_tank_w_upper_bound_C : float
         Thermostat bounds [°C].
     T_tank_w_in_C : float
-        Makeup inlet temperature [°C] (used when no supply schedule is given).
+        Makeup inlet temperature [°C] (used when no supply schedule is given;
+        a supply schedule sets the makeup to the scheduled mains).  While the
+        valve can mix (``T_sup_w_C`` below ``T_mix_w_out_C``) it must not lie
+        below ``T_sup_w_C``: colder makeup would give the step balance
+        several end temperatures (see
+        :func:`enex_analysis.dynamic_context.check_makeup_against_bypass`).
     T_mix_w_out_C : float
         Service (mixed) delivery temperature target [°C].
     dV_mix_w_out_max : float
@@ -91,8 +96,10 @@ class ElectricBoiler(StorageTankModel):
     ValueError
         For an inconsistent makeup policy, tank description or wall input,
         a temperature that is not finite and above 0 K (or a lower thermostat
-        bound above the upper one), two subsystems of the same kind or a
-        reserved subsystem name.
+        bound above the upper one), makeup colder than the valve bypass while
+        the valve can mix, two subsystems of the same kind or a reserved
+        subsystem name.  The same checks run again at every
+        ``analyze_dynamic`` and ``analyze_steady`` call.
     """
 
     _progress_desc = "ElectricBoiler Simulating"

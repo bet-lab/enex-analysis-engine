@@ -1,7 +1,7 @@
 """Regression contracts for the fifth review of the storage-tank engine (PR #20).
 
-V1 the step solve takes the root reachable from the start state (valve
-regimes, thermostat cutoff); V2 each subsystem declares its own exergy
+V1 the step solve has one root once makeup colder than the valve bypass
+is rejected (valve regimes, thermostat cutoff and its postconditions); V2 each subsystem declares its own exergy
 destruction; V3 PV and battery ratings and ledger outputs; V4 a failed
 direct gas-boiler run publishes nothing; V5 a configured lamp without power
 reports a zero column; V6 switching counts and operating windows are checked
@@ -37,7 +37,7 @@ G = RHO_C * D
 """Capacity rate of the full service flow [W/K]."""
 
 
-# ------------------------------------------- V1 the root reachable from the start
+# ------------------------------------------- V1 one root from the start (makeup not below the bypass)
 
 
 def _valve_boiler(bypass: float, makeup: float, power: float, cut: float = 40.0, UA: float = 0.0, **kw):
@@ -84,43 +84,35 @@ def _assert_first_root(r, **case):
     assert (signs == np.sign(r_s)).all(), "the balance changes sign before the accepted end temperature"
 
 
-def test_cold_makeup_below_the_bypass_stays_on_the_tank_branch():
-    """Reviewer case: 53.643 °C with 0.264 L withdrawn was accepted; the tank cannot pass 31.500 °C."""
-    m = _valve_boiler(39.99, 10.0, 9000.0)
-    r = m.analyze_dynamic(HOUR, HOUR, 15.0, FULL_DAY, [20.0]).iloc[0]
-    expected = _tank_only_end(15.0, 10.0, 9000.0, HOUR)
-    assert expected == pytest.approx(25.607296, abs=1e-6)
-    assert r["T_tank_w [°C]"] == pytest.approx(expected, rel=1e-12)
-    assert r["dV_tank_w_out [m3/s]"] == D and r["dV_mix_w_out [m3/s]"] == D
-    assert r["T_mix_w_out [°C]"] == pytest.approx(expected, rel=1e-12)
-    assert r["E_heater [W]"] == 9000.0 and r["heater_is_on"] and r["solver_converged [-]"]
-    assert r["T_tank_w [°C]"] < 10.0 + 9000.0 / G  # 31.500239 °C: full heat on the tank branch
+COLD_MAKEUP = [(39.99, 10.0, 9000.0, HOUR), (39.99, 10.0, 6000.0, 2 * HOUR), (39.99, 10.0, 9000.0, 2 * HOUR)]
+COLD_MAKEUP += [(bypass, 10.0, 9000.0, HOUR) for bypass in (39.0, 35.0, 30.0)]
+
+
+@pytest.mark.parametrize("bypass, makeup, power, dt", COLD_MAKEUP)
+def test_cold_makeup_below_the_bypass_is_rejected(bypass, makeup, power, dt):
+    """Fifth-review cases (53.643 °C at 3,600 s, 92.344 and 66.524 °C at 7,200 s): the balance had
+    several roots, so the configuration is now an input error instead of a choice between them."""
+    with pytest.raises(ValueError, match=r"T_tank_w_in \(10 °C\).*T_sup_w.*several end temperatures"):
+        _valve_boiler(bypass, makeup, power)
 
 
 @pytest.mark.parametrize("gap", [4.3e-8, 1e-7, 1e-9, 0.0])
 def test_root_just_below_the_valve_kink_is_reached(gap):
-    """A tank-only root ``gap`` K below the target is the first root, even when the residual at the
-    target is inside the energy tolerance (stop-gate review: 60 °C, 0.180 L, 10,475 W were reported)."""
+    """A tank-only root ``gap`` K below the target is the root (stop-gate review: 60 °C, 0.180 L,
+    10,475 W were reported); makeup at the bypass."""
     T_end = 40.0 - gap
     power = (RHO_C * 0.2 * (T_end - 15.0) + HOUR * G * (T_end - 10.0)) / HOUR
-    m = _valve_boiler(39.99, 10.0, power, cut=60.0)
+    m = _valve_boiler(10.0, 10.0, power, cut=60.0)
     r = m.analyze_dynamic(HOUR, HOUR, 15.0, FULL_DAY, [20.0]).iloc[0]
     assert r["T_tank_w [°C]"] == pytest.approx(_tank_only_end(15.0, 10.0, power, HOUR), abs=1e-7)
     assert r["dV_tank_w_out [m3/s]"] * HOUR == pytest.approx(0.36, rel=1e-9)
     assert r["E_heater [W]"] == power
 
 
-@pytest.mark.parametrize("bypass", [39.99, 39.0, 35.0, 30.0])
-def test_bypass_temperature_below_the_target_does_not_change_the_tank_branch(bypass):
-    m = _valve_boiler(bypass, 10.0, 9000.0)
-    r = m.analyze_dynamic(HOUR, HOUR, 15.0, FULL_DAY, [20.0]).iloc[0]
-    assert r["T_tank_w [°C]"] == pytest.approx(25.607296430277795, rel=1e-12)
-
-
 @pytest.mark.parametrize("power, expected", [(6000.0, 22.304472465152994), (9000.0, None)])
-def test_two_hour_step_with_cold_makeup(power, expected):
-    """roots.py: 92.344 °C (9 kW) and 66.524 °C (6 kW) were accepted at 7,200 s."""
-    m = _valve_boiler(39.99, 10.0, power)
+def test_two_hour_step_on_the_tank_branch(power, expected):
+    """roots.py inputs with makeup at the bypass: the tank-only backward-Euler end."""
+    m = _valve_boiler(10.0, 10.0, power)
     r = m.analyze_dynamic(2 * HOUR, 2 * HOUR, 15.0, FULL_DAY, [20.0]).iloc[0]
     end = _tank_only_end(15.0, 10.0, power, 2 * HOUR)
     if expected is not None:
@@ -131,7 +123,7 @@ def test_two_hour_step_with_cold_makeup(power, expected):
 
 def test_one_minute_steps_withdraw_the_full_hour():
     """60 s steps: 360 L and 28.700 °C, the backward-Euler recursion on the tank branch."""
-    m = _valve_boiler(39.99, 10.0, 9000.0)
+    m = _valve_boiler(10.0, 10.0, 9000.0)
     df = m.analyze_dynamic(HOUR, 60, 15.0, FULL_DAY, [20.0] * 60)
     end = 15.0
     for _ in range(60):
@@ -141,13 +133,16 @@ def test_one_minute_steps_withdraw_the_full_hour():
     assert (df["dV_tank_w_out [m3/s]"] * 60).sum() * 1000 == pytest.approx(360.0, rel=1e-12)
 
 
-@pytest.mark.parametrize("makeup, bypass", [(10.0, 39.99), (60.0, 39.99), (10.0, 30.0), (60.0, 30.0), (39.99, 10.0)])
+@pytest.mark.parametrize(
+    "makeup, bypass", [(10.0, 10.0), (60.0, 39.99), (39.99, 39.99), (60.0, 30.0), (39.99, 10.0), (10.0, 40.0)]
+)
 @pytest.mark.parametrize("power", [0.0, 3000.0, 9000.0, 20000.0])
 @pytest.mark.parametrize("T_start", [15.0, 39.5, 45.0])
 @pytest.mark.parametrize("dt", [60, 3600, 7200])
 @pytest.mark.parametrize("UA", [0.0, 2.0])
 def test_end_temperature_is_the_first_root_from_the_start(makeup, bypass, power, T_start, dt, UA):
-    """Unequal makeup and bypass in both orders: no sign change of the balance before the accepted end.
+    """Makeup at or above the bypass (or a bypass at the target, which never mixes): no sign change
+    of the balance before the accepted end.
 
     The thermostat is 89/90 °C; a step it cuts off ends at 90 °C, reached first by the full heater.
     """
@@ -175,33 +170,48 @@ def test_hot_makeup_above_the_bypass_still_mixes_just_above_the_target():
     _assert_first_root(r, **case)
 
 
+def _step_inputs(T_start, bypass, makeup, dt, **kw):
+    """Always-full 200 L tank without wall or loss, 40 °C target, service flow ``D`` (°C in)."""
+    return dc.TankStepInputs(
+        **(
+            dict(
+                tank=dc.TankProperties(0.2, 0.0, 0.0, 0.05),
+                T_start_K=T_start + 273.15,
+                level_start=1.0,
+                dt=dt,
+                plan=dc.MakeupPlan("match_outflow"),
+                dV_mix_req=D,
+                T_sup_K=bypass + 273.15,
+                T_makeup_K=makeup + 273.15,
+                T_mix_target_K=313.15,
+                T_amb_K=293.15,
+                sub_states={},
+            )
+            | kw
+        )
+    )
+
+
 @pytest.mark.parametrize("bypass", [39.99, 39.0, 35.0, 30.0, 25.0])
-@pytest.mark.parametrize("makeup", [10.0, 15.0])
+@pytest.mark.parametrize("above", [0.0, 5.0])
 @pytest.mark.parametrize("T_start", [15.0, 35.0, 39.0])
 @pytest.mark.parametrize("cut", [40.0, 41.0, 45.0, 50.0, 60.0])
 @pytest.mark.parametrize("power", [3000.0, 9000.0, 20000.0])
 @pytest.mark.parametrize("dt", [3600, 7200])
-def test_thermostat_cutoff_ends_at_its_bound(bypass, makeup, T_start, cut, power, dt):
-    """roots.py: 817 steps were cut off away from the bound (clipped to capacity on an unreachable root)."""
-    inputs = dc.TankStepInputs(
-        tank=dc.TankProperties(0.2, 0.0, 0.0, 0.05),
-        T_start_K=T_start + 273.15,
-        level_start=1.0,
-        dt=dt,
-        plan=dc.MakeupPlan("match_outflow"),
-        dV_mix_req=D,
-        T_sup_K=bypass + 273.15,
-        T_makeup_K=makeup + 273.15,
-        T_mix_target_K=313.15,
-        T_amb_K=293.15,
-        sub_states={},
-    )
-    state = dc.solve_tank_step(inputs, power, cut + 273.15)
+def test_thermostat_cutoff_ends_at_its_bound(bypass, above, T_start, cut, power, dt):
+    """roots.py: 817 steps were cut off away from the bound; here makeup at or above the bypass."""
+    makeup = bypass + above
+    state = dc.solve_tank_step(_step_inputs(T_start, bypass, makeup, dt), power, cut + 273.15)
     case = dict(T_start=T_start, bypass=bypass, makeup=makeup, power=power, dt=dt)
-    if state.source_cut_off:
+    if state.source_cut_off and state.Q_source == 0.0:
+        # Warm makeup passes the bound with the source off: it ends where the makeup takes it.
+        off = case | dict(power=0.0)
+        assert _residual(cut, **off) <= 0 and state.T_end_K - 273.15 >= cut
+        _assert_first_root({"T_tank_w [°C]": state.T_end_K - 273.15}, **off)
+    elif state.source_cut_off:
         # The full source reaches the bound: its balance keeps the start's sign up to it.
         assert state.T_end_K - 273.15 == pytest.approx(cut, abs=1e-6)
-        assert 0.0 <= state.Q_source < power
+        assert 0.0 < state.Q_source < power
         _assert_first_root({"T_tank_w [°C]": cut}, **case)
         assert _residual(cut, **case) < 0
     else:
@@ -211,64 +221,70 @@ def test_thermostat_cutoff_ends_at_its_bound(bypass, makeup, T_start, cut, power
 
 def test_hot_makeup_still_overheats_with_the_source_off():
     """An independent source (60 °C makeup) passes the cutoff on its own: the heater is cut to zero."""
-    inputs = dc.TankStepInputs(
-        tank=dc.TankProperties(0.2, 0.0, 0.0, 0.05),
-        T_start_K=313.0,
-        level_start=1.0,
-        dt=HOUR,
-        plan=dc.MakeupPlan("match_outflow"),
-        dV_mix_req=D,
-        T_sup_K=283.15,
-        T_makeup_K=333.15,
-        T_mix_target_K=313.15,
-        T_amb_K=293.15,
-        sub_states={},
-    )
+    inputs = _step_inputs(313.0 - 273.15, 10.0, 60.0, HOUR)
     state = dc.solve_tank_step(inputs, 9000.0, 313.15)
     assert state.source_cut_off and state.Q_source == 0.0
     assert state.T_end_K > 313.15
 
 
-def test_cutoff_postcondition_rejects_a_clipped_solve(monkeypatch):
-    """A cut-off step that would need more than the full source to end at the bound is an error, not a result."""
-    inputs = dc.TankStepInputs(
-        tank=dc.TankProperties(0.2, 0.0, 0.0, 0.05),
-        T_start_K=288.15,
-        level_start=1.0,
-        dt=HOUR,
-        plan=dc.MakeupPlan("match_outflow"),
-        dV_mix_req=D,
-        T_sup_K=313.14,
-        T_makeup_K=283.15,
-        T_mix_target_K=313.15,
-        T_amb_K=293.15,
-        sub_states={},
-    )
-    # The unreachable full-heat root of the reviewer's case, 53.643 °C with almost no withdrawal.
-    hot = dc.tank_mass_energy_residual(53.64289112656911 + 273.15, inputs, 9000.0)
-    assert abs(hot.r_energy) < 1.0
-    monkeypatch.setattr(dc, "_solve_fixed_source", lambda *a: hot)
-    with pytest.raises(RuntimeError, match="cutoff postcondition"):
+def _fake_solves(monkeypatch, *ends_C):
+    """Make the fixed-source solve return states at ``ends_C`` (°C) in turn (not roots: a broken solve)."""
+    calls = iter(ends_C)
+    real = dc.tank_mass_energy_residual
+    monkeypatch.setattr(dc, "_solve_fixed_source", lambda inputs, Q: real(next(calls) + 273.15, inputs, Q))
+
+
+@pytest.mark.parametrize(
+    "power, ends, match",
+    [
+        (100.0, [53.6], "needs .* not less than the full source"),
+        (30000.0, [53.6, 52.0], "reduced source .* not at the bound"),
+        (30000.0, [53.6, 30.0], "reduced source .* not at the bound"),
+    ],
+    ids=["needs-more-than-full", "reduced-misses-bound", "reduced-below-bound"],
+)
+def test_cutoff_postconditions_reject_a_broken_solve(monkeypatch, power, ends, match):
+    """A cut-off step whose solve does not end at the bound is an error, not a result."""
+    inputs = _step_inputs(15.0, 10.0, 10.0, HOUR)
+    _fake_solves(monkeypatch, *ends)
+    with pytest.raises(RuntimeError, match=f"cutoff postcondition.*{match}"):
+        dc.solve_tank_step(inputs, power, 313.15)
+
+
+def test_cutoff_postcondition_rejects_a_source_off_end_below_the_bound(monkeypatch):
+    """With the source off the tank must pass the bound (here 60 °C makeup does); a solve ending below fails."""
+    inputs = _step_inputs(313.0 - 273.15, 10.0, 60.0, HOUR)
+    _fake_solves(monkeypatch, 50.0, 39.0)
+    with pytest.raises(RuntimeError, match="cutoff postcondition.*or above the bound"):
         dc.solve_tank_step(inputs, 9000.0, 313.15)
 
 
 @pytest.mark.parametrize("dt", [3600, 7200])
-def test_gas_tank_shares_the_reachable_root(dt):
-    """GasBoilerTank uses the same valve path: cold makeup below a 39.99 °C bypass."""
+def test_gas_tank_rejects_cold_makeup_below_the_bypass(dt):
+    """GasBoilerTank shares the check: an explicit makeup below a 39.99 °C mains fails at run and snapshot."""
     m = GasBoilerTank(
         T_sup_w=39.99,
         T_mix_w_out=40.0,
-        T_tank_w_lower_bound=39.0,
-        T_tank_w_upper_bound=40.0,
+        T_tank_w_lower_bound=89.0,
+        T_tank_w_upper_bound=90.0,
         burner_capacity=9000.0,
         dV_mix_w_out_max=D,
     )
     m.UA_tank = 0.0
     m.T_tank_w_in_K = 283.15
+    with pytest.raises(ValueError, match="several end temperatures"):
+        m.analyze_dynamic(dt, dt, 15.0, FULL_DAY, [20.0])
+    with pytest.raises(ValueError, match="several end temperatures"):
+        m.analyze_steady(45.0, 20.0, 1000.0)
+    assert m.pieces is None
+    m.T_tank_w_in_K = 39.99 + 273.15
     r = m.analyze_dynamic(dt, dt, 15.0, FULL_DAY, [20.0]).iloc[0]
-    C = RHO_C * m.V_tank_full
-    assert r["T_tank_w [°C]"] == pytest.approx(_tank_only_end(15.0, 10.0, 9000.0, dt, C), rel=1e-12)
-    assert r["Q_comb_w [W]"] == 9000.0 and r["dV_tank_w_out [m3/s]"] == D
+    delivered = r["Q_comb_w [W]"]
+    case = dict(T_start=15.0, bypass=39.99, makeup=39.99, power=delivered, dt=dt, C=RHO_C * m.V_tank_full)
+    assert r["solver_converged [-]"] and 0.0 < delivered < 9000.0  # the 100 L tank reaches 90 °C in the step
+    assert r["T_tank_w [°C]"] == pytest.approx(90.0, abs=1e-6)
+    assert abs(_residual(r["T_tank_w [°C]"], **case)) <= 1e-9 * case["C"] * 288.15 + 1e-6
+    _assert_first_root(r, **(case | dict(power=9000.0)))
 
 
 # -------------------------------------- V2 each subsystem declares its destruction

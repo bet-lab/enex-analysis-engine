@@ -1,0 +1,280 @@
+"""Regression contracts for the sixth review of the storage-tank engine (PR #20).
+
+W1 makeup colder than the valve bypass is rejected while the valve can mix,
+at construction, at every run and snapshot, and for a device's inlet
+override; W2 with that input excluded the step balance increases in the end
+temperature (one root); W3 a cut-off step with the source off agrees with a
+fine-step reference within the one-step bound.
+"""
+
+from __future__ import annotations
+
+import random
+from typing import Any
+
+import numpy as np
+import pytest
+from tank_checks import RHO_C
+from test_tank_review_fixes import one_step
+from test_tank_solar_pv import BASE, pv_model
+
+from enex_analysis import dynamic_context as dc
+from enex_analysis.eb_stc_tank import EB_STC_tank
+from enex_analysis.electric_boiler import ElectricBoiler
+from enex_analysis.gas_boiler_tank import GasBoilerTank
+from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
+from enex_analysis.tmhp.subsystems import EnergyStorageSystem, SolarThermalCollector, UVLamp
+
+HOUR = 3600
+FULL_DAY = [("00:00", "24:00", 1.0)]
+COLD = "several end temperatures"
+
+
+def _boiler(**kw) -> ElectricBoiler:
+    return ElectricBoiler(**(BASE | kw))
+
+
+def _lamp(watts: float) -> UVLamp:
+    """A lamp that is on for the whole hour (one switching window covering the period)."""
+    return UVLamp(lamp_watts=watts, period_sec=HOUR, exposure_sec=HOUR, num_switching=1)
+
+
+# ------------------------------------------------ W1 cold makeup is an input error
+
+
+def test_reviewer_cooling_case_is_rejected():
+    """P1-1: bypass 35 °C, makeup 10 °C, 5,641.3 W, 64/65 °C: 32.91 °C was accepted next to a 49.98 °C root."""
+    kw = dict(T_sup_w_C=35.0, T_tank_w_in_C=10.0, heater_capacity=5641.3, UA_tank=2.0)
+    kw |= dict(T_tank_w_lower_bound_C=64.0, T_tank_w_upper_bound_C=65.0, dV_mix_w_out_max=1e-4)
+    with pytest.raises(ValueError, match=r"T_tank_w_in \(10 °C\).*T_sup_w \(35 °C\).*T_mix_w_out 40 °C.*" + COLD):
+        _boiler(**kw)
+
+
+def test_reviewer_zero_power_cutoff_case_is_rejected():
+    """P1-2: bypass 39.99 °C, makeup 10 °C, 12 kW, 44/45 °C, 1,500 W lamp: 0 W heater for an hour was accepted."""
+    kw = dict(T_sup_w_C=39.99, T_tank_w_in_C=10.0, heater_capacity=12000.0, UA_tank=2.0)
+    kw |= dict(T_tank_w_lower_bound_C=44.0, T_tank_w_upper_bound_C=45.0, subsystems={"uv": _lamp(1500.0)})
+    with pytest.raises(ValueError, match=r"T_tank_w_in \(10 °C\).*T_sup_w \(39.99 °C\).*" + COLD):
+        _boiler(**kw)
+
+
+@pytest.mark.parametrize(
+    "bypass, makeup",
+    [(15.0, 15.0), (15.0, 60.0), (40.0, 10.0), (45.0, 10.0)],
+    ids=["equal", "warmer", "bypass-at-target", "bypass-above-target"],
+)
+def test_makeup_at_or_above_the_bypass_or_a_valve_that_cannot_mix_is_accepted(bypass, makeup):
+    """The boundary: makeup equal to the bypass runs; a bypass at or above the 40 °C target never mixes."""
+    m = _boiler(T_sup_w_C=bypass, T_tank_w_in_C=makeup)
+    r = m.analyze_dynamic(HOUR, HOUR, 45.0, FULL_DAY, [20.0]).iloc[0]
+    assert r["solver_converged [-]"] and r["T_tank_w_in [°C]"] == pytest.approx(makeup, abs=1e-12)
+    assert m.analyze_steady(45.0, 20.0, 1000.0)["T_tank_w_in [°C]"] == pytest.approx(makeup, abs=1e-12)
+
+
+def test_makeup_just_below_the_bypass_is_rejected():
+    with pytest.raises(ValueError, match=COLD):
+        _boiler(T_sup_w_C=15.0, T_tank_w_in_C=15.0 - 1e-9)
+
+
+MODELS = [
+    pytest.param(lambda: _boiler(), id="eb"),
+    pytest.param(lambda: EB_STC_tank(stc=SolarThermalCollector(), **BASE), id="stc-tank"),
+    pytest.param(lambda: pv_model(ess=EnergyStorageSystem(SOC_init=0.8)), id="pv"),
+    pytest.param(lambda: GasBoilerTank(), id="gas"),
+    pytest.param(lambda: SolarAssistedGasBoiler(), id="solar-gas"),
+]
+
+
+@pytest.mark.parametrize("make", MODELS)
+@pytest.mark.parametrize("change", ["makeup", "bypass"])
+def test_cold_makeup_set_after_construction_fails_every_call(make, change):
+    """Lowering the makeup, or raising the bypass above an explicit makeup, after construction fails the
+    next run and snapshot and leaves the last results."""
+    m = make()
+    m.analyze_dynamic(120, 60, 45.0, FULL_DAY, [20.0] * 2)
+    pieces = m.pieces
+    if change == "makeup":
+        m.T_tank_w_in_K = m.T_tank_w_in_K - 5.0
+    else:  # the gas tank's makeup follows the mains unless set, so pin it first
+        m.T_tank_w_in_K = m.T_tank_w_in_K
+        m.T_sup_w_K = m.T_tank_w_in_K + 5.0
+    with pytest.raises(ValueError, match=COLD):
+        m.analyze_dynamic(HOUR, HOUR, 45.0, FULL_DAY, [20.0])
+    with pytest.raises(ValueError, match=COLD):
+        m.analyze_steady(45.0, 20.0, 1000.0)
+    with pytest.raises(ValueError, match=COLD):
+        m.validate_configuration()
+    assert m.pieces is pieces
+
+
+def test_a_supply_schedule_sets_the_makeup_to_the_mains():
+    """A scheduled mains is both bypass and makeup, so a valid model runs at any scheduled value."""
+    m = _boiler()
+    df = m.analyze_dynamic(2 * HOUR, HOUR, 45.0, FULL_DAY, [20.0] * 2, T_sup_w_schedule=[5.0, 35.0])
+    assert df["T_tank_w_in [°C]"].tolist() == pytest.approx([5.0, 35.0], abs=1e-12)
+    assert (df["T_sup_w [°C]"] == df["T_tank_w_in [°C]"]).all()
+
+
+def _inputs(bypass: float, makeup: float, *, target: float = 40.0, **kw) -> dc.TankStepInputs:
+    return dc.TankStepInputs(
+        **(
+            dict(
+                tank=dc.TankProperties(0.2, 0.0, 0.0, 0.05),
+                T_start_K=318.15,
+                level_start=1.0,
+                dt=HOUR,
+                plan=dc.MakeupPlan("match_outflow"),
+                dV_mix_req=1e-4,
+                T_sup_K=bypass + 273.15,
+                T_makeup_K=makeup + 273.15,
+                T_mix_target_K=target + 273.15,
+                T_amb_K=293.15,
+                sub_states={},
+            )
+            | kw
+        )
+    )
+
+
+def test_step_inputs_check_the_makeup_themselves():
+    """The engine's own entry point (``solve_tank_step`` callers) checks the pair too."""
+    with pytest.raises(ValueError, match=r"T_tank_w_in \(10 °C\).*T_sup_w \(35 °C\)"):
+        _inputs(35.0, 10.0)
+    assert dc.solve_tank_step(_inputs(35.0, 35.0), 0.0).T_end_K > 0
+    assert dc.solve_tank_step(_inputs(40.0, 10.0), 0.0).dV_tank_out == 0.0  # the mains meets the target
+
+
+class _Inlet:
+    """A device on the makeup line whose outlet is ``shift`` K from the mains while makeup flows."""
+
+    def __init__(self, shift: float) -> None:
+        self.shift = shift
+
+    def step(self, ctx, ctrl, dt, T):
+        shift = self.shift
+        return dict(T_tank_w_in_override_K=lambda _t, v: T + shift if v > 0 else T)
+
+
+@pytest.mark.parametrize("shift", [-5.0, -1e-6])
+def test_a_device_cooling_the_makeup_below_the_bypass_is_named(shift):
+    m = _boiler(subsystems={"chiller": _Inlet(shift)})
+    with pytest.raises(ValueError, match=r"T_tank_w_in_override_K of subsystem 'chiller'.*" + COLD):
+        one_step(m, T_init=45.0)
+    assert m.pieces is None
+
+
+@pytest.mark.parametrize("shift", [0.0, 5.0])
+def test_a_device_inlet_at_or_above_the_bypass_runs(shift):
+    m = _boiler(subsystems={"line": _Inlet(shift)})
+    r = m.analyze_dynamic(HOUR, HOUR, 50.0, FULL_DAY, [20.0]).iloc[0]
+    assert r["T_tank_w_in [°C]"] == pytest.approx(15.0 + shift, abs=1e-9)
+
+
+def test_a_device_inlet_below_a_bypass_that_cannot_mix_is_not_checked():
+    """With the bypass at the target the valve never mixes; the override is evaluated and accepted."""
+    inputs = _inputs(40.0, 40.0, sub_states={"line": {"T_tank_w_in_override_K": 283.15}})
+    state = dc.tank_mass_energy_residual(318.15, inputs, 0.0)
+    assert state.T_in_K == 283.15
+
+
+# ------------------------------------------- W2 the step balance increases in T
+
+
+def _record_steps(monkeypatch) -> list:
+    """Record the inputs, source and cutoff of every step solve."""
+    seen: list = []
+    real = dc.solve_tank_step
+
+    def spy(inputs, Q_source, T_cutoff_K=None):
+        seen.append((inputs, Q_source))
+        return real(inputs, Q_source, T_cutoff_K)
+
+    monkeypatch.setattr(dc, "solve_tank_step", spy)
+    return seen
+
+
+def _random_allowed_run(rng: random.Random) -> tuple[ElectricBoiler, tuple, dict]:
+    """A random configuration with makeup at or above the bypass (model of the orchestrator's sweep)."""
+    bypass = rng.choice([5.0, 10.0, 20.0, 30.0, 35.0, 39.0, 39.99, 39.9999])
+    makeup = bypass + rng.choice([0.0, 0.0, 1e-6, 5.0, 25.0])
+    kw: dict[str, Any] = dict(T_sup_w_C=bypass, T_tank_w_in_C=makeup, UA_tank=rng.choice([0.0, 2.0, 20.0]))
+    cut = rng.choice([45.0, 60.0, 95.0])
+    kw |= dict(T_tank_w_lower_bound_C=cut - 1.0, T_tank_w_upper_bound_C=cut)
+    kw |= dict(heater_capacity=rng.choice([0.0, 3000.0, 12000.0]), dV_mix_w_out_max=rng.choice([1e-5, 1e-4, 3e-4]))
+    extra = rng.choice(["full", "uv", "band", "psf", "stc"])
+    if extra == "uv":
+        kw["subsystems"] = {"uv": _lamp(1500.0)}
+    elif extra == "band":
+        kw |= dict(tank_always_full=False, dV_tank_w_in_refill=5e-5, tank_level_lower_bound=0.5)
+    elif extra == "psf":
+        kw |= dict(prevent_simultaneous_flow=True, dV_tank_w_in_refill=1e-4)
+    elif extra == "stc":
+        kw["subsystems"] = {"sun": SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0)}
+    dt = rng.choice([60, 600, 3600, 21600])
+    run = (3 * dt, dt, rng.uniform(5.0, 90.0), FULL_DAY, [rng.choice([-10.0, 20.0, 40.0])] * 3)
+    return _boiler(**kw), run, dict(I_DN_schedule=[800.0] * 3)
+
+
+def test_step_balance_has_one_root_for_allowed_inputs(monkeypatch):
+    """Every step of random allowed runs (full, level band, paused makeup, lamp, collector): the balance at
+    the full and at zero source rate increases on a dense temperature grid, so it changes sign once."""
+    seen = _record_steps(monkeypatch)
+    rng = random.Random(20261218)
+    for _ in range(40):
+        m, run, kw = _random_allowed_run(rng)
+        m.analyze_dynamic(*run, **kw)
+    assert len(seen) >= 120
+    for inputs, Q in seen:
+        target = inputs.T_mix_target_K
+        grid = np.unique(
+            np.concatenate([np.linspace(255.0, 420.0, 400), target + np.geomspace(1e-9, 30.0, 60), [target]])
+        )
+        for q in {Q, 0.0}:
+            r = np.array([dc.tank_mass_energy_residual(T, inputs, q).r_energy for T in grid])
+            assert (np.diff(r) > 0).all(), (inputs, q)
+            signs = np.sign(r[r != 0])
+            assert (signs[1:] != signs[:-1]).sum() <= 1
+
+
+# ----------------------- W3 source-off cutoff against a fine-step reference
+
+
+def _lamp_run(dt: float) -> tuple[float, float]:
+    """12 kW heater, 44/45 °C, makeup = bypass = 10 °C, 0.01 L/s draw, 3 kW lamp, from 43.99 °C (UA = 0)."""
+    m = _boiler(
+        heater_capacity=12000.0,
+        T_sup_w_C=10.0,
+        T_tank_w_in_C=10.0,
+        T_tank_w_lower_bound_C=44.0,
+        T_tank_w_upper_bound_C=45.0,
+        dV_mix_w_out_max=1e-5,
+        UA_tank=0.0,
+        subsystems={"uv": _lamp(3000.0)},
+    )
+    n = int(HOUR / dt)
+    df = m.analyze_dynamic(HOUR, dt, 43.99, FULL_DAY, [20.0] * n)
+    return float(df["T_tank_w [°C]"].iloc[-1]), float((df["E_heater [W]"] * dt).sum())
+
+
+def test_source_off_cutoff_agrees_with_the_fine_step_reference():
+    """The lamp passes 45 °C with the heater off, so the one-hour step delivers no heater energy.
+
+    Makeup equals the bypass and the tank stays on the mixing branch, so the draw removes the
+    constant ``ρ c D (40 − 10)`` and every run conserves energy exactly: the end temperatures differ by
+    the heater energy over ``C``.  In continuous time the heater runs until the bound, delivering
+    ``Q C ΔT/(Q + Q_other)``; a backward-Euler step that the thermostat cuts off counts the other
+    sources over the whole step first, so it misses between 0 and ``Q_other dt`` of that energy.
+    """
+    C = RHO_C * 0.2
+    other = 3000.0 - RHO_C * 1e-5 * 30.0
+    exact = 12000.0 * C * (45.0 - 43.99) / (12000.0 + other)
+    T_coarse, E_coarse = _lamp_run(HOUR)
+    assert E_coarse == 0.0 and T_coarse >= 45.0
+    assert T_coarse == pytest.approx(43.99 + HOUR * other / C, rel=1e-12)
+    T_ref, E_ref = _lamp_run(1.0)
+    for dt in (HOUR, 600.0, 60.0, 10.0, 1.0):
+        T, E = _lamp_run(dt)
+        # Each accepted step may leave 1e-9 C T of energy residual: 3,600 steps, ~1.1e-6 K in all.
+        assert T - T_ref == pytest.approx((E - E_ref) / C, abs=2e-6)
+        assert 0.0 <= exact - E <= other * dt + 1e-6
+    assert exact - E_ref == pytest.approx(833.56, abs=0.01)

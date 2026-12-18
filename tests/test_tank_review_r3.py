@@ -352,9 +352,15 @@ def test_tank_steady_snapshot_rejects_invalid_state(make, args):
 
 @pytest.mark.parametrize("make, mains", [(_gas, 10.0), (_electric, 15.0)])
 def test_tank_models_use_the_current_mains_temperature(make, mains):
-    """The dynamic run used the constructor's Kelvin copy after T_sup_w changed."""
+    """The dynamic run used the constructor's Kelvin copy after T_sup_w changed.
+
+    The electric boiler's makeup is its own setting; it is raised with the mains, because makeup
+    colder than the bypass is rejected (sixth review, see test_tank_review_r6).
+    """
     model = make()
     model.T_sup_w = mains + 5.0
+    if make is _electric:
+        model.T_tank_w_in_K = mains + 5.0 + 273.15
     r = model.analyze_dynamic(*SPLIT_RUN).iloc[0]
     assert r["T_sup_w [°C]"] == mains + 5.0
     if make is _gas:

@@ -106,7 +106,9 @@ class GasBoilerTank(StorageTankModel):
     ValueError
         For an invalid efficiency, capacity, makeup policy, tank description,
         ``stc_mode``, or a temperature (exhaust, mains, service target,
-        thermostat bounds) that is not finite and above 0 K.
+        thermostat bounds) that is not finite and above 0 K, or an explicit
+        makeup ``T_tank_w_in_K`` colder than the mains while the valve can mix
+        (checked again at every run and snapshot).
     """
 
     _progress_desc = "GasBoilerTank Simulating"
@@ -254,7 +256,12 @@ class GasBoilerTank(StorageTankModel):
 
     @property
     def T_tank_w_in_K(self) -> float:
-        """Makeup inlet temperature [K]: the mains ``T_sup_w`` unless set explicitly."""
+        """Makeup inlet temperature [K]: the mains ``T_sup_w`` unless set explicitly.
+
+        While the valve can mix (``T_sup_w`` below ``T_mix_w_out``) an explicit
+        value below the mains is rejected at the next run or snapshot (see
+        :func:`enex_analysis.dynamic_context.check_makeup_against_bypass`).
+        """
         return cu.C2K(self.T_sup_w) if self._T_makeup_K is None else self._T_makeup_K
 
     @T_tank_w_in_K.setter

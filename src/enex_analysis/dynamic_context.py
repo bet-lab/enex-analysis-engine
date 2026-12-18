@@ -261,7 +261,12 @@ class Subsystem(Protocol):
     - ``"Q_contribution"``: heat delivered to the tank water [W].  Either a
       number, or a callable ``f(T_tank_K, dV_tank_w_in) -> W`` evaluated by
       the solver at the end-of-step tank temperature and makeup flow.  This
-      heat enters the tank energy balance once.
+      heat enters the tank energy balance once.  It must not increase with
+      the tank temperature: the step solve relies on a balance that
+      increases in the end temperature to have one root (see
+      :func:`check_makeup_against_bypass`).  This is not checked; the UV lamp
+      (constant power) and the tank-loop collector (``G (T_out − T_tank)``,
+      falling as the tank warms) satisfy it.
     - ``"E_subsystem"``: purchased electricity [W], a number or a callable
       ``f(T_tank_K, dV_tank_w_in) -> W`` (e.g. a pump whose running time
       depends on the makeup flow).  It enters the input ledgers
@@ -272,7 +277,12 @@ class Subsystem(Protocol):
       ``f(T_tank_K, dV_tank_w_in) -> K`` giving the makeup inlet temperature
       (e.g. after a mains preheater).  At most one subsystem may return a
       non-``None`` override in a piece (``ValueError`` otherwise): each
-      receives the mains temperature, not another device's outlet.
+      receives the mains temperature, not another device's outlet.  While
+      the valve can mix (bypass below the service target) the override must
+      not lie below the bypass; the solver checks every value it evaluates
+      and stops with a ``ValueError`` naming the subsystem (the mains
+      preheat collector only runs when it warms the mains, so it satisfies
+      this whenever the configured makeup does).
 
     Before :meth:`assemble_results` the host stores the solved state under the
     key ``"solved"`` of the step dict (keys ``T_tank_K``, ``dV_tank_w_in``,
@@ -792,8 +802,9 @@ class TankStepInputs:
     Raises
     ------
     ValueError
-        If more than one subsystem overrides the makeup inlet temperature
-        (see :func:`inlet_override_owner`).
+        If the makeup is colder than the valve bypass while the valve can mix
+        (:func:`check_makeup_against_bypass`), or more than one subsystem
+        overrides the makeup inlet temperature (see :func:`inlet_override_owner`).
     """
 
     tank: TankProperties
@@ -809,8 +820,49 @@ class TankStepInputs:
     sub_states: dict
 
     def __post_init__(self) -> None:
-        """Reject a piece in which two subsystems override the makeup inlet."""
+        """Reject makeup colder than the bypass and a piece in which two subsystems override the makeup inlet."""
+        check_makeup_against_bypass(self.T_sup_K, self.T_makeup_K, self.T_mix_target_K)
         inlet_override_owner(self.sub_states)
+
+
+def check_makeup_against_bypass(
+    T_sup_K: float, T_makeup_K: float, T_target_K: float, what: str = "makeup inlet temperature T_tank_w_in"
+) -> None:
+    """Reject makeup colder than the valve bypass while the valve can mix.
+
+    Why: the step balance (:func:`tank_mass_energy_residual`) has exactly one
+    end temperature only when it increases in that temperature.  On the
+    valve's mixing branch (bypass ``T_c`` below the target ``T_t`` below the
+    tank ``T``, hot fraction ``α = (T_t − T_c)/(T − T_c)``) with makeup ``T_in``
+    replacing the withdrawal ``α D``, its slope is::
+
+        C + dt UA − dt ∂Q_sub/∂T + ρ c dt D (T_t − T_c)(T_in − T_c)/(T − T_c)²
+
+    positive whenever ``T_in ≥ T_c`` (and the devices' heat does not rise with
+    the tank temperature, see :class:`Subsystem`).  Below the target the valve
+    draws the full flow; without simultaneous makeup the withdrawal terms
+    cancel and a capped withdrawal is constant, so the balance increases on
+    every branch.  With makeup colder than the bypass the last term is
+    negative and the balance can cross zero three times: the same inputs
+    would admit several end states (e.g. 49.98 °C and 32.91 °C after an hour
+    from 50 °C with a 35 °C bypass and 10 °C makeup).  A valve whose bypass
+    is at or above the target never mixes (hot fraction 0), so any makeup is
+    accepted there.  A supply schedule sets the makeup to the scheduled
+    mains, which is the bypass.
+
+    Raises
+    ------
+    ValueError
+        If ``T_sup_K < T_target_K`` and ``T_makeup_K < T_sup_K``; the message
+        names ``what``, both temperatures and the reason.
+    """
+    if T_sup_K < T_target_K and T_makeup_K < T_sup_K:
+        raise ValueError(
+            f"{what} ({cu.K2C(T_makeup_K):.6g} °C) lies below the valve bypass (mains) temperature T_sup_w "
+            f"({cu.K2C(T_sup_K):.6g} °C) while the valve can mix (bypass below the service target T_mix_w_out "
+            f"{cu.K2C(T_target_K):.6g} °C): with makeup colder than the bypass the step balance would admit "
+            "several end temperatures; use makeup at or above the bypass temperature"
+        )
 
 
 def inlet_override_owner(sub_states: dict) -> str | None:
@@ -932,6 +984,13 @@ def tank_mass_energy_residual(
     ``T_end_K``), together with the unscaled energy and mass residuals.
     Withdrawal is limited so that the end level never falls below
     ``tank.level_min``.  No side effects (subsystem callables must be pure).
+
+    Raises
+    ------
+    ValueError
+        If a subsystem's makeup inlet override evaluates below the valve
+        bypass while the valve can mix (:func:`check_makeup_against_bypass`;
+        the message names the subsystem).
     """
     tank = inputs.tank
     dt = inputs.dt
@@ -962,6 +1021,12 @@ def tank_mass_energy_residual(
         override = s.get("T_tank_w_in_override_K")
         if override is not None:
             T_in = _evaluate(override, T_end_K, dV_in)
+            check_makeup_against_bypass(
+                inputs.T_sup_K,
+                T_in,
+                inputs.T_mix_target_K,
+                f"makeup inlet T_tank_w_in_override_K of subsystem {name!r}",
+            )
         Q_sub[name] = _evaluate(s.get("Q_contribution", 0.0), T_end_K, dV_in)
         E_sub[name] = _evaluate(s.get("E_subsystem", 0.0), T_end_K, dV_in)
 
@@ -998,19 +1063,15 @@ def tank_mass_energy_residual(
     )
 
 
-def _solve_fixed_source(inputs: TankStepInputs, Q_source: float, at_K: float | None = None) -> TankStepState:
+def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepState:
     """Solve the step for a fixed heat-source rate and verify the accepted state.
 
-    Brackets the energy residual (expanding until it changes sign), finds a
-    root with Brent's method and then makes sure it is the root reachable
-    from the start state (:func:`_earlier_root_bracket`): the valve can make
-    the balance non-monotonic in the end temperature, and a bracket that
-    holds several roots may converge to one the tank cannot reach.  When an
-    earlier root exists, the step is solved again inside the first bracket
-    from the start.  With ``at_K`` (the thermostat bound of a cut-off step,
-    where the balance with ``Q_source`` is zero by construction) the root at
-    ``at_K`` is taken instead: when the wide bracket converged elsewhere,
-    the state is evaluated at ``at_K`` itself and checked like any other.  A root on the
+    Brackets the energy residual (expanding until it changes sign) and finds
+    its root with Brent's method.  The residual increases in the end
+    temperature (the makeup is not colder than the valve bypass while the
+    valve can mix, :func:`check_makeup_against_bypass`, and no device's heat
+    rises with the tank temperature, :class:`Subsystem`), so the bracket holds
+    one root: the state the tank reaches from its start state.  A root on the
     valve's mixing branch that the temperature cannot resolve (mains just
     below the target, see :func:`_solve_on_valve_fraction`) is located again
     in the valve hot fraction.  The accepted state is then re-checked
@@ -1045,15 +1106,14 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float, at_K: float | N
     else:
         raise RuntimeError("tank solver could not bracket the end temperature from below")
 
+    T_end, info = brentq(f, lo, hi, xtol=1e-9, maxiter=200, full_output=True)
+    if not getattr(info, "converged", False):
+        raise RuntimeError(f"tank solver did not converge: {info}")
     tank = inputs.tank
     tol_e = 1e-9 * tank.heat_capacity(inputs.level_start) * inputs.T_start_K + 1e-6
-    state = _solve_in_bracket(inputs, Q_source, f, lo, hi, tol_e)
-    if at_K is None:
-        earlier = _earlier_root_bracket(inputs, f, state.T_end_K, lo, hi)
-        if earlier is not None:
-            state = _solve_in_bracket(inputs, Q_source, f, *earlier, tol_e)
-    elif not abs(state.T_end_K - at_K) <= CUTOFF_TOL_K:
-        state = tank_mass_energy_residual(at_K, inputs, Q_source)
+    state = tank_mass_energy_residual(float(T_end), inputs, Q_source)
+    if not abs(state.r_energy) <= tol_e:
+        state = _solve_on_valve_fraction(inputs, Q_source, hi, lo) or state
     if not abs(state.r_energy) <= tol_e:
         raise RuntimeError(
             f"tank energy residual {state.r_energy:.3e} J exceeds {tol_e:.3e} J at T = {state.T_end_K:.6f} K"
@@ -1063,112 +1123,6 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float, at_K: float | N
     if not (tank.level_min - 1e-12 <= state.level_end <= 1.0 + 1e-12):
         raise RuntimeError(f"tank level {state.level_end:.12f} left [{tank.level_min}, 1]")
     return state
-
-
-def _solve_in_bracket(
-    inputs: TankStepInputs, Q_source: float, f: Any, a: float, b: float, tol_e: float
-) -> TankStepState:
-    """Root of the energy residual ``f`` between ``a`` and ``b`` (a sign change), not yet checked.
-
-    Brent's method in the temperature; a root on the mixing branch that it
-    leaves outside the energy tolerance ``tol_e`` is located again in the
-    valve hot fraction (:func:`_solve_on_valve_fraction`).  ``a == b`` is a
-    root at that temperature.
-
-    Raises
-    ------
-    RuntimeError
-        If the root finder reports non-convergence.
-    """
-    if a == b:
-        return tank_mass_energy_residual(a, inputs, Q_source)
-    lo, hi = min(a, b), max(a, b)
-    T_end, info = brentq(f, lo, hi, xtol=1e-9, maxiter=200, full_output=True)
-    if not getattr(info, "converged", False):
-        raise RuntimeError(f"tank solver did not converge: {info}")
-    state = tank_mass_energy_residual(float(T_end), inputs, Q_source)
-    if not abs(state.r_energy) <= tol_e:
-        state = _solve_on_valve_fraction(inputs, Q_source, hi, lo) or state
-    return state
-
-
-REACHABLE_SCAN_RATIO: float = 1.02
-"""Spacing of the reachability scan on the valve's mixing branch: consecutive
-samples differ by 2 % in ``T − T_mains`` (see :func:`_earlier_root_bracket`)."""
-REACHABLE_SCAN_MAX: int = 1000
-"""Most samples of one reachability scan (the spacing widens beyond it)."""
-
-
-def _valve_regime_bound(inputs: TankStepInputs) -> float | None:
-    """End temperature [K] where the valve leaves the tank-only regime, or ``None``.
-
-    With a service demand and the mains below the target the valve draws
-    tank water alone (hot fraction 1) up to ``T = T_target`` and mixes above
-    it; otherwise its hot fraction does not depend on the tank temperature.
-    """
-    if inputs.dV_mix_req > 0 and inputs.T_sup_K < inputs.T_mix_target_K:
-        return inputs.T_mix_target_K
-    return None
-
-
-def _earlier_root_bracket(
-    inputs: TankStepInputs, f: Any, T_root: float, lo: float, hi: float
-) -> tuple[float, float] | None:
-    """Bracket of the root reachable from the start state when it is not ``T_root``, else ``None``.
-
-    Why: the step balance ``r(T)`` is monotonic in the end temperature on
-    the valve's tank-only regime (hot fraction 1, ``T ≤ T_target``), but on
-    the mixing regime the withdrawal ``α(T) D`` falls as the tank warms, and
-    with makeup colder than the mains bypass ``r`` can turn back and cross
-    zero three times.  One Brent bracket then converges to any of them,
-    e.g. 53.64 °C with almost no withdrawal for a tank that can only reach
-    31.50 °C while it draws its full flow.  The root the tank reaches is the
-    first zero of ``r`` from the start temperature in the direction the
-    balance moves it (``r(T_start) < 0``: warming): the backward-Euler state
-    connected to the start state.
-
-    Method: walk from ``T_start`` towards ``T_root`` (or towards the bracket
-    end ``lo``/``hi`` when ``T_root`` lies on the wrong side) and look for an
-    earlier sign change of ``r``: at the regime bound ``T_target`` (the
-    tank-only part is monotonic, so its sign there settles it) and on the
-    mixing part at samples spaced :data:`REACHABLE_SCAN_RATIO` apart in
-    ``T − T_mains``.  The sign alone decides (a zero counts as reached): the
-    energy tolerance judges convergence, not where the roots are.  A
-    tank-only root 4.3e-8 K below a 40 °C target leaves ``r(T_target)`` far
-    inside the tolerance, yet it is the state the tank reaches (360 L drawn),
-    not the 60 °C cut-off with 0.18 L beyond the turn-back.  Two roots closer
-    than one sample spacing are not resolved.  Without a mixing regime
-    (:func:`_valve_regime_bound`) the balance is monotonic and ``T_root`` is
-    the only root.
-
-    Result: ``(a, b)`` with a sign change of ``r`` between them and none
-    before ``a`` (``a == b`` when the start state already balances), or
-    ``None`` when ``T_root`` is the reachable root.  No side effects.
-    """
-    T_t = _valve_regime_bound(inputs)
-    if T_t is None:
-        return None
-    T_s = inputs.T_start_K
-    r_s = f(T_s)
-    if r_s == 0.0:
-        return None if T_root == T_s else (T_s, T_s)
-    up = r_s < 0.0
-    wrong_side = T_root == T_s or (T_root > T_s) != up
-    far = (hi if up else lo) if wrong_side else T_root
-    a, b = min(T_s, far), max(T_s, far)
-    points = [T_t] if a < T_t < b else []
-    x0, x1 = max(a, T_t) - inputs.T_sup_K, b - inputs.T_sup_K
-    if x1 > x0:
-        n = min(REACHABLE_SCAN_MAX, math.ceil(math.log(x1 / x0) / math.log(REACHABLE_SCAN_RATIO)))
-        points += [inputs.T_sup_K + x0 * (x1 / x0) ** (k / n) for k in range(1, n)]
-    points.sort(reverse=not up)
-    prev = T_s
-    for T in points:
-        r = f(T)
-        if (r >= 0.0) if up else (r <= 0.0):
-            return prev, T
-        prev = T
-    return None if far == T_root else (prev, far)
 
 
 def _solve_on_valve_fraction(
@@ -1227,40 +1181,37 @@ def solve_tank_step(inputs: TankStepInputs, Q_source: float, T_cutoff_K: float |
     """Solve one tank step, with an optional in-step thermostat cutoff.
 
     Preconditions: as for :func:`tank_mass_energy_residual`; ``Q_source >= 0``.
-    Result: the accepted :class:`TankStepState`, at the root reachable from
-    the start state (:func:`_solve_fixed_source`).  When ``T_cutoff_K`` is
-    given and the full source rate would end the step above it, the source
-    is reduced to the step-average rate that ends exactly at ``T_cutoff_K``
-    (the thermostat switching off within the step); ``state.Q_source`` holds
-    the delivered rate and ``state.source_cut_off`` is true.  The re-solved
-    end temperature equals ``T_cutoff_K`` only to round-off, so the cut-off
-    is reported explicitly instead of being inferred from the temperature.
-    The reduced rate is a step average of a source that ran at full rate
-    until the bound: its own balance may have an earlier root (below the
-    valve target the tank draws its full flow), but the step ends at the
-    bound, where the balance with the reduced rate is zero by construction.
-    A tank that passes the cutoff with the source off (heat from the makeup
-    or a collector) ends where those sources take it, with the source cut
-    to zero.
+    Result: the accepted :class:`TankStepState`, at the one root of the step
+    balance (:func:`_solve_fixed_source`).  When ``T_cutoff_K`` is given and
+    the full source rate would end the step above it, the source is reduced
+    to the step-average rate that ends exactly at ``T_cutoff_K`` (the
+    thermostat switching off within the step); ``state.Q_source`` holds the
+    delivered rate and ``state.source_cut_off`` is true.  The re-solved end
+    temperature equals ``T_cutoff_K`` only to round-off, so the cut-off is
+    reported explicitly instead of being inferred from the temperature.
 
-    Postcondition of the cutoff: the reduced rate lies below the full rate
-    and the re-solved step ends within :data:`CUTOFF_TOL_K` of the bound.
-    A full-rate root above the bound whose balance at the bound would need
-    more than the full rate is not one the tank reaches (it would have to
-    pass the bound with the heater on), and is an error, not a clipped
-    result.
+    The balance is linear in the source, ``r(T, Q) = r(T, 0) − dt Q``, and
+    increases in ``T``.  A full-rate root above the bound therefore means
+    ``r(T_cutoff, Q_source) < 0``, and the rate that ends at the bound,
+    ``Q_needed = r(T_cutoff, 0)/dt``, lies below ``Q_source``.  When it is
+    not positive, the tank passes the bound with the source off (heat from
+    the makeup or a device) and ends where those sources take it, at or above
+    the bound, with the source cut to zero.
+
+    Postconditions of the cutoff, checked: the reduced rate lies below the
+    full rate (a full-rate root within :data:`CUTOFF_TOL_K` of the bound is
+    kept as it is), and the re-solved step ends within :data:`CUTOFF_TOL_K`
+    of the bound, or, with the source off, not below it.
 
     Raises
     ------
     RuntimeError
-        Propagated from the solve when a step cannot be accepted, or when the
+        Propagated from the solve when a step cannot be accepted, or when a
         cutoff postcondition fails.
     """
     state = _solve_fixed_source(inputs, Q_source)
     if T_cutoff_K is not None and Q_source > 0 and state.T_end_K > T_cutoff_K:
-        # The residual is linear in Q_source: r(T, Q) = r(T, 0) − dt·Q.
-        r0 = tank_mass_energy_residual(T_cutoff_K, inputs, 0.0).r_energy
-        Q_needed = max(0.0, r0 / inputs.dt)
+        Q_needed = max(0.0, tank_mass_energy_residual(T_cutoff_K, inputs, 0.0).r_energy / inputs.dt)
         if not Q_needed < Q_source:
             if state.T_end_K - T_cutoff_K <= CUTOFF_TOL_K:
                 return replace(state, source_cut_off=True)
@@ -1269,12 +1220,13 @@ def solve_tank_step(inputs: TankStepInputs, Q_source: float, T_cutoff_K: float |
                 f"bound {T_cutoff_K:.6f} K, but ending at the bound needs {Q_needed:.6g} W, not less than the "
                 f"full source {Q_source:.6g} W"
             )
-        at = T_cutoff_K if Q_needed > 0 else None
-        state = replace(_solve_fixed_source(inputs, Q_needed, at), source_cut_off=True)
-        if at is not None and not abs(state.T_end_K - at) <= CUTOFF_TOL_K:
+        state = replace(_solve_fixed_source(inputs, Q_needed), source_cut_off=True)
+        off = state.T_end_K - T_cutoff_K
+        if not (abs(off) <= CUTOFF_TOL_K if Q_needed > 0 else off >= -CUTOFF_TOL_K):
             raise RuntimeError(
                 f"thermostat cutoff postcondition failed: the step with the reduced source {Q_needed:.6g} W "
-                f"ends at {state.T_end_K:.6f} K, not at the bound {T_cutoff_K:.6f} K"
+                f"ends at {state.T_end_K:.6f} K, not at "
+                f"{'the bound' if Q_needed > 0 else 'or above the bound'} {T_cutoff_K:.6f} K"
             )
     return state
 
@@ -2436,13 +2388,15 @@ class StorageTankModel:
         """Check the component temperatures of :meth:`_temperatures_K` and the thermostat band.
 
         Part of :meth:`validate_configuration`, so a temperature changed after
-        construction is checked too.
+        construction is checked too, at every dynamic run and steady snapshot.
 
         Raises
         ------
         ValueError
-            If a temperature is not finite or not above 0 K, or the lower
-            thermostat bound lies above the upper one.
+            If a temperature is not finite or not above 0 K, the lower
+            thermostat bound lies above the upper one, or the makeup inlet is
+            colder than the valve bypass while the valve can mix
+            (:func:`check_makeup_against_bypass`).
         """
         for name, T_K in self._temperatures_K().items():
             T_K = float(T_K)
@@ -2453,6 +2407,8 @@ class StorageTankModel:
                 f"T_tank_w_lower_bound ({self.T_tank_w_lower_bound} °C) must not exceed "
                 f"T_tank_w_upper_bound ({self.T_tank_w_upper_bound} °C)"
             )
+        T_sup_K, T_makeup_K = self._mains_K()
+        check_makeup_against_bypass(float(T_sup_K), float(T_makeup_K), float(self.T_mix_w_out_K))
 
     def _host_columns(self) -> frozenset[str]:
         """Every result column the host model writes itself (reserved for it)."""
