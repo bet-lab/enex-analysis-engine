@@ -223,10 +223,15 @@ class ElectricHeater:
         k/(D/2)``, ``C*V/dt``, ``A*K_cond``) raises :class:`ValueError` naming
         its inputs before the march: ``k = 1e308``, ``c = 1e308`` and ``dt =
         5e-324`` overflowed to inf without raising and Brent's method reported
-        only a NaN at its bracket point.  A finite input that still overflows
-        float64 where Python raises (``T0 = 1e100`` °C to the fourth power,
-        ``D = 5e-324`` dividing by zero) raises :class:`ValueError` listing the
-        inputs.  A coefficient can be finite while a term of the balance is
+        only a NaN at its bracket point.  A finite input that makes Python
+        raise instead of returning inf is a :class:`ValueError` too: ``D =
+        5e-324`` divides by zero (the message lists the inputs), and a fourth
+        power that overflows names the value it belongs to, ``Q_rad_rs`` before
+        the first step at ``T0 = 1e100`` °C and ``Q_rad_hs`` of the step whose
+        surface reaches 6.41e80 K (``epsilon_hs = 1e-300`` or 0 with ``E_heater
+        = 1e84`` W), reported like a value that is inf (the user used to get
+        only "the inputs are beyond what float64 can represent").  A
+        coefficient can be finite while a term of the balance is
         not, so every evaluation of the surface balance, at the ends of the
         surface bracket, while the bracket is widened and at every point of
         Brent's method, checks its terms: the storage term ``C*V/dt * T_hb``,
@@ -245,20 +250,35 @@ class ElectricHeater:
         ``time = inf``) raises it before step ``k`` runs.  Every value a step
         stores (temperatures, energy, entropy and exergy rates, gross radiation
         included) must be finite before its sample is appended; otherwise
-        :class:`ValueError` names the step and the value, and nothing of that
-        step is stored (``c = 1e304``, ``D = 1`` m, ``dt = 1e307`` s: ``C*V``
-        times the temperature change overflows before the division by ``dt``,
-        so ``Q_st`` is inf although the storage power is 346.42 W; ``W =
-        2e306`` m with ``E_heater = 2e306`` W: the gross radiation ``Q_rad_hs``
-        is inf).  Both used to return a success with infinite rates in the
+        :class:`ValueError` names the step, the value, its formula and the
+        temperatures at the end of the step, and the step's sample enters no
+        history (``c = 1e304``, ``D = 1`` m, ``dt = 1e307`` s: ``C*V`` times the
+        temperature change overflows before the division by ``dt``, so
+        ``Q_st`` is inf although the storage power is 346.42 W; ``W = 2e306``
+        m with ``E_heater = 2e306`` W, ``T_mr = 20`` °C, ``k = 1e-4`` W/mK, ``c
+        = 0.01`` J/kgK and ``dt = 3600`` s: the gross radiation ``Q_rad_hs`` is
+        inf; with the other inputs at their defaults ``C*V/dt`` overflows
+        first).  Both used to return a success with infinite rates in the
         history and, for the second, ``X_eff = nan``.  ``X_eff`` must be finite
         as well before the march returns.  So a sample, timestamp included, is
         appended to every history only when its step is complete, and the
         histories always have equal lengths.  A run first removes every result
         of an earlier run (histories, step values, ``X_eff``, the balances and
-        derived quantities), so a run that fails holds only what it completed
-        itself: no ``X_eff`` and no balance (a failed second run used to keep
-        the ``X_eff`` of the first beside its own empty histories).
+        derived quantities), so a run that fails holds no result of an earlier
+        run and no ``X_eff`` or balance.  What it keeps is its own: the
+        complete histories, the step values and the temperatures ``T_hb``,
+        ``T_hs``, ``T_hb_old`` and ``T_hb_next`` of its last complete step
+        (when none completed, no step value and ``T_hb = T_hs = T_init`` in
+        K), and the derived quantities.
+        Two of them are not those of the last complete step: ``h_cp`` is the
+        coefficient of the step that was attempted (1.8106 W/m2K for the fifth
+        step of ``W = 2.18e305`` m, ``T0 = -270`` °C, ``T_mr = T_a_room =
+        T_init = 34`` °C, ``E_heater = 6e306`` W, ``c = 0.0437``, ``k =
+        1.06e-3``, ``dt = 1`` s, where the fourth step used 1.7554), and the
+        room radiation ``Q_rad_rs`` and ``S_rad_rs``, computed once before the
+        march, stay as computed, ``Q_rad_rs = inf`` for the 2e306 m plate.  (A
+        failed second run used to keep the ``X_eff`` of the first beside its
+        own empty histories.)
 
         Steady state is decided from powers.  The tolerances are fractions of
         ``E_heater``, so their scale does not depend on ``dt`` (the old ones
@@ -401,8 +421,8 @@ class ElectricHeater:
         try:
             self._march()
         except (OverflowError, ZeroDivisionError) as error:
-            # Python float arithmetic raises instead of giving inf: T0 = 1e100 °C to the fourth power, or a
-            # dimension so small that D / 2 underflows to 0.
+            # Python float arithmetic raises instead of giving inf: a dimension so small that D / 2 underflows to 0.
+            # The powers of the radiation are named where they are computed (Q_rad_rs, Q_rad_hs, the net radiation).
             inputs = ", ".join(f"{name}={getattr(self, name)!r}" for name in self._SCALAR_INPUTS)
             raise ValueError(
                 f"ElectricHeater: the inputs are beyond what float64 can represent in the balance ({error}); {inputs}"
@@ -537,13 +557,17 @@ class ElectricHeater:
 
         The step's balance can be finite while a stored value is not: ``Q_st`` multiplies ``C*V`` by the
         temperature change before dividing by ``dt`` (``c = 1e304``, ``D = 1`` m, ``dt = 1e307`` s: inf, while the
-        storage power is 346.42 W), and the gross radiation ``Q_rad_hs`` grows with the area (``W = 2e306`` m).
+        storage power is 346.42 W), and the gross radiation ``Q_rad_hs`` grows with the area (``W = 2e306`` m, with
+        ``E_heater = 2e306`` W, ``T_mr = 20`` °C, ``k = 1e-4``, ``c = 0.01`` and ``dt = 3600`` s).  A value may be the
+        :class:`OverflowError` that a Python float power raised instead of returning inf (``T_hs**4`` of a surface at
+        6.41e80 K); it is reported in the same way.
         """
         for name, value in sample.items():
-            if not math.isfinite(value):
+            if isinstance(value, OverflowError) or not math.isfinite(value):
+                shown = f"OverflowError ({value})" if isinstance(value, OverflowError) else repr(value)
                 inputs = ", ".join(f"{item}={getattr(self, item)!r}" for item in self._SCALAR_INPUTS)
                 raise ValueError(
-                    f"ElectricHeater: {name} = {_SAMPLE_FORMULAS[name]} = {value!r} is not a finite float64 "
+                    f"ElectricHeater: {name} = {_SAMPLE_FORMULAS[name]} = {shown} is not a finite float64 "
                     f"{self._step_origin(step, T_hb_old)} (body {sample['T_hb']!r} K, surface {sample['T_hs']!r} K "
                     f"at the end of the step), so the step's sample is not stored, for {inputs}"
                 )
@@ -687,7 +711,17 @@ class ElectricHeater:
             return rad * (T_mr - T_hs) * (T_mr + T_hs) * (T_mr**2 + T_hs**2)
 
         # Incoming radiation from the room surfaces (fixed T_mr), gross against T0: reported, not used in the balance.
-        self.Q_rad_rs = rad * (T_mr**4 - T0**4)
+        # A Python float power raises instead of returning inf (T0 = 1e100 °C to the fourth power); the cubes of
+        # S_rad_rs cannot overflow where the fourth powers did not.
+        try:
+            self.Q_rad_rs = rad * (T_mr**4 - T0**4)
+        except OverflowError as error:
+            inputs = ", ".join(f"{name}={getattr(self, name)!r}" for name in self._SCALAR_INPUTS)
+            raise ValueError(
+                f"ElectricHeater: Q_rad_rs = {_SAMPLE_FORMULAS['Q_rad_rs']} = OverflowError ({error}) is not a finite "
+                f"float64 before the first step (room surfaces at T_mr = {T_mr!r} K, dead state T0 = {T0!r} K), "
+                f"for {inputs}"
+            ) from error
         self.S_rad_rs = 4 / 3 * rad * (T_mr**3 - T0**3)
 
         # Heat transfer coefficient between surface and room air [W/m²K], at the current surface temperature.
@@ -748,7 +782,16 @@ class ElectricHeater:
             Q_st = self.C * self.V * (T_hb - T_hb_old) / self.dt
             Q_cond = self.A * self.K_cond * (T_hb - T_hs)
             Q_conv = self.A * self.h_cp * (T_hs - self.T_a_room_K)
-            Q_rad_hs = rad * (T_hs**4 - T0**4)
+            try:
+                Q_rad_hs = rad * (T_hs**4 - T0**4)
+            except OverflowError as error:
+                # A Python float power raises where a product gives inf (a surface at 6.41e80 K with epsilon_hs =
+                # 1e-300): the sample so far, with this value as the error, names the first value that is not finite.
+                # T0**4 was computed for Q_rad_rs, and T_hs**3 of S_rad_hs is below T_hs**4, so this is the only power.
+                computed = {"time": timestamp, "T_hb": T_hb, "T_hs": T_hs, "E_heater": self.E_heater}
+                computed |= {"Q_st": Q_st, "Q_cond": Q_cond, "Q_conv": Q_conv, "Q_rad_hs": error}
+                self._require_finite_sample(computed, step, T_hb_old)
+                raise AssertionError("a sample with an overflow has a non-finite value") from error  # pragma: no cover
 
             # Entropy balance [W/K]
             S_st = self.C * self.V * math.log(T_hb / T_hb_old) / self.dt

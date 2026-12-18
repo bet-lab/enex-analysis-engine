@@ -207,8 +207,9 @@ def test_a_balance_term_that_is_not_finite_is_named_with_its_trial_temperature(i
     ("inputs", "named", "evaluation"),
     [
         (
-            # Width and power of 1e306: the convection heat 1.6e306 m2 * 4.8 W/m2K * 81 K overflows at the upper end;
-            # the old bracket check looked at the conduction heat only and Brent's method met NaN at 333.15 K.
+            # A 1e306 m wide plate at the default 1000 W: the convection heat 1.6e306 m2 * 4.8 W/m2K * 81 K overflows at
+            # the upper end; the old bracket check looked at the conduction heat only and Brent's method met NaN at
+            # 333.15 K.
             {"W": 1e306, "k": 1e-5, "c": 1e-5, "T_init": 100.0, "T_mr": 100.0},
             "the convection heat A*h * (T_hs - T_a_room) = 1.6000000000000002e+306 m2 * ",
             "374.15 K (the upper end of the surface bracket [292.15, 374.15] K)",
@@ -642,6 +643,55 @@ def test_a_step_that_fails_midway_leaves_no_partial_sample(monkeypatch):
         heater.system_update()
     lengths = {len(getattr(heater, name)) for name in vars(heater) if name.endswith("_list")}
     assert lengths == {len(heater.time)} == {2}
+
+
+# --- Python float powers that raise instead of returning inf ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [{"epsilon_hs": 1e-300, "E_heater": 1e84}, {"epsilon_hs": 0.0, "E_heater": 1e84}, {"epsilon_hs": 0.0, "W": 1e-90}],
+    ids=["tiny emissivity", "zero emissivity", "narrow plate"],
+)
+def test_a_power_that_raises_in_a_step_sample_is_named_like_an_infinite_value(inputs):
+    """A nearly non-emitting surface reaches 6.41e80 K in the first step; ``T_hs**4`` raised ``OverflowError`` before
+    the sample was checked, and the user got only "the inputs are beyond what float64 can represent".  The power is
+    named as the value of its field, with the step and the temperatures at its end, like a product that gives inf."""
+    heater = ElectricHeater()
+    for name, value in inputs.items():
+        setattr(heater, name, value)
+    with pytest.raises(
+        ValueError,
+        match=re.escape("ElectricHeater: Q_rad_hs = A*eps_hs*eps_rs*sigma * (T_hs**4 - T0**4) = OverflowError ("),
+    ) as raised:
+        heater.system_update()
+    message = str(raised.value)
+    assert "is not a finite float64 in step 1, from the initial state T_init = 20.0 °C = 293.15 K (body " in message
+    assert re.search(
+        r"surface \d\.\d+e\+(80|89) K at the end of the step\), so the step's sample is not stored", message
+    )
+    assert "beyond what float64 can represent" not in message
+    _assert_complete_samples(heater, 0)
+    assert heater.T_hb == heater.T_hs == heater.T_init_K
+    assert not hasattr(heater, "Q_rad_hs")
+    assert not hasattr(heater, "X_eff")
+
+
+@pytest.mark.parametrize("name", ["T0", "T_mr"])
+def test_a_room_radiation_whose_power_raises_is_named_before_the_first_step(name):
+    """``Q_rad_rs`` is computed once before the march; at 1e100 °C its fourth power raised ``OverflowError`` and the
+    message only listed the inputs.  It now names the value, its formula and both temperatures."""
+    heater = ElectricHeater()
+    setattr(heater, name, 1e100)
+    with pytest.raises(
+        ValueError,
+        match=re.escape("ElectricHeater: Q_rad_rs = A*eps_hs*eps_rs*sigma * (T_mr**4 - T0**4) = OverflowError ("),
+    ) as raised:
+        heater.system_update()
+    message = str(raised.value)
+    assert "is not a finite float64 before the first step (room surfaces at T_mr = " in message
+    assert "beyond what float64 can represent" not in message
+    assert heater.time == []
 
 
 # --- A failed run before the march keeps no output, whatever the previous run was ---------------------------------
