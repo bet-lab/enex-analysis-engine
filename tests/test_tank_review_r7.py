@@ -299,10 +299,12 @@ def test_a_failed_assignment_is_not_recorded_and_the_earlier_ones_are_put_back()
 
     owner = Slotted()
     owner.x = 1
-    with pytest.raises(AttributeError), dc.restored_on_failure():
+    with pytest.raises(AttributeError) as err, dc.restored_on_failure():
         dc.set_restorable(owner, "x", 2)
         dc.set_restorable(owner, "y", 3)
     assert owner.x == 1
+    # the failed assignment left nothing to undo, so no undo failed either
+    assert not getattr(err.value, "__notes__", [])
 
 
 def test_undoing_goes_on_past_an_entry_that_cannot_be_undone():
