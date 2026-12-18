@@ -1216,6 +1216,155 @@ def test_no_flow_carries_no_exergy_change():
     assert _air_exergy_change(0.0, 20.0, -293.0, 0.15, 1e308, 1e308, "indoor-unit", SimpleNamespace()) == 0.0
 
 
+# Heating room air 5.7e-14 K above absolute zero at COP = 1 (the load of the COP-one tests): the indoor flow is tiny.
+_HOT_FROM_ABSOLUTE_ZERO = {"T0": COP_ONE_OUTDOOR, "Q_r_int": COP_ONE_LOAD, "T_a_room": -273.1499999999999}
+
+
+@pytest.mark.parametrize("dT_a_int", [1e294, 1.1e295, 1e300, 1e304])
+def test_air_heated_far_above_its_kelvin_temperature_takes_the_log_of_the_kelvin_values(dT_a_int):
+    """Heating room air 5.7e-14 K above absolute zero by 1.1e295 K or more: ``r = D/T_in_K`` passes 1.8e308 and rounds
+    to inf (1.76e313 at 1e300 K), and ``log1p(inf)`` made the per-flow change ``-inf``, which reached the product as an
+    argument and raised an unnamed :class:`OverflowError`.  ``ln(1 + r)`` is ``ln(T_out_K/T_in_K)``, so where ``r``
+    overflows it is ``ln(T_out_K) - ln(T_in_K)`` of the outlet kelvin value summed from the inputs (721.27 at 1e300 K).
+    The run succeeds at ``COP = 1`` with ``X_out`` the 500-digit Decimal at the model's flow, ``X_eff = X_out/X_in``
+    within the efficiency bound, and no destruction below it (1e294 K, whose ``r`` is finite, is the control)."""
+    model = _model(
+        AirSourceHeatPump_heating, _HOT_FROM_ABSOLUTE_ZERO | {"dT_a_int": dT_a_int, "dT_r_int": 2 * dT_a_int}
+    )
+    model.system_update()
+    assert model.COP == 1.0
+    assert (dT_a_int / model.T_a_int_in_K == math.inf) == (dT_a_int > 1e295)
+    with localcontext() as context:
+        context.prec = 500
+        T_in_K = Decimal(model.T_a_room) + Decimal(273.15)
+        d = Decimal(dT_a_int)
+        T0_K = Decimal(model.T0) + Decimal(273.15)
+        want = Decimal(c_a) * Decimal(rho_a) * Decimal(model.dV_int) * (d - T0_K * ((T_in_K + d) / T_in_K).ln())
+    assert model.X_out == pytest.approx(float(want), rel=4 * U, abs=0)
+    assert model.X_eff == model.X_out / model.X_in
+    bound = _excess_bound(model) + ROUNDING_ALLOWANCE
+    assert Fraction(model.X_eff) <= 1 + bound
+    assert -Fraction(model.X_c) <= bound * Fraction(model.X_in)
+
+
+def test_a_coil_change_whose_ratio_and_value_overflow_is_named():
+    """Where ``r = D/T_in_K`` is inf and the change itself passes float64 (1e300 m3/s of air warmed by 1e300 K from
+    5.7e-14 K), the change is inf and is named with its stream, flow and ``r``, as a :class:`ValueError`, not an
+    :class:`OverflowError` of the product."""
+    from types import SimpleNamespace
+
+    from enex_analysis.enex_engine import _air_exergy_change
+
+    T_in = -273.1499999999999
+    with pytest.raises(ValueError) as raised:
+        _air_exergy_change(1e300, T_in, 1e300, 1e300, 0.0, 273.15, "indoor-unit", SimpleNamespace(Q_r_int=6000.0))
+    message = str(raised.value)
+    assert message.startswith(
+        f"SimpleNamespace: the exergy change of the indoor-unit air from T_in={T_in} °C by D=1e+300"
+    )
+    assert "c_a*rho_a*dV*(D - T0_K*(ln(T_out_K) - ln(T_in_K))) with r = D/T_in_K = inf, is inf" in message
+    assert "(flow 1e+300 m3/s, Q_r_int=6000.0 W)" in message
+
+
+def _cooling_from_the_dead_state_near_absolute_zero(room: float) -> Any:
+    """Cooling against a dead state 5.7e-14 K above absolute zero with room air ``room`` °C, the rated COP set to half
+    the exact Carnot COP of the inputs."""
+    from enex_analysis.tmhp.cop import calc_ASHP_cooling_COP
+
+    inputs = {
+        "T0": -273.1499999999999,
+        "T_a_room": room,
+        "dT_a_int": room * 1e-19,
+        "dT_r_int": room * 2e-19,
+        "dT_a_ext": 1e136,
+        "dT_r_ext": room * 2.3,
+        "Q_r_int": 6e-14,
+    }
+    model = _model(AirSourceHeatPump_cooling, inputs)
+    model._derive_temperatures()
+    per_rated = calc_ASHP_cooling_COP(model.T_a_int_out_K, model.T_a_ext_in_K, model.Q_r_int, model.Q_r_max, 1.0)
+    model.COP_ref = 0.5 * float(_exact_carnot(model)) / per_rated
+    return model
+
+
+@pytest.mark.parametrize("room", [1e290, 4e302])
+def test_air_far_above_a_dead_state_near_absolute_zero_takes_the_log_of_the_kelvin_values(room):
+    """Cooling 4e302 °C room air against a dead state 5.7e-14 K above absolute zero: ``x = (T - T0)/T0_K`` of the
+    indoor air is inf, and the run was rejected although its flow exergies are finite.  ``ln(1 + x)`` is
+    ``ln(T_K/T0_K)``, so where ``x`` overflows it is ``ln(T_K) - ln(T0_K)``.  Both indoor flow exergies match the
+    100-digit Decimal at the model's flow (1e290 °C, whose ``x`` is finite, is the control)."""
+    model = _cooling_from_the_dead_state_near_absolute_zero(room)
+    model.system_update()
+    assert ((room - model.T0) / model.T0_K == math.inf) == (room > 1e295)
+    with localcontext() as context:
+        context.prec = 100
+        kelvin = Decimal(273.15)
+        T0 = Decimal(model.T0)
+        for name, T in (
+            ("X_a_int_in", Decimal(model.T_a_room)),
+            ("X_a_int_out", Decimal(model.T_a_room) - Decimal(model.dT_a_int)),
+        ):
+            want = _decimal_stream_exergy(model.dV_int, T - T0, T + kelvin, T0 + kelvin)
+            assert getattr(model, name) == pytest.approx(want, rel=4 * U, abs=0), name
+    assert model.X_eff == model.X_out / model.X_in
+
+
+_EXTREME_FAMILIES = ("hot heating from absolute zero", "cooling from a dead state near absolute zero")
+
+
+@pytest.mark.parametrize("family", _EXTREME_FAMILIES)
+def test_no_public_run_hands_a_non_finite_value_to_the_exact_product(monkeypatch, family):
+    """Every exact product and quotient of a run receives finite floats: a non-finite argument raises an unnamed
+    :class:`OverflowError` or :class:`ValueError` of :meth:`float.as_integer_ratio`.  Runs with a temperature ratio or
+    offset quotient beyond float64 (room air or a dead state near absolute zero, offsets up to 1.8e308 K) either
+    succeed with finite results or raise a named :class:`ValueError` of the model; the product is wrapped to fail on any
+    non-finite argument."""
+    import random
+
+    import enex_analysis.enex_engine as module
+
+    product = module.product_quotient
+
+    def finite_only(factors, divisors=()):
+        factors, divisors = list(factors), list(divisors)
+        assert all(math.isfinite(value) for value in (*factors, *divisors)), (factors, divisors)
+        return product(factors, divisors)
+
+    monkeypatch.setattr(module, "product_quotient", finite_only)
+    rng = random.Random(20261223)
+    outcomes = {"succeeded": 0, "rejected": 0}
+    for _ in range(150):
+        big = 10 ** rng.uniform(280, 307.5)
+        near_zero = -273.1499999999999 if rng.random() < 0.7 else -273.15 + 10 ** rng.uniform(-13, -5)
+        if family == "hot heating from absolute zero":
+            model = _model(
+                AirSourceHeatPump_heating,
+                {
+                    "T0": rng.choice([COP_ONE_OUTDOOR, -35.0, 0.0]),
+                    "Q_r_int": rng.choice([COP_ONE_LOAD, 10 ** rng.uniform(-300, 4)]),
+                    "T_a_room": near_zero,
+                    "dT_a_int": big,
+                    "dT_r_int": big * rng.uniform(1.01, 1.9),
+                    "dT_a_ext": 10 ** rng.uniform(-13, 2),
+                    "dT_r_ext": 10 ** rng.uniform(2.1, 2.3),
+                },
+            )
+        else:
+            model = _cooling_from_the_dead_state_near_absolute_zero(10 ** rng.uniform(250, 307))
+            model.dT_a_ext = 10 ** rng.uniform(-13, 307)
+            model.dT_r_ext = max(2 * model.dT_a_ext, model.T_a_room * rng.uniform(1.01, 3))
+            model.Q_r_int = 10 ** rng.uniform(-300, 4)
+        try:
+            model.system_update()
+        except ValueError:
+            outcomes["rejected"] += 1
+            continue
+        outcomes["succeeded"] += 1
+        for name in _EXERGY_RESULTS[:-1]:  # every float result; the last is the balance dictionary
+            assert math.isfinite(getattr(model, name)), name
+    assert outcomes["succeeded"] > 0, outcomes
+
+
 # --- A run replaces every result of the previous one ----------------------------------------------
 
 
@@ -1306,28 +1455,32 @@ def test_a_stream_exergy_near_the_dead_state_is_formed_without_squaring_past_flo
     assert getattr(model, exergy) == pytest.approx(want, rel=4 * U, abs=0)
 
 
-def test_air_exergy_whose_x_is_not_finite_is_named_and_not_returned_as_nan():
-    """``x = (T - T0)/T0_K`` overflows when ``T0_K`` is tiny and the air hot: ``log1p(inf) = inf`` would have made the
-    exergy ``inf - inf = nan``.  No combination of model inputs that passes the COP and fan checks was found to reach
-    it, so the helper is called directly (1e308 °C air against T0 = -273 °C, ``T0_K = 0.15`` K)."""
+@pytest.mark.parametrize(("dV", "finite"), [(1e-10, True), (1.0, False)])
+def test_air_exergy_whose_x_overflows_takes_the_log_of_the_kelvin_values(dV, finite):
+    """``x = (T - T0)/T0_K`` overflows when ``T0_K`` is tiny and the air hot (1e308 °C air against ``T0 = -273`` °C,
+    ``T0_K = 0.15`` K): ``log1p(inf) = inf`` would have made the exergy ``inf - inf = nan``, and it was rejected.  The
+    log is ``ln(T_K) - ln(T0_K)``, so 1e-10 m3/s has its exergy of 1.23e301 W, the 100-digit Decimal; 1 m3/s, whose
+    exergy passes float64, is named with the stream, ``x`` and the form, not returned as NaN."""
     from types import SimpleNamespace
 
     from enex_analysis.enex_engine import _air_exergy
 
-    with pytest.raises(ValueError, match=r"x = \(T - T0\)/T0_K = inf is not finite") as raised:
-        _air_exergy(
-            1.0,
-            1e308,
-            1e308,
-            1e308 + 273.0,
-            -273.0,
-            -273.0 + 273.15,
-            "indoor-unit outlet",
-            SimpleNamespace(Q_r_int=6000.0),
-        )
+    def evaluate() -> float:
+        args = (dV, 1e308, 1e308, 1e308 + 273.0, -273.0, -273.0 + 273.15, "indoor-unit outlet")
+        return float(_air_exergy(*args, SimpleNamespace(Q_r_int=6000.0)))
+
+    if finite:
+        with localcontext() as context:
+            context.prec = 100
+            T0_K = Decimal(-273.0 + 273.15)
+            want = _decimal_stream_exergy(dV, Decimal(1e308 + 273.0), Decimal(1e308) + T0_K, T0_K)
+        assert evaluate() == pytest.approx(want, rel=4 * U, abs=0)
+        return
+    with pytest.raises(ValueError) as raised:
+        evaluate()
     message = str(raised.value)
     assert "the exergy of the indoor-unit outlet air at T=1e+308 °C" in message
-    assert "log1p" not in message
+    assert "c_a*rho_a*dV*((T - T0) - T0_K*(ln(T_K) - ln(T0_K))) with x = (T - T0)/T0_K = inf, is inf" in message
 
 
 def test_a_tiny_load_carries_the_air_exergy_of_its_tiny_flow():

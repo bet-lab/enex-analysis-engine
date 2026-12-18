@@ -623,8 +623,12 @@ def _air_exergy(dV, T, T_K, difference, T0, T0_K, stream, hp):
 
     A stream with no flow carries no exergy: ``dV == 0`` (Off) returns 0 before
     the logarithm (room air with ``T0 = 1e20`` °C raised "math domain error" in
-    Off).  A flowing stream whose ``x`` is not finite raises :class:`ValueError`
-    naming the ``stream`` of ``hp`` and its temperatures.
+    Off).  ``difference`` is finite (formed from finite inputs, with ``T0`` and
+    every kelvin value above absolute zero), so ``x`` is finite or +inf.  Where
+    ``x`` overflows, ``ln(1 + x)`` is ``ln(T_K) - ln(T0_K)``
+    (:func:`_log_one_plus`): cooling 4e302 °C room air against a dead state
+    5.7e-14 K above absolute zero has ``x = inf`` and finite flow exergies, and
+    the run was rejected.
 
     For ``x <= -0.5`` (air at most half the dead-state temperature in kelvin) the
     logarithm is taken of the ratio itself, ``(T - T0) - T0_K*ln(T_K/T0_K)``: ``1 + x`` keeps
@@ -634,7 +638,7 @@ def _air_exergy(dV, T, T_K, difference, T0, T0_K, stream, hp):
     more than 0.189 of ``x`` there (``1 - 2*ln(1.5)`` at ``x = 0.5``).  ``T_K`` needs no check: the cold outlet air is no colder
     than the refrigerant, whose kelvin value :func:`_set_kelvin` requires positive.
 
-    A finite ``x`` can still give an exergy that is not finite: the product
+    A finite exergy per unit flow can still give an exergy that is not finite: the product
     overflows (cooling at ``T_a_room = 1e306`` °C, ``dT_r_int = 1e306`` K and
     ``COP_ref = 2e304``: ``x = 3.277e303`` at the indoor inlet, and both
     indoor exergies were inf, ``X_eff`` NaN).  The evaluated exergy is checked
@@ -644,16 +648,10 @@ def _air_exergy(dV, T, T_K, difference, T0, T0_K, stream, hp):
     if dV == 0:
         return 0.0
     x = difference / T0_K
-    if not math.isfinite(x):
-        raise ValueError(
-            f"{type(hp).__name__}: the exergy of the {stream} air at T={T} °C relative to the dead state "
-            f"T0={T0} °C (T0_K={T0_K} K) cannot be computed: x = (T - T0)/T0_K = {x} is not finite "
-            f"(flow {dV} m3/s, Q_r_int={hp.Q_r_int} W)"
-        )
     if x > 0.5:
-        # In [0, T - T0]: T0_K*log1p(x) is below T0_K*x.
-        form = "(T - T0) - T0_K*log1p(x)"
-        exergy = product_quotient((c_a, rho_a, dV, difference - T0_K * math.log1p(x)))
+        # In [0, T - T0]: T0_K*ln(1 + x) is below T0_K*x.
+        form = "(T - T0) - T0_K*log1p(x)" if x < math.inf else "(T - T0) - T0_K*(ln(T_K) - ln(T0_K))"
+        exergy = product_quotient((c_a, rho_a, dV, difference - T0_K * _log_one_plus(x, T_K, T0_K)))
     elif x > -0.5:
         form = "(T - T0)**2/T0_K*(x - log1p(x))/x**2, the series"
         series = _log1p_remainder_over_r_squared(x)
@@ -715,6 +713,17 @@ def _log_of_ratio(a, b):
     return math.log(a) - math.log(b)
 
 
+def _log_one_plus(q, a, b):
+    """``ln(1 + q)`` for ``q = (a - b)/b > 0.5`` and the positive kelvin values ``a`` and ``b``: ``log1p(q)``, or
+    ``ln(a) - ln(b)`` where the quotient ``q`` overflowed to inf although the log is finite (heating room air 5.7e-14
+    K above absolute zero by 1e300 K has ``q = 1.76e313`` and a log of 721.27; ``log1p(inf)`` is inf).  ``a`` is the
+    exactly rounded sum of the inputs, so the difference of the two logs (each below 750 in size) keeps its relative
+    precision."""
+    if q < math.inf:
+        return math.log1p(q)
+    return math.log(a) - math.log(b)
+
+
 # 1/(k + 2), k = 0..59: r - log1p(r) = r*r*sum_k (-r)**k/(k + 2).  For |r| <= 0.5 the terms after the 60th add
 # less than 1e-19 of the sum (0.5**60/62 against a sum of at least 0.378).
 _LOG1P_REMAINDER_SERIES = tuple(1.0 / (k + 2) for k in range(60))
@@ -744,7 +753,9 @@ def _air_exergy_change(dV, T_in, D, T_out_K, T0, T0_K, stream, hp):
 
     With ``r = D/T_in_K`` the change is ``c_a*rho_a*dV*(D - T0_K*ln(1 + r))``, evaluated as
 
-    - ``r > 0.5``: ``D - T0_K*log1p(r)``;
+    - ``r > 0.5``: ``D - T0_K*log1p(r)``, with ``ln(T_out_K) - ln(T_in_K)`` for ``log1p(r)`` where ``r`` overflows
+      (:func:`_log_one_plus`: heating room air 5.7e-14 K above absolute zero by 1e300 K has ``r = 1.76e313``, and
+      ``log1p(inf)`` made the per-flow change ``-inf``, an argument :func:`product_quotient` cannot take);
     - ``r <= 0.5``: ``D*(T_in - T0)/T_in_K + T0_K*g(r)`` with ``g(r) = r - ln(1 + r) >= 0`` (the same value, as
       ``T_in_K - T0_K = T_in - T0``), ``g`` from its series for ``-0.5 < r <= 0.5`` and as ``r - ln(T_out_K/T_in_K)``
       for ``r <= -0.5``, where ``1 + r`` keeps only the digits of the ratio above the float64 spacing at 1 (the reason
@@ -779,8 +790,8 @@ def _air_exergy_change(dV, T_in, D, T_out_K, T0, T0_K, stream, hp):
     T_in_K = cu.C2K(T_in)
     r = D / T_in_K
     if r > 0.5:
-        form = "D - T0_K*log1p(r)"
-        per_flow, scale = _scaled_difference(D, T0_K, math.log1p(r))
+        form = "D - T0_K*log1p(r)" if r < math.inf else "D - T0_K*(ln(T_out_K) - ln(T_in_K))"
+        per_flow, scale = _scaled_difference(D, T0_K, _log_one_plus(r, T_out_K, T_in_K))
         change = product_quotient((c_a, rho_a, dV, per_flow, scale))
     else:
         # Each term with the factor c_a*rho_a*dV, rounded once: a per-flow term formed first can be subnormal.
