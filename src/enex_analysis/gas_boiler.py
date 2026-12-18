@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
-from .dynamic_context import dhw_schedule
+from .dynamic_context import PeriodicSchedule, dhw_schedule
 from .enex_functions import (
     calc_mixing_valve_flows,
     calc_mixing_valve_temp,
@@ -330,6 +330,40 @@ class GasBoiler:
             "T_serv_w_actual_K": mix_state["T_mix_w_out_K"],
         }
 
+    def _heat_request(self, dV_w_serv: float) -> tuple[dict, float]:
+        """Valve state for a service flow and the heat that heats its hot branch to the setpoint [W]."""
+        demand = self._calc_mixing_flow_context(
+            dV_w_serv=dV_w_serv,
+            T_serv_w_K=self.T_serv_w_K,
+            T_sup_w_K=self.T_sup_w_K,
+            T_comb_setpoint_K=self.T_comb_setpoint_K,
+        )
+        return demand, c_w * rho_w * demand["dV_w_sup_comb"] * (self.T_comb_setpoint_K - self.T_sup_w_K)
+
+    @staticmethod
+    def _step_heat_load(
+        schedule: PeriodicSchedule, Q_req_piece: np.ndarray, Q_req: float, capacity: float, t: float, dt: float
+    ) -> tuple[float, bool]:
+        """Step-average heat ``(Q_comb_load, limited)`` of an instantaneous boiler.
+
+        The boiler has no storage, so while a draw ``w_i`` lasts it delivers
+        ``min(Q_req(w_i), capacity)``; the step average is the time average of
+        that over the schedule pieces in ``[t, t + dt)``, not
+        ``min(Q_req(w̄), capacity)`` of the average draw, which would let a
+        quiet part of the step cover a peak the burner cannot supply.  All
+        balance terms of the on state are linear in the delivered heat at
+        fixed temperatures, so the state at this average heat is the step
+        average of the per-piece states.
+
+        ``limited`` is true when some piece exceeds the capacity; otherwise
+        the result is ``min(Q_req, capacity)`` of the average draw, as before.
+        """
+        exceeds = schedule.with_values((Q_req_piece > capacity).astype(float)).step_average(t, dt)
+        if not exceeds > 0:
+            return min(Q_req, capacity), False
+        delivered = schedule.with_values(np.minimum(Q_req_piece, capacity)).step_average(t, dt)
+        return float(delivered), True
+
     def analyze_steady(
         self,
         T0: float,
@@ -379,7 +413,10 @@ class GasBoiler:
             Time step size [s].
         dhw_usage_schedule : list of tuple
             ``(start "HH:MM", end "HH:MM", fraction)`` entries applied every
-            day; each step uses the average of the schedule over the step.
+            day; each step reports the average over the step.  The boiler has
+            no storage, so the capacity limits the heat of each draw as it
+            happens: a step holding a 1 h peak above the capacity and 1 h
+            without draw reports the peak's shortfall, averaged over the step.
         T0_schedule : array-like
             Dead-state temperature per time step [°C].
         heater_capacity_const : float, optional
@@ -442,20 +479,21 @@ class GasBoiler:
         self.time = time
         self.dt = dt_s
         # Step average of the daily DHW schedule over [t, t + dt).
-        self.w_use_frac = dhw_schedule(dhw_usage_schedule).step_average(self.time, float(dt_s))
+        schedule = dhw_schedule(dhw_usage_schedule)
+        self.w_use_frac = schedule.step_average(self.time, float(dt_s))
+        # Heat requested while each schedule piece is drawn.  The boiler has no
+        # storage, so the capacity limits this instantaneous request, not the
+        # step-average one (see _step_heat_load).
+        Q_req_piece = np.array([self._heat_request(w * self.dV_w_serv_m3s)[1] for w in schedule.values])
 
         for n in tqdm(range(tN), desc="GasBoiler Simulating"):
             T0 = T0_schedule[n]
             dV_w_serv_req = self.w_use_frac[n] * self.dV_w_serv_m3s
-            demand = self._calc_mixing_flow_context(
-                dV_w_serv=dV_w_serv_req,
-                T_serv_w_K=self.T_serv_w_K,
-                T_sup_w_K=self.T_sup_w_K,
-                T_comb_setpoint_K=self.T_comb_setpoint_K,
+            demand, Q_req = self._heat_request(dV_w_serv_req)
+            Q_comb_load, limited_in_step = self._step_heat_load(
+                schedule, Q_req_piece, Q_req, capacity[n], time[n], float(dt_s)
             )
-            Q_req = c_w * rho_w * demand["dV_w_sup_comb"] * (self.T_comb_setpoint_K - self.T_sup_w_K)
-            Q_comb_load = min(Q_req, capacity[n])
-            flow_state = demand if Q_comb_load >= Q_req else self._flow_state_for_heat(Q_comb_load, dV_w_serv_req)
+            flow_state = demand if not limited_in_step else self._flow_state_for_heat(Q_comb_load, dV_w_serv_req)
             is_on = Q_comb_load > 0 and flow_state["dV_w_sup_comb"] > 0
 
             result = self._calc_on_state(Q_comb_load=Q_comb_load, T0=T0, flow_state=flow_state)

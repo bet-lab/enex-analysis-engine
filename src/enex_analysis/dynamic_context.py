@@ -295,6 +295,17 @@ class PeriodicSchedule:
         i = np.clip(np.searchsorted(self.edges, rr, side="right") - 1, 0, len(self.values) - 1)
         return n * self.cumulative[-1] + self.cumulative[i] + self.values[i] * (rr - self.edges[i])
 
+    def with_values(self, values: Any) -> PeriodicSchedule:
+        """Same breakpoints with new piece values, e.g. ``f(self.values)`` for a step average of ``f``.
+
+        Preconditions: ``values`` has one finite entry per piece.
+        """
+        values = np.asarray(values, dtype=float).reshape(-1)
+        if values.shape != self.values.shape:
+            raise ValueError(f"expected {self.values.size} piece values, got {values.size}")
+        cumulative = np.concatenate(([0.0], np.cumsum(values * np.diff(self.edges))))
+        return replace(self, values=values, cumulative=cumulative)
+
     def instant(self, t: Any) -> Any:
         """Schedule value at the instants ``t`` [s] (half-open windows)."""
         r = np.mod(np.asarray(t, dtype=float), self.period)

@@ -316,6 +316,39 @@ def test_direct_gas_boiler_draw_volume_does_not_depend_on_step(dt):
     assert (df["dV_w_serv_req [m3/s]"] * dt).sum() * 1000 == pytest.approx(60.0, rel=1e-12)
 
 
+DIRECT_PEAK = [("01:00", "01:30", 1.0), ("01:30", "02:00", 0.2)]
+DIRECT_ENERGY_COLUMNS = ["Q_comb_load", "E_NG", "Q_w_serv", "Q_w_serv_unmet", "X_NG", "X_w_serv", "X_c_tot"]
+
+
+def direct_peak_totals(dt: int, capacity: float) -> dict[str, float]:
+    df = GasBoiler(dV_w_serv_m3s=1e-4).analyze_dynamic(
+        4 * HOUR, dt, DIRECT_PEAK, np.full(4 * HOUR // dt, 20.0), heater_capacity_const=capacity
+    )
+    totals = {c: float((df[f"{c} [W]"] * dt).sum()) for c in DIRECT_ENERGY_COLUMNS}
+    totals["served"] = float((df["dV_w_serv [m3/s]"] * dt).sum())
+    totals["unmet"] = float((df["dV_w_serv_unmet [m3/s]"] * dt).sum())
+    return totals
+
+
+@pytest.mark.parametrize("dt", [1800, 3600, 7200, 14400])
+@pytest.mark.parametrize("capacity", [3000.0, 9000.0, 20000.0])
+def test_direct_gas_boiler_capacity_limits_each_draw_not_the_step_average(dt, capacity):
+    """Without storage, a long step cannot spread a peak over its quiet part.
+
+    The full draw (1e-4 m3/s from 15 to 60 °C at the combustor, ~10.5 kW) for
+    30 min, then 20 % for 30 min.  A 9 kW burner falls short during the peak
+    only; averaging the draw over a 2 h step first (~3.2 kW) would hide that.
+    Every energy, flow and exergy total equals the 30 min (grid-aligned)
+    reference for any step.
+    """
+    ref = direct_peak_totals(1800, capacity)
+    got = direct_peak_totals(dt, capacity)
+    if capacity == 9000.0:
+        assert ref["Q_w_serv_unmet"] > 0 and ref["unmet"] > 0
+    for key, value in ref.items():
+        assert got[key] == pytest.approx(value, rel=1e-12, abs=1e-9), key
+
+
 def test_grid_aligned_schedules_match_instantaneous_values_bit_for_bit():
     """Schedules on the step grid give exactly the previous start-of-step values."""
     entries = [("07:00", "08:00", 1.0), ("12:00", "12:30", 0.5), ("12:15", "13:00", 0.7), ("19:01", "21:59", 0.6)]
