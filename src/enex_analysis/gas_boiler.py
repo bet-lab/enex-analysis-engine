@@ -444,7 +444,13 @@ class GasBoiler:
         heater_capacity_schedule : array-like, optional
             Time-varying maximum delivered heat [W], one finite value >= 0 per step.
         result_save_csv_path : str, optional
-            Path to save result CSV.
+            Path to save result CSV, written in place with
+            :meth:`pandas.DataFrame.to_csv` (a write that fails part-way leaves
+            what it wrote there).
+
+        Effects: sets ``time``, ``dt`` and ``w_use_frac`` together, only after
+        the whole run succeeded (the CSV included); a run that raises leaves
+        them as they were.
 
         Returns
         -------
@@ -495,11 +501,9 @@ class GasBoiler:
             raise ValueError("heater capacity must be finite and >= 0")
 
         results_data = []
-        self.time = time
-        self.dt = dt_s
         # Step average of the daily DHW schedule over [t, t + dt).
         schedule = dhw_schedule(dhw_usage_schedule)
-        self.w_use_frac = schedule.step_average(self.time, float(dt_s))
+        w_use_frac = schedule.step_average(time, float(dt_s))
         # Heat requested while each schedule piece is drawn.  The boiler has no
         # storage, so the capacity limits this instantaneous request, not the
         # step-average one (see _step_heat_load).
@@ -507,7 +511,7 @@ class GasBoiler:
 
         for n in tqdm(range(tN), desc="GasBoiler Simulating"):
             T0 = T0_schedule[n]
-            dV_w_serv_req = self.w_use_frac[n] * self.dV_w_serv_m3s
+            dV_w_serv_req = w_use_frac[n] * self.dV_w_serv_m3s
             demand, Q_req = self._heat_request(dV_w_serv_req)
             Q_comb_load, limited_in_step = self._step_heat_load(
                 schedule, Q_req_piece, Q_req, capacity[n], time[n], float(dt_s)
@@ -531,5 +535,6 @@ class GasBoiler:
         results_df = pd.DataFrame(results_data)
         if result_save_csv_path:
             results_df.to_csv(result_save_csv_path, index=False)
-
+        # Published together, only after the whole run (the CSV included) succeeded.
+        self.time, self.dt, self.w_use_frac = time, dt_s, w_use_frac
         return results_df
