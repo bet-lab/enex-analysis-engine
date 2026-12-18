@@ -196,6 +196,12 @@ def _finite_bracket_end(imbalance, lo, hi, unit):
     the coil heat by more than float64 holds.  The residual is monotone in the bracket, so it is finite and positive
     between its root and the flow where it passes 1.8e308 W; bisection finds such a flow, and Brent's method then
     works on finite values only.  Returns ``(lo, hi)``.
+
+    When the bisection reaches adjacent floats with the upper one still +inf, :class:`ValueError` is raised, also if
+    the residual at ``lo`` is within its bound: with the coil heat at the largest float64 no finite upper end may
+    exist (cooling ``Q_r_int = Q_r_max = 500`` W, ``COP_ref = 2.45314392900419e-306``, ``dT_a_ext = 3e304`` K and
+    ``dT_r_ext = 3.3e304`` K: -2.0e292 W at 4.867345273259054 m3/s against a bound of 1.3e294 W, inf at the next
+    float).  No flow is published from such a bracket.
     """
     while True:
         mid = 0.5 * (lo + hi)
@@ -298,7 +304,10 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
     only marks a bracket end whose air carries more than the coil heat, and
     that end is bisected to a finite residual before Brent's method starts
     (``dT_a_ext = 4e304`` K: 3.4237 m3/s, where the inf bound accepted 0.8
-    m3/s).  A non-finite residual or bound is never taken as a balance.  Where every term and the bound are finite (all ordinary loads)
+    m3/s).  Where no finite upper end exists down to adjacent floats, the run is
+    rejected (:func:`_finite_bracket_end`), even when the residual at the lower
+    float is within the bound: an outdoor coil heat of 1.8e308 W at ``dT_a_ext =
+    3e304`` K.  A non-finite residual or bound is never taken as a balance.  Where every term and the bound are finite (all ordinary loads)
     the arithmetic is unchanged.
 
     A coil heat of exactly 0 (for example the outdoor coil at heating
@@ -422,7 +431,8 @@ def _start_update(hp):
     so a run that fails holds only what it derived from the current inputs.  A rerun that failed used to keep the
     ``X_eff`` and the air exergies of the earlier run beside its own ``COP`` (a cooling unit run once, then rerun
     with ``T0 = 1e20`` °C, ``COP_ref = 0.01`` and ``Q_r_int = 1e-18`` W, kept ``X_eff = 0.166`` and
-    ``X_a_int_in = 143`` W next to ``COP = 6.05e-21``).
+    ``X_a_int_in = 143`` W next to ``COP = 6.05e-21``; that input now runs, its air exergy taken from the
+    temperature ratio).
 
     Every scalar input is then replaced by the Python ``float`` of equal value
     (:func:`as_python_floats`; a non-real input raises :class:`TypeError`), so
@@ -442,9 +452,8 @@ def _start_update(hp):
 
     ``Q_r_int == 0`` is Off: the heat pump is not evaluated and every operating
     output (power, flow, ``COP``, ``COP_sys``, ``X_eff`` and every exergy term) is
-    exactly 0 (never NaN), also at a large finite ``T0`` such as 1e20 °C, where
-    the air exergy logarithm of a flowing stream is undefined (see
-    :func:`_air_exergy`).  The inputs, ``COP_ref`` included (Off does not use
+    exactly 0 (never NaN), also at a large finite ``T0`` such as 1e20 °C: a
+    stream with no flow carries no exergy (see :func:`_air_exergy`).  The inputs, ``COP_ref`` included (Off does not use
     it, so an assigned NaN stays NaN), and the derived temperatures keep their
     values.  A derived temperature that is not finite is rejected before the
     Off branch (:func:`_set_kelvin`).
@@ -484,15 +493,17 @@ def _air_exergy(dV, T, T0, T0_K, stream, hp):
     the destruction by mixing with the environment is never negative.
 
     A stream with no flow carries no exergy: ``dV == 0`` (Off) returns 0 before
-    the logarithm, which is undefined where ``x`` rounds to -1 (room air with
-    ``T0 = 1e20`` °C raised "math domain error" in Off).  A flowing stream whose
-    ``x`` is not finite, or whose ``x`` rounds to -1 or below, raises
-    :class:`ValueError` naming the ``stream`` of ``hp`` and its temperatures;
-    the exergy is not computed in another form.  The second is a loss of
-    precision in this form, not an undefined exergy: ``x = T_K/T0_K - 1``
-    keeps no digit of a ratio below half the float64 spacing at 1, so
-    ``log1p(x)`` meets ``x = -1`` (``T0 = 1e20`` °C with a running unit: 20 °C
-    air has ``T_K/T0_K = 2.9315e-18``, whose logarithm -40.37 is finite).
+    the logarithm (room air with ``T0 = 1e20`` °C raised "math domain error" in
+    Off).  A flowing stream whose ``x`` is not finite raises :class:`ValueError`
+    naming the ``stream`` of ``hp`` and its temperatures.
+
+    For ``x <= -0.5`` (air at most half the dead-state temperature in kelvin) the
+    logarithm is taken of the ratio itself, ``x - ln(T_K/T0_K)``: ``1 + x`` keeps
+    only the digits of the ratio above the float64 spacing at 1, and at ``T0 =
+    2e17`` °C cooling ``Q_r_int = 1e-13`` W returned ``X_eff = 1.794`` (0.8404
+    with the ratio).  Above it ``log1p(x)`` is kept, so ordinary inputs give the
+    same bits as before.  ``T_K`` needs no check: the cold outlet air is no colder
+    than the refrigerant, whose kelvin value :func:`_set_kelvin` requires positive.
 
     A finite ``x`` can still give an exergy that is not finite: the product
     overflows (cooling at ``T_a_room = 1e306`` °C, ``dT_r_int = 1e306`` K and
@@ -510,19 +521,17 @@ def _air_exergy(dV, T, T0, T0_K, stream, hp):
             f"T0={T0} °C (T0_K={T0_K} K) cannot be computed: x = (T - T0)/T0_K = {x} is not finite "
             f"(flow {dV} m3/s, Q_r_int={hp.Q_r_int} W)"
         )
-    if not x > -1.0:
-        raise ValueError(
-            f"{type(hp).__name__}: the exergy of the {stream} air at T={T} °C relative to the dead state "
-            f"T0={T0} °C (T0_K={T0_K} K) cannot be computed as c_a*rho_a*dV*T0_K*(x - log1p(x)): "
-            f"x = (T - T0)/T0_K = T_K/T0_K - 1 rounds to {x} in float64, which loses the ratio "
-            f"T_K/T0_K = {cu.C2K(T) / T0_K:.6g} (precision lost in the T_K/T0_K - 1 form), and log1p(x) is "
-            f"undefined at x <= -1 (flow {dV} m3/s, Q_r_int={hp.Q_r_int} W)"
-        )
-    exergy = c_a * rho_a * dV * T0_K * (x - math.log1p(x))
+    if x > -0.5:
+        form = "x - log1p(x)"
+        exergy = c_a * rho_a * dV * T0_K * (x - math.log1p(x))
+    else:
+        # 1 + x keeps only the digits of T_K/T0_K above the float64 spacing at 1: take the log of the ratio.
+        form = "x - ln(T_K/T0_K)"
+        exergy = c_a * rho_a * dV * T0_K * (x - math.log(cu.C2K(T) / T0_K))
     if not math.isfinite(exergy):
         raise ValueError(
             f"{type(hp).__name__}: the exergy of the {stream} air at T={T} °C relative to the dead state "
-            f"T0={T0} °C (T0_K={T0_K} K), c_a*rho_a*dV*T0_K*(x - log1p(x)) with x = (T - T0)/T0_K = {x!r}, "
+            f"T0={T0} °C (T0_K={T0_K} K), c_a*rho_a*dV*T0_K*({form}) with x = (T - T0)/T0_K = {x!r}, "
             f"is {exergy!r}, not a finite float64 (flow {dV!r} m3/s, Q_r_int={hp.Q_r_int} W)"
         )
     return exergy

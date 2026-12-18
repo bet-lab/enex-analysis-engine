@@ -761,22 +761,85 @@ def test_a_derived_temperature_that_overflows_is_rejected_naming_it(cls, params,
     assert not hasattr(model, "X_c")
 
 
-def test_air_exergy_whose_temperature_ratio_rounds_to_zero_is_a_named_error():
+_DESTRUCTIONS = ("X_c_int", "X_c_r", "X_c_ext", "X_c_exh", "X_c")
+
+
+@pytest.mark.parametrize(
+    ("T0", "expected"),
+    [
+        (
+            2e17,
+            {
+                "X_out": 69.41526170082018,
+                "X_eff": 0.8403758883243497,
+                "X_c_int": 2.488387409372168,
+                "X_c": 13.184992144193531,
+            },
+        ),
+        (1e17, {"X_out": 34.707630850410084, "X_eff": 0.8403778252997426}),
+    ],
+    ids=["T0=2e17", "T0=1e17"],
+)
+def test_air_far_below_the_dead_state_takes_the_log_of_the_temperature_ratio(T0, expected):
+    """Cooling at ``T0 = 2e17`` C and ``Q_r_int = 1e-13`` W carries 20 C and 10 C room air with
+    ``x = (T - T0)/T0_K`` of -0.9999999999999984 and -0.9999999999999986: ``1 + x`` kept two significant digits of
+    the temperature ratio, and the run returned ``X_eff = 1.794`` with ``X_c = -65.6`` W (at ``T0 = 1e17`` C both
+    ``x`` rounded alike and ``X_out = X_eff = 0``).  The expected values are the same air exergy evaluated with
+    80-digit Decimals at the model's flow and powers, ``c_a*rho_a*dV*[(T_out - T_in) - T0_K*ln(T_out_K/T_in_K)]``."""
+    model = _model(AirSourceHeatPump_cooling, {"T0": T0, "Q_r_int": 1e-13})
+    model.system_update()
+    for name, value in expected.items():
+        if name in ("X_out", "X_eff"):
+            assert getattr(model, name) == pytest.approx(value, rel=1e-12), name
+        else:
+            assert getattr(model, name) == pytest.approx(value, rel=0, abs=1e-10), name
+    assert model.X_eff <= 1.0
+    for name in _DESTRUCTIONS:
+        assert getattr(model, name) >= 0.0, name
+
+
+def test_air_exergy_whose_x_rounds_to_minus_one_is_computed_from_the_temperature_ratio():
     """At ``T0 = 1e20`` C a running unit carries room air (20 C) whose ``(T - T0)/T0_K`` is exactly -1 in float64;
-    ``log1p(-1)`` raised the bare "math domain error".  The exergy itself is finite (``T_K/T0_K = 2.9315e-18``, whose
-    logarithm is -40.37): what fails is ``log1p(x)`` after ``x = T_K/T0_K - 1`` has lost the ratio, and the message
-    says so instead of calling the exergy unrepresentable or ``ln(T_K/T0_K)`` undefined."""
+    ``log1p(-1)`` raised the bare "math domain error", and later a ``ValueError`` that the form had lost the ratio.
+    The exergy is finite (``T_K/T0_K = 2.9315e-18``, whose logarithm is -40.37) and is now computed from the ratio:
+    ``X_out`` matches the 80-digit Decimal value 0.3470763085041009 W."""
+    from enex_analysis.enex_engine import _ASHP_RESULT_FORMULAS
+
     model = _model(AirSourceHeatPump_cooling, {"T0": 1e20, "COP_ref": 0.01, "Q_r_int": 1e-18})
-    with pytest.raises(ValueError, match=r"exergy of the indoor-unit inlet air at T=20\.0 °C .*T0=1e\+20 °C") as raised:
-        model.system_update()
-    message = str(raised.value)
-    assert "math domain error" not in message
-    assert "Q_r_int=1e-18 W" in message
-    assert "x = (T - T0)/T0_K = T_K/T0_K - 1 rounds to -1.0 in float64" in message
-    assert "loses the ratio T_K/T0_K = 2.9315e-18 (precision lost in the T_K/T0_K - 1 form)" in message
-    assert "log1p(x) is undefined at x <= -1" in message
-    assert "not representable" not in message
-    assert "ln(T_K/T0_K) is undefined" not in message
+    model.system_update()
+    assert (model.T_a_int_in - model.T0) / model.T0_K == -1.0
+    for name in _ASHP_RESULT_FORMULAS:
+        assert math.isfinite(getattr(model, name)), name
+    assert model.X_out == pytest.approx(0.3470763085041009, rel=1e-12)
+    assert model.X_eff == pytest.approx(0.0021009203506104717, rel=1e-12)
+    assert 0.0 < model.X_eff <= 1.0
+    for name in _DESTRUCTIONS:
+        assert getattr(model, name) >= 0.0, name
+
+
+def test_heating_air_near_absolute_zero_takes_the_log_of_the_temperature_ratio():
+    """Heating takes the same path when its air is far below the dead state: room air at 0.25 K against ``T0 = 20``
+    C has ``x = -0.99915``.  Warming air below the dead state lowers its exergy, so ``X_out`` is negative; it matches
+    the 80-digit Decimal value -1.1487557539769284 W to 7e-14 (``log1p`` of the rounded ``x`` gave 1.2e-12)."""
+    model = _model(
+        AirSourceHeatPump_heating,
+        {
+            "T_a_room": -272.9,
+            "dT_a_int": 0.01,
+            "dT_r_int": 0.02,
+            "T0": 20.0,
+            "dT_a_ext": 292.89,
+            "dT_r_ext": 292.9,
+            "Q_r_int": 1e-3,
+        },
+    )
+    model.system_update()
+    assert (model.T_a_int_in - model.T0) / model.T0_K < -0.999
+    assert model.X_out == pytest.approx(-1.1487557539769284, rel=4e-13)
+    assert model.X_c_int == pytest.approx(0.06401501371305669, rel=4e-13)
+    assert model.X_eff <= 1.0
+    for name in _DESTRUCTIONS:
+        assert getattr(model, name) >= 0.0, name
 
 
 # --- A run replaces every result of the previous one ----------------------------------------------
@@ -796,7 +859,12 @@ def test_every_result_of_a_run_is_removed_by_the_next_run(cls, load):
 @pytest.mark.parametrize(
     ("cls", "change", "computed", "failed_at"),
     [
-        (AirSourceHeatPump_cooling, {"T0": 1e20, "COP_ref": 0.01, "Q_r_int": 1e-18}, "COP", "X_a_int_in"),
+        (
+            AirSourceHeatPump_cooling,
+            {"T_a_room": 1e306, "dT_r_int": 1e306, "COP_ref": 2e304},
+            "COP",
+            "X_a_int_in",
+        ),
         (AirSourceHeatPump_heating, {"Q_r_int": 1e9}, "COP", "dV_int"),
         (AirSourceHeatPump_cooling, {"Q_r_max": -1.0}, None, "T_a_int_in"),
         (AirSourceHeatPump_heating, {"Q_r_max": -1.0}, None, "T_a_int_in"),
@@ -811,7 +879,9 @@ def test_every_result_of_a_run_is_removed_by_the_next_run(cls, load):
 def test_a_failed_rerun_keeps_nothing_of_an_earlier_successful_run(cls, change, computed, failed_at):
     """A cooling unit run once and rerun at ``T0 = 1e20`` C, ``COP_ref = 0.01`` and ``Q_r_int = 1e-18`` W failed in
     the air exergy but kept ``X_eff = 0.166`` and ``X_a_int_in = 143`` W of the first run beside its own
-    ``COP = 6.05e-21``.  The failed rerun now holds what the same failed run holds on a new model."""
+    ``COP = 6.05e-21``.  The failed rerun now holds what the same failed run holds on a new model.  That input now
+    runs (its air exergy is computed from the temperature ratio); the cooling case here fails in the air exergy at
+    an indoor inlet exergy that overflows (``T_a_room = 1e306`` C)."""
     from enex_analysis.enex_engine import _ASHP_RUN_OUTPUTS
 
     model = cls()
@@ -1133,3 +1203,26 @@ def test_a_bracket_end_beyond_float64_is_narrowed_to_a_finite_residual():
     assert lo <= 2.0 <= hi <= 3.0 and residual(lo) < 0 <= residual(hi)
     with pytest.raises(ValueError, match=re.escape("external unit: the air-flow residual is not finite at ")):
         _finite_bracket_end(lambda dV: -1.0 if dV <= 1.0 else math.inf, 1.0, math.nextafter(1.0, 2.0), "external unit")
+
+
+def test_an_outdoor_coil_heat_at_the_float64_maximum_with_no_finite_upper_end_is_rejected():
+    """Cooling at ``Q_r_int = Q_r_max = 500`` W, ``COP_ref = 2.45314392900419e-306``, ``dT_a_ext = 3e304`` K and
+    ``dT_r_ext = 3.3e304`` K puts the largest float64, 1.7976931348623157e308 W, on the outdoor coil.  The bisection
+    reaches the adjacent flows 4.867345273259054 and 4.867345273259055 m3/s: the heat the air carries at the upper
+    one overflows and no flow between them is left.  The run is rejected although the residual at the lower flow is
+    within its bound (-2.0e292 W against 1.3e294 W): no flow is published from a bracket without a finite upper end."""
+    model = _model(
+        AirSourceHeatPump_cooling,
+        {"Q_r_int": 500.0, "Q_r_max": 500.0, "COP_ref": 2.45314392900419e-306, "dT_a_ext": 3e304, "dT_r_ext": 3.3e304},
+    )
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            "external unit: the air-flow residual is not finite at 4.867345273259055 m3/s and no flow in "
+            "[4.867345273259054, 4.867345273259055] m3/s gives a finite upper end for the root"
+        ),
+    ):
+        model.system_update()
+    assert model.Q_r_ext == 1.7976931348623157e308
+    for name in ("dV_ext", "X_eff", "exergy_balance"):
+        assert not hasattr(model, name), name
