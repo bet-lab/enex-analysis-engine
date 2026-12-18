@@ -1049,7 +1049,7 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float, at_K: float | N
     tol_e = 1e-9 * tank.heat_capacity(inputs.level_start) * inputs.T_start_K + 1e-6
     state = _solve_in_bracket(inputs, Q_source, f, lo, hi, tol_e)
     if at_K is None:
-        earlier = _earlier_root_bracket(inputs, f, state.T_end_K, lo, hi, tol_e)
+        earlier = _earlier_root_bracket(inputs, f, state.T_end_K, lo, hi)
         if earlier is not None:
             state = _solve_in_bracket(inputs, Q_source, f, *earlier, tol_e)
     elif not abs(state.T_end_K - at_K) <= CUTOFF_TOL_K:
@@ -1112,7 +1112,7 @@ def _valve_regime_bound(inputs: TankStepInputs) -> float | None:
 
 
 def _earlier_root_bracket(
-    inputs: TankStepInputs, f: Any, T_root: float, lo: float, hi: float, tol_e: float
+    inputs: TankStepInputs, f: Any, T_root: float, lo: float, hi: float
 ) -> tuple[float, float] | None:
     """Bracket of the root reachable from the start state when it is not ``T_root``, else ``None``.
 
@@ -1129,10 +1129,14 @@ def _earlier_root_bracket(
 
     Method: walk from ``T_start`` towards ``T_root`` (or towards the bracket
     end ``lo``/``hi`` when ``T_root`` lies on the wrong side) and look for an
-    earlier sign change of ``r`` beyond the energy tolerance: at the regime
-    bound ``T_target`` (the tank-only part is monotonic, so its sign there
-    settles it) and on the mixing part at samples spaced
-    :data:`REACHABLE_SCAN_RATIO` apart in ``T − T_mains``.  Two roots closer
+    earlier sign change of ``r``: at the regime bound ``T_target`` (the
+    tank-only part is monotonic, so its sign there settles it) and on the
+    mixing part at samples spaced :data:`REACHABLE_SCAN_RATIO` apart in
+    ``T − T_mains``.  The sign alone decides (a zero counts as reached): the
+    energy tolerance judges convergence, not where the roots are.  A
+    tank-only root 4.3e-8 K below a 40 °C target leaves ``r(T_target)`` far
+    inside the tolerance, yet it is the state the tank reaches (360 L drawn),
+    not the 60 °C cut-off with 0.18 L beyond the turn-back.  Two roots closer
     than one sample spacing are not resolved.  Without a mixing regime
     (:func:`_valve_regime_bound`) the balance is monotonic and ``T_root`` is
     the only root.
@@ -1161,7 +1165,7 @@ def _earlier_root_bracket(
     prev = T_s
     for T in points:
         r = f(T)
-        if (r > tol_e) if up else (r < -tol_e):
+        if (r >= 0.0) if up else (r <= 0.0):
             return prev, T
         prev = T
     return None if far == T_root else (prev, far)

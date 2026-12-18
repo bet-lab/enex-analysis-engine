@@ -97,6 +97,19 @@ def test_cold_makeup_below_the_bypass_stays_on_the_tank_branch():
     assert r["T_tank_w [°C]"] < 10.0 + 9000.0 / G  # 31.500239 °C: full heat on the tank branch
 
 
+@pytest.mark.parametrize("gap", [4.3e-8, 1e-7, 1e-9, 0.0])
+def test_root_just_below_the_valve_kink_is_reached(gap):
+    """A tank-only root ``gap`` K below the target is the first root, even when the residual at the
+    target is inside the energy tolerance (stop-gate review: 60 °C, 0.180 L, 10,475 W were reported)."""
+    T_end = 40.0 - gap
+    power = (RHO_C * 0.2 * (T_end - 15.0) + HOUR * G * (T_end - 10.0)) / HOUR
+    m = _valve_boiler(39.99, 10.0, power, cut=60.0)
+    r = m.analyze_dynamic(HOUR, HOUR, 15.0, FULL_DAY, [20.0]).iloc[0]
+    assert r["T_tank_w [°C]"] == pytest.approx(_tank_only_end(15.0, 10.0, power, HOUR), abs=1e-7)
+    assert r["dV_tank_w_out [m3/s]"] * HOUR == pytest.approx(0.36, rel=1e-9)
+    assert r["E_heater [W]"] == power
+
+
 @pytest.mark.parametrize("bypass", [39.99, 39.0, 35.0, 30.0])
 def test_bypass_temperature_below_the_target_does_not_change_the_tank_branch(bypass):
     m = _valve_boiler(bypass, 10.0, 9000.0)
