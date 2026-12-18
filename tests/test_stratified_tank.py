@@ -1104,3 +1104,79 @@ def test_effective_conductivity_accepts_exact_real_numbers_of_any_type():
     expected = tank.effective_conductivity(310.0, 320.5)
     for upper, lower in [(310, np.float64(320.5)), (np.int32(310), Fraction(641, 2)), (np.float32(310), 320.5)]:
         assert tank.effective_conductivity(upper, lower) == expected
+
+
+# ---------------------------------------------------------------------------
+# The correlation at the exact Rayleigh number of the stored doubles
+# ---------------------------------------------------------------------------
+
+
+def stored_rayleigh(tank, T_upper, T_lower):
+    """Exact Ra = g β |ΔT| dh³ / (ν α) of the stored doubles ν = μ/ρ and α = k/(ρ c), as a Fraction."""
+    from enex_analysis.tmhp.constants import beta, g, mu_w
+
+    nu, alpha = Fraction(mu_w / rho_w), Fraction(k_w / (rho_w * c_w))
+    dT = abs(Fraction(T_lower) - Fraction(T_upper))
+    return Fraction(g) * Fraction(beta) * dT * Fraction(tank.dh) ** 3 / (nu * alpha)
+
+
+def correlation(ra, stable):
+    """k_eff [W/(m K)] of the documented correlation; the regime is decided on the exact ``ra``."""
+    if stable:
+        return k_w * (1.0 + 0.1 * (float(ra) / 1708) ** 0.25)
+    if ra < 1000:
+        return k_w
+    return k_w * (0.2 * float(ra) ** 0.25 if ra < 10**7 else 0.1 * float(ra) ** 0.33)
+
+
+# Two-node tanks (H = 2 dh) whose Ra lies within a few ulps of a cutoff. The floating
+# expression g β ΔT dh³ / (ν α) rounds each of them to the other side of the cutoff.
+RA_CUTOFF_WITNESSES = [
+    pytest.param(0.0065821030831359414, 302.0, 1000, True, 1.0, id="just-below-1e3-conduction"),
+    pytest.param(0.0031643451144572933, 318.0, 1000, False, 0.2 * 1000**0.25, id="just-above-1e3-laminar"),
+    pytest.param(0.047564476539173145, 353.0, 10**7, True, 0.2 * 1e7**0.25, id="just-below-1e7-laminar"),
+    pytest.param(0.08033604544784478, 311.0, 10**7, False, 0.1 * 1e7**0.33, id="just-above-1e7-turbulent"),
+]
+
+
+@pytest.mark.parametrize(("H", "T_lower", "cutoff", "below", "nusselt"), RA_CUTOFF_WITNESSES)
+def test_regime_at_a_cutoff_follows_the_exact_rayleigh_number(H, T_lower, cutoff, below, nusselt):
+    """The regime is the exact Ra's; a step moves heat by the K_eff of that regime.
+
+    Adiabatic two-node step without flow: the mean temperature stays and the
+    half difference decays as cap / (cap + 2K), K = k_eff π r0² / dh, computed
+    here from the fixture. A wrong regime moved the nodes by up to 3.4 K.
+    """
+    tank = make_tank(2, H=H)
+    tank.UA = np.zeros(2)
+    T = [300.0, T_lower]
+    ra = stored_rayleigh(tank, *T)
+    assert abs(ra / cutoff - 1) < 1e-15 and (ra < cutoff) == below
+    k = correlation(ra, stable=False)
+    np.testing.assert_allclose(k, k_w * nusselt, rtol=1e-14)  # the regime the exact Ra selects
+    assert tank.effective_conductivity(*T) == k
+    dt, dh = 60.0, H / 2
+    cap = rho_w * c_w * math.pi * GEOMETRY["r0"] ** 2 * dh / dt
+    K = k * math.pi * GEOMETRY["r0"] ** 2 / dh
+    half = (T_lower - 300.0) / 2 * cap / (cap + 2 * K)
+    mean = (300.0 + T_lower) / 2
+    T_next = tank.update_tank_temp(T, dt, 300.0, 0.0, 300.0, 300.0)
+    np.testing.assert_allclose(T_next, [mean - half, mean + half], rtol=1e-13)
+    np.testing.assert_array_equal(tank.k_eff, [k])
+
+
+@pytest.mark.parametrize(
+    ("H", "T_upper", "T_lower"),
+    [
+        pytest.param(2e-108, 1e308, 300.0, id="dh-cubed-underflows"),
+        pytest.param(2e102, 5e-324, 0.0, id="g-beta-dT-underflows"),
+    ],
+)
+def test_stable_pair_whose_intermediate_underflows_uses_the_exact_rayleigh_number(H, T_upper, T_lower):
+    """Ra ≈ 1.4e-6 and 6.9e-8 are normal, but dh³ = 1e-324 or g β · 5e-324 is not: k_eff above k_w, not k_w."""
+    tank = make_tank(2, H=H)
+    ra = stored_rayleigh(tank, T_upper, T_lower)
+    assert 1e-9 < ra < 1e-5
+    k = tank.effective_conductivity(T_upper, T_lower)
+    assert k > k_w
+    np.testing.assert_allclose(k, correlation(ra, stable=True), rtol=1e-15)

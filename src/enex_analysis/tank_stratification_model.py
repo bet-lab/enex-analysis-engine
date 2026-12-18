@@ -20,6 +20,14 @@ from .tmhp.constants import beta, c_w, g, k_w, mu_w, rho_w
 _TINY = sys.float_info.min  # 2⁻¹⁰²², the smallest normal float
 _HUGE = sys.float_info.max
 
+# Regime cutoffs of the unstable correlation and the band around each in which the
+# floating Ra cannot decide the regime (see ``_effective_conductivity``): the band,
+# 2⁻⁴⁶ relative, exceeds the error bound of the floating evaluation, below 2⁻⁴⁹, by
+# a factor above 8, which also covers the rounding of the band limits themselves.
+_RA_BAND = 2.0**-46
+_RA_LAMINAR_LO, _RA_LAMINAR_HI = 1e3 * (1.0 - _RA_BAND), 1e3 * (1.0 + _RA_BAND)
+_RA_TURBULENT_LO, _RA_TURBULENT_HI = 1e7 * (1.0 - _RA_BAND), 1e7 * (1.0 + _RA_BAND)
+
 
 def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     """Node-to-ambient conductance of a vertically layered cylindrical tank.
@@ -511,6 +519,13 @@ class StratifiedTankTDMA:
         specific equation. ``tests/test_stratified_tank.py`` pins hand-computed
         values of every branch.
 
+        ``Ra`` is the exact value of the formula for the stored doubles
+        ``g``, ``beta``, ``nu``, ``alpha``, ``dh`` and the two temperatures; the
+        regime (``Ra < 1e3``, ``Ra < 1e7``) is decided on that exact value and
+        the correlation is evaluated at it rounded once. A floating evaluation
+        is used where it provably decides the same: see
+        ``_effective_conductivity``.
+
         Parameters
         ----------
         T_upper : float
@@ -541,7 +556,25 @@ class StratifiedTankTDMA:
         return self._effective_conductivity(_finite_real("T_upper", T_upper), _finite_real("T_lower", T_lower))
 
     def _effective_conductivity(self, T_upper, T_lower):
-        """``effective_conductivity`` for two finite Python floats, already validated by the caller."""
+        """``effective_conductivity`` for two finite Python floats, already validated by the caller.
+
+        Fast path. ``dT = fl(T_lower - T_upper)``, ``gb = fl(g β)``,
+        ``p = fl(gb dT)``, ``L3 = fl(fl(dh dh) dh)``, ``num = fl(|p| L3)``,
+        ``den = fl(ν α)``, ``Ra = fl(num / den)``. If ``gb``, ``p``, ``L3``,
+        ``num``, ``den`` and ``Ra`` are all normal and finite (then so is
+        ``fl(dh dh)``), each of the eight operations is exact times
+        ``(1 + δ)``, ``|δ| ≤ u = 2⁻⁵³`` (the subtraction is exact if its
+        result is subnormal), so ``|Ra / Ra* - 1| ≤ (1+u)⁷/(1-u) - 1 < 2⁻⁴⁹``
+        with ``Ra*`` the exact value. Outside the ``_RA_BAND`` (2⁻⁴⁶) bands
+        around 1e3 and 1e7 the floating ``Ra`` is therefore on the same side
+        of every cutoff as ``Ra*``.
+
+        Exact path: when an intermediate is zero, subnormal or non-finite
+        (``dh³`` overflowing for ``dh = 1e103``; vanishing for ``dh = 1e-108``;
+        ``g β dT`` underflowing for ``dT = 5e-324``), or an unstable pair falls
+        in a band, ``Ra*`` is computed in rationals. The regime is decided on
+        ``Ra*`` and the correlation uses ``float(Ra*)``.
+        """
         k_molecular = self.k_molecular  # Molecular conductivity [W/m·K]
         dT = T_lower - T_upper  # Temperature difference [K]; zero exactly when the temperatures are equal
         if dT == 0:
@@ -549,12 +582,20 @@ class StratifiedTankTDMA:
         L_char = self.dh  # Characteristic length = node height [m]
 
         # Rayleigh number: ratio of buoyancy to viscous forces
-        try:
-            Ra = abs(self.g * self.beta * dT * L_char**3) / (self.nu * self.alpha)
-        except OverflowError:
-            Ra = math.inf
-        if not math.isfinite(Ra):  # an intermediate overflowed: evaluate Ra exactly, round once
-            Ra = self._exact_rayleigh(T_upper, T_lower)
+        gb = self.g * self.beta
+        p = gb * dT
+        L3 = L_char * L_char * L_char
+        num = abs(p) * L3
+        den = self.nu * self.alpha
+        normal = gb >= _TINY and abs(p) >= _TINY and L3 >= _TINY and num >= _TINY and den >= _TINY
+        Ra = num / den if normal else 0.0  # 0.0: an intermediate is not normal, take the exact path
+        if not _TINY <= Ra <= _HUGE or (
+            dT > 0 and (_RA_LAMINAR_LO <= Ra <= _RA_LAMINAR_HI or _RA_TURBULENT_LO <= Ra <= _RA_TURBULENT_HI)
+        ):
+            regime = self._exact_rayleigh(T_upper, T_lower)  # exact Fraction decides the regime
+            Ra = self._rounded_rayleigh(regime, T_upper, T_lower)
+        else:
+            regime = Ra  # on the same side of every cutoff as the exact value
 
         # Stable stratification (upper warmer, dT < 0) — convection suppressed
         if dT < 0:
@@ -562,9 +603,9 @@ class StratifiedTankTDMA:
 
         # Unstable stratification (lower warmer, dT > 0) — buoyancy-driven convection
         else:
-            if Ra < 1e3:
+            if regime < 1e3:
                 Nu = 1.0  # Conduction-dominated
-            elif Ra < 1e7:
+            elif regime < 1e7:
                 Nu = 0.2 * Ra**0.25  # Laminar convection
             else:
                 Nu = 0.1 * Ra**0.33  # Turbulent convection
@@ -575,11 +616,15 @@ class StratifiedTankTDMA:
         return k_eff
 
     def _exact_rayleigh(self, T_upper, T_lower):
-        """Return ``Ra`` from exact rationals rounded once, or raise ValueError if no float holds it."""
+        """Return ``Ra = g β |T_lower - T_upper| dh³ / (ν α)`` of the stored doubles as an exact Fraction."""
         g_, beta_, nu, alpha, dh = (Fraction(float(v)) for v in (self.g, self.beta, self.nu, self.alpha, self.dh))
         dT = Fraction(T_lower) - Fraction(T_upper)
+        return abs(g_ * beta_ * dT) * dh**3 / (nu * alpha)
+
+    def _rounded_rayleigh(self, ra, T_upper, T_lower):
+        """Return the exact ``ra`` rounded once, or raise ValueError if no float holds it."""
         try:
-            return float(abs(g_ * beta_ * dT) * dh**3 / (nu * alpha))
+            return float(ra)
         except OverflowError:
             raise ValueError(
                 f"the Rayleigh number Ra = g beta |dT| dh^3 / (nu alpha) of the stratification correlation "
