@@ -11,6 +11,9 @@ import math
 import warnings
 from dataclasses import dataclass
 
+import numpy as np
+from scipy.optimize import brentq
+
 from .components.fan import Fan
 from .tmhp import calc_util as cu
 from .tmhp.constants import c_a, rho_a
@@ -98,24 +101,32 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
     enthalpy change is ``coil_heat_to_air + E_fan``:
     ``c_a * rho_a * dV * dT_air = |coil_heat_to_air + E_fan(dV)|``, where
     ``coil_heat_to_air`` is signed (positive when the coil heats the air) and
-    ``dT_air`` is the magnitude of the air temperature change.  Solved by
-    fixed-point iteration; the fan power is a small fraction of the coil heat.
+    ``dT_air`` is the magnitude of the air temperature change.  The balance is
+    solved as a bracketed root over the fan's admissible flow range
+    ``[0, catalog maximum]``; a balance that needs more flow than the fan
+    catalog covers raises :class:`ValueError`.
     """
     capacity = c_a * rho_a * dT_air
-    dV = abs(coil_heat_to_air) / capacity
-    for _ in range(100):
-        E_fan = Fan().get_power(fan, dV)
-        air_heat = coil_heat_to_air + E_fan
-        if coil_heat_to_air * air_heat <= 0:
-            raise ValueError(
-                f"{unit} fan heat {E_fan:.6g} W cancels the coil heat {coil_heat_to_air:.6g} W; "
-                "no air flow gives the prescribed outlet temperature"
-            )
-        dV_new = abs(air_heat) / capacity
-        if abs(dV_new - dV) <= 1e-13 * dV_new:
-            return dV_new, Fan().get_power(fan, dV_new)
-        dV = dV_new
-    raise ValueError(f"{unit} air flow with fan heat did not converge (last {dV} m3/s)")
+    sign = 1.0 if coil_heat_to_air > 0 else -1.0
+    q_max = float(max(fan["flow rate"]))
+
+    def imbalance(dV):
+        # Air heat needed by the flow minus the heat the coil and fan supply.
+        return capacity * dV - sign * (coil_heat_to_air + Fan().get_power(fan, dV))
+
+    if not imbalance(q_max) >= 0:
+        raise ValueError(
+            f"{unit}: coil heat {coil_heat_to_air:.6g} W with a {dT_air} K air temperature change needs "
+            f"an air flow above the fan catalog maximum {q_max} m3/s"
+        )
+    dV = brentq(imbalance, 0.0, q_max, xtol=1e-15, rtol=4 * np.finfo(float).eps)
+    E_fan = Fan().get_power(fan, dV)
+    if not sign * (coil_heat_to_air + E_fan) > 0:
+        raise ValueError(
+            f"{unit} fan heat {E_fan:.6g} W cancels the coil heat {coil_heat_to_air:.6g} W; "
+            "no air flow gives the prescribed outlet temperature"
+        )
+    return dV, E_fan
 
 
 _OFF_ZERO = (

@@ -265,3 +265,26 @@ def test_off_state_is_all_zero_and_finite(cls):
 def test_negative_load_is_rejected(cls):
     with pytest.raises(ValueError, match="Q_r_int"):
         _solved(cls, load=-500.0)
+
+
+def test_cooling_flow_near_fan_maximum_is_solved_from_the_energy_balance():
+    """Fan heat lowers the indoor flow below the fan's 3.0 m3/s catalog maximum.
+
+    At 18 528.43 W and a 5 K indoor air drop the flow without fan heat would be
+    3.01 m3/s; the balanced flow is about 2.85 m3/s and must not be rejected.
+    """
+    model = AirSourceHeatPump_cooling()
+    model.Q_r_int = 18528.43
+    model.dT_a_int = 5.0
+    model.system_update()
+    assert model.dV_int < max(model.fan_int["flow rate"])
+    assert _air_heat_gain(model, "int") == pytest.approx(-model.Q_r_int + model.E_fan_int, rel=1e-9)
+
+
+def test_flow_beyond_the_fan_catalog_is_rejected():
+    """A balanced flow above the catalog maximum has no valid fan curve."""
+    model = AirSourceHeatPump_heating()
+    model.Q_r_int = 18528.43
+    model.dT_a_int = 5.0
+    with pytest.raises(ValueError, match="flow"):
+        model.system_update()
