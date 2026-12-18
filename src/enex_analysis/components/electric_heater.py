@@ -246,7 +246,9 @@ class ElectricHeater:
         between 256 K and 512 K for the default body), and says whether the
         conduction part is below the limit or at or above it there.  The
         float64 spacing halves or doubles where the body crosses a power of two,
-        so the statement holds at that temperature only: at 12 mW a body held
+        so the statement holds at that temperature only, and beyond the
+        adjacent power of two the message says only that the spacing is at
+        least twice (above) or at most half (below): at 12 mW a body held
         at 255.999 K has a conduction part 0.76 times the limit, but the run at
         3600 s settles at 289.6 K, where it is 1.52 times; a body held at
         256.001 K has 1.52 times, but in a -40 °C room the run at 3600 s
@@ -332,14 +334,14 @@ class ElectricHeater:
             if floor < body_tolerance:
                 message += (
                     "; at this temperature the conduction part is below the limit, so a longer time step brings "
-                    f"the sensitivity below the limit there; a body that settles at or above {2 * low:g} K has twice "
-                    "the spacing"
+                    f"the sensitivity below the limit there; a body that settles at or above {2 * low:g} K has at "
+                    "least twice the spacing"
                 )
             else:
                 message += (
                     "; at this temperature the conduction part alone is at or above the limit, so no time step "
                     "brings the sensitivity below it there; a body that settles below "
-                    f"{low:g} K has half the spacing, and whether the body balance closes depends on rounding"
+                    f"{low:g} K has at most half the spacing, and whether the body balance closes depends on rounding"
                 )
             return message
         if storage_ratio <= _STORAGE_RTOL and abs(steady_residual) <= steady_tolerance:

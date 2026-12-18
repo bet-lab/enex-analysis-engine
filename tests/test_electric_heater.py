@@ -681,10 +681,10 @@ def test_the_float64_sensitivity_advice_holds_only_between_powers_of_two(inputs,
     assert f"between {binade[0]} K and {binade[1]} K" in message
     if below:
         assert "conduction part is below the limit, so a longer time step brings the sensitivity below" in message
-        assert f"at or above {binade[1]} K has twice the spacing" in message
+        assert f"at or above {binade[1]} K has at least twice the spacing" in message
     else:
         assert "alone is at or above the limit" in message
-        assert f"settles below {binade[0]} K has half the spacing" in message
+        assert f"settles below {binade[0]} K has at most half the spacing" in message
     monkeypatch.setattr(module, "_MAX_STEPS", 10000)
     settled = _heater(E_heater=0.012, dt=3600.0, **inputs)
     conduction = 2 * settled.H * settled.W * settled.k / (settled.D / 2) * math.ulp(settled.T_hb)
