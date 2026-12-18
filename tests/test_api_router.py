@@ -720,6 +720,32 @@ def test_zip_member_in_a_standard_method_is_read(monkeypatch, tmp_path, method):
     assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(1.0)
 
 
+# ------------------------------------------------------------ control characters
+
+
+@pytest.mark.parametrize("char", ["\x00", "\x01", "\x08", "\x0b", "\x0c", "\x1b", "\x1f"], ids=repr)
+def test_control_character_in_a_table_is_422_not_a_truncated_number(monkeypatch, tmp_path, char):
+    """A C0 control character (other than tab, CR, LF) makes the table unusable.
+
+    Before, ``1\\x00000`` in the power column was read by pandas 2.2 as 1 W, and
+    the route answered 200 with 2.001 kWh instead of 3 kWh.
+    """
+    path = tmp_path / "annual_results.csv"
+    path.write_bytes(f"time_h,E_tot [W]\n0,1{char}000\n1,2000\n".encode())
+    error = annual_route_error(monkeypatch, path)
+    assert error.status_code == 422
+    assert "annual_results.csv" in error.detail and "control character" in error.detail
+    assert str(tmp_path) not in error.detail
+
+
+def test_tab_inside_a_quoted_cell_is_allowed(monkeypatch, tmp_path):
+    """Tab, CR and LF are ordinary text inside a quoted cell."""
+    path = tmp_path / "annual_results.csv"
+    path.write_bytes(b'time_h,E_tot [W],note\r\n0,1000,"a\tb"\r\n1,2000,"c\r\nd"\r\n')
+    monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
+    assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(3.0)
+
+
 # ------------------------------------------------------------------ zip folders
 
 

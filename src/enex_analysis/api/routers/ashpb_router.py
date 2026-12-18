@@ -30,6 +30,7 @@ import gzip
 import io
 import lzma
 import os
+import re
 import warnings
 import zipfile
 import zlib
@@ -161,6 +162,11 @@ _UNSUPPORTED_SUFFIXES = (".tar", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zst
 # Zip member methods the standard library decodes on every supported Python.
 _ZIP_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA})
 
+# C0 control characters other than tab, LF and CR. pandas 2.2 stops reading a
+# number at a NUL (``1\x00000`` became 1), and none of them belongs in a CSV
+# table, so a table holding one is refused before it is parsed.
+_CONTROL_CHARACTER = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
 # Everything reading, decompressing, decoding or parsing can raise for content
 # or access it cannot use: unopenable files (``PermissionError``), corrupt or
 # truncated compressed files (``gzip.BadGzipFile`` is an ``OSError``),
@@ -217,6 +223,19 @@ def _decoded_text(path: Path, encoding: str) -> str:
     return data.decode(encoding)
 
 
+def _reject_control_characters(text: str, name: str) -> None:
+    """Raise ``ProfileDataError`` (422) if ``text`` holds a C0 control character other than tab, CR or LF.
+
+    The message names the file only; the position and the character are not shown.
+    """
+    if _CONTROL_CHARACTER.search(text):
+        raise ProfileDataError(
+            422,
+            f"{name} contains a control character (U+0000 to U+001F other than tab, CR and LF); "
+            "the table cannot be read safely.",
+        )
+
+
 def _check_layout(text: str, name: str) -> None:
     """Raise ``ProfileDataError`` (422) unless every record has the header's width and no name repeats.
 
@@ -249,9 +268,10 @@ def _read_table(path: Path, encoding: str = "utf-8-sig") -> pd.DataFrame:
 
     The file is read once: decompressed by its suffix (none, ``.gz``,
     ``.bz2``, ``.xz``, or a ``.zip`` holding one file) and decoded with
-    ``encoding`` (the default also drops a UTF-8 byte-order mark). Every record
-    must have as many fields as the header, and no column name may repeat (see
-    :func:`_check_layout`); the same text is then parsed by pandas with
+    ``encoding`` (the default also drops a UTF-8 byte-order mark). A C0 control
+    character other than tab, CR and LF is refused (see
+    :func:`_reject_control_characters`). Every record must have as many fields
+    as the header, and no column name may repeat (see :func:`_check_layout`); the same text is then parsed by pandas with
     ``index_col=False``, so no field is ever moved into the index.
 
     A file that disappeared since it was checked is 404. A tar or zstd file,
@@ -263,6 +283,7 @@ def _read_table(path: Path, encoding: str = "utf-8-sig") -> pd.DataFrame:
     failure: str | None = None
     try:
         text = _decoded_text(path, encoding)
+        _reject_control_characters(text, path.name)
         _check_layout(text, path.name)
         with warnings.catch_warnings():
             warnings.simplefilter("error", pd.errors.ParserWarning)
