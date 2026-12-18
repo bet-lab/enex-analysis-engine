@@ -1163,7 +1163,8 @@ def _evaluate(value: Any, T_K: float, dV_in: float, name: str, term: str) -> flo
     span, complex or ``None`` result, or a NaN or infinite heat or
     electricity, stops the run here, naming the device and the term, instead
     of being converted (``float(np.timedelta64(3000, 'ns'))`` is 3,000) or
-    published with a converged solver.
+    published with a converged solver; so does an integer beyond the float
+    range (:func:`finite_float`).
 
     Raises
     ------
@@ -1171,11 +1172,12 @@ def _evaluate(value: Any, T_K: float, dV_in: float, name: str, term: str) -> flo
         If the result is not a finite real number.
     """
     out = value(T_K, dV_in) if callable(value) else value
-    if not (is_real_number(out) and math.isfinite(out)):
+    number = finite_float(out)
+    if number is None:
         raise ValueError(
             f"subsystem {name!r} returned {term} = {out!r} ({type(out).__name__}); it must be a finite real number"
         )
-    return float(out)
+    return number
 
 
 def tank_mass_energy_residual(
@@ -1603,7 +1605,8 @@ def _declared_series(name: str, label: str, value: Any, df: pd.DataFrame) -> pd.
         If the value is neither a real number (:func:`is_real_number`: a
         Boolean or a NumPy time span such as ``np.timedelta64(5, 'ns')`` is
         not) nor a Series of real numbers on the rows' index (a Boolean,
-        complex, date/time or object Series is rejected), or is not finite;
+        complex, date/time or object Series is rejected), or is not finite
+        (an integer beyond the float range is not, :func:`finite_float`);
         the message names the subsystem and the term
         (``subsystem 'meter' declares its X_tot_add ...``).
     """
@@ -1627,7 +1630,10 @@ def _declared_series(name: str, label: str, value: Any, df: pd.DataFrame) -> pd.
         except (TypeError, ValueError):
             raise ValueError(f"subsystem {name!r} declares its {label} with non-numeric values") from None
     elif is_real_number(value):
-        arr = np.full(len(df), float(value))
+        number = finite_float(value)
+        if number is None:
+            raise ValueError(f"subsystem {name!r} declares its {label} as {value!r}, which is not finite")
+        arr = np.full(len(df), number)
     else:
         raise ValueError(
             f"subsystem {name!r} declares its {label} as {type(value).__name__}; give a pandas "
@@ -2463,6 +2469,22 @@ def is_real_number(value: Any) -> bool:
     )
 
 
+def finite_float(value: Any) -> float | None:
+    """``float(value)`` for a finite real number, else ``None``.
+
+    The type is checked first (:func:`is_real_number`), and an integer beyond
+    the float range (``10**400``, which ``float()`` and ``math.isfinite``
+    reject with an ``OverflowError``) counts as not finite.
+    """
+    if not is_real_number(value):
+        return None
+    try:
+        out = float(value)
+    except OverflowError:
+        return None
+    return out if math.isfinite(out) else None
+
+
 def real_number(name: str, value: Any) -> float:
     """``float(value)`` for a real number, else a ``ValueError`` naming ``name``.
 
@@ -2480,11 +2502,14 @@ def real_number(name: str, value: Any) -> float:
         If ``value`` is not a real number (``bool``, ``str``, ``None``,
         complex, NumPy time spans and dates and other objects are rejected;
         ``int``, ``float`` and the NumPy integer and floating types are
-        accepted).
+        accepted), or is an integer beyond the float range (``10**400``).
     """
     if not is_real_number(value):
         raise ValueError(f"{name} must be a real number, got {value!r} ({type(value).__name__})")
-    return float(value)
+    try:
+        return float(value)
+    except OverflowError:
+        raise ValueError(f"{name} must be a real number within the float range, got {value!r}") from None
 
 
 def real_array(name: str, values: Any) -> np.ndarray:
@@ -3295,20 +3320,29 @@ class StorageTankModel:
         Raises
         ------
         ValueError
-            If a subsystem returns a breakpoint that is not a finite real
-            number (checked as returned, naming the subsystem).
+            If a subsystem returns something other than a collection of
+            instants, or a breakpoint that is not a finite real number
+            (checked as returned, :func:`finite_float`, naming the
+            subsystem).
         """
         cuts = list(draw.breakpoints(t0, t1))
         cuts += window_breakpoints(self._source_windows(), t0, t1)
         for name, sub in self._subsystems.items():
             if hasattr(sub, "breakpoints"):
-                for t in sub.breakpoints(t0, t1):
-                    if not (is_real_number(t) and math.isfinite(t)):
+                instants = sub.breakpoints(t0, t1)
+                if isinstance(instants, (str, bytes)) or not np.iterable(instants):
+                    raise ValueError(
+                        f"subsystem {name!r} returned breakpoints = {instants!r} ({type(instants).__name__}); "
+                        "it must return a collection of instants [s]"
+                    )
+                for t in instants:
+                    number = finite_float(t)
+                    if number is None:
                         raise ValueError(
                             f"subsystem {name!r} returned a breakpoint {t!r} ({type(t).__name__}); "
                             "it must be a finite real number [s]"
                         )
-                    cuts.append(float(t))
+                    cuts.append(number)
         merged: list[float] = []
         for t in sorted(cuts):
             if t0 + BREAKPOINT_TOL_S < t < t1 - BREAKPOINT_TOL_S and (not merged or t - merged[-1] > BREAKPOINT_TOL_S):
