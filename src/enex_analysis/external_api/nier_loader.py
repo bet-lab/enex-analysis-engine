@@ -25,6 +25,7 @@ from ._quality import (
     missing_fraction,
     normalize_day,
     read_cached_frame,
+    require_filled,
     to_local_index,
     warn_if_mostly_missing,
 )
@@ -102,13 +103,19 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
 def _parse_timestamps(df: pd.DataFrame) -> pd.DatetimeIndex:
     """Return the measurement time of each row (``Asia/Seoul``), trying the known column layouts.
 
-    Raises ``ValueError`` when no date column can be found or a time cannot be
+    Raises ``ValueError`` when no date column can be found, a date or hour
+    field is missing or blank (checked separately, before they are joined, and
+    named with the row positions), or a time cannot be
     placed (see :func:`~enex_analysis.external_api._quality.to_local_index`).
     """
     for date_col, time_col in (("msrDate", "msrTime"), ("MSR_DATE", "MSR_TIME")):
         if date_col in df.columns and time_col in df.columns:
-            text = df[date_col].astype(str) + " " + df[time_col].astype(str).str.zfill(2) + ":00:00"
-            return to_local_index(text, TIMEZONE)
+            # Each part is checked on its own: a blank hour must not be padded to "00" (midnight).
+            require_filled(df[date_col], date_col, "NIER")
+            require_filled(df[time_col], time_col, "NIER")
+            dates = df[date_col].astype(object).map(lambda v: str(v).strip())
+            hours = df[time_col].astype(object).map(lambda v: str(v).strip().zfill(2))
+            return to_local_index(dates + " " + hours + ":00:00", TIMEZONE)
         if date_col in df.columns:
             return to_local_index(df[date_col], TIMEZONE)
     if "msr_dt" in df.columns:
@@ -146,8 +153,8 @@ def build_nier_frame(
     Raises
     ------
     ValueError
-        If there is no temperature column, every reading is missing, or a
-        time is missing or cannot be placed.
+        If there is no temperature column, every reading is missing, a date
+        or hour field is blank, or a time is missing or cannot be placed.
 
     Effects
     -------

@@ -93,6 +93,25 @@ def to_local_index(raw: pd.Series, timezone: str, fmt: str | None = None) -> pd.
     return local.as_unit("ns")
 
 
+def require_filled(values: pd.Series, field: str, service: str) -> None:
+    """Raise ``ValueError`` if any entry of ``values`` is missing (``None``, NaN) or blank text.
+
+    Call it on each part of a measurement time *before* the parts are joined,
+    so a blank part is never padded into a valid-looking time. The message
+    names ``field`` and the 0-based row positions, never the values. Pure.
+    """
+    absent = values.isna().to_numpy()
+    text = values.astype(object).where(~absent, "").map(lambda v: str(v).strip())
+    blank = np.flatnonzero(absent | (text == "").to_numpy())
+    if len(blank):
+        shown = ", ".join(str(i) for i in blank[:5])
+        raise ValueError(
+            f"{service} {field} is missing or blank at row {shown}"
+            + (f" and {len(blank) - 5} more" if len(blank) > 5 else "")
+            + " (0-based positions in the response); no row is dropped."
+        )
+
+
 def read_cached_frame(path, timezone: str, flag_columns) -> pd.DataFrame:
     """Read a loader cache file back into the frame that was written.
 

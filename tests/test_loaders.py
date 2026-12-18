@@ -559,7 +559,7 @@ def test_nier_missing_or_unparseable_time_is_rejected_not_kept_as_nat(nier_http,
     """A NIER row without a usable time raises instead of becoming a ``NaT`` index entry."""
     items = [nier_item(0, 1.0), {"msrDate": bad, "msrTime": "1", "M38": "20"}, nier_item(2, 3.0)]
     nier_http([nier_page(items)])
-    with pytest.raises(ValueError, match=r"missing or cannot be read.*row 1\b"):
+    with pytest.raises(ValueError, match=r"(missing or cannot be read|missing or blank).*row 1\b"):
         nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
     assert list(tmp_path.iterdir()) == []
 
@@ -784,4 +784,41 @@ def test_zero_total_with_no_rows_is_no_data_not_a_response_error(loader, tmp_pat
     with pytest.raises(ValueError, match="No .* data found") as caught:
         load("2024-01-01", "2024-01-01")
     assert not isinstance(caught.value, ServiceResponseError)
+    assert list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------------------------------------- blank times
+
+
+@pytest.mark.parametrize("hour", ["", "  ", None])
+def test_nier_blank_hour_is_rejected_naming_the_row_not_read_as_midnight(nier_http, tmp_path, hour):
+    """An hour field that is blank is missing, not ``00``: the row is named and nothing is cached.
+
+    Before, ``zfill(2)`` turned ``""`` into ``00``; the 20 °C row then collided
+    with the 1 °C midnight row and was dropped as a duplicate.
+    """
+    items = [nier_item(0, 1.0), {"msrDate": "2024-01-01", "msrTime": hour, "M38": "20"}, nier_item(2, 3.0)]
+    nier_http([nier_page(items)])
+    with pytest.raises(ValueError, match=r"msrTime.*row 1\b"):
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("date", ["", "  ", None])
+def test_nier_blank_date_with_an_hour_is_rejected_naming_the_row(nier_http, tmp_path, date):
+    """A blank date is checked on its own, before it is joined to the hour."""
+    items = [nier_item(0, 1.0), {"msrDate": date, "msrTime": "1", "M38": "20"}, nier_item(2, 3.0)]
+    nier_http([nier_page(items)])
+    with pytest.raises(ValueError, match=r"msrDate.*row 1\b"):
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_kma_rows_without_a_time_field_are_a_value_error_not_a_key_error(kma_http, tmp_path):
+    """No row has ``tm``: a ``ValueError`` names the field (as for a NIER answer without a time column)."""
+    items = [{k: v for k, v in kma_item(h, 1.0, 0).items() if k != "tm"} for h in range(3)]
+    kma_http([kma_page(items)])
+    with pytest.raises(ValueError, match="'tm'") as caught:
+        kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert caught.value.__context__ is None
     assert list(tmp_path.iterdir()) == []

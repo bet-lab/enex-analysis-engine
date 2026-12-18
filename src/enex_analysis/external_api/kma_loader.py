@@ -161,8 +161,8 @@ def build_kma_frame(
     Raises
     ------
     ValueError
-        If no temperature was read at all, a time is missing or cannot be
-        placed (see :func:`~enex_analysis.external_api._quality.to_local_index`),
+        If no row has a ``tm`` field, no temperature was read at all, a time
+        is missing or cannot be placed (see :func:`~enex_analysis.external_api._quality.to_local_index`),
         or a time is not on the hour (it would vanish from the hourly grid).
 
     Effects
@@ -171,6 +171,8 @@ def build_kma_frame(
     temperatures are missing (measured before filling).
     """
     df = pd.DataFrame(items)
+    if "tm" not in df.columns:
+        raise ValueError("KMA response has no 'tm' (measurement time) field in any row; cannot place the readings.")
     stamps = to_local_index(df["tm"], TIMEZONE)
     off_grid = (stamps.minute != 0) | (stamps.second != 0) | (stamps.microsecond != 0) | (stamps.nanosecond != 0)
     if off_grid.any():
