@@ -911,6 +911,14 @@ def test_a_run_after_off_that_fails_before_derivation_keeps_no_run_output(cls):
 # --- No run succeeds with a value that is not finite --------------------------------------------------------------
 
 
+# Every exergy result of a run: none is kept when the result check fails.
+_EXERGY_RESULTS = (
+    *("X_r_int", "X_r_ext", "X_a_int_in", "X_a_int_out", "X_a_ext_in", "X_a_ext_out"),
+    *("X_in_int", "X_out_int", "X_c_int", "X_in_r", "X_out_r", "X_c_r", "X_in_ext", "X_out_ext", "X_c_ext"),
+    *("X_c_exh", "X_in", "X_out", "X_c", "X_eff", "exergy_balance"),
+)
+
+
 def test_an_air_exergy_that_overflows_is_named_and_a_rerun_keeps_no_x_eff():
     """Cooling at ``T_a_room = 1e306`` C with ``dT_r_int = 1e306`` K and ``COP_ref = 2e304`` runs at COP 0.7626 with a
     finite ``x = 3.277e303`` at the indoor inlet, but ``c_a*rho_a*dV*T0_K*(x - log1p(x))`` overflows: both indoor air
@@ -930,7 +938,7 @@ def test_an_air_exergy_that_overflows_is_named_and_a_rerun_keeps_no_x_eff():
         model.system_update()
     assert f"(flow {model.dV_int!r} m3/s, Q_r_int=6000.0 W)" in str(raised.value)
     assert model.COP == 0.7625826131164208
-    for name in ("X_a_int_in", "X_a_int_out", "X_out_int", "X_c_int", "X_c", "X_eff", "exergy_balance"):
+    for name in _EXERGY_RESULTS:
         assert not hasattr(model, name), name
 
 
@@ -975,7 +983,24 @@ def test_an_exergy_result_that_is_not_finite_is_named_before_the_run_succeeds(mo
     model = _model(cls, {"Q_r_int": load})
     with pytest.raises(ValueError, match=re.escape(f"{cls.__name__}: {named} is not a finite float64")):
         model.system_update()
-    for name in ("X_in_int", "X_out_int", "X_c", "X_eff", "exergy_balance"):
+    for name in _EXERGY_RESULTS:
+        assert not hasattr(model, name), name
+
+
+@pytest.mark.parametrize("cls", [AirSourceHeatPump_cooling, AirSourceHeatPump_heating])
+def test_an_operating_output_that_is_not_finite_is_named_before_any_exergy_result(monkeypatch, cls):
+    """The operating outputs are checked with the exergy results: a system COP that is not finite (here forced) is
+    named with its formula, and no refrigerant or air exergy, term, ``X_eff`` or balance is kept."""
+    import enex_analysis.enex_engine as module
+
+    monkeypatch.setattr(module, "_system_cop", lambda hp: math.inf)
+    model = cls()
+    with pytest.raises(
+        ValueError,
+        match=re.escape(f"{cls.__name__}: COP_sys = {module._ASHP_RESULT_FORMULAS['COP_sys']} = inf is not a finite"),
+    ):
+        model.system_update()
+    for name in _EXERGY_RESULTS:
         assert not hasattr(model, name), name
 
 
