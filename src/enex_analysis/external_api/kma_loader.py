@@ -30,7 +30,7 @@ from ._quality import (
     to_local_index,
     warn_if_mostly_missing,
 )
-from ._response import collect_pages, envelope, member, rows, total_count
+from ._response import Page, collect_pages, envelope, member, page_number, rows, total_count
 
 logger = logging.getLogger(__name__)
 
@@ -67,12 +67,13 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
     Failures: ``ServiceConnectionError`` (a ``ConnectionError``) on a transport
     failure or a non-200 status; ``ServiceResponseError`` (a ``ValueError``) on
     an undecodable body, a service error code, a body of an unexpected shape,
-    a total count that is not a whole number in range, or a number of rows
-    different from the announced total (a partial answer); ``ValueError`` on
-    an answer that announces and holds no rows. No message or exception chain
-    contains the key: the request URL is never shown, and a service error is
-    reported by its result code with a message written in this package, never
-    with text from the response.
+    a total count or page number that is not a whole number in range, a page
+    that reports another page number than requested or repeats an earlier
+    page, or a number of rows different from the announced total (a partial
+    answer); ``ValueError`` on an answer that announces and holds no rows. No
+    message or exception chain contains the key: the request URL is never
+    shown, and a service error is reported by its result code with a message
+    written in this package, never with text from the response.
     """
     start_dt = pd.Timestamp(normalize_day(start_date, "start_date")).strftime("%Y%m%d")
     end_dt = pd.Timestamp(normalize_day(end_date, "end_date")).strftime("%Y%m%d")
@@ -81,7 +82,7 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
 
     secrets = (api_key, service_key)
 
-    def fetch_page(page_no: int) -> tuple[list[dict], int]:
+    def fetch_page(page_no: int) -> Page:
         params = {
             "serviceKey": service_key,
             "pageNo": page_no,
@@ -104,7 +105,9 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
         items = body.get("items")
         if isinstance(items, dict):
             items = items.get("item")
-        return rows("KMA", items), total_count("KMA", body.get("totalCount"))
+        return Page(
+            rows("KMA", items), total_count("KMA", body.get("totalCount")), page_number("KMA", body.get("pageNo"))
+        )
 
     all_items = collect_pages("KMA", fetch_page)
     if not all_items:

@@ -927,3 +927,75 @@ def test_cache_reader_accepts_mixed_fractional_second_text(tmp_path):
     assert [t.microsecond for t in frame.index] == [0, 500000, 250000]
     assert str(frame.index.dtype) == "datetime64[ns, Asia/Seoul]"
     assert frame["Ts_missing"].tolist() == [False, True, False]
+
+# ------------------------------------------------------------------ repeated pages
+
+
+def numbered(body: dict, page_no) -> dict:
+    """Return ``body`` with the page number the service reports for it."""
+    page_envelope(body)["pageNo"] = page_no
+    return body
+
+
+@pytest.fixture
+def two_row_pages(monkeypatch):
+    """Make both loaders ask for pages of two rows, so four rows take two requests."""
+    monkeypatch.setattr(kma_loader, "PAGE_SIZE", 2)
+    monkeypatch.setattr(nier_loader, "PAGE_SIZE", 2)
+
+
+@pytest.mark.parametrize(
+    "numbers",
+    [(1, 1), (None, None), (1, 3), ("1", "1")],
+    ids=["first-page-twice-numbered-1", "first-page-twice-unnumbered", "second-page-numbered-3", "text-numbers"],
+)
+def test_page_that_repeats_or_misnumbers_an_earlier_page_is_rejected_and_not_cached(
+    loader, tmp_path, two_row_pages, numbers
+):
+    """A page served again, or numbered differently from the page asked for, is not a new page.
+
+    Before, four rows announced and the first two served twice (both pages
+    numbered 1) passed the row count; the repeated times were then dropped as
+    duplicates and two rows were cached as the complete answer.
+    """
+    load, page, item, install = loader
+    key = random_key()
+    first = [item(0, 1.0), item(1, 2.0)]
+    second = [item(2, 3.0), item(3, 4.0)] if numbers == (1, 3) else first
+    served = [page(rows, total=4) for rows in (first, second)]
+    for body, number in zip(served, numbers, strict=True):
+        if number is not None:
+            numbered(body, number)
+    http = install(served)
+    with pytest.raises(ServiceResponseError, match="page") as caught:
+        load("2024-01-01", "2024-01-01", api_key=key)
+    assert_fixed_response_error(caught, key)
+    assert len(http.calls) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("numbers", [(1, 2), ("1", "2"), (None, None)], ids=["numbers", "text", "unnumbered"])
+def test_distinct_pages_numbered_as_requested_are_all_kept(loader, tmp_path, two_row_pages, numbers):
+    """Two different pages, numbered 1 and 2 (or not numbered), give all four rows."""
+    load, page, item, install = loader
+    served = [page([item(0, 1.0), item(1, 2.0)], total=4), page([item(2, 3.0), item(3, 4.0)], total=4)]
+    for body, number in zip(served, numbers, strict=True):
+        if number is not None:
+            numbered(body, number)
+    install(served)
+    df = load("2024-01-01", "2024-01-01")
+    assert [t.hour for t in df.index] == [0, 1, 2, 3]
+
+
+@pytest.mark.parametrize("number", [0, -1, "x", True, 1.0, None], ids=repr)
+def test_page_number_that_is_not_a_whole_number_is_a_fixed_response_error(loader, tmp_path, number):
+    """A page number that is present but not a whole number cannot be checked, so the answer is refused."""
+    load, page, item, install = loader
+    key = random_key()
+    body = page([item(0, 1.0)])
+    page_envelope(body)["pageNo"] = key if number is None else number
+    install([body])
+    with pytest.raises(ServiceResponseError, match="page") as caught:
+        load("2024-01-01", "2024-01-01", api_key=key)
+    assert_fixed_response_error(caught, key)
+    assert list(tmp_path.iterdir()) == []
