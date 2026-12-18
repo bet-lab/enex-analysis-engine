@@ -72,8 +72,10 @@ def _correlation_cop(hp, mode):
     to [0.2, 1]), so the guard uses physical limits only, each raising
     :class:`ValueError` with its reason and the inputs:
 
-    * the correlation's denominator vanishes (``ZeroDivisionError`` with
-      Python floats, ``inf``/``nan`` with NumPy floats), so the COP is not finite;
+    * the correlation's denominator vanishes (``ZeroDivisionError``; the
+      inputs are Python floats by then), or the COP is otherwise not finite:
+      a non-finite cooling ``COP_ref`` is named as the cause, any other
+      non-finite result is reported as an overflow of the correlation;
     * cooling COP not positive, or heating COP below 1 (``COP = 1`` is
       accepted: all compressor work becomes indoor heat, the outdoor coil
       carries no heat);
@@ -98,7 +100,12 @@ def _correlation_cop(hp, mode):
         raise ValueError(f"{name} divides by zero (its denominator vanishes) at {inputs}") from error
     cop = float(cop)
     if not math.isfinite(cop):
-        raise ValueError(f"{name} gave a non-finite COP {cop} (its denominator vanishes) at {inputs}")
+        # Every operating input is finite here (require_finite); COP_ref is only checked now, when the unit runs.
+        if mode == "cooling" and not math.isfinite(hp.COP_ref):
+            raise ValueError(
+                f"{name} gave a non-finite COP {cop} because COP_ref={hp.COP_ref} is not finite at {inputs}"
+            )
+        raise ValueError(f"{name} gave a non-finite COP {cop} (the correlation overflowed) at {inputs}")
     minimum, rule = (1.0, ">= 1") if mode == "heating" else (0.0, "> 0")
     if not (cop >= minimum if mode == "heating" else cop > minimum):
         raise ValueError(
@@ -285,8 +292,8 @@ def _start_update(hp):
     Every scalar input is first replaced by the Python ``float`` of equal value
     (:func:`as_python_floats`; a non-real input raises :class:`TypeError`), so
     the result does not depend on the NumPy type the caller used.  Every scalar
-    input except the reference ``COP_ref`` (the COP guard rejects that one) must
-    then be finite (:func:`require_finite`; NaN or infinity raises
+    input except the reference ``COP_ref`` (the COP guard rejects that one when
+    the unit runs; Off does not use it) must then be finite (:func:`require_finite`; NaN or infinity raises
     :class:`ValueError` naming it), before the Off branch: an infinite outdoor
     temperature used to return an Off row with NaN exergy, and an infinite
     load a Cooling row with infinite electricity and zero indoor flow.
@@ -302,7 +309,8 @@ def _start_update(hp):
     flow, ratio and exergy term is exactly 0 (never NaN).
     """
     as_python_floats(hp, hp._SCALAR_INPUTS)
-    # COP_ref is not a physical operating point; the COP guard rejects its non-finite values with its own message.
+    # COP_ref is not a physical operating point and Off never evaluates the correlation: it is checked by the
+    # COP guard, with its own message, only when the unit runs.
     require_finite(hp, tuple(name for name in hp._SCALAR_INPUTS if name != "COP_ref"))
     if not hp.Q_r_max > 0:
         raise ValueError(f"{type(hp).__name__}: Q_r_max={hp.Q_r_max} W must be a positive rated capacity")

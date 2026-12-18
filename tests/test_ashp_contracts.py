@@ -643,3 +643,24 @@ def test_a_rated_capacity_that_is_not_positive_is_rejected(cls, load, capacity):
     model.Q_r_max = capacity
     with pytest.raises(ValueError, match=r"Q_r_max=.* must be a positive rated capacity"):
         model.system_update()
+
+
+@pytest.mark.parametrize("cop_ref", [math.inf, -math.inf, math.nan])
+def test_a_non_finite_reference_cop_is_named_not_blamed_on_the_denominator(cop_ref):
+    """The message said "its denominator vanishes" where the denominator was 0.90 * 0.36125."""
+    model = AirSourceHeatPump_cooling()
+    model.COP_ref = cop_ref
+    with pytest.raises(ValueError, match=r"non-finite COP .* because COP_ref=") as raised:
+        model.system_update()
+    assert "denominator" not in str(raised.value)
+
+
+@pytest.mark.parametrize("cop_ref", [math.inf, -math.inf, math.nan])
+def test_reference_cop_is_not_checked_while_the_unit_is_off(cop_ref):
+    """Off never evaluates the COP correlation, so ``COP_ref`` is not used and not checked there."""
+    model = AirSourceHeatPump_cooling()
+    model.Q_r_int = 0.0
+    model.COP_ref = cop_ref
+    model.system_update()
+    assert model.COP == 0.0
+    assert model.X_c == 0.0
