@@ -49,7 +49,9 @@ import numpy as np
 from scipy.optimize import root_scalar
 
 from .tmhp import calc_util as cu
-from .tmhp.constants import c_a, c_w, rho_a, rho_w
+from .tmhp.constants import c_a, rho_a
+from .tmhp.constants import c_w as c_w
+from .tmhp.constants import rho_w as rho_w
 from .tmhp.cop import (
     calc_ASHP_cooling_COP as calc_ASHP_cooling_COP,
 )
@@ -81,7 +83,7 @@ from .tmhp.hx_fan import (
     calc_UA_from_dV_fan as calc_UA_from_dV_fan,
 )
 from .tmhp.thermodynamics import (
-    calc_energy_flow,
+    calc_energy_flow as calc_energy_flow,
 )
 from .tmhp.uv_treatment import (
     calc_uv_exposure_time as calc_uv_exposure_time,
@@ -513,201 +515,146 @@ def calc_HX_perf_for_target_heat(
 
 
 def update_tank_temperature(T_tank_w_K, Q_gain, UA_tank, T0_K, C_tank, dt):
-    """Update tank temperature using the Crank-Nicolson implicit scheme.
+    """Advance a lumped tank over one step with constant inputs (exact solution).
 
-    The governing ODE for a lumped-capacitance tank is:
+    The governing ODE for a lumped-capacitance tank is::
 
-        C dT/dt = Q_gain - UA (T - T0)
+        C dT/dt = Q_gain − UA (T − T0)
 
-    Crank-Nicolson averages the loss term across both time levels:
+    With ``Q_gain``, ``UA`` and ``T0`` constant over the step the exact solution is::
 
-        T^{n+1} = [(C/dt - UA/2) T^n + Q_gain + UA T0] / (C/dt + UA/2)
+        T(t + dt) = T_eq + (T − T_eq) exp(−UA dt / C),   T_eq = T0 + Q_gain / UA
 
-    This scheme is second-order accurate in time and unconditionally
-    stable, eliminating the overshoot that Forward Euler can exhibit
-    when dt is large relative to the thermal time constant C/UA.
+    and ``T + Q_gain dt / C`` when ``UA = 0``.  It is evaluated in the
+    equivalent form ``T + (Q_gain − UA (T − T0)) (dt/C) φ(UA dt/C)`` with
+    ``φ(x) = −expm1(−x)/x`` (``φ(0) = 1``), which stays accurate and continuous
+    as ``UA → 0`` (the form through ``T_eq = T0 + Q_gain/UA`` loses all digits
+    for a small ``UA``).  Unlike the Crank–Nicolson
+    update used previously, whose amplification factor
+    ``(1 − r/2)/(1 + r/2)`` with ``r = UA dt / C`` turns negative for
+    ``r > 2`` (the temperature then oscillates around ``T_eq``), the exact
+    update relaxes monotonically towards ``T_eq`` for any step size.
 
     Parameters
     ----------
     T_tank_w_K : float
         Current tank temperature [K].
     Q_gain : float
-        Total heat gain rate [W] (condenser, UV, STC, refill, etc.).
+        Total heat gain rate [W], held constant over the step.
     UA_tank : float
-        Overall tank heat-loss coefficient [W/K].
+        Overall tank heat-loss coefficient [W/K]; ≥ 0.
     T0_K : float
-        Dead-state / ambient temperature [K].
+        Ambient temperature for the loss [K].
     C_tank : float
-        Tank thermal capacitance [J/K] (= c_w * rho_w * V_tank * level).
+        Tank thermal capacitance [J/K]; > 0.
     dt : float
-        Time step [s].
+        Time step [s]; ≥ 0.
 
     Returns
     -------
     float
-        Updated tank temperature [K].
+        Tank temperature at the end of the step [K].
+
+    Raises
+    ------
+    ValueError
+        If ``C_tank <= 0``, ``UA_tank < 0`` or ``dt < 0``.
     """
-    a = C_tank / dt
-    T_tank_w_K_new = ((a - UA_tank / 2) * T_tank_w_K + Q_gain + UA_tank * T0_K) / (a + UA_tank / 2)
-    return T_tank_w_K_new
+    if not C_tank > 0 or UA_tank < 0 or dt < 0:
+        raise ValueError("update_tank_temperature needs C_tank > 0, UA_tank >= 0 and dt >= 0")
+    # Same exact solution written without T_eq = T0 + Q/UA, which cancels
+    # catastrophically for a small UA:
+    #   T_new = T + (Q − UA (T − T0)) · dt/C · φ(x),  x = UA dt / C,
+    #   φ(x) = (1 − e^{−x}) / x = −expm1(−x) / x,     φ(0) = 1.
+    x = UA_tank * dt / C_tank
+    phi = 1.0 if x == 0 else -math.expm1(-x) / x
+    return T_tank_w_K + (Q_gain - UA_tank * (T_tank_w_K - T0_K)) * dt / C_tank * phi
 
 
 def calc_stc_performance(
-    I_DN_stc,  # 직달일사 [W/m²]
-    I_dH_stc,  # 확산일사 [W/m²]
-    T_stc_w_in_K,  # STC 입수 온도 (저탕조 온도) [K]
-    T0_K,  # 기준 온도 [K]
-    A_stc_pipe,  # STC 파이프 면적 [m²]
-    alpha_stc,  # 흡수율 [-]
-    h_o_stc,  # 외부 대류 열전달계수 [W/m²K]
-    h_r_stc,  # 공기층 복사 열전달계수 [W/m²K]
-    k_ins_stc,  # 단열재 열전도도 [W/mK]
-    x_air_stc,  # 공기층 두께 [m]
-    x_ins_stc,  # 단열재 두께 [m]
-    dV_stc,  # STC 유량 [m3/s]
-    E_pump,  # 펌프 소모 전력 [W]
-    is_active=True,  # 활성화 여부 (기본값: True)
+    I_DN_stc,
+    I_dH_stc,
+    T_stc_w_in_K,
+    T0_K,
+    A_stc_pipe,
+    alpha_stc,
+    h_o_stc,
+    h_r_stc,
+    k_ins_stc,
+    x_air_stc,
+    x_ins_stc,
+    dV_stc,
+    E_pump,
+    is_active=True,
 ):
-    """
-    Solar Thermal Collector (STC) 성능을 계산합니다.
+    """Solar thermal collector performance via the TMHP collector equation.
 
-    이 함수는 태양열 집열판의 열전달 분석을 수행합니다.
-    enex_engine.py의 SolarAssistedGasBoiler.system_update() 로직을 참조하여 구현되었습니다.
+    Delegates to :meth:`tmhp.subsystems.SolarThermalCollector.calc_performance`,
+    i.e. the documented outlet equation
+    (``docs/source/theory/components/solar_thermal.rst``)::
+
+        ξ = exp(−AU/G),  T_out = ξ T_in + (1 − ξ) T0 + (1 − ξ) Q_sol / AU
+
+    with ``G = ρ c V̇``, ``AU = A_stc_pipe · U`` and
+    ``Q_sol = (I_DN + I_dH) A_stc_pipe α``.  The previous local algebra had an
+    extra ``G`` in the denominator and gave roughly half the useful heat at
+    high flow.
 
     Parameters
     ----------
-    I_DN_stc : float
-        직달일사 [W/m²]
-    I_dH_stc : float
-        확산일사 [W/m²]
+    I_DN_stc, I_dH_stc : float
+        Direct-normal and diffuse irradiance on the collector [W/m²].
     T_stc_w_in_K : float
-        STC 입수 온도 (저탕조 온도) [K]
+        Collector inlet temperature [K].
     T0_K : float
-        기준 온도 (환경 온도) [K]
+        Ambient (dead-state) temperature [K].
     A_stc_pipe : float
-        STC 파이프 면적 [m²]
+        Collector pipe area [m²].
     alpha_stc : float
-        흡수율 [-]
-    h_o_stc : float
-        외부 대류 열전달계수 [W/m²K]
-    h_r_stc : float
-        공기층 복사 열전달계수 [W/m²K]
+        Absorptivity [-].
+    h_o_stc, h_r_stc : float
+        External convective and gap radiative coefficients [W/(m²·K)].
     k_ins_stc : float
-        단열재 열전도도 [W/mK]
-    x_air_stc : float
-        공기층 두께 [m]
-    x_ins_stc : float
-        단열재 두께 [m]
+        Insulation conductivity [W/(m·K)].
+    x_air_stc, x_ins_stc : float
+        Air gap and insulation thickness [m].
     dV_stc : float
-        STC 유량 [m3/s]
+        Collector flow [m³/s]; > 0 when active.
     E_pump : float
-        펌프 소모 전력 [W]
-    is_active : bool, optional
-        활성화 여부 (기본값: True)
-        is_active=False일 때 nan 값으로 채워진 딕셔너리 반환
+        Pump power added to the water after the collector [W].
+    is_active : bool
+        When false, heat terms are NaN and the outlet equals the inlet.
 
     Returns
     -------
     dict
-        계산 결과 딕셔너리:
-        - I_sol_stc: 총 일사량 [W/m²]
-        - Q_sol_stc: 태양열 흡수 열량 [W]
-        - Q_stc_w_in: STC 입수 열량 [W]
-        - Q_stc_w_out: STC 출수 열량 [W]
-        - ksi_stc: 무차원 수 [-]
-        - T_stc_w_out_K: STC 출수 온도 [K]
-        - T_stc_w_final_K: 펌프 열 포함 최종 출수 온도 [K]
-        - T_stc_w_in_K: STC 입수 온도 [K]
-        - T_stc_K: 집열판 평균 온도 [K]
-        - Q_l_stc: 집열판 열 손실 [W]
-        Returns dict with all values as np.nan (except T_stc_w_out_K, T_stc_w_in_K = T_stc_w_in_K) if is_active=False
-
-    Notes
-    -----
-    - 모든 변수명에 _stc 접미사를 사용하여 STC 관련 변수임을 명확히 구분합니다.
-    - 열 손실은 Q_l_stc로 명명됩니다.
-    - 엔트로피 및 엑서지 계산은 제거되었으며, CSV 파일 후처리를 통해 계산해야 합니다.
+        ``I_sol_stc``, ``Q_sol_stc``, ``Q_stc_w_in``, ``Q_stc_w_out``, ``ksi_stc``,
+        ``T_stc_w_out_K`` (collector outlet), ``T_stc_w_final_K`` (after pump),
+        ``T_stc_w_in_K``, ``T_stc_K`` (mean plate), ``Q_l_stc`` (loss) [W, K].
     """
-    from .tmhp.constants import k_a
+    from .tmhp.subsystems import SolarThermalCollector
 
-    # U_stc 계산 (내부에서 계산)
-    # Resistance [m²K/W]
-    R_air_stc = x_air_stc / k_a
-    R_ins_stc = x_ins_stc / k_ins_stc
-    R_o_stc = 1 / h_o_stc
-    R_r_stc = 1 / h_r_stc
-
-    R1_stc = (R_r_stc * R_air_stc) / (R_r_stc + R_air_stc) + R_o_stc
-    R2_stc = R_ins_stc + R_o_stc
-
-    # U-value [W/m²K] (병렬)
-    U1_stc = 1 / R1_stc
-    U2_stc = 1 / R2_stc
-    U_stc = U1_stc + U2_stc
-
-    # is_active=False일 때 nan 값으로 채워진 딕셔너리 반환
-    if not is_active:
-        return {
-            "I_sol_stc": np.nan,
-            "Q_sol_stc": np.nan,
-            "Q_stc_w_in": np.nan,
-            "Q_stc_w_out": np.nan,
-            "ksi_stc": np.nan,
-            "T_stc_w_final_K": T_stc_w_in_K,  # 입수 온도와 동일
-            "T_stc_w_out_K": T_stc_w_in_K,  # 입수 온도와 동일
-            "T_stc_w_in_K": T_stc_w_in_K,
-            "T_stc_K": np.nan,
-            "Q_l_stc": np.nan,
-        }
-
-    # 총 일사량 계산
-    I_sol_stc = I_DN_stc + I_dH_stc
-
-    # 태양열 흡수 열량
-    Q_sol_stc = I_sol_stc * A_stc_pipe * alpha_stc
-
-    # Heat capacity flow rate
-    G_stc = c_w * rho_w * dV_stc
-
-    # 입수 열량 (기준 온도 기준) - calc_energy_flow 사용
-    Q_stc_w_in = calc_energy_flow(G_stc, T_stc_w_in_K, T0_K)
-
-    # 무차원 수 (효율 계수)
-    ksi_stc = np.exp(-A_stc_pipe * U_stc / G_stc)
-
-    # STC 출수 온도 계산
-    T_stc_w_out_numerator = (
-        T0_K
-        + (
-            Q_sol_stc
-            + Q_stc_w_in
-            + A_stc_pipe * U_stc * (ksi_stc * T_stc_w_in_K / (1 - ksi_stc))
-            + A_stc_pipe * U_stc * T0_K
-        )
-        / G_stc
+    collector = SolarThermalCollector(
+        A_stc_pipe=A_stc_pipe,
+        alpha_stc=alpha_stc,
+        h_o_stc=h_o_stc,
+        h_r_stc=h_r_stc,
+        k_ins_stc=k_ins_stc,
+        x_air_stc=x_air_stc,
+        x_ins_stc=x_ins_stc,
+        dV_stc_w=dV_stc,
+        E_stc_pump=E_pump,
     )
-
-    T_stc_w_out_denominator = 1 + (A_stc_pipe * U_stc) / ((1 - ksi_stc) * G_stc)
-
-    T_stc_w_out_K = T_stc_w_out_numerator / T_stc_w_out_denominator
-    T_stc_w_final_K = T_stc_w_out_K + E_pump / G_stc
-    T_stc_K = 1 / (1 - ksi_stc) * T_stc_w_out_K - ksi_stc / (1 - ksi_stc) * T_stc_w_in_K
-
-    # STC 출수 열량 - calc_energy_flow 사용
-    Q_stc_w_out = calc_energy_flow(G_stc, T_stc_w_out_K, T0_K)
-
-    # 집열판 열 손실
-    Q_l_stc = A_stc_pipe * U_stc * (T_stc_K - T0_K)
-
+    r = collector.calc_performance(I_DN_stc, I_dH_stc, T_stc_w_in_K, T0_K, dV_stc=dV_stc, is_active=is_active)
     return {
-        "I_sol_stc": I_sol_stc,
-        "Q_sol_stc": Q_sol_stc,
-        "Q_stc_w_in": Q_stc_w_in,
-        "Q_stc_w_out": Q_stc_w_out,
-        "ksi_stc": ksi_stc,
-        "T_stc_w_final_K": T_stc_w_final_K,
-        "T_stc_w_out_K": T_stc_w_out_K,
-        "T_stc_w_in_K": T_stc_w_in_K,
-        "T_stc_K": T_stc_K,
-        "Q_l_stc": Q_l_stc,
+        "I_sol_stc": r["I_sol_stc"],
+        "Q_sol_stc": r["Q_sol_stc"],
+        "Q_stc_w_in": r["Q_stc_w_in"],
+        "Q_stc_w_out": r["Q_stc_w_out"],
+        "ksi_stc": r["ksi_stc"],
+        "T_stc_w_final_K": r["T_stc_pump_w_out_K"],
+        "T_stc_w_out_K": r["T_stc_w_out_K"],
+        "T_stc_w_in_K": r["T_stc_w_in_K"],
+        "T_stc_K": r["T_stc_K"],
+        "Q_l_stc": r["Q_l_stc"],
     }
