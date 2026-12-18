@@ -18,7 +18,7 @@ def captured(monkeypatch):
     """Capture the point dictionaries handed to the drawing helper instead of rendering them."""
     seen: dict[str, dict[str, float]] = {}
 
-    def fake_draw(_ax, pts_x, pts_y, *_args, **_kwargs):
+    def fake_draw(_ax, pts_x, pts_y, *_args, **_kwargs) -> None:
         seen["x"], seen["y"] = dict(pts_x), dict(pts_y)
 
     monkeypatch.setattr(viz, "_draw_cycle_lines_and_annotations", fake_draw)
