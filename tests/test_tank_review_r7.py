@@ -24,10 +24,16 @@ from test_tank_review_r6 import FULL_DAY, HOUR, _boiler, _Declares
 from test_tank_solar_pv import BASE, pv_model
 
 from enex_analysis import dynamic_context as dc
+from enex_analysis.eb_pv_ess import EB_PV_ESS
 from enex_analysis.eb_stc_tank import EB_STC_tank
 from enex_analysis.gas_boiler import GasBoiler
 from enex_analysis.gas_boiler_tank import GasBoilerTank
-from enex_analysis.tmhp.subsystems import EnergyStorageSystem, SolarThermalCollector, UVLamp
+from enex_analysis.tmhp.subsystems import (
+    EnergyStorageSystem,
+    PhotovoltaicSystem,
+    SolarThermalCollector,
+    UVLamp,
+)
 
 NUMPY_FLOATS = [np.float16, np.float32]
 SOURCE = {"electric": "E_heater [W]", "gas": "Q_comb_w [W]"}
@@ -198,10 +204,37 @@ def test_numpy_collector_and_lamp_ratings_are_used_as_their_floats(dtype):
         return UVLamp(lamp_watts=watts, period_sec=HOUR, exposure_sec=600.0, num_switching=1)
 
     pump, rated = collector(E_stc_pump=dtype(50.0), A_stc_pipe=dtype(2.0)), collector()
-    m = EB_STC_tank(stc=pump, subsystems={"uv": lamp(dtype(100.0))}, **_kw())
+    uv = lamp(dtype(100.0))
+    m = EB_STC_tank(stc=pump, subsystems={"uv": uv}, **_kw())
     ref = EB_STC_tank(stc=rated, subsystems={"uv": lamp(100.0)}, **_kw())
     pd.testing.assert_series_equal(one_step(m, T_init=45.0), one_step(ref, T_init=45.0), check_exact=True)
     assert type(pump.E_stc_pump) is float and type(pump.A_stc_pipe) is float
+    assert type(uv.lamp_watts) is float and type(uv.exposure_sec) is float
+
+
+PV_NUMBERS = {"A_pv": 5.0, "eta_pv": 0.15, "alp_pv": 0.9, "beta_pv": 0.0045, "eta_ctrl": 0.95}
+ESS_NUMBERS = {"C_ess_max": 6.0e4, "eta_ess_chg": 0.9, "eta_ess_dis": 0.9, "SOC_min": 0.1, "SOC_init": 0.5}
+
+
+@pytest.mark.parametrize("dtype", NUMPY_FLOATS, ids=lambda t: t.__name__)
+def test_numpy_pv_and_battery_numbers_are_stored_as_their_floats(dtype):
+    """The TMHP PV and battery compute with their own attributes: the model stores each checked number
+    back as a Python float, so a NumPy rating gives the result of its float value.  (The capacity is
+    60 kJ because float16 holds no value above 65,504.)"""
+
+    def devices(cast):
+        return (
+            PhotovoltaicSystem(**{k: cast(v) for k, v in PV_NUMBERS.items()}),
+            EnergyStorageSystem(**{k: cast(v) for k, v in ESS_NUMBERS.items()}),
+        )
+
+    pv, ess = devices(dtype)
+    m = EB_PV_ESS(pv=pv, ess=ess, **_kw())
+    ref_pv, ref_ess = devices(lambda v: float(dtype(v)))
+    ref = EB_PV_ESS(pv=ref_pv, ess=ref_ess, **_kw())
+    pd.testing.assert_series_equal(one_step(m, T_init=45.0), one_step(ref, T_init=45.0), check_exact=True)
+    assert all(type(getattr(pv, k)) is float for k in PV_NUMBERS)
+    assert all(type(getattr(ess, k)) is float for k in ESS_NUMBERS)
 
 
 def _kw() -> dict:
@@ -230,6 +263,24 @@ def test_kelvin_setters_check_the_value_before_converting_it(make, attr, value):
     with pytest.raises(ValueError, match=rf"{attr} must be a real number"):
         setattr(m, attr, value)
     assert (m.T_sup_w, getattr(m, "T_mix_w_out", None), m.T_tank_w_in_K) == before
+
+
+@pytest.mark.parametrize("value", [True, "310"], ids=repr)
+@pytest.mark.parametrize(
+    "make, attr, name",
+    [
+        (lambda: _boiler(), "T_tank_w_in_K", "T_tank_w_in_C"),
+        (lambda: _boiler(), "T_mix_w_out_K", "T_mix_w_out_C"),
+        (lambda: pv_model(), "T_inv_K", "T_inv_K"),
+    ],
+)
+def test_validate_temperatures_checks_the_type_when_called_directly(make, attr, name, value):
+    """The public temperature check does not rely on validate_configuration having stored floats first:
+    a plain kelvin attribute set to True must not pass as 1 K."""
+    m = make()
+    setattr(m, attr, value)
+    with pytest.raises(ValueError, match=rf"{name} must be a real number"):
+        m.validate_temperatures()
 
 
 def test_kelvin_setters_store_python_floats():
@@ -441,15 +492,20 @@ def test_battery_start_error_reports_the_start_and_the_interval():
     assert str(err.value) == "ess.SOC_init (0.25) must lie in [SOC_min, SOC_max] = [0.5, 0.9]"
 
 
+@pytest.mark.parametrize("kind", ["electric", "gas"])
 @pytest.mark.parametrize("dtype", NUMPY_FLOATS, ids=lambda t: t.__name__)
-def test_gas_mains_kelvin_is_the_float_of_the_celsius_value(dtype):
-    """Reverting the gas mains getter to cu.C2K gave 279.6300048828125 K for np.float32(6.48) °C instead of
-    279.63000001907346 K; the test read both sides from the same getter.  The expected value here is
-    computed independently, before any validation stores the float."""
+def test_mains_kelvin_is_the_float_of_the_celsius_value(kind, dtype):
+    """Reverting the mains getter to cu.C2K gave np.float32(279.63) (279.6300048828125) K for
+    np.float32(6.48) °C instead of 279.63000001907346 K; the test read both sides from the same getter.
+
+    The expected value is computed independently, and read before any validation stores the float.  The
+    type is checked as well: ``np.float32(279.63) == 279.63000001907346`` is true under NumPy 2, which
+    rounds the Python float to float32 for the comparison."""
     x = dtype(6.48)
-    g = GasBoilerTank()
-    g.T_sup_w = x
-    assert g.T_sup_w_K == float(x) + 273.15
-    g.T_tank_w_in_K = float(x) + 273.15
-    g.validate_configuration()
-    assert g.T_sup_w_K == g.T_tank_w_in_K == float(x) + 273.15
+    m = _model(kind)
+    m.T_sup_w = x
+    expected = float(x) + 273.15
+    assert type(m.T_sup_w_K) is float and m.T_sup_w_K == expected
+    m.T_tank_w_in_K = expected
+    m.validate_configuration()
+    assert type(m.T_sup_w_K) is float and m.T_sup_w_K == m.T_tank_w_in_K == expected
