@@ -2486,3 +2486,29 @@ def test_answer_whose_paging_stopped_early_is_refused_even_if_the_frame_builds(s
 
 
 # ------------------------------------------------------------ cache written in UTC
+
+
+@pytest.mark.parametrize(
+    ("day", "hours", "written"),
+    [
+        ("2024-01-01", ["00:00", "01:00"], ["2023-12-31 15:00:00+00:00", "2023-12-31 16:00:00+00:00"]),
+        ("1908-04-01", ["01:00", "02:00"], ["1908-03-31 16:30:00+00:00", "1908-03-31 17:30:00+00:00"]),
+    ],
+    ids=["2024", "first-hours-of-the-window"],
+)
+def test_cache_file_holds_the_utc_instants(service, tmp_path, day, hours, written):
+    """The ``datetime`` field of the cache file is each instant in UTC with ``+00:00``, read back to Asia/Seoul.
+
+    Writing the local times instead (``2024-01-01 00:00:00+09:00``) reads
+    back to the same frame under one pandas, so only the file text tells
+    the two apart; the reader of another pandas must find instants.
+    """
+    import csv
+
+    name, load, page, install = service
+    install([page(time_rows(name, [f"{day} {hour}" for hour in hours]))])
+    fresh = load(day, day)
+    (path,) = tmp_path.glob(f"{name}_*.csv")
+    with path.open(newline="") as handle:
+        assert [record["datetime"] for record in csv.DictReader(handle)] == written
+    assert_same_frame(load(day, day), fresh)
