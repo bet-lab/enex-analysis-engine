@@ -615,6 +615,26 @@ class StratifiedTankTDMA:
 
         return k_eff
 
+    def _conduction_coefficient(self, i, k):
+        """Return ``K_eff = k A / dh`` [W/K] of the pair (i, i+1), or raise ValueError if no float holds it.
+
+        The floating ``fl(fl(k A) / dh)`` is used when finite; otherwise the
+        product ``k A`` (or the rounding of the quotient) has overflowed and the
+        quotient is evaluated exactly and rounded once. ``H = 2e90``, ``N = 2``,
+        ``r0 = 2e105`` and ``k = 6.47e99`` overflow ``k A`` while
+        ``K_eff ≈ 8.13e220`` W/K.
+        """
+        K = k * self.A / self.dh
+        if K <= _HUGE:
+            return K
+        try:
+            return float(Fraction(k) * Fraction(self.A) / Fraction(self.dh))
+        except OverflowError:
+            raise ValueError(
+                f"the conduction coefficient K_eff = k_eff A / dh between nodes {i + 1} and {i + 2} exceeds the "
+                f"largest float (its exact value too): k_eff = {k!r} W/(m K), A = {self.A!r} m^2, dh = {self.dh!r} m"
+            ) from None
+
     def _exact_rayleigh(self, T_upper, T_lower):
         """Return ``Ra = g β |T_lower - T_upper| dh³ / (ν α)`` of the stored doubles as an exact Fraction."""
         g_, beta_, nu, alpha, dh = (Fraction(float(v)) for v in (self.g, self.beta, self.nu, self.alpha, self.dh))
@@ -722,13 +742,16 @@ class StratifiedTankTDMA:
             solver (``enex_analysis.tdma``) when the assembled matrix fails
             its checks: strict row dominance with margins of at least 2⁻¹⁰²²,
             the conservative cutoffs for the error bound and for overflow.
-            Also raised when the stratification correlation or a conduction
-            coefficient ``K_eff`` exceeds the largest float (the message names
-            the temperatures and the node height). In exact arithmetic the row
-            margin of node i is ``C·V/dt + UA_i``, plus ``G_use`` for the bottom
-            node (mains water enters at the known ``T_in``), so the exactly
-            assembled matrix is strictly dominant. The floating coefficients
-            are rounded sums, and the solver checks them exactly: the margin
+            Also raised when the exact Rayleigh number of a node pair exceeds
+            the largest float (the message names the two temperatures and the
+            node height ``dh``), or when the exact conduction coefficient
+            ``K_eff = k_eff A / dh`` of a pair does (the message names the node
+            pair, ``k_eff``, ``A`` and ``dh``). In exact arithmetic the row
+            margin of node i is exactly ``C·V/dt + UA_i``, and exactly
+            ``C·V/dt + UA_i + G_use`` for the bottom node (mains water enters at
+            the known ``T_in``); the loop terms leave every margin unchanged.
+            So the exactly assembled matrix is strictly dominant. The floating
+            coefficients are rounded sums, and the solver checks them exactly: the margin
             ``C·V/dt`` can be lost to the rounding of a much larger conduction
             or flow term. A 1 m tank of radius 0.2 m with ``N ≥ 2``, ``UA = 0``
             and no flow loses row 0 at ``dt = 1e200``; with a draw of
@@ -783,14 +806,11 @@ class StratifiedTankTDMA:
         temps = T.tolist()  # Python floats, validated above
         k_list = [self._effective_conductivity(temps[i], temps[i + 1]) for i in range(N - 1)]
         k_eff = np.array(k_list, dtype=float)
-        if N > 1:  # fl(fl(k A) / dh) is monotone in k >= 0: finite for the largest k_eff means finite for all
-            i = int(np.argmax(k_eff))
-            if not math.isfinite(float(k_eff[i]) * self.A / self.dh):  # Python floats: inf, no NumPy warning
-                raise ValueError(
-                    f"the conduction coefficient K_eff = k_eff A / dh between nodes {i + 1} and {i + 2} exceeds "
-                    f"the largest float: k_eff = {float(k_eff[i])!r} W/(m K), A = {self.A!r} m^2, dh = {self.dh!r} m"
-                )
-        K_eff = k_eff * self.A / self.dh
+        # fl(fl(k A) / dh) is monotone in k >= 0: finite for the largest k_eff means finite for all
+        if N > 1 and not max(k_list) * self.A / self.dh <= _HUGE:  # Python floats: inf, no NumPy warning
+            K_eff = np.array([self._conduction_coefficient(i, k) for i, k in enumerate(k_list)], dtype=float)
+        else:
+            K_eff = k_eff * self.A / self.dh
 
         # ---- Heater source ---------------------------------------------------------
         S = np.zeros(N)

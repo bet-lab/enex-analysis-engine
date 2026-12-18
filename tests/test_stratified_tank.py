@@ -1180,3 +1180,30 @@ def test_stable_pair_whose_intermediate_underflows_uses_the_exact_rayleigh_numbe
     k = tank.effective_conductivity(T_upper, T_lower)
     assert k > k_w
     np.testing.assert_allclose(k, correlation(ra, stable=True), rtol=1e-15)
+
+
+def test_conduction_coefficient_is_finite_when_only_k_times_A_overflows():
+    """H = 2e90, N = 2, r0 = 2e105: k_eff A overflows, k_eff A / dh ≈ 8.13e220 W/K does not.
+
+    The step uses the exactly evaluated quotient; the result is the closed-form
+    two-node solution with that coefficient.
+    """
+    tank = make_tank(2, H=2e90, r0=2e105, x_shell=0.0, x_ins=0.0)
+    tank.UA = np.zeros(2)
+    T, dt = [300.0, 1e26], 1e80
+    k = correlation(stored_rayleigh(tank, *T), stable=False)
+    assert math.isinf(k * tank.A) and tank.effective_conductivity(*T) == k
+    K = float(Fraction(k) * Fraction(tank.A) / Fraction(tank.dh))
+    np.testing.assert_allclose(K, 8.131698213463044e220, rtol=1e-15)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        T_next = tank.update_tank_temp(T, dt, 300.0, 0.0, 300.0, 300.0)
+    assert tank.K_eff[0] == K
+    cap = Fraction(rho_w * c_w) * Fraction(math.pi) * Fraction(2e105) ** 2 * Fraction(1e90) / Fraction(dt)
+    # (cap + K) x0 - K x1 = cap T0 and -K x0 + (cap + K) x1 = cap T1, solved exactly
+    Kx = Fraction(K)
+    det = (cap + Kx) ** 2 - Kx**2
+    x0 = ((cap + Kx) * cap * Fraction(T[0]) + Kx * cap * Fraction(T[1])) / det
+    x1 = (Kx * cap * Fraction(T[0]) + (cap + Kx) * cap * Fraction(T[1])) / det
+    assert float(x0) > 1e19  # conduction moved 1.5e19 K into the top node
+    np.testing.assert_allclose(T_next, [float(x0), float(x1)], rtol=0.0, atol=1e-13 * T[1])  # normwise
