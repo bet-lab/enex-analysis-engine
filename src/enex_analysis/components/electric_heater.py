@@ -47,6 +47,16 @@ class ElectricHeater:
         "dt",
     )
 
+    # Inputs that must be positive, with their units.
+    _POSITIVE_INPUTS = {
+        "c": "J/kgK",
+        "rho": "kg/m3",
+        "k": "W/mK",
+        "D": "m",
+        "H": "m",
+        "W": "m",
+    }
+
     def __post_init__(self):
 
         # hb: heater body
@@ -124,7 +134,17 @@ class ElectricHeater:
         above absolute zero; otherwise :class:`ValueError` names the input
         (``dt = inf`` returned a history of NaN times, ``dt = 0`` raised
         :class:`ZeroDivisionError`, and ``T0 = -280`` °C ran to a negative body
-        exergy destruction of -19.9 W).
+        exergy destruction of -19.9 W).  The material properties ``c``, ``rho``
+        and ``k`` and the dimensions ``D``, ``H`` and ``W`` must be positive and
+        both emissivities must lie in [0, 1], checked before any conductance is
+        derived (``k = -0.05`` gave a negative surface entropy generation,
+        ``D = 0`` a :class:`ZeroDivisionError` and ``epsilon_hs = -0.1`` an
+        :class:`OverflowError`; negative ``rho`` or ``c`` and ``epsilon_rs = 1.5``
+        returned a success).  A finite input that still overflows float64 in the
+        balance (``T0 = 1e100`` °C to the fourth power, ``D = 5e-324``) raises
+        :class:`ValueError` listing the inputs, and a ``dt`` whose timestamp
+        ``(k + 1) * dt`` overflows (``dt = 1e308`` returned ``time = inf``) raises
+        it before that sample is appended.
 
         Steady state is decided from the power the body still stores, which
         does not depend on ``dt``: the march ends when
@@ -167,6 +187,26 @@ class ElectricHeater:
                     f"ElectricHeater.{name} = {getattr(self, name)} °C is at or below absolute zero; "
                     "absolute temperatures must be positive"
                 )
+        for name, unit in self._POSITIVE_INPUTS.items():
+            if not getattr(self, name) > 0:
+                raise ValueError(f"ElectricHeater.{name} must be positive, got {getattr(self, name)} {unit}")
+        for name in ("epsilon_hs", "epsilon_rs"):
+            if not 0.0 <= getattr(self, name) <= 1.0:
+                raise ValueError(
+                    f"ElectricHeater.{name} is an emissivity and must lie in [0, 1], got {getattr(self, name)}"
+                )
+        try:
+            self._march()
+        except (OverflowError, ZeroDivisionError) as error:
+            # Python float arithmetic raises instead of giving inf: T0 = 1e100 °C to the fourth power, or a
+            # dimension so small that D / 2 underflows to 0.
+            inputs = ", ".join(f"{name}={getattr(self, name)!r}" for name in self._SCALAR_INPUTS)
+            raise ValueError(
+                f"ElectricHeater: the inputs are beyond what float64 can represent in the balance ({error}); {inputs}"
+            ) from error
+
+    def _march(self):
+        """Derive the conductances and march the body and surface to steady state (see ``system_update``)."""
         # Temperature [K]
         self.T0_K = cu.C2K(self.T0)
         self.T_mr_K = cu.C2K(self.T_mr)
@@ -242,7 +282,14 @@ class ElectricHeater:
                 )
 
             # Sample k is the state at the end of implicit step k, (k + 1) * dt; T_init is the state at 0.
-            self.time.append((index + 1) * self.dt)
+            # The timestamp overflows float64 for a huge dt (dt = 1e308: 2 * dt = inf); a history must not hold it.
+            timestamp = (index + 1) * self.dt
+            if not math.isfinite(timestamp):
+                raise ValueError(
+                    f"ElectricHeater: the end of step {index + 1}, {index + 1} * dt = {index + 1} * {self.dt} s, "
+                    f"exceeds the float64 range; dt is too long to label the history"
+                )
+            self.time.append(timestamp)
 
             # Heat transfer coefficient between surface and room air [W/m²K]
             self.h_cp = calc_h_vertical_plate(self.T_hs, self.T_a_room_K, self.H)
