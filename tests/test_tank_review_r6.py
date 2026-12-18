@@ -4,7 +4,8 @@ W1 makeup colder than the valve bypass is rejected while the valve can mix,
 at construction, at every run and snapshot, and for a device's inlet
 override; W2 with that input excluded the step balance increases in the end
 temperature (one root); W3 a cut-off step with the source off agrees with a
-fine-step reference within the one-step bound.
+fine-step reference within the one-step bound; W4 a declared destruction
+Series must hold real numbers.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import random
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 from tank_checks import RHO_C
 from test_tank_review_fixes import one_step
@@ -278,3 +280,49 @@ def test_source_off_cutoff_agrees_with_the_fine_step_reference():
         assert T - T_ref == pytest.approx((E - E_ref) / C, abs=2e-6)
         assert 0.0 <= exact - E <= other * dt + 1e-6
     assert exact - E_ref == pytest.approx(833.56, abs=0.01)
+
+
+# ------------------------------------- W4 a declared destruction holds real numbers
+
+
+class _Declares:
+    """A device on the tank without heat that declares the destruction ``value(df)``."""
+
+    def __init__(self, value) -> None:
+        self.value = value
+
+    def step(self, ctx, ctrl, dt, T):
+        return {}
+
+    def calc_exergy(self, df, T0_K):
+        return dc.SubsystemExergy(columns={}, Xc=self.value(df))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        lambda df: pd.Series(complex(1.0, np.nan), index=df.index),
+        lambda df: pd.Series(complex(1.0, 0.0), index=df.index),
+        lambda df: pd.Series(pd.Timestamp("2026-01-01"), index=df.index),
+        lambda df: pd.Series(pd.Timedelta(1, "s"), index=df.index),
+        lambda df: pd.Series(True, index=df.index),
+        lambda df: pd.Series(1.0, index=df.index, dtype=object),
+        lambda df: pd.Series(1.0, index=df.index, dtype="category"),
+    ],
+    ids=["complex-nan", "complex", "timestamp", "timedelta", "bool", "object", "category"],
+)
+def test_declared_destruction_series_must_be_real(value):
+    """complex(1, NaN) gave 1 W, a timestamp 1,767,225,600 W and True 1 W."""
+    m = pv_model(subsystems={"meter": _Declares(lambda df: df["dt [s]"] * 0.0 + 1.0)})
+    one_step(m, T_init=45.0)
+    pieces = m.pieces
+    m.subsystems = {"meter": _Declares(value)}
+    with pytest.raises(ValueError, match=r"'meter' declares its destruction Xc with dtype"):
+        one_step(m, T_init=45.0)
+    assert m.pieces is pieces
+
+
+@pytest.mark.parametrize("dtype", ["float32", "int64", "Float64"])
+def test_declared_destruction_real_dtypes_are_accepted(dtype):
+    m = pv_model(subsystems={"meter": _Declares(lambda df: pd.Series(2, index=df.index, dtype=dtype))})
+    assert one_step(m, T_init=45.0)["Xc_sub [W]"] == 2.0

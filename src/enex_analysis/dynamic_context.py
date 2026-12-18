@@ -1350,15 +1350,26 @@ def _declared_destruction(name: str, value: Any, df: pd.DataFrame) -> pd.Series:
     Raises
     ------
     ValueError
-        If ``Xc`` is neither a number nor a Series on the rows' index, is not
-        finite, or is negative beyond :data:`DESTRUCTION_TOL_W` (the message
-        names the subsystem).
+        If ``Xc`` is neither a real number nor a Series of real numbers on the
+        rows' index (a Boolean, complex, date/time or object Series is
+        rejected before any conversion, which would drop an imaginary part or
+        turn a timestamp into a number), is not finite, or is negative beyond
+        :data:`DESTRUCTION_TOL_W` (the message names the subsystem).
     """
     if isinstance(value, pd.Series):
         if not value.index.equals(df.index):
             raise ValueError(
                 f"subsystem {name!r} declares its destruction Xc on an index other than the run's piece rows "
                 f"({len(value)} values for {len(df)} rows)"
+            )
+        dtype = value.dtype
+        real = pd.api.types.is_numeric_dtype(dtype) and not (
+            pd.api.types.is_bool_dtype(dtype) or pd.api.types.is_complex_dtype(dtype)
+        )
+        if not real:
+            raise ValueError(
+                f"subsystem {name!r} declares its destruction Xc with dtype {dtype}; give real numbers [W] "
+                "(not Boolean, complex, date/time or object values)"
             )
         try:
             arr = value.to_numpy(dtype=float)
