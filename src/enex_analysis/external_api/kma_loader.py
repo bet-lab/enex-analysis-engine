@@ -6,19 +6,21 @@ import pandas as pd
 import requests
 
 from ..tmhp import calc_util as cu
+from . import resolve_api_key
 
 CACHE_DIR = Path("00_data/.api_cache")
 
-def get_kma_api_key() -> str:
-    # 1. 환경변수 확인
-    key = os.getenv("KMA_API_KEY")
-    if key:
-        return key
+def get_kma_api_key(api_key: str | None = None) -> str:
+    """Return the KMA service key from ``api_key`` or ``KMA_API_KEY``.
 
-    # 2. 하드코딩된 API 키
-    return "ec462489f5aadd290d119226177c6a4706e94cf25cd5a79a2848c49d2cf9fd66"
+    Raises ``MissingApiKeyError`` (a ``RuntimeError``) when neither is set.
+    No key is built into the package.
+    """
+    return resolve_api_key(api_key, "KMA_API_KEY", "KMA")
 
-def get_kma_weather_data(start_date: str, end_date: str, stn_id: int = 108) -> pd.DataFrame:
+def get_kma_weather_data(
+    start_date: str, end_date: str, stn_id: int = 108, api_key: str | None = None
+) -> pd.DataFrame:
     """
     Fetch KMA ASOS Hourly data (Temperature and Solar Irradiance).
     Uses local cache to avoid redundant API calls.
@@ -34,7 +36,7 @@ def get_kma_weather_data(start_date: str, end_date: str, stn_id: int = 108) -> p
         df.set_index("datetime", inplace=True)
         return df
 
-    api_key = get_kma_api_key()
+    api_key = get_kma_api_key(api_key)
     url = "https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList"
 
     all_items = []

@@ -6,18 +6,21 @@ import pandas as pd
 import requests
 
 from ..tmhp import calc_util as cu
+from . import resolve_api_key
 
 CACHE_DIR = Path("00_data/.api_cache")
 
-def get_nier_api_key() -> str:
-    key = os.getenv("NIER_API_KEY")
-    if key:
-        return key
+def get_nier_api_key(api_key: str | None = None) -> str:
+    """Return the NIER service key from ``api_key`` or ``NIER_API_KEY``.
 
-    # 하드코딩된 API 키
-    return "ec462489f5aadd290d119226177c6a4706e94cf25cd5a79a2848c49d2cf9fd66"
+    Raises ``MissingApiKeyError`` (a ``RuntimeError``) when neither is set.
+    No key is built into the package.
+    """
+    return resolve_api_key(api_key, "NIER_API_KEY", "NIER")
 
-def get_nier_water_temp(start_date: str, end_date: str, station_code: str = "S04005") -> pd.DataFrame:
+def get_nier_water_temp(
+    start_date: str, end_date: str, station_code: str = "S04005", api_key: str | None = None
+) -> pd.DataFrame:
     """
     Fetch NIER Water Quality data (Water Temperature).
     Uses local cache to avoid redundant API calls.
@@ -42,7 +45,7 @@ def get_nier_water_temp(start_date: str, end_date: str, station_code: str = "S04
         else:
             return df
 
-    api_key = get_nier_api_key()
+    api_key = get_nier_api_key(api_key)
     url = "https://apis.data.go.kr/1480523/WaterQualityService/getRealTimeWaterQualityList"
 
     all_items = []
