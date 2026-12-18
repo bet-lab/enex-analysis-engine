@@ -1,136 +1,104 @@
-"""Tri-diagonal solvers and the stratified-tank loop coefficient helper.
+"""Tri-diagonal solvers for strictly row diagonally dominant systems.
 
-Provides:
+Provides ``TDMA`` (Thomas algorithm), ``solve_tridiagonal_with_entry``
+(Thomas plus one extra coefficient anywhere, by Sherman–Morrison) and
+``_add_loop_advection_terms`` (the closed-loop coefficients of
+``StratifiedTankTDMA``).
 
-- ``TDMA``: solve a tri-diagonal system with LAPACK's partially pivoted
-  tri-diagonal LU (``dgttrf``/``dgttrs``, O(N)) and reject matrices that are
-  singular to working precision.
-- ``solve_tridiagonal_with_entry``: solve a tri-diagonal system plus one
-  extra coefficient anywhere in the matrix (Sherman–Morrison update, with a
-  dense LU fallback when the update is numerically unreliable).
-- ``_add_loop_advection_terms``: inject the implicit advection terms of a
-  closed external loop into padded-N coefficient arrays.
+Off-diagonal conventions. ``a`` (lower) and ``c`` (upper) of an N×N matrix with
+main diagonal ``b`` are either compact, ``len(a) == len(c) == N - 1`` with
+``A[i + 1, i] = a[i]`` and ``A[i, i + 1] = c[i]``, or padded,
+``len(a) == len(c) == N`` with ``A[i, i - 1] = a[i]`` and ``A[i, i + 1] = c[i]``
+(``a[0]`` and ``c[N - 1]`` are ignored). Anything else raises ``ValueError``.
 
-Off-diagonal conventions. Both ``TDMA`` and ``solve_tridiagonal_with_entry`` accept exactly two layouts
-for the lower diagonal ``a`` and the upper diagonal ``c`` of an N×N matrix
-``A`` with main diagonal ``b``:
+Contract. Let ``M`` be the matrix solved (the band, plus ``value`` at
+``(row, col)``) and ``δ_i = |M_ii| - Σ_{j≠i} |M_ij|`` its row margins. ``M`` must
+be strictly row diagonally dominant, ``δ = min_i δ_i > 0``; otherwise
+``ValueError`` names the first offending row. Margins and row sums are summed
+exactly (``math.fsum``, correctly rounded), so the test is decided exactly.
+Write ``u = eps/2 = 2⁻⁵³``, ``γ_k = k u / (1 - k u)``, ``κ = ‖M‖∞ / δ``, ``L`` the
+lower and ``U`` the upper diagonal of the band ``A``, ``D = ‖d‖∞``.
 
-- compact: ``len(a) == len(c) == N - 1``; ``A[i + 1, i] = a[i]`` and
-  ``A[i, i + 1] = c[i]``.
-- padded: ``len(a) == len(c) == N``; ``A[i, i - 1] = a[i]`` and
-  ``A[i, i + 1] = c[i]``. The slots ``a[0]`` and ``c[N - 1]`` lie outside the
-  matrix and are ignored whatever they contain.
+1. Pivots. Thomas computes ``c'_i = U_i / β_i``, ``β_0 = A_00``,
+   ``β_i = A_ii - L_{i-1} c'_{i-1}``. Induction: if ``|c'_{i-1}| ≤ 1`` then
+   ``|β_i| ≥ |A_ii| - |L_{i-1}| = δ_i(A) + |U_i|``, so ``|β_i| ≥ δ_i(A) > 0`` and
+   ``|c'_i| = |U_i| / |β_i| < 1``. ``A`` is dominant whenever ``M`` is: dropping
+   the extra entry raises row ``row``'s margin by ``|value|``.
+2. Varah's bound. If ``|x_k| = ‖x‖∞`` then ``|(Mx)_k| ≥ δ_k ‖x‖∞``, so
+   ``‖M⁻¹‖∞ ≤ 1/δ`` and ``‖x‖∞ ≤ D/δ``. Intermediates: the forward values are
+   ``d'_i = x_i + c'_i x_{i+1}``, so ``|d'_i| ≤ 2‖x‖∞``, and since
+   ``2|L_{i-1}| ≤ |A_ii| + |L_{i-1}|`` the forward step ``d_i - L_{i-1} d'_{i-1}``
+   stays below ``D + ‖A‖∞ D/δ ≤ (1 + κ) D``.
+3. Sherman–Morrison, for an entry off the band. ``A y = d``, ``A z = value·e_row``,
+   ``x = y - s z`` with ``s = y_col / (1 + z_col)``; ``s = x_col`` because
+   ``A x = d - value·x_col·e_row``. Varah applied to ``A z = value·e_row`` at the
+   largest ``|z_k|`` forces ``k = row``, so ``‖z‖∞ ≤ |value| / (δ_row + |value|) < 1``:
+   ``1 + z_col > 0`` always, and ``1/(1 + z_col) = 1 - value·(M⁻¹)_{col,row}``
+   gives ``|1/(1 + z_col)| ≤ 1 + |value|/δ``. No fallback is needed.
+4. Rounding (``fl(a∘b) = (a∘b)(1+ε)``, ``|ε| ≤ u``). The computed factors satisfy
+   ``L̂Û = A + ΔF`` with ``|ΔF| ≤ γ_1 |L̂||Û|``, and one forward and back
+   substitution add ``γ_2`` and ``γ_1``; so a computed solve ``ĝ`` of ``A g = h``
+   satisfies ``(A + ΔA) ĝ = h`` with ``|ΔA| ≤ γ_4 |L̂||Û|``. By 1 (which survives
+   rounding while ``δ_i > 3u Σ_j |A_ij|``, implied by the acceptance below) each row of
+   ``|L̂||Û|`` sums to at most ``(1+u)²(|A_ii| + 3|L_{i-1}| + |U_i|) ≤ 2(1+u)² Σ_j |A_ij|``,
+   so ``‖ΔA‖∞ ≤ η ‖A‖∞`` with ``η = 2(1+u)² γ_4 ≈ 4 eps``. No factor N appears:
+   each row is touched by a fixed number of operations.
+   For Sherman–Morrison let ``x̃ = ŷ - ŝ ẑ`` in exact arithmetic on the computed
+   ``ŷ = (A + ΔA₁)⁻¹ d`` and ``ẑ = (A + ΔA₂)⁻¹ value·e_row``. Since ``x̃_col = ŝ``,
+   ``(M + ΔA₁) x̃ = d - ŝ (ΔA₁ - ΔA₂) ẑ``, hence ``‖x̃ - x‖∞ ≤ 3ηκ ‖x̃‖∞``; the
+   final ``s`` and ``y - s z`` roundings add ``f ‖x̃‖∞`` with ``f = u + (1+u)γ_3``.
+   A plain Thomas solve, and a folded in-band entry (one more rounding of one
+   coefficient), stay below the same bound. Altogether::
 
-Any other combination of lengths (including one compact and one padded array)
-raises ``ValueError``.
+       ‖x̂ - x‖∞ ≤ E ‖x‖∞,   E = (3ηκ + f) / (1 - 3ηκ)  ≈ (12κ + 2) eps.
 
-Scaling. Each equation is first divided by the power of two nearest above its
-largest coefficient (row equilibration). The right-hand side is then scaled
-as a whole only where that loses nothing: when its largest entry is below 0.5
-it is multiplied by the power of two that brings that entry into [0.5, 1),
-which is exact; otherwise it is left alone. If that solve overflows, it is
-repeated once with the right-hand side divided by the power of two that
-brings its largest entry into [0.5, 1). The solution is multiplied back by the power used. Both the
-test below and the solve use this scaled system, so pivots are chosen on
-comparable rows and the test is independent of the units of each equation:
-``1e-310 · I x = 1e-310 · 1`` solves to ``x = 1``, and a finite solution near
-the overflow limit is not lost to an overflowing intermediate.
+Rejections, all derived:
 
-The row scaling is exact except where a coefficient lies more than the
-exponent range (about 1e-308) below the largest coefficient of its row: the
-scaled coefficient is then subnormal and loses digits. When that happens the
-solution is refined once: the residual is formed from the original
-coefficients, each product carrying its exponent separately so that nothing
-is rounded to the subnormal range, and the correction is solved with the
-same factorization. A solution component that depends on such a coefficient
-(``1e-299 · x0 + 2.9e17 · x3 = 9e-158`` next to ``x0 = 4.6e219``) is then
-correct to working precision instead of to the 8 digits the subnormal
-coefficient keeps. The refined solution is kept only if no equation
-is satisfied worse than before: each row's componentwise backward error
-``|d - A x|_i / (|d| + |A| |x|)_i`` (formed after dividing the row by its
-largest term, so that nothing overflows when ``x`` is near the overflow
-limit) must stay below the larger of twice its previous value and
-``1024 eps``, and the error of some row above that tolerance must at least
-halve.
-When the rounded coefficient made one component wrong by orders of
-magnitude, the correction can pass through a pivot row where it is the
-difference of large terms and spoil a component that was right; that row's
-error rises to order one and the unrefined solution is kept. Right-hand side entries are rounded likewise only when
-the scaled entry is subnormal; arithmetic on such an entry has the absolute
-precision 2**-1074, so a component computed from it can keep fewer digits
-(``x0 = -3.58e-308`` from ``d0 = 5.1e-322`` came back 5e-12 off, relative,
-once in 60 000 random systems). Scaling the right-hand side down — only
-in the repeated solve, after the first one overflowed — rounds only entries
-more than the exponent range below its largest one. The guarantee is
-normwise, as for any partially pivoted LU: solution components smaller than
-about ``eps · ‖x‖∞ · cond`` carry no guaranteed digits. For example, in
-``2 x1 = 6.5e-162``, ``1.7e18 x1 - 1.1e9 x2 = -5.7e109`` pivoting takes
-``x1`` from the second equation, where it is the difference of two terms of
-size 5.7e109; ``x1`` comes back as 4.9e75 instead of 3.25e-162, an error of
-``1e-25 · ‖x‖∞``. Refinement in working precision does not remove such an
-error, which only a different pivot order would avoid.
+- not strictly dominant, or a row sum that overflows ("too large");
+- ``E ≥ 1``, i.e. ``κ ≥ (1 - f) / (6η) ≈ 1.9e14``: no digit of the solution would
+  be guaranteed. ``1/δ`` bounds ``‖M⁻¹‖∞`` from above, so this can reject a
+  dominant matrix whose true conditioning is better; that is the accepted price;
+- the a priori bound on the intermediates, ``2(1+u)³ · max((1+κ) D, 2D/δ)`` (with
+  ``‖M‖∞`` for the ``z`` solve), overflows. By 2 and 3 the exact intermediates
+  stay below the max; ``E < 1`` lets computed ones exceed them by at most ``2(1+u)³``.
 
-Singularity test. The scaled matrix ``A`` is treated as singular when LAPACK meets an exact
-zero pivot or when its reciprocal condition number in the ∞-norm,
-``rcond = 1 / (‖A‖∞ ‖A⁻¹‖∞)``, is below ``N · eps`` (``eps`` = 2.2e-16 for
-float64). Partially pivoted LU has a backward error of order ``N · eps``, so
-the relative forward error of the computed solution is bounded by roughly
-``N · eps / rcond``; below the threshold that bound exceeds one and no digit
-of the solution is guaranteed.
+Underflow. No scaling is applied. A product or quotient that lands in the
+subnormal range carries an absolute error up to ``μ = 2⁻¹⁰⁷⁵`` (half the
+subnormal spacing 2⁻¹⁰⁷⁴; sums are then exact). Carried through the same steps,
+each solve gets an extra residual of at most ``μ (1 + 3‖A‖∞)(1 + ‖ĝ‖∞)`` per row
+and the update ``2μ``, which adds to the bound above::
 
-``‖A⁻¹‖∞`` is not computed exactly (that would cost O(N²)). The test uses the
-largest of three lower bounds, each of which can only make ``rcond`` larger
-than the truth, never smaller, so a matrix whose true ``rcond`` passes is not
-rejected:
+    ‖x̂ - x‖∞ ≤ (3ηκ + f) X + 2⁻¹⁰⁷⁴ (1 + (1 + 3‖M‖∞)(1 + 4X) / δ),
+    X = (‖x̂‖∞ + 2⁻¹⁰⁷⁴) / (1 - f),
 
-1. LAPACK's Hager–Higham estimate (``dgtcon``/``dgecon``). It is usually
-   within a small factor of ``‖A⁻¹‖∞`` but can miss it by many orders of
-   magnitude, e.g. on exactly singular matrices whose null vector is
-   orthogonal to the estimator's probe vectors.
-2. The smallest pivot. With ``A = P L U``, ``|L| ≤ 1`` and unit diagonal,
-   subtracting ``u_kk · P L e_k e_kᵀ`` (∞-norm ``|u_kk|``) makes ``A``
-   singular, so ``‖A⁻¹‖∞ ≥ 1 / min_k |u_kk|``. A pivot at rounding level
-   flags a singular matrix even when the right-hand side lies in its range.
-3. The solution itself: ``‖A⁻¹‖∞ ≥ ‖x‖∞ / ‖d‖∞`` for ``d ≠ 0``. A singular
-   system without a solution makes LU return ``‖x‖ ≈ ‖d‖ / eps``.
-
-Remaining limitation: all three are lower bounds. A matrix whose true
-``rcond`` is below ``N · eps`` is still accepted when the estimate falls
-short, every computed pivot stays above rounding level and ``d`` lies (to
-rounding) in the range of ``A`` — a consistent, nearly singular system. The
-returned ``x`` then satisfies ``A x ≈ d`` to a small backward error but is
-not unique, and its components along the near null space are not reliable.
-
-Only rows are equilibrated. A system that becomes well conditioned only after
-its columns are scaled too — typically one whose solution components differ
-by more than about ``1 / (N eps)`` in magnitude, such as ``x = (1, 1e300)``
-coupled through rows of ordinary size — has a row-equilibrated ``rcond``
-below ``N · eps`` and is rejected, although a column-scaled solve could
-return it accurately.
+where 2⁻¹⁰⁷⁴ = 2μ absorbs the ``(1 + O(u))`` factors: near the subnormal range
+the error is absolute, of order ``2⁻¹⁰⁷⁴ (1/δ + 3κ)(1 + 4‖x‖∞)``.
 """
 
+import math
 import numbers
-from collections.abc import Callable
-from typing import NamedTuple
 
 import numpy as np
-from scipy.linalg import lapack
 
 __all__ = ["TDMA", "solve_tridiagonal_with_entry"]
 
-_EPS = float(np.finfo(float).eps)
-_TINY = float(np.finfo(float).tiny)  # smallest normal double
-# A refinement step may leave a row's componentwise backward error up to this
-# (rounding level of a backward-stable tri-diagonal solve), see ``_refine``.
-_REFINE_ROW_TOLERANCE = 1024 * _EPS
-# Accepted normwise backward error of the Sherman–Morrison solution, in units
-# of N·eps; a backward-stable solve stays well below it.
-_RESIDUAL_TOL_FACTOR = 64.0
+_U = 2.0**-53  # unit roundoff of float64 (eps / 2)
 
 
-def _singular_threshold(n):
-    """Smallest reciprocal condition number accepted for an N×N matrix (N · eps)."""
-    return n * _EPS
+def _gamma(k):
+    return k * _U / (1.0 - k * _U)
+
+
+_ETA = 2.0 * (1.0 + _U) ** 2 * _gamma(4)  # backward error of one Thomas solve, per ‖A‖∞
+_FINAL = _U + (1.0 + _U) * _gamma(3)  # rounding of s = y_col / (1 + z_col) and y - s z
+_GROWTH = 2.0 * (1.0 + _U) ** 3  # computed intermediates over their exact bound when E < 1
+
+
+def _relative_error_bound(kappa):
+    """Return ``E = (3ηκ + f) / (1 - 3ηκ)``, or ``inf`` once ``E ≥ 1`` (see the module docstring)."""
+    t = 3.0 * _ETA * kappa
+    bound = (t + _FINAL) / (1.0 - t) if t < 1.0 else math.inf
+    return bound if bound < 1.0 else math.inf
 
 
 def _integer_value(value, name):
@@ -233,402 +201,92 @@ def _normalize_tridiagonal(a, b, c, d):
     return lower.copy(), main.copy(), upper.copy(), rhs.copy()
 
 
-class _Equilibrated(NamedTuple):
-    """A row-equilibrated system (see ``_equilibrate_rows``).
+def _check_system(lower, main, upper, rhs, entry):
+    """Raise ValueError for each rejection of the module docstring.
 
-    ``rhs`` is ``R d · 2**-rhs_exponent`` with the row scaling ``R =
-    diag(2**shift)``; ``rhs_top`` is the exponent that puts the largest entry
-    of ``R d`` into [0.5, 1) (``_normalized_rhs``). ``original`` holds the
-    unscaled ``(lower, main, upper, entry, rhs)``; ``rounded`` is True when a
-    scaled coefficient lost digits (it is subnormal or flushed to zero), in
-    which case the solution is refined (``_refine``).
+    ``entry`` is ``None`` or an off-band ``(row, col, value)``.
     """
-
-    lower: np.ndarray
-    main: np.ndarray
-    upper: np.ndarray
-    rhs: np.ndarray
-    value: float | None
-    rhs_exponent: int
-    rhs_top: int
-    shift: np.ndarray
-    original: tuple
-    rounded: bool
-
-    @property
-    def rhs_normalized(self):
-        """True when ``rhs`` already has its largest entry in [0.5, 1) (or is zero)."""
-        return self.rhs_exponent == self.rhs_top
-
-
-class _SolutionOverflow(np.linalg.LinAlgError):
-    """A solve produced non-finite values; with an unnormalized right-hand side it is retried."""
-
-
-def _scaled_rhs(rhs, shift, rhs_exponent):
-    """Return ``rhs · 2**(shift - rhs_exponent)``.
-
-    Entries below the subnormal range round to zero; entries beyond the
-    overflow limit become ``inf``, which makes the solve overflow and be
-    repeated with ``rhs_exponent = rhs_top`` (``_solve_scaled``).
-    """
-    with np.errstate(under="ignore", over="ignore"):
-        return np.ldexp(rhs, shift - rhs_exponent)
-
-
-def _equilibrate_rows(lower, main, upper, rhs, entry=None):
-    """Scale every equation by a power of two so that its largest coefficient lies in [0.5, 1).
-
-    The right-hand side is scaled with its row and then, as a whole, by
-    ``2**-rhs_exponent``: a vector whose largest entry is below 0.5 is scaled
-    up into [0.5, 1), which is exact; any other is left alone
-    (``rhs_exponent = 0``; all zero stays zero). The scaled system has the
-    solution ``x · 2**-rhs_exponent``. A coefficient or right-hand side entry
-    more than the exponent range below the largest coefficient of its row is
-    rounded at the subnormal level (module docstring); a right-hand side entry
-    that the row scaling takes beyond the overflow limit becomes ``inf`` and
-    makes the solve overflow. ``_normalized_rhs`` gives the same system with
-    the right-hand side scaled into [0.5, 1), for a solve that overflowed.
-
-    Parameters
-    ----------
-    lower, main, upper, rhs : np.ndarray
-        Compact tri-diagonal system (lengths N-1, N, N-1, N).
-    entry : tuple, optional
-        ``(row, col, value)`` of one extra coefficient; it counts towards the
-        size of its row and is scaled with it.
-
-    Returns
-    -------
-    _Equilibrated
-        Scaled ``lower``, ``main``, ``upper``, ``rhs``, ``value`` (None
-        without ``entry``) and ``rhs_exponent``.
-
-    Raises
-    ------
-    numpy.linalg.LinAlgError
-        If an equation has no non-zero coefficient (the matrix is singular).
-    """
-    row_max = np.abs(main)
-    row_max[1:] = np.maximum(row_max[1:], np.abs(lower))
-    row_max[:-1] = np.maximum(row_max[:-1], np.abs(upper))
-    if entry is not None:
-        row_max[entry[0]] = max(row_max[entry[0]], abs(entry[2]))
-    zero_rows = np.flatnonzero(row_max == 0.0)
-    if zero_rows.size:
-        raise np.linalg.LinAlgError(f"matrix is singular: row {int(zero_rows[0])} has no non-zero coefficient")
-    shift = -np.frexp(row_max)[1].astype(np.int64)
-    # Exponent of max_i |d_i| 2**shift_i, found from mantissas and exponents so that nothing overflows.
-    mantissa, exponent = np.frexp(np.abs(rhs))
-    total = np.where(mantissa > 0.0, exponent.astype(np.int64) + shift, np.int64(-(2**62)))
-    top = int(np.argmax(total))
-    # max_i |d_i| 2**shift_i lies in [2**(rhs_top - 1), 2**rhs_top).
-    rhs_top = int(total[top]) if mantissa[top] > 0.0 else 0
-    # Scale up into [0.5, 1) (exact); never down: an entry that overflows makes the
-    # solve overflow, and _solve_scaled repeats it with the vector scaled into [0.5, 1).
-    rhs_exponent = min(rhs_top, 0)
-    with np.errstate(under="ignore"):
-        value = None if entry is None else float(np.ldexp(float(entry[2]), int(shift[entry[0]])))
-        scaled = (np.ldexp(lower, shift[1:]), np.ldexp(main, shift), np.ldexp(upper, shift[:-1]))
-    # Scaling by a power of two is exact unless the result is subnormal (or flushed to zero).
-    rounded = any(
-        bool(np.any((orig != 0.0) & (np.abs(new) < _TINY)))
-        for orig, new in zip((lower, main, upper), scaled, strict=True)
-    )
-    if entry is not None and entry[2] != 0.0 and abs(value) < _TINY:
-        rounded = True
-    return _Equilibrated(
-        *scaled,
-        _scaled_rhs(rhs, shift, rhs_exponent),
-        value,
-        rhs_exponent,
-        rhs_top,
-        shift,
-        (lower, main, upper, entry, rhs),
-        rounded,
-    )
-
-
-class _Residual(NamedTuple):
-    """``eq.rhs - R A x`` row by row as ``normalized · 2**exponent`` (``_scaled_residual``)."""
-
-    normalized: np.ndarray
-    exponent: np.ndarray
-    row_errors: np.ndarray  # |d - A x|_i / (|d| + |A| |x|)_i, inf where it cannot be formed
-
-    @property
-    def backward_error(self):
-        """Componentwise backward error ``max_i row_errors_i`` (Oettli–Prager)."""
-        return float(self.row_errors.max())
-
-
-def _scaled_residual(eq, x):
-    """Residual of the scaled system for the scaled solution ``x``, from the original coefficients.
-
-    Each product ``2**shift_i · a_ij · x_j`` is formed from the mantissas and
-    exponents of ``a_ij`` and ``x_j`` with one rounding, so a coefficient that
-    the row scaling would have taken into the subnormal range enters with all
-    its digits; so does ``2**(shift_i - rhs_exponent) · d_i``. Every row is then divided by ``2**E_i``, ``E_i`` the binary
-    exponent of its largest term (right-hand side included), so that its
-    terms are at most 1 and neither the residual nor ``|d| + |A| |x|``
-    overflows, whatever the size of ``x``. The componentwise backward error
-    ``max_i |d - A x|_i / (|d| + |A| |x|)_i`` (Oettli–Prager) is formed from
-    these normalized rows; ``row_errors`` keeps it row by row.
-    """
-    lower, main, upper, entry, rhs = eq.original
-    shift = eq.shift
-    n = x.size
-    missing = np.int64(-(2**62))
-    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
-        mx, ex = np.frexp(x)
-        ex = ex.astype(np.int64)
-
-        def product(coef, m, e, sh):
-            mc, ec = np.frexp(coef)
-            return mc * m, ec.astype(np.int64) + e + sh
-
-        parts = [
-            (slice(None), *product(main, mx, ex, shift)),
-            (slice(1, None), *product(lower, mx[:-1], ex[:-1], shift[1:])),
-            (slice(None, -1), *product(upper, mx[1:], ex[1:], shift[:-1])),
-        ]
-        if entry is not None:
-            row, col, value = entry
-            m, e = product(np.float64(value), mx[col], ex[col], shift[row])
-            parts.append((slice(row, row + 1), np.atleast_1d(m), np.atleast_1d(e)))
-        # From the unscaled d as well: the row scaling may have flushed R d to zero.
-        rhs_m, rhs_e = np.frexp(rhs)
-        rhs_e = rhs_e.astype(np.int64) + shift - eq.rhs_exponent
-        exponent = np.where(rhs_m != 0.0, rhs_e, missing)
-        for where, m, e in parts:
-            exponent[where] = np.maximum(exponent[where], np.where(m != 0.0, e, missing))
-        exponent = np.where(exponent == missing, np.int64(0), exponent)
-        normalized = np.ldexp(rhs_m, rhs_e - exponent)
-        size = np.abs(normalized)
-        for where, m, e in parts:
-            t = np.ldexp(m, e - exponent[where])
-            normalized[where] -= t
-            size[where] += np.abs(t)
-        ratio = np.divide(np.abs(normalized), size, out=np.zeros(n), where=size > 0.0)
-    ratio = np.where(np.isfinite(normalized) & np.isfinite(ratio), ratio, np.inf)
-    return _Residual(normalized, exponent, ratio)
-
-
-def _correction(apply_inverse, residual):
-    """Solve for the residual ``normalized · 2**exponent`` without letting it overflow.
-
-    The residual is used as it is when it is finite; otherwise it is divided
-    by the power of two that brings its largest entry below 2**1022 and the
-    correction is multiplied back.
-    """
-    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
-        r = np.ldexp(residual.normalized, residual.exponent)
-        if np.all(np.isfinite(r)):
-            return apply_inverse(r)
-        m, e = np.frexp(residual.normalized)
-        top = int(np.max(np.where(m != 0.0, e.astype(np.int64) + residual.exponent, np.int64(-(2**62)))))
-        down = top - 1022
-        return np.ldexp(apply_inverse(np.ldexp(residual.normalized, residual.exponent - down)), down)
-
-
-def _refine(x, apply_inverse, eq):
-    """One step of iterative refinement against the unrounded coefficients (``_scaled_residual``).
-
-    ``apply_inverse(r)`` solves the scaled (rounded) system for ``r``. The
-    refined solution is returned only if no equation is satisfied worse than
-    before and one is satisfied better, judged row by row with the original
-    coefficients. A row is worse if its componentwise backward error exceeds
-    the larger of twice its value for ``x`` and ``_REFINE_ROW_TOLERANCE``
-    (twice: a component in the subnormal range moves the error of its row by
-    a unit of that range). A row is better if its error was above the
-    tolerance and at least halves. A correction that has to undo a large error in
-    one component can pass through a pivot row where it is the difference of
-    large terms and spoil another component that was right; that row's error
-    then rises to order one and ``x`` is kept. Rows whose exact solution lies
-    below the subnormal range have an error of order one for every
-    representable solution; they neither block nor force the step. When
-    every row that was off stays as far off, the step only moves the error
-    between components and ``x`` is kept.
-    """
-    residual = _scaled_residual(eq, x)
-    with np.errstate(over="ignore", invalid="ignore"):
-        refined = x + _correction(apply_inverse, residual)
-    if not np.all(np.isfinite(refined)):
-        return x
-    before = residual.row_errors
-    after = _scaled_residual(eq, refined).row_errors
-    worse = after > np.maximum(2.0 * before, _REFINE_ROW_TOLERANCE)
-    better = (before > _REFINE_ROW_TOLERANCE) & (after <= 0.5 * before)
-    return refined if not np.any(worse) and np.any(better) else x
-
-
-def _normalized_rhs(eq, rhs):
-    """Return ``eq`` with the right-hand side ``rhs`` (unscaled) scaled into [0.5, 1)."""
-    return eq._replace(rhs=_scaled_rhs(rhs, eq.shift, eq.rhs_top), rhs_exponent=eq.rhs_top)
-
-
-def _solve_scaled(attempt, eq, rhs, what):
-    """Run ``attempt(eq, final)`` and return its solution of the unscaled system.
-
-    ``attempt`` returns the scaled solution and a function that applies the
-    inverse of the scaled matrix, or raises ``_SolutionOverflow`` when its
-    solve leaves the floating-point range. If the right-hand side was not yet
-    normalized, the attempt is repeated once with it scaled into [0.5, 1)
-    (``final=True``). When the row scaling rounded a coefficient, the
-    solution is refined once (``_refine``).
-    """
-    try:
-        x, apply_inverse = attempt(eq, eq.rhs_normalized)
-    except _SolutionOverflow:
-        if eq.rhs_normalized:
-            raise
-        eq = _normalized_rhs(eq, rhs)
-        x, apply_inverse = attempt(eq, True)
-    if eq.rounded:
-        x = _refine(x, apply_inverse, eq)
-    return _unscale_solution(x, eq, what)
-
-
-def _unscale_solution(x, eq, what):
-    """Return ``x · 2**rhs_exponent``, or raise LinAlgError if the solution overflows."""
-    with np.errstate(over="ignore", under="ignore"):
-        x = np.ldexp(x, eq.rhs_exponent)
-    if not np.all(np.isfinite(x)):
-        raise np.linalg.LinAlgError(f"{what}: the solution exceeds the floating-point range")
-    return x
-
-
-class _Factorization(NamedTuple):
-    """An LU factorization with what the singularity test needs.
-
-    ``solve(rhs, transpose=False)`` returns ``A⁻¹ rhs`` (or ``A⁻ᵀ rhs``); it
-    is None when LAPACK met an exact zero pivot. ``anorm`` is ``‖A‖∞``.
-    ``inverse_norm`` is the larger of the LAPACK estimate of ``‖A⁻¹‖∞`` and
-    the pivot bound ``1 / min_k |u_kk|`` (module docstring); both are lower
-    bounds on ``‖A⁻¹‖∞``. It is ``inf`` when the factorization failed.
-    """
-
-    solve: Callable[..., np.ndarray] | None
-    anorm: float
-    inverse_norm: float
-
-
-def _inverse_norm_from(rcond_estimate, anorm, pivots):
-    """Combine the LAPACK rcond estimate and the pivot bound into a lower bound on ``‖A⁻¹‖∞``."""
-    smallest_pivot = float(np.abs(pivots).min())
-    if not (rcond_estimate > 0.0 and smallest_pivot > 0.0):
-        return np.inf
-    return max(1.0 / (rcond_estimate * anorm), 1.0 / smallest_pivot)
-
-
-def _dense_factor(matrix):
-    """LU-factor a dense matrix with LAPACK ``dgetrf`` and bound ``‖A⁻¹‖∞`` from below (``dgecon``, pivots)."""
-    anorm = float(np.abs(matrix).sum(axis=1).max())
-    lu, piv, info = lapack.dgetrf(matrix)
-    if info != 0 or not anorm > 0.0:
-        return _Factorization(None, anorm, np.inf)
-    rcond, info = lapack.dgecon(lu, anorm, norm="I")
-    if info != 0:
-        return _Factorization(None, anorm, np.inf)
-
-    def solve(rhs, transpose=False):
-        return lapack.dgetrs(lu, piv, rhs, trans=int(transpose))[0]
-
-    return _Factorization(solve, anorm, _inverse_norm_from(float(rcond), anorm, np.diag(lu)))
-
-
-def _tridiagonal_dense(lower, main, upper):
-    """Assemble the compact tri-diagonal matrix as a dense N×N array."""
-    return np.diag(main) + np.diag(lower, -1) + np.diag(upper, 1)
-
-
-def _tridiagonal_factor(lower, main, upper):
-    """LU-factor a compact tri-diagonal matrix and bound ``‖A⁻¹‖∞`` from below.
-
-    Uses LAPACK ``dgttrf`` (partial pivoting, O(N)) and ``dgtcon``; the
-    pivots are the diagonal ``d`` of the returned ``U``. SciPy's ``dgttrf``
-    wrapper rejects N < 3 (its second super-diagonal workspace has length
-    N-2), so 1×1 and 2×2 matrices go through ``dgetrf``/``dgecon``.
-    """
-    n = main.size
-    if n < 3:
-        return _dense_factor(_tridiagonal_dense(lower, main, upper))
-    # ∞-norm: row i holds lower[i-1], main[i] and upper[i].
-    anorm = float((np.abs(main) + np.r_[np.abs(upper), 0.0] + np.r_[0.0, np.abs(lower)]).max())
-    dl, d, du, du2, ipiv, info = lapack.dgttrf(lower, main, upper)
-    if info != 0 or not anorm > 0.0:
-        return _Factorization(None, anorm, np.inf)
-    rcond, info = lapack.dgtcon(dl, d, du, du2, ipiv, anorm, norm="I")
-    if info != 0:
-        return _Factorization(None, anorm, np.inf)
-
-    def solve(rhs, transpose=False):
-        return lapack.dgttrs(dl, d, du, du2, ipiv, rhs, trans="T" if transpose else "N")[0]
-
-    return _Factorization(solve, anorm, _inverse_norm_from(float(rcond), anorm, d))
-
-
-def _solver(solve, n):
-    """Wrap a LAPACK solve as ``r -> A⁻¹ r`` returning a flat float array."""
-    return lambda r: np.asarray(solve(r), dtype=float).reshape(n)
-
-
-def _with_solution_bound(inverse_norm, x, rhs):
-    """Raise a lower bound on ``‖A⁻¹‖∞`` with ``‖x‖∞ / ‖d‖∞`` for ``A x = d``, ``d ≠ 0``."""
-    rhs_norm = float(np.abs(rhs).max())
-    if rhs_norm > 0.0:
-        return max(inverse_norm, float(np.abs(x).max()) / rhs_norm)
-    return inverse_norm
-
-
-def _checked_solve(factorization, rhs, what):
-    """Apply a factorization, or raise LinAlgError if the matrix is singular to working precision."""
-    n = rhs.size
-    threshold = _singular_threshold(n)
-    solve, anorm, inverse_norm = factorization
-    if solve is None or not 1.0 / (anorm * inverse_norm) >= threshold:
-        raise np.linalg.LinAlgError(f"{what} is singular to working precision")
-    x = np.array(solve(rhs), dtype=float).reshape(n)
-    if not np.all(np.isfinite(x)):
-        raise _SolutionOverflow(f"{what} solve produced non-finite values")
-    rcond = 1.0 / (anorm * _with_solution_bound(inverse_norm, x, rhs))
-    if not rcond >= threshold:
-        raise np.linalg.LinAlgError(
-            f"{what} is singular to working precision "
-            f"(reciprocal condition number ≤ {rcond:.3g} < N·eps = {threshold:.3g})"
+    n = len(main)
+    norm, delta = 0.0, math.inf
+    for i in range(n):
+        off = [abs(lower[i - 1])] if i > 0 else []
+        if i < n - 1:
+            off.append(abs(upper[i]))
+        if entry is not None and i == entry[0]:
+            off.append(abs(entry[2]))
+        try:
+            row_sum = math.fsum([abs(main[i]), *off])
+            margin = math.fsum([abs(main[i]), *(-t for t in off)])
+        except OverflowError:
+            row_sum = math.inf
+        if not math.isfinite(row_sum):
+            raise ValueError(f"row {i} of the matrix: the coefficients are too large, their absolute sum overflows")
+        if not margin > 0.0:
+            raise ValueError(
+                f"row {i} of the matrix is not strictly diagonally dominant: "
+                f"|M[{i},{i}]| - sum of |off-diagonal| = {margin:.6g}"
+            )
+        norm, delta = max(norm, row_sum), min(delta, margin)
+    kappa = norm / delta
+    if _relative_error_bound(kappa) == math.inf:
+        raise ValueError(
+            f"||M||inf / min margin = {kappa:.3g} reaches the limit (1 - f) / (6 eta) = "
+            f"{(1.0 - _FINAL) / (6.0 * _ETA):.3g}: the error bound reaches 1, so no digit "
+            "of the solution would be guaranteed"
         )
+    big = max(abs(x) for x in rhs)
+    bound = _GROWTH * max((1.0 + kappa) * big, 2.0 * big / delta, norm if entry is not None else 0.0)
+    if not math.isfinite(bound):
+        raise ValueError(
+            f"the a priori bound on the solution and its intermediates ({bound:.3g}) "
+            "overflows: ||d||inf is too large for the smallest row margin"
+        )
+
+
+def _factor(lower, main, upper):
+    """Thomas factors: pivots ``β`` and multipliers ``c' = U / β`` (no pivoting)."""
+    beta, cp = [main[0]], []
+    for i in range(1, len(main)):
+        cp.append(upper[i - 1] / beta[i - 1])
+        beta.append(main[i] - lower[i - 1] * cp[i - 1])
+    return beta, cp
+
+
+def _substitute(lower, beta, cp, rhs):
+    """Forward and back substitution with the Thomas factors."""
+    n = len(beta)
+    x = [rhs[0] / beta[0]]
+    for i in range(1, n):
+        x.append((rhs[i] - lower[i - 1] * x[i - 1]) / beta[i])
+    for i in range(n - 2, -1, -1):
+        x[i] = x[i] - cp[i] * x[i + 1]
     return x
 
 
-def _solve_compact(lower, main, upper, rhs):
-    """Solve a validated compact tri-diagonal system with equilibrated, pivoted LU.
-
-    Raises
-    ------
-    numpy.linalg.LinAlgError
-        If the matrix is singular to working precision.
-    """
-    what = "tri-diagonal matrix"
-    eq = _equilibrate_rows(lower, main, upper, rhs)
-    factorization = _tridiagonal_factor(eq.lower, eq.main, eq.upper)
-
-    def attempt(eq, final):
-        return _checked_solve(factorization, eq.rhs, what), _solver(factorization.solve, main.size)
-
-    return _solve_scaled(attempt, eq, rhs, what)
+def _solve(lower, main, upper, rhs, entry=None):
+    """Solve the validated compact system, with an optional off-band ``(row, col, value)``."""
+    lower, main, upper, rhs = (v.tolist() for v in (lower, main, upper, rhs))
+    _check_system(lower, main, upper, rhs, entry)
+    beta, cp = _factor(lower, main, upper)
+    y = _substitute(lower, beta, cp, rhs)
+    if entry is not None:
+        row, col, value = entry
+        unit = [0.0] * len(main)
+        unit[row] = value
+        z = _substitute(lower, beta, cp, unit)
+        s = y[col] / (1.0 + z[col])
+        y = [yi - s * zi for yi, zi in zip(y, z, strict=True)]
+    return np.array(y)
 
 
 def TDMA(a, b, c, d):
-    """Solve a tri-diagonal linear system ``A x = d``.
+    """Solve a strictly row diagonally dominant tri-diagonal system ``A x = d``.
 
-    The rows are equilibrated by powers of two, the matrix is factored with
-    LAPACK's partially pivoted tri-diagonal LU (``dgttrf``) and solved with
-    ``dgttrs``, all O(N). For the diagonally dominant matrices of implicit
-    heat-balance schemes the result equals the Thomas algorithm to rounding;
-    unlike Thomas it stays accurate when a pivot is small or zero. A matrix
-    that is singular to working precision (reciprocal ∞-norm condition number
-    below ``N · eps`` by the bounds in the module docstring) raises instead of
-    returning a meaningless solution.
+    Thomas algorithm (Gaussian elimination without pivoting, O(N)). Narrowed
+    contract: ``main`` inverted any nonsingular matrix densely; this solver
+    accepts only strictly row diagonally dominant matrices, for which every
+    pivot is provably non-zero and the error bound of the module docstring
+    holds, and raises ``ValueError`` for everything else.
 
     Reference: https://doi.org/10.1016/j.ijheatmasstransfer.2017.09.057
     [Appendix B - Eq.(B7)]
@@ -644,156 +302,37 @@ def TDMA(a, b, c, d):
         Upper diagonal: length N-1 (compact) or N (padded, ``c[N-1]``
         ignored), ``A[i, i+1] = c[i]``. Must use the same convention as ``a``.
     d : array_like
-        Right-hand side, a 1-D array of length N. A column vector of shape
-        (N, 1) is rejected (it was accepted before the inputs were validated).
+        Right-hand side, a 1-D array of length N.
 
     Returns
     -------
     np.ndarray
-        Solution vector, shape (N,). The inputs are not modified.
+        Solution, shape (N,), with ``‖x̂ - x‖∞ ≤ E ‖x‖∞`` away from underflow
+        (module docstring). The inputs are not modified.
 
     Raises
     ------
     ValueError
         If an argument is complex (also inside an object array), non-numeric
-        or not one-dimensional, the lengths match neither convention, the
-        conventions of ``a`` and ``c`` differ, ``d`` has the wrong length, or
-        a coefficient is not finite.
-    numpy.linalg.LinAlgError
-        If the matrix is singular to working precision. The test rests on
-        lower bounds of ``‖A⁻¹‖``; see the module docstring for the
-        nearly singular, consistent systems it can still accept.
+        or not one-dimensional, the lengths match neither convention or each
+        other, a coefficient is not finite; if a row is not strictly
+        diagonally dominant (the message names it) or its absolute sum
+        overflows; if ``‖A‖∞ / min margin`` is so large that the error bound
+        reaches 1; or if the a priori bound on the solution overflows.
     """
-    return _solve_compact(*_normalize_tridiagonal(a, b, c, d))
-
-
-def _apply_with_entry(lower, main, upper, row, col, value, x):
-    """Return ``(A + value · e_row e_colᵀ) x`` for a compact tri-diagonal ``A``."""
-    y = main * x
-    y[:-1] += upper * x[1:]
-    y[1:] += lower * x[:-1]
-    y[row] += value * x[col]
-    return y
-
-
-def _sherman_morrison(lower, main, upper, rhs, row, col, value):
-    """Off-band update by Sherman–Morrison: the solution, or None when it cannot be trusted.
-
-    See ``_sherman_morrison_solver``, which also returns the update as a solver.
-    """
-    result = _sherman_morrison_solver(lower, main, upper, rhs, row, col, value)
-    return None if result is None else result[0]
-
-
-def _sherman_morrison_solver(lower, main, upper, rhs, row, col, value):
-    """Off-band update by Sherman–Morrison, or None when it cannot be trusted.
-
-    Returns ``(x, apply_inverse)``; ``apply_inverse(r)`` applies ``A'⁻¹`` with
-    the same ``z`` and ``δ`` (one more tri-diagonal solve).
-
-    Works on an equilibrated system. With ``A y = d``, ``A z = e_row``,
-    ``Aᵀ w = e_col`` and ``δ = 1 + value · z[col]``, the updated matrix
-    ``A' = A + value · e_row e_colᵀ`` has ``A'⁻¹ = A⁻¹ - (value / δ) z wᵀ`` and
-    ``x = y - (value · y[col] / δ) z``. Returns None, so that the caller
-    falls back to dense LU, when any of these fails:
-
-    - ``A`` passes the singularity test of the module docstring, with the
-      extra lower bounds ``‖A⁻¹‖∞ ≥ ‖y‖∞/‖d‖∞``, ``‖z‖∞`` (column ``row`` of
-      ``A⁻¹``) and ``‖w‖₁`` (row ``col`` of ``A⁻¹``);
-    - ``A'`` passes it with ``‖A'⁻¹‖∞`` taken as the largest of
-      ``‖A⁻¹‖∞ + |value| ‖z‖∞ ‖w‖₁ / |δ|`` (an upper bound if the estimate of
-      ``‖A⁻¹‖∞`` were exact) and the lower bounds ``‖z‖∞ / |δ|``,
-      ``‖w‖₁ / |δ|`` (``A'⁻¹ e_row = z / δ``, ``e_colᵀ A'⁻¹ = wᵀ / δ``) and
-      ``‖x‖∞ / ‖d‖∞``. Rounding leaves ``δ`` near ``eps`` instead of 0 when
-      ``A'`` is singular; these bounds then exceed ``1 / (N eps ‖A'‖∞)``;
-    - ``x`` satisfies the updated equations to a normwise backward error of
-      ``_RESIDUAL_TOL_FACTOR · N · eps``::
-
-          ‖A' x - d‖∞ ≤ tol · (‖A'‖∞ ‖x‖∞ + ‖d‖∞)
-
-    Raises ``_SolutionOverflow`` instead when ``y``, ``x`` or the residual
-    leave the floating-point range, which with a large right-hand side can
-    happen to a system that is solvable once ``d`` is scaled down.
-    """
-    n = main.size
-    threshold = _singular_threshold(n)
-    solve, anorm, inverse_norm = _tridiagonal_factor(lower, main, upper)
-    if solve is None:
-        return None
-    unit_row = np.zeros(n)
-    unit_row[row] = 1.0
-    unit_col = np.zeros(n)
-    unit_col[col] = 1.0
-    y = np.asarray(solve(rhs), dtype=float).reshape(n)
-    z = np.asarray(solve(unit_row), dtype=float).reshape(n)
-    w = np.asarray(solve(unit_col, transpose=True), dtype=float).reshape(n)
-    if not (np.all(np.isfinite(z)) and np.all(np.isfinite(w))):
-        return None
-    if not np.all(np.isfinite(y)):
-        raise _SolutionOverflow("Sherman–Morrison solve produced non-finite values")
-    z_norm = float(np.abs(z).max())
-    w_norm = float(np.abs(w).sum())
-    inverse_norm = max(_with_solution_bound(inverse_norm, y, rhs), z_norm, w_norm)
-    if not 1.0 / (anorm * inverse_norm) >= threshold:
-        return None
-    denom = 1.0 + value * z[col]
-    if not np.isfinite(denom) or denom == 0.0:
-        return None
-    with np.errstate(over="ignore", invalid="ignore"):
-        x = y - (value * y[col] / denom) * z
-    if not np.all(np.isfinite(x)):
-        raise _SolutionOverflow("Sherman–Morrison update produced non-finite values")
-    updated_inverse_norm = max(
-        inverse_norm + abs(value) * z_norm * w_norm / abs(denom),
-        z_norm / abs(denom),
-        w_norm / abs(denom),
-    )
-    updated_inverse_norm = _with_solution_bound(updated_inverse_norm, x, rhs)
-    row_sums = np.abs(main)
-    row_sums[:-1] += np.abs(upper)
-    row_sums[1:] += np.abs(lower)
-    row_sums[row] += abs(value)
-    updated_anorm = float(row_sums.max())
-    if not 1.0 / (updated_anorm * updated_inverse_norm) >= threshold:
-        return None
-    with np.errstate(over="ignore", invalid="ignore"):
-        # On x/8 and d/8 (exact up to subnormal rounding, irrelevant to a normwise test):
-        # the rows hold at most four coefficients of size ≤ 1, so nothing overflows
-        # even when x is near the overflow limit.
-        x8, rhs8 = x * 0.125, rhs * 0.125
-        residual = np.abs(_apply_with_entry(lower, main, upper, row, col, value, x8) - rhs8).max()
-        scale = updated_anorm * np.abs(x8).max() + np.abs(rhs8).max()
-    if not (np.isfinite(residual) and np.isfinite(scale)):
-        raise _SolutionOverflow("Sherman–Morrison residual left the floating-point range")
-    if residual > _RESIDUAL_TOL_FACTOR * threshold * scale:
-        return None
-
-    def apply_inverse(r):
-        v = np.asarray(solve(r), dtype=float).reshape(n)
-        return v - (value * v[col] / denom) * z
-
-    return x, apply_inverse
+    return _solve(*_normalize_tridiagonal(a, b, c, d))
 
 
 def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     """Solve ``(A + value · e_row e_colᵀ) x = d`` for tri-diagonal ``A``.
 
-    The extra coefficient may lie anywhere in the matrix. Inside the band it is
-    folded into the diagonals and the system is solved by ``TDMA``. Outside
-    the band the rows are equilibrated and the Sherman–Morrison identity is
-    used (three tri-diagonal solves for ``y``, ``z`` and ``w``, O(N), and a
-    fourth for the refinement step when equilibration rounded a coefficient,
-    see the module docstring) when the
-    tri-diagonal part and the updated matrix both pass the singularity test
-    of the module docstring and the result satisfies the updated equations to
-    a backward error of order ``N · eps`` (see ``_sherman_morrison``).
-    Otherwise — e.g. a singular tri-diagonal part whose update is well
-    conditioned — the updated matrix is assembled densely and solved with
-    LAPACK ``dgetrf``/``dgetrs`` under the same singularity test. That
-    fallback costs O(N²) memory and O(N³) time; a cyclic permutation matrix
-    (``b = 0``, ``a = 1``, extra coefficient 1 at ``(0, N-1)``) always takes
-    it. The closed-loop matrices of ``StratifiedTankTDMA`` are diagonally
-    dominant and stay on the O(N) path.
+    Inside the band the extra coefficient is folded into the diagonals and the
+    system is solved by ``TDMA``. Outside it, two Thomas solves with one
+    factorization give ``y = A⁻¹ d`` and ``z = A⁻¹ value·e_row`` and
+    ``x = y - z · y[col] / (1 + z[col])`` (Sherman–Morrison, O(N)). The whole
+    matrix, entry included, must be strictly row diagonally dominant; then
+    ``1 + z[col] > 0`` and the bound of the module docstring holds. The
+    closed-loop matrices of ``StratifiedTankTDMA`` are.
 
     Parameters
     ----------
@@ -813,11 +352,8 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     Raises
     ------
     ValueError
-        As ``TDMA``, or if ``row``/``col`` are not integers in range or
-        ``value`` is complex or not finite.
-    numpy.linalg.LinAlgError
-        If the updated matrix is singular to working precision (with the
-        limitation stated in the module docstring).
+        As ``TDMA`` for the matrix with the entry, or if ``row``/``col`` are not
+        integers in range or ``value`` is complex, not a scalar or not finite.
     """
     lower, main, upper, rhs = _normalize_tridiagonal(a, b, c, d)
     n = main.size
@@ -831,34 +367,14 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     if not np.isfinite(value):
         raise ValueError("extra coefficient value must be finite")
     if row == col:
-        main[row] += value
-        return _solve_compact(lower, main, upper, rhs)
-    if col == row - 1:
-        lower[col] += value
-        return _solve_compact(lower, main, upper, rhs)
-    if col == row + 1:
-        upper[row] += value
-        return _solve_compact(lower, main, upper, rhs)
-    what = "tri-diagonal matrix with the extra coefficient"
-    eq = _equilibrate_rows(lower, main, upper, rhs, (row, col, value))
-    dense = []  # the dense factorization, built at most once
-
-    def attempt(eq, final):
-        try:
-            result = _sherman_morrison_solver(eq.lower, eq.main, eq.upper, eq.rhs, row, col, eq.value)
-        except _SolutionOverflow:
-            if not final:
-                raise  # retried with the right-hand side scaled into [0.5, 1)
-            result = None  # overflow with a normalized right-hand side: the update is unreliable
-        if result is not None:
-            return result
-        if not dense:
-            matrix = _tridiagonal_dense(eq.lower, eq.main, eq.upper)
-            matrix[row, col] += eq.value
-            dense.append(_dense_factor(matrix))
-        return _checked_solve(dense[0], eq.rhs, what), _solver(dense[0].solve, n)
-
-    return _solve_scaled(attempt, eq, rhs, what)
+        main[row] = float(main[row]) + value  # Python float: an overflow becomes inf, caught as too large
+    elif col == row - 1:
+        lower[col] = float(lower[col]) + value
+    elif col == row + 1:
+        upper[row] = float(upper[row]) + value
+    else:
+        return _solve(lower, main, upper, rhs, (row, col, value))
+    return _solve(lower, main, upper, rhs)
 
 
 def _add_loop_advection_terms(a, b, c, d, in_idx, out_idx, G_loop, Q_loop):
