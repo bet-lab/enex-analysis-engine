@@ -5,6 +5,8 @@ tabulated flow range the polynomials extrapolate to negative efficiency or
 power. These tests fix the documented domain rules instead.
 """
 
+import math
+
 import numpy as np
 import pytest
 from hypothesis import given, settings
@@ -271,3 +273,22 @@ def test_pump_power_at_zero_pressure_rise_is_zero():
     """A zero pressure rise is a valid operating point: no hydraulic work, 0 W."""
     assert PUMP.get_power(PUMP.pump1, 0.001, 0.0) == 0.0
     assert PUMP.get_power(PUMP.pump2, 0.0, 0.0) == 0.0
+
+
+# --- F7: breakpoint slope ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("slope", [math.nan, math.inf, -math.inf, np.float32("nan"), np.float64("inf")], ids=repr)
+@pytest.mark.parametrize("name", ["fan1", "fan2", "fan3"])
+def test_a_non_finite_breakpoint_slope_is_a_value_error_naming_it(name, slope):
+    with pytest.raises(ValueError, match="slope"):
+        FAN.monotone_breakpoints(getattr(FAN, name), slope)
+
+
+@pytest.mark.parametrize("slope", [-1e4, -250.0, -1e-3, 0.0, 400.0, 5e5])
+@pytest.mark.parametrize("name", ["fan1", "fan2", "fan3"])
+def test_finite_breakpoint_slopes_including_negative_ones_still_work(name, slope):
+    points = FAN.monotone_breakpoints(getattr(FAN, name), slope)
+    assert points == sorted(points)
+    assert points[0] == 0.0
+    assert all(math.isfinite(q) for q in points)

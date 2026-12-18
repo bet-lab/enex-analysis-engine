@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass
 from functools import cache
 
@@ -244,9 +245,13 @@ class Fan:
         ``slope`` [W/(m3/s)] is converted to a Python ``float`` first: with a
         NumPy ``float16`` slope of 400 the affinity breakpoint of fan 1 was
         computed in float16 (0.38701171875 instead of 0.38706478885 m3/s), so
-        the piece around it was not monotone.
+        the piece around it was not monotone.  A NaN or infinite ``slope`` raises
+        :class:`ValueError` naming it (it failed inside the linear algebra of the
+        root finder); a negative finite slope, as for cooling, is valid.
         """
         slope = as_python_float("slope", slope)
+        if not math.isfinite(slope):
+            raise ValueError(f"Fan.monotone_breakpoints: slope must be finite, got {slope!r} W/(m3/s)")
         q_min, q_max = _flow_domain(fan)
         points = {0.0, q_min, q_max}
         E_min = self.get_power(fan, q_min)
