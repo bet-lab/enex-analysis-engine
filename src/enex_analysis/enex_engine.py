@@ -592,17 +592,32 @@ def _air_exergy(dV, T, T_K, difference, T0, T0_K, stream, hp):
     of ``x`` and none below ``|x|`` of about 2e-16 (an outlet 10 K below the
     dead state at ``T0 = 1e20`` °C had an exergy of 0).
 
+    Each branch forms the exergy per unit ``c_a*rho_a*dV`` in kelvin and takes
+    its product with ``c_a``, ``rho_a`` and ``dV`` as the exact value rounded
+    once (:func:`product_quotient`; the series branch includes the square and
+    the division by ``T0_K`` in that product): ``(T - T0) - T0_K*log1p(x)``
+    for ``x > 0.5`` (within ``[0, T - T0]``), ``(T - T0)**2/T0_K*S(x)``, and
+    ``(T - T0) - T0_K*ln(T_K/T0_K)`` for ``x <= -0.5``.  Multiplied out from
+    the left, ``c_a*rho_a*dV*T0_K`` could be subnormal before the large factor
+    ``x - log1p(x)`` scaled its error up: air at 1e281 °C leaving the outdoor
+    coil against a dead state 5.7e-14 K above absolute zero had
+    ``c_a*rho_a*dV*T0_K = 1.13e-319`` and an exergy of 3.97367e-25 W, 1.7e-5
+    above 3.97360e-25 W.  The per-flow exergy of the ratio branch can pass
+    1.8e308 K although the product does not; it is then formed scaled by
+    2**-64 (:func:`_scaled_difference`), and the log of a ratio below the
+    smallest normal float64 is the difference of the logs (:func:`_log_of_ratio`).
+
     A stream with no flow carries no exergy: ``dV == 0`` (Off) returns 0 before
     the logarithm (room air with ``T0 = 1e20`` °C raised "math domain error" in
     Off).  A flowing stream whose ``x`` is not finite raises :class:`ValueError`
     naming the ``stream`` of ``hp`` and its temperatures.
 
     For ``x <= -0.5`` (air at most half the dead-state temperature in kelvin) the
-    logarithm is taken of the ratio itself, ``x - ln(T_K/T0_K)``: ``1 + x`` keeps
+    logarithm is taken of the ratio itself, ``(T - T0) - T0_K*ln(T_K/T0_K)``: ``1 + x`` keeps
     only the digits of the ratio above the float64 spacing at 1, and at ``T0 =
     2e17`` °C cooling ``Q_r_int = 1e-13`` W returned ``X_eff = 1.794`` (0.8404
-    with the ratio).  For ``x > 0.5`` ``x - log1p(x)`` is kept: the two differ by
-    more than a quarter of ``x`` there.  ``T_K`` needs no check: the cold outlet air is no colder
+    with the ratio).  For ``x > 0.5`` ``log1p(x)`` is kept: ``x - log1p(x)`` is
+    more than 0.189 of ``x`` there (``1 - 2*ln(1.5)`` at ``x = 0.5``).  ``T_K`` needs no check: the cold outlet air is no colder
     than the refrigerant, whose kelvin value :func:`_set_kelvin` requires positive.
 
     A finite ``x`` can still give an exergy that is not finite: the product
@@ -622,23 +637,68 @@ def _air_exergy(dV, T, T_K, difference, T0, T0_K, stream, hp):
             f"(flow {dV} m3/s, Q_r_int={hp.Q_r_int} W)"
         )
     if x > 0.5:
-        form = "x - log1p(x)"
-        exergy = c_a * rho_a * dV * T0_K * (x - math.log1p(x))
+        # In [0, T - T0]: T0_K*log1p(x) is below T0_K*x.
+        form = "(T - T0) - T0_K*log1p(x)"
+        exergy = product_quotient((c_a, rho_a, dV, difference - T0_K * math.log1p(x)))
     elif x > -0.5:
-        form = "(T - T0)**2/T0_K/x**2*(x - log1p(x)), the series"
-        square = product_quotient((difference, difference), (T0_K,))
-        exergy = c_a * rho_a * dV * (square * _log1p_remainder_over_r_squared(x))
+        form = "(T - T0)**2/T0_K*(x - log1p(x))/x**2, the series"
+        series = _log1p_remainder_over_r_squared(x)
+        exergy = product_quotient((c_a, rho_a, dV, difference, difference, series), (T0_K,))
     else:
         # 1 + x keeps only the digits of T_K/T0_K above the float64 spacing at 1: take the log of the ratio.
-        form = "x - ln(T_K/T0_K)"
-        exergy = c_a * rho_a * dV * T0_K * (x - math.log(T_K / T0_K))
+        form = "(T - T0) - T0_K*ln(T_K/T0_K)"
+        per_flow, scale = _scaled_difference(difference, T0_K, _log_of_ratio(T_K, T0_K))
+        exergy = product_quotient((c_a, rho_a, dV, per_flow, scale))
     if not math.isfinite(exergy):
         raise ValueError(
             f"{type(hp).__name__}: the exergy of the {stream} air at T={T} °C relative to the dead state "
-            f"T0={T0} °C (T0_K={T0_K} K), c_a*rho_a*dV*T0_K*({form}) with x = (T - T0)/T0_K = {x!r}, "
+            f"T0={T0} °C (T0_K={T0_K} K), c_a*rho_a*dV*({form}) with x = (T - T0)/T0_K = {x!r}, "
             f"is {exergy!r}, not a finite float64 (flow {dV!r} m3/s, Q_r_int={hp.Q_r_int} W)"
         )
     return exergy
+
+
+# 2**64: scales a per-flow difference whose terms pass the float64 range (see _scaled_difference).
+_PER_FLOW_SCALE = 2.0**64
+
+
+def _scaled_difference(a, b, c):
+    """``(d, s)`` with ``d*s`` the value of ``a - b*c`` [K] and ``s`` 1 or 2**64 (an exact power of two).
+
+    A per-flow exergy ``a - b*c`` (``b = T0_K`` times a logarithm) can pass 1.8e308 K although its product with
+    ``c_a*rho_a*dV`` is an ordinary float64.  Then ``a`` and ``b`` are divided by 2**64 first, which is exact except for
+    an ``a`` below 4e-289 K, negligible against ``b*c`` beyond 1.8e308 K, and ``s`` is passed to
+    :func:`product_quotient` with the other factors.
+    """
+    value = a - b * c
+    if math.isfinite(value):
+        return value, 1.0
+    return a / _PER_FLOW_SCALE - (b / _PER_FLOW_SCALE) * c, _PER_FLOW_SCALE
+
+
+def _sum_of_products(first, second):
+    """The sum of :func:`product_quotient` of the two ``(factors, divisors)`` pairs ``first`` and ``second``.
+
+    Where a term overflows although the sum may not (two terms of opposite sign beyond 1.8e308 W gave ``inf - inf =
+    nan``), both terms are taken with the extra factor 2**-64, added, and the sum scaled back by 2**64 (exact, or
+    the infinity of the sum's sign where the sum itself overflows).  The second term of a coil change is at most
+    ``c_a*rho_a*dV*T0_K`` times a logarithm of at most 1500, so its scaled value is finite.
+    """
+    a, b = (product_quotient(factors, divisors) for factors, divisors in (first, second))
+    if math.isfinite(a) and math.isfinite(b):
+        return a + b
+    a, b = (product_quotient((*factors, 1.0 / _PER_FLOW_SCALE), divisors) for factors, divisors in (first, second))
+    return (a + b) * _PER_FLOW_SCALE
+
+
+def _log_of_ratio(a, b):
+    """``ln(a/b)`` for positive ``a`` and ``b``: the log of the quotient, or ``ln(a) - ln(b)`` where the quotient is
+    below the smallest normal float64 and has lost digits (a 5.7e-14 K inlet against ``T0_K = 1e308`` K has a ratio of
+    5.7e-322 with two significant digits; the difference of the logs is then beyond 708 and keeps its precision)."""
+    ratio = a / b
+    if ratio >= sys.float_info.min:
+        return math.log(ratio)
+    return math.log(a) - math.log(b)
 
 
 # 1/(k + 2), k = 0..59: r - log1p(r) = r*r*sum_k (-r)**k/(k + 2).  For |r| <= 0.5 the terms after the 60th add
@@ -682,13 +742,17 @@ def _air_exergy_change(dV, T_in, D, T_out_K, T0, T0_K, stream, hp):
     The outdoor inlet is the dead state, so its first term is exactly 0 and the exhaust change ``T0_K*g(r)`` is never
     negative: the direct form gave -2.41e-41 W instead of +1.07e-43 W for 4.9e-16 K at ``T0 = 0`` °C.  For ``r > 0.5``
     both terms of the split grow like ``r*T0_K`` while the change grows like ``T0_K*ln(r)``, so the direct form is
-    kept there.  The first term ``D*(T_in - T0)/T_in_K`` is taken from :func:`product_quotient`, so it underflows or
-    overflows only with its value: a quotient or a ratio ``r`` formed first can overflow or round to a subnormal (the
-    ratio -2.6e-324 of air cooled by 2.6e-18 K at an inlet 1e306 C below a 3e306 C dead state rounds to -4.94e-324,
-    and ``r*(T_in - T0)`` came out 9.88e-18 K instead of 5.2e-18 K).  Against 100-digit values of ``(T_in, D, T0)``
-    taken as exact, the largest error in units of ``eps*max(|T_in - T0|, |T_out - T0|, |D|)`` was 0.25, 0.45 and
+    kept there.  Each term is taken with its factor ``c_a*rho_a*dV`` as the exact value rounded once
+    (:func:`product_quotient`), the first ``c_a*rho_a*dV*D*(T_in - T0)/T_in_K`` and the series term
+    ``c_a*rho_a*dV*T0_K*D**2/T_in_K**2*S(r)``, so a term underflows or overflows only with its value: a quotient or a
+    ratio ``r`` formed first can overflow or round to a subnormal (the ratio -2.6e-324 of air cooled by 2.6e-18 K at an
+    inlet 1e306 C below a 3e306 C dead state rounds to -4.94e-324, and ``r*(T_in - T0)`` came out 9.88e-18 K instead
+    of 5.2e-18 K), and so can a per-flow term before its product with ``c_a*rho_a*dV``.  Where a term overflows
+    although the change may not, the terms are added scaled (:func:`_sum_of_products`); the per-flow difference
+    ``D - T0_K*log1p(r)`` is scaled where it passes 1.8e308 K (:func:`_scaled_difference`).  Against 100-digit values of ``(T_in, D, T0)``
+    taken as exact, the largest error in units of ``eps*max(|T_in - T0|, |T_out - T0|, |D|)`` was 0.21, 0.43 and
     1.18 for ordinary inputs, inlets within 1 K of the dead state and changes across it (1.64, 1.71 and 2.01 for ``D -
-    T0_K*log1p(r)``), similar far from the dead state (0.39 against 0.40) and the same near 0 K, where both take the
+    T0_K*log1p(r)``), similar far from the dead state (0.34 against 0.40) and the same near 0 K, where both take the
     ratio of the same outlet kelvin value.
 
     Each stream exergy can be far larger than the change, so the change is not their difference.  A stream with no
@@ -702,16 +766,18 @@ def _air_exergy_change(dV, T_in, D, T_out_K, T0, T0_K, stream, hp):
     r = D / T_in_K
     if r > 0.5:
         form = "D - T0_K*log1p(r)"
-        per_flow = D - T0_K * math.log1p(r)
+        per_flow, scale = _scaled_difference(D, T0_K, math.log1p(r))
+        change = product_quotient((c_a, rho_a, dV, per_flow, scale))
     else:
-        first = product_quotient((D, T_in - T0), (T_in_K,))
+        # Each term with the factor c_a*rho_a*dV, rounded once: a per-flow term formed first can be subnormal.
+        first = ((c_a, rho_a, dV, D, T_in - T0), (T_in_K,))
         if r > -0.5:
             form = "D*(T_in - T0)/T_in_K + T0_K*(r - log1p(r))"
-            per_flow = first + (T0_K * r) * (r * _log1p_remainder_over_r_squared(r))
+            remainder = ((c_a, rho_a, dV, T0_K, D, D, _log1p_remainder_over_r_squared(r)), (T_in_K, T_in_K))
         else:
             form = "D*(T_in - T0)/T_in_K + T0_K*(r - ln(T_out_K/T_in_K))"
-            per_flow = first + T0_K * (r - math.log(T_out_K / T_in_K))
-    change = c_a * rho_a * dV * per_flow
+            remainder = ((c_a, rho_a, dV, T0_K, r - _log_of_ratio(T_out_K, T_in_K)), ())
+        change = _sum_of_products(first, remainder)
     if not math.isfinite(change):
         raise ValueError(
             f"{type(hp).__name__}: the exergy change of the {stream} air from T_in={T_in} °C by D={D!r} K "
@@ -795,10 +861,10 @@ def _refrigerant_exergy(hp, heat, name):
 
     The exergy of heat at ``T_r`` is ``heat*(1 - T0_K/T_r_K)``; written as ``heat*(T_r - T0)/T_r_K`` its offset from
     the dead state is formed from the inputs (:func:`_offset_from_dead_state`) and the product and quotient are
-    rounded once from their exact value (:func:`product_quotient`).  From the stored kelvin temperatures the offset was lost where
-    the refrigerant temperature rounds to the dead state: cooling at ``T0 = 1e40`` °C and ``Q_r_int = 1e-16`` W with
-    ``dT_r_ext = 2e20`` K stores ``T_r_ext_K = T0_K``, ``X_r_ext`` was 0 instead of 82.6 W and the outdoor
-    destruction -20.62 W instead of +61.98 W.
+    rounded once from their exact value (:func:`product_quotient`).  From the stored kelvin temperatures the offset was
+    lost where the refrigerant temperature rounds to the dead state: cooling at ``T0 = 1e40`` °C and ``Q_r_int =
+    1e-16`` W with ``dT_r_ext = 2e20`` K stores ``T_r_ext_K = T0_K``, ``X_r_ext`` was 0 instead of 82.6 W and the
+    outdoor destruction -20.62 W instead of +61.98 W.
     """
     return product_quotient((heat, _offset_from_dead_state(hp, name)), (getattr(hp, f"{name}_K"),))
 

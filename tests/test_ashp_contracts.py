@@ -7,6 +7,7 @@ pin idempotency and outdoor-temperature consistency.
 
 import math
 import re
+import sys
 from decimal import Decimal, getcontext, localcontext
 from fractions import Fraction
 from typing import Any
@@ -784,6 +785,22 @@ def test_a_derived_temperature_that_overflows_is_rejected_naming_it(cls, params,
 
 _DESTRUCTIONS = ("X_c_int", "X_c_r", "X_c_ext", "X_c_exh", "X_c")
 
+# Unit roundoff of float64 and the relative factor 16*eps of the air-flow balance bound.
+U = 2.0**-53
+BALANCE_TOLERANCE = 2.0**-48
+
+
+def _excess_bound(model: Any) -> float:
+    """The bound on ``X_eff - 1`` and ``-X_c/X_in`` at a COP at or below the exact Carnot COP: ``beta + 10*u``.
+
+    ``beta = 16*eps*(Q_r_int + E_fan_int + c_a*rho_a*dT_a_int*dV_int)/|Q_a_int|`` is the largest relative excess of
+    the heat the indoor air carries over the indoor air heat ``Q_a_int`` that the flow balance admits, and ``X_out``
+    scales with the carried heat; ``10*u`` counts the roundings of the inlet and dead-state kelvin values, the two
+    terms of the change and their sum, the compressor power, the two additions of ``X_in`` and the quotient."""
+    carried = c_a * rho_a * model.dT_a_int * model.dV_int
+    beta: float = BALANCE_TOLERANCE * (model.Q_r_int + model.E_fan_int + carried) / abs(model.Q_a_int)
+    return beta + 10 * U
+
 
 @pytest.mark.parametrize(
     ("T0", "expected"),
@@ -896,10 +913,19 @@ def test_a_coil_change_far_from_the_dead_state_is_computed_from_the_temperature_
     assert model.X_eff <= 1.0
     for name in _DESTRUCTIONS:
         assert getattr(model, name) >= 0.0, name
-    # The published flow exergies are 9.3e17 W: the internal unit closes within one of their spacings, not exactly.
+    # The published flow exergies are 9.3e17 W, each within 1.5 of its float64 spacings (128 W) of the 90-digit
+    # value at the model's flow; the internal unit closes within a few of those spacings, not exactly.
+    spacing = math.ulp(model.X_a_int_in)
+    with localcontext() as context:
+        context.prec = 90
+        T0_K = Decimal(model.T0) + Decimal(273.15)
+        room = Decimal(model.T_a_room) - Decimal(model.T0)
+        for name, offset in (("X_a_int_in", room), ("X_a_int_out", room - Decimal(delta))):
+            want = _decimal_stream_exergy(model.dV_int, offset, T0_K + offset, T0_K)
+            assert abs(getattr(model, name) - want) <= 1.5 * spacing, name
     entry = model.exergy_balance["internal unit"]
     residual = sum(entry["in"].values()) - sum(entry["con"].values()) - sum(entry["out"].values())
-    assert abs(residual) <= math.ulp(model.X_a_int_in)
+    assert abs(residual) <= 4 * spacing
 
 
 def test_air_cooled_to_near_absolute_zero_takes_the_log_of_the_kelvin_ratio():
@@ -1329,7 +1355,7 @@ _EXERGY_RESULTS = (
 
 def test_an_air_exergy_that_overflows_is_named_and_a_rerun_keeps_no_x_eff():
     """Cooling at ``T_a_room = 1e306`` C with ``dT_r_int = 1e306`` K and ``COP_ref = 2e304`` runs at COP 0.7626 with a
-    finite ``x = 3.277e303`` at the indoor inlet, but ``c_a*rho_a*dV*T0_K*(x - log1p(x))`` overflows: both indoor air
+    finite ``x = 3.277e303`` at the indoor inlet, but ``c_a*rho_a*dV*((T - T0) - T0_K*log1p(x))`` overflows: both indoor air
     exergies were inf, ``X_c_int``, ``X_c`` and ``X_eff`` NaN, and the exergy balance was published."""
     model = AirSourceHeatPump_cooling()
     model.system_update()
@@ -1339,7 +1365,7 @@ def test_an_air_exergy_that_overflows_is_named_and_a_rerun_keeps_no_x_eff():
         ValueError,
         match=re.escape(
             "AirSourceHeatPump_cooling: the exergy of the indoor-unit inlet air at T=1e+306 °C relative to the dead "
-            "state T0=32.0 °C (T0_K=305.15 K), c_a*rho_a*dV*T0_K*(x - log1p(x)) with x = (T - T0)/T0_K = "
+            "state T0=32.0 °C (T0_K=305.15 K), c_a*rho_a*dV*((T - T0) - T0_K*log1p(x)) with x = (T - T0)/T0_K = "
             "3.2770768474520733e+303, is inf, not a finite float64"
         ),
     ) as raised:
@@ -1589,8 +1615,13 @@ def test_a_coil_change_whose_offset_ratio_is_subnormal_keeps_its_first_term(dT_a
     assert model.X_c == pytest.approx(float(Decimal(model.X_in) - change), rel=1e-12, abs=0)
     for name, value in expected.items():
         assert getattr(model, name) == pytest.approx(value, rel=1e-6, abs=0), name
-    assert model.X_eff <= 1.0
-    for name in _DESTRUCTIONS:
+    # The model's flow carries the indoor heat to within the balance bound, so the indoor destruction at that flow is
+    # -1.4e-16 of its terms exactly (2.6e-18 K); the rounded values stay within the bound of an efficiency near 1.
+    bound = _excess_bound(model)
+    assert model.X_eff <= 1.0 + bound
+    assert model.X_c_int >= -bound * model.X_in_int
+    assert model.X_c >= -bound * model.X_in
+    for name in ("X_c_r", "X_c_ext", "X_c_exh"):
         assert getattr(model, name) >= 0.0, name
 
 
@@ -1920,6 +1951,136 @@ def test_a_cop_below_a_subnormal_carnot_limit_is_accepted():
     assert model.COP == 5e-324
     assert Fraction(model.COP) <= _exact_carnot(model)
     assert model.X_c_r > 0.0
+
+
+_HOT_AIR = {
+    "T0": -273.1499999999999,
+    "T_a_room": 1e281,
+    "dT_r_int": 2e280,
+    "dT_a_ext": 2e281,
+    "dT_r_ext": 3e281,
+    "Q_r_int": 1e-25,
+    "COP_ref": 1e279,
+}
+
+
+@pytest.mark.parametrize("dT_a_int", [1e279, 1e280], ids=["1e279 K", "1e280 K"])
+def test_the_exergy_of_air_far_above_the_dead_state_takes_its_per_flow_value_first(dT_a_int):
+    """Cooling room air at 1e281 C against a dead state 5.7e-14 K above absolute zero: the outdoor inlet is the dead
+    state, so the outdoor outlet's flow exergy ``X_a_ext_out`` equals the change ``X_out_ext``.  Multiplied out from
+    the left, ``c_a*rho_a*dV*T0_K`` rounded to the subnormal 1.13e-319 before ``x - log1p(x)`` (x = 3.5e294) scaled its
+    error up: ``X_a_ext_out`` was 3.973669e-25 W against 3.973600e-25 W, 1.7e-5 off, and the indoor flows 3e-6.  The
+    per-flow exergy ``(T - T0) - T0_K*log1p(x)`` is formed first and its product with ``c_a``, ``rho_a`` and ``dV``
+    rounded once.  The three flow exergies match 120-digit Decimals at the model's flows."""
+    model = _model(AirSourceHeatPump_cooling, _HOT_AIR | {"dT_a_int": dT_a_int})
+    model.system_update()
+    with localcontext() as context:
+        context.prec = 120
+        kelvin = Decimal(273.15)
+        T0 = Decimal(model.T0)
+        T0_K = T0 + kelvin
+        for name, flow, T in (
+            ("X_a_int_in", model.dV_int, Decimal(model.T_a_room)),
+            ("X_a_int_out", model.dV_int, Decimal(model.T_a_room) - Decimal(model.dT_a_int)),
+            ("X_a_ext_out", model.dV_ext, T0 + Decimal(model.dT_a_ext)),
+        ):
+            want = _decimal_stream_exergy(flow, T - T0, T + kelvin, T0_K)
+            assert getattr(model, name) == pytest.approx(want, rel=2.5e-16, abs=0), name
+    assert model.X_a_ext_out == pytest.approx(model.X_out_ext, rel=2.5e-16, abs=0)
+
+
+def test_a_stream_whose_kelvin_ratio_is_subnormal_takes_the_difference_of_the_logs():
+    """Room air 5.7e-14 K above absolute zero against ``T0 = 1e308`` C has a kelvin ratio of 5.7e-322, a subnormal
+    with two significant digits, and ``ln`` of it was 6.2e-7 off (both indoor flow exergies 1.6436512e23 W).  Below
+    the smallest normal float64 the log of the ratio is ``ln(T_K) - ln(T0_K)``; the flow exergies match 120-digit
+    Decimals at the model's flow."""
+    model = _model(
+        AirSourceHeatPump_cooling,
+        {
+            "T0": 1e308,
+            "T_a_room": -273.1499999999999,
+            "Q_r_int": 2.2250738585072014e-308,
+            "dT_a_int": 1e-20,
+            "dT_r_int": 2e-20,
+            "dT_a_ext": 1e16,
+            "dT_r_ext": 2e16,
+            "COP_ref": 9.390529491805485e-16,
+        },
+    )
+    model.system_update()
+    assert model.T_a_int_in_K / model.T0_K < sys.float_info.min
+    with localcontext() as context:
+        context.prec = 120
+        kelvin = Decimal(273.15)
+        T0 = Decimal(model.T0)
+        for name, T in (
+            ("X_a_int_in", Decimal(model.T_a_room)),
+            ("X_a_int_out", Decimal(model.T_a_room) - Decimal(model.dT_a_int)),
+        ):
+            want = _decimal_stream_exergy(model.dV_int, T - T0, T + kelvin, T0 + kelvin)
+            assert getattr(model, name) == pytest.approx(want, rel=2.5e-16, abs=0), name
+
+
+def test_a_stream_exergy_whose_per_flow_value_passes_float64_is_formed_scaled():
+    """Room air at 20 C against ``T0 = 1.7e308`` C: the per-flow exergy ``(T - T0) - T0_K*ln(T_K/T0_K)`` is 1.2e311
+    K, past float64, while the indoor inlet carries 1.2e10 W at its 8e-305 m3/s.  The per-flow value is then formed
+    scaled by 2**-64 and the scale passed to the rounded product; the indoor flow exergies match 120-digit Decimals."""
+    model = _model(
+        AirSourceHeatPump_cooling,
+        {
+            "T0": 1.7e308,
+            "T_a_room": 20.0,
+            "Q_r_int": 1e-300,
+            "dT_a_ext": 1e305,
+            "dT_r_ext": 1.1e305,
+            "COP_ref": 2.2960333313738173,
+        },
+    )
+    model.system_update()
+    with localcontext() as context:
+        context.prec = 120
+        kelvin = Decimal(273.15)
+        T0 = Decimal(model.T0)
+        assert (Decimal(model.T_a_room) - T0) - (T0 + kelvin) * (
+            (Decimal(model.T_a_room) + kelvin) / (T0 + kelvin)
+        ).ln() > Decimal(sys.float_info.max)
+        for name, T in (
+            ("X_a_int_in", Decimal(model.T_a_room)),
+            ("X_a_int_out", Decimal(model.T_a_room) - Decimal(model.dT_a_int)),
+        ):
+            want = _decimal_stream_exergy(model.dV_int, T - T0, T + kelvin, T0 + kelvin)
+            assert getattr(model, name) == pytest.approx(want, rel=2.5e-16, abs=0), name
+
+
+@pytest.mark.parametrize(("dT_a_int", "load"), [(0.07, 100.0), (0.1, 50.0)])
+def test_a_coil_change_whose_per_flow_series_term_is_subnormal_is_rounded_once(dT_a_int, load):
+    """Cooling at ``T0 = T_a_room = 1e306`` C: the indoor inlet is the dead state, so the change is the series term
+    ``c_a*rho_a*dV*T0_K*D**2/T_in_K**2*S(r)`` alone.  Per unit flow it is ``D**2/T0_K``, 4.9e-309 K for 0.07 K, a
+    subnormal, while the change is 1.3e-306 W.  Formed per unit flow first it carried the subnormal spacing (3.1e-16
+    relative); taken with ``c_a*rho_a*dV`` as one product rounded once, the change matches the 700-digit Decimal at
+    the model's flow and dead-state kelvin value to the float64 rounding."""
+    from enex_analysis.tmhp.cop import calc_ASHP_cooling_COP
+
+    model = _model(
+        AirSourceHeatPump_cooling,
+        {"T0": 1e306, "T_a_room": 1e306, "dT_a_int": dT_a_int, "Q_r_int": load},
+    )
+    model._derive_temperatures()
+    per_rated = calc_ASHP_cooling_COP(model.T_a_int_out_K, model.T_a_ext_in_K, load, model.Q_r_max, 1.0)
+    model.COP_ref = 3.0 / per_rated
+    model.system_update()
+    assert dT_a_int**2 / model.T0_K < sys.float_info.min
+    with localcontext() as context:
+        context.prec = 700
+        d = -Decimal(dT_a_int)
+        T0_K = Decimal(model.T0_K)
+        want = (
+            Decimal(c_a)
+            * Decimal(rho_a)
+            * Decimal(model.dV_int)
+            * (d - T0_K * (1 + d / Decimal(model.T_a_int_in_K)).ln())
+        )
+    assert model.X_out_int == pytest.approx(float(want), rel=U, abs=0)
 
 
 def _decimal_stream_exergy(dV: float, offset: Decimal, T_K: Decimal, T0_K: Decimal) -> float:
