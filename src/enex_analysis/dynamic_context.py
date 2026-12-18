@@ -1012,17 +1012,22 @@ def check_makeup_against_bypass(
         C + dt·UA − dt·d(Q_sub + P)/dT
 
     With a constant inlet, ``P = ρc D (T_t − T_c)(T_in − T_c)/(T − T_c)`` and
-    ``−dt dP/dT = ρc dt D (T_t − T_c)(T_in − T_c)/(T − T_c)²``, positive
-    whenever ``T_in ≥ T_c``; a device inlet ``T_in(T)`` adds
+    ``−dt dP/dT = ρc dt D (T_t − T_c)(T_in − T_c)/(T − T_c)²``, nonnegative
+    whenever ``T_in ≥ T_c`` (zero at ``T_in = T_c``, where the slope is
+    still at least ``C + dt·UA > 0``); a device inlet ``T_in(T)`` adds
     ``−ρc dt dV_in dT_in/dT``, so its ``P`` must not rise with ``T`` either
     (see :class:`Subsystem`).  A level-band refill adds a constant flow into
     the missing volume, which adds a further nonnegative slope; with a fixed
     makeup flow or without makeup the withdrawal terms cancel, and below the
     target the valve draws the full (or capped, constant) flow, so the
     balance increases on every branch.  Strict increase gives at most one
-    root; that one exists when the balance is continuous and changes sign
-    over the solver's bracket (not checked in advance: a device heat that
-    jumps can step over zero, and the residual check then stops the run).
+    root.  Continuity and a sign change over the solver's bracket suffice
+    for that root to exist; continuity is not required in advance and is
+    not checked: a device heat that jumps can step over zero, and the run
+    then stops only if the residual at the accepted end temperature exceeds
+    the energy tolerance (a jump of 2e-5 W, from +1e-5 to −1e-5 W at the
+    start temperature of a lossless tank without draw, is accepted at
+    −0.036 J within the 0.266 J tolerance; a 1 kW jump is rejected).
     With makeup colder than the bypass ``−dt dP/dT`` is negative and the
     balance can cross zero three times: the same inputs would admit several
     end states (e.g. 49.98 °C and 32.91 °C after an hour from 50 °C with a
