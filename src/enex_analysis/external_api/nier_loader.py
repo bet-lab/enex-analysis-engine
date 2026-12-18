@@ -55,7 +55,11 @@ CACHE_DIR = Path("00_data/.api_cache")
 # rows spelling the temperature differently replaced by interpolated values, an answer whose
 # repeated times were collapsed keeping the first row, an inf filled between extreme values,
 # or only the first rows of an interrupted write; they are never read.
-CACHE_VERSION = "v9"
+# v10: files written by v9 may hold a row without the temperature field (``M38 `` for ``M38``)
+# read as a missing reading and filled by interpolation, or a fill between sub-second times
+# weighted by float hours since the first row (2 instead of 5 between 2 and 8 one nanosecond
+# either side, after a row months earlier); they are never read.
+CACHE_VERSION = "v10"
 # The measurement-time layouts the service is known to use, as (fields, how they are read).
 # An answer must use exactly one of them; any other field (``updateTime``, ...) is ignored.
 TIME_SCHEMES: tuple[tuple[tuple[str, ...], str], ...] = (
@@ -174,6 +178,24 @@ def _values(items: list[dict], field: str) -> pd.Series:
     return pd.Series([row.get(field) for row in items], dtype=object)
 
 
+def _require_in_every_row(items: list[dict], field: str, role: str) -> None:
+    """Raise ``ValueError`` naming ``field`` and the 0-based rows that do not carry it.
+
+    Presence is checked on the row objects themselves, not on a table of all
+    fields: a row whose ``field`` holds ``null`` carries it (a missing
+    reading), a row without the name (or with another spelling such as
+    ``"M38 "``) does not.
+    """
+    absent = [position for position, row in enumerate(items) if field not in row]
+    if absent:
+        shown = ", ".join(str(i) for i in absent[:5]) + (f" and {len(absent) - 5} more" if len(absent) > 5 else "")
+        raise ValueError(
+            f"NIER {role} field '{field}' is absent from row {shown} (0-based positions in the response); every "
+            "row must carry it under exactly this name (a null value is a missing reading, an absent field is not "
+            "read as one)."
+        )
+
+
 def _parts(values: pd.Series) -> pd.Series:
     """Return each value as stripped text, ``""`` where it is missing (``None``, NaN) or blank."""
     absent = values.isna().to_numpy()
@@ -235,13 +257,16 @@ def _parse_timestamps(items: list[dict]) -> pd.DatetimeIndex:
     anything whose name merely contains "date" or "time") is read.
 
     Raises ``ValueError`` when the answer uses none or more than one scheme
-    (see :func:`_time_scheme`), a date or hour field is missing
+    (see :func:`_time_scheme`), a row does not carry every field of the
+    scheme (named with the row positions), a date or hour field is missing
     or blank (checked separately, before they are joined, and named with the
     row positions), a time is not a full date and time (a clock or a date
     alone is never completed), or a time cannot be placed (see
     :func:`~enex_analysis.external_api._quality.to_local_index`).
     """
     fields = _time_scheme(_field_names(items))
+    for field in fields:
+        _require_in_every_row(items, field, "measurement-time")
     if len(fields) == 2:
         # Each part is checked on its own: a blank hour must not be padded to "00" (midnight).
         for field in fields:
@@ -262,7 +287,9 @@ def build_nier_frame(
     items:
         Row dictionaries with the fields of one time scheme
         (:data:`TIME_SCHEMES`) and one water-temperature field, the same in
-        every row: ``M38``, ``m38`` or ``ITEM_TEMP`` (°C).
+        every row: ``M38``, ``m38`` or ``ITEM_TEMP`` (°C). Every row carries
+        each of these fields under exactly that name; ``null`` is a missing
+        reading.
     station_code:
         Used only in messages.
     max_gap_hours:
@@ -287,7 +314,10 @@ def build_nier_frame(
     ValueError
         If no temperature field, or more than one of ``M38``, ``m38`` and
         ``ITEM_TEMP``, occurs in the rows (rows are never merged across
-        names), every reading is missing, the answer does not use exactly one
+        names), a row does not carry the temperature field or a field of the
+        time scheme (the message names the field and the 0-based rows; checked
+        on the row objects, so an absent field is not read as a missing
+        reading), every reading is missing, the answer does not use exactly one
         time scheme, a date or hour field is blank, a time is missing, is not
         a full date and time or cannot be placed, a time occurs more than once
         (see :func:`~enex_analysis.external_api._quality.require_unique_times`),
@@ -306,6 +336,7 @@ def build_nier_frame(
             f"in every row (found: {found}); rows spelled differently are not merged."
         )
     (temp_col,) = present
+    _require_in_every_row(items, temp_col, "water-temperature")
 
     stamps = _parse_timestamps(items)
     if days is not None:
@@ -360,9 +391,11 @@ def get_nier_water_temp(
     frame; caches written by earlier format versions, including v3 files that
     may hold over-bridged gaps, v4 files that may hold unchecked values, v6
     files that may hold a repeated page, completed times or rows outside the
-    requested days, v7 files that may hold a misread ``msr_dt`` and v8 files
+    requested days, v7 files that may hold a misread ``msr_dt``, v8 files
     that may hold times read from ``updateTime``, merged temperature fields,
-    collapsed repeated times or ``inf``, are not reused) and may issue HTTP
+    collapsed repeated times or ``inf``, and v9 files that may hold a row
+    without the temperature field filled by interpolation or a sub-second
+    fill weighted by an earlier row, are not reused) and may issue HTTP
     requests. On a cache hit no key is needed and nothing is requested. The
     file is written to a temporary name and renamed when complete, so an
     interrupted write leaves no cache behind. Nothing is written when the

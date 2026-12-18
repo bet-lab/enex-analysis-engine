@@ -497,7 +497,7 @@ def test_slash_dates_are_normalized_for_the_cache_and_the_request(kma_http, nier
     nier_loader.get_nier_water_temp("2024/01/01", "2024/01/02")
     params = http_n.calls[0]["params"]
     assert (params["startDate"], params["endDate"]) == ("20240101000000", "20240102235959")
-    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v9_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
+    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v10_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
 
 
 def test_unparseable_date_is_a_value_error(kma_http):
@@ -1845,6 +1845,78 @@ def test_failed_cache_write_keeps_the_old_file_and_leaves_no_temporary(tmp_path,
             _quality.write_cache_atomically(frame, path)
     assert path.read_bytes() == before
     assert sorted(p.name for p in tmp_path.iterdir()) == ["cache.csv"]
+
+
+# --------------------------------------------- NIER fields present in every row
+
+
+@pytest.mark.parametrize(
+    "middle",
+    [{"M38 ": "6"}, {}, {"m38 ": "6", "remark": "x"}],
+    ids=["name-with-a-space", "no-temperature-field", "other-fields-only"],
+)
+def test_nier_row_without_the_temperature_field_is_refused_naming_it(nier_http, tmp_path, middle):
+    """Every row must carry the chosen temperature field: a row without ``M38`` is refused, not read as missing.
+
+    Before, the field was looked up in the union of all rows' fields, so a
+    middle row spelled ``"M38 "`` counted as a missing reading and its 6 °C
+    was replaced by an interpolated 3 °C, and cached.
+    """
+    rows = [
+        {"msrDate": "2024-01-01 00:00", "M38": "2"},
+        {"msrDate": "2024-01-01 01:00", **middle},
+        {"msrDate": "2024-01-01 02:00", "M38": "4"},
+    ]
+    nier_http([nier_page(rows)])
+    with pytest.raises(ValueError, match=r"temperature field 'M38' is absent from row 1 \(0-based"):
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_nier_null_reading_under_the_right_name_is_a_missing_value(nier_http):
+    """``M38: null`` carries the field: the reading is missing, flagged and, in a short gap, filled."""
+    rows = [
+        {"msrDate": "2024-01-01 00:00", "M38": "2"},
+        {"msrDate": "2024-01-01 01:00", "M38": None},
+        {"msrDate": "2024-01-01 02:00", "M38": "4"},
+    ]
+    nier_http([nier_page(rows)])
+    df = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert df["Ts_C"].tolist() == [2.0, 3.0, 4.0]
+    assert df["Ts_missing"].tolist() == [False, True, False]
+    assert df["Ts_filled"].tolist() == [False, True, False]
+
+
+@pytest.mark.parametrize(
+    ("middle", "field"),
+    [
+        ({"msrDate": "2024-01-01"}, "msrTime"),
+        ({"msrDate": "2024-01-01", "msrTime ": "1"}, "msrTime"),
+        ({"msrdate": "2024-01-01", "msrTime": "1"}, "msrDate"),
+    ],
+    ids=["hour-absent", "hour-name-with-a-space", "date-in-lower-case"],
+)
+def test_nier_row_without_a_field_of_the_time_scheme_is_refused_naming_it(nier_http, tmp_path, middle, field):
+    """Every row must carry every field of the answer's time scheme under its exact name."""
+    rows = [
+        {"msrDate": "2024-01-01", "msrTime": "0", "M38": "2"},
+        {**middle, "M38": "6"},
+        {"msrDate": "2024-01-01", "msrTime": "2", "M38": "4"},
+    ]
+    nier_http([nier_page(rows)])
+    with pytest.raises(ValueError, match=rf"measurement-time field '{field}' is absent from row 1 \(0-based"):
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_nier_v9_cache_is_not_reused(nier_http, tmp_path):
+    """NIER v9 files may hold a row without the temperature field filled by interpolation; they are never read."""
+    (tmp_path / "nier_v9_S04005_2024-01-01_2024-01-01_gap3.0.csv").write_text(
+        "datetime,Ts_C,Ts_K,Ts_missing,Ts_filled\n2024-01-01 00:00:00+09:00,3.0,276.15,True,True\n"
+    )
+    http = nier_http([nier_page([nier_item(h, h + 1.0) for h in range(3)])])
+    df = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert len(http.calls) == 1 and df["Ts_C"].tolist() == [1.0, 2.0, 3.0]
 
 
 # ------------------------------------------------ out-of-range dates are named

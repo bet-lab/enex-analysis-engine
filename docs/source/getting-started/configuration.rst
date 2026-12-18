@@ -152,7 +152,11 @@ of two (``msrDate`` and ``msr_dt``), raises ``ValueError`` naming the time
 fields found; no other field (``updateTime``, any name that merely contains
 "date" or "time") is read as the measurement time. The NIER water temperature
 is ``M38``, ``m38`` or ``ITEM_TEMP``, and exactly one of these names may occur
-in an answer; rows spelling it differently are refused, not merged. A clock
+in an answer; rows spelling it differently are refused, not merged. Every row
+must carry the fields of the time scheme and the temperature field under
+exactly those names: a row without one (for example ``"M38 "`` instead of
+``M38``) raises ``ValueError`` naming the field and the row positions, while a
+``null`` value under the right name is a missing reading. A clock
 alone (``11:00``), a date alone (``2024-01-01``) or a bare hour is never
 completed with the run date or midnight. Every time must also fall, after
 conversion to Asia/Seoul, on one of the requested days (``start_date`` to
@@ -180,7 +184,7 @@ of the rows has a ``tm`` time field raises ``ValueError`` saying so. Nothing is
 cached when a loader raises. A cache file is written under a temporary name in
 the cache directory and renamed when complete, so a write that fails part-way
 (a full disk) leaves no cache file behind and the next call fetches again.
-Cache files carry the format version in their name (``v8`` for KMA, ``v9`` for
+Cache files carry the format version in their name (``v8`` for KMA, ``v10`` for
 NIER); files of earlier versions are never read, because they may hold
 answers the current checks refuse. They are read back with their times parsed
 as ISO 8601 entry by entry, so fractional seconds survive the round trip.
