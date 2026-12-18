@@ -280,7 +280,10 @@ class _Exergy(_Heater):
 
     def calc_exergy(self, df, T0_K):
         return SubsystemExergy(
-            columns={self.column: df["dt [s]"] * 0 + self.value}, X_tot_add=10.0, X_in_tank_add=10.0 - self.value
+            columns={self.column: df["dt [s]"] * 0 + self.value},
+            Xc=self.value,
+            X_tot_add=10.0,
+            X_in_tank_add=10.0 - self.value,
         )
 
 

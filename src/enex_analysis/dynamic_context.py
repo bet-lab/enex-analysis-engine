@@ -193,6 +193,17 @@ class ControlState:
     makeup_plan: MakeupPlan | None = None
 
 
+DESTRUCTION_TOL_W: float = 1e-6
+"""Round-off tolerance [W] for a destruction that must not be negative.
+
+A declared subsystem destruction (:attr:`SubsystemExergy.Xc`) or a PV
+charge-controller, battery or inverter destruction below
+``−DESTRUCTION_TOL_W`` stops the run.  The fifth review's sweep (573 runs,
+27,746 rows) found −1.968e-11 W as the lowest destruction of any column,
+round-off of balances of kilowatt terms; 1e-6 W leaves five orders of
+magnitude to that and is far below any destruction a real device produces."""
+
+
 @dataclass(frozen=True)
 class SubsystemExergy:
     """Subsystem-specific exergy results merged by the host model.
@@ -201,6 +212,14 @@ class SubsystemExergy:
     ----------
     columns : dict[str, pd.Series]
         Exergy columns to append (key = column name).
+    Xc : pd.Series | float
+        The subsystem's own exergy destruction [W], a Series on the run's
+        piece rows (same index) or a number; required, so a ``calc_exergy``
+        that leaves it out fails with ``TypeError`` instead of dropping a
+        term.  It must be finite and not negative beyond
+        :data:`DESTRUCTION_TOL_W`; the host checks it on every run.  A model
+        that publishes a system destruction total adds it there exactly once
+        per piece (``EB_PV_ESS``: ``Xc_sub``, then ``Xc_sys_tot``).
     X_tot_add : pd.Series | float
         Purchased exergy added to the system input ``X_tot [W]`` (e.g. pump electricity).
     X_in_tank_add : pd.Series | float
@@ -210,6 +229,7 @@ class SubsystemExergy:
     """
 
     columns: dict
+    Xc: object
     X_tot_add: object = 0.0
     X_in_tank_add: object = 0.0
     X_out_tank_add: object = 0.0
@@ -258,9 +278,14 @@ class Subsystem(Protocol):
     key ``"solved"`` of the step dict (keys ``T_tank_K``, ``dV_tank_w_in``,
     ``dV_tank_w_out``, ``T_tank_w_in_K``).
 
-    A subsystem whose ``calc_exergy`` is missing or returns ``None`` is treated
-    as an electrical load dissipated inside the tank: its electricity is the
-    exergy it delivers to the tank, and its heat must equal its electricity.
+    ``calc_exergy`` returns a :class:`SubsystemExergy` whose required
+    ``Xc`` is the subsystem's own exergy destruction [W] (finite, not
+    negative beyond :data:`DESTRUCTION_TOL_W`; checked on every run, the
+    message names the subsystem).  A subsystem whose ``calc_exergy`` is
+    missing or returns ``None`` is treated as an electrical load dissipated
+    inside the tank: its electricity is the exergy it delivers to the tank,
+    its heat must equal its electricity, and its destruction is part of
+    ``Xc_tank`` (it declares none of its own).
     """
 
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
@@ -467,6 +492,20 @@ def hour_window_schedule(windows: Sequence[tuple[float, float]]) -> PeriodicSche
         b = round(min(24.0, max(0.0, float(end))) * 3600.0, 6)
         out.append((a, b, 1.0))
     return PeriodicSchedule.from_windows(out, SECONDS_PER_DAY)
+
+
+def check_hour_windows(name: str, windows: Sequence[tuple[float, float]]) -> None:
+    """Check configured operating windows as :func:`hour_window_schedule` reads them.
+
+    Raises
+    ------
+    ValueError
+        If a window is not a pair of finite hours; the message names ``name``.
+    """
+    try:
+        hour_window_schedule([(float(a), float(b)) for a, b in windows])
+    except (TypeError, ValueError) as err:
+        raise ValueError(f"{name}: {err}") from None
 
 
 def window_fraction(windows: Sequence[tuple[float, float]], t_s: float, dt: float) -> float:
@@ -959,16 +998,23 @@ def tank_mass_energy_residual(
     )
 
 
-def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepState:
+def _solve_fixed_source(inputs: TankStepInputs, Q_source: float, at_K: float | None = None) -> TankStepState:
     """Solve the step for a fixed heat-source rate and verify the accepted state.
 
-    Brackets the energy residual (expanding until it changes sign), finds the
-    root with Brent's method and then re-checks the *unscaled* residuals and
-    the physical level bounds.  A root on the valve's mixing branch that the
-    temperature cannot resolve (mains just below the target, see
-    :func:`_solve_on_valve_fraction`) is located again in the valve hot
-    fraction before the check; every other step is accepted exactly as the
-    temperature solve found it.
+    Brackets the energy residual (expanding until it changes sign), finds a
+    root with Brent's method and then makes sure it is the root reachable
+    from the start state (:func:`_earlier_root_bracket`): the valve can make
+    the balance non-monotonic in the end temperature, and a bracket that
+    holds several roots may converge to one the tank cannot reach.  When an
+    earlier root exists, the step is solved again inside the first bracket
+    from the start.  With ``at_K`` (the thermostat bound of a cut-off step,
+    where the balance with ``Q_source`` is zero by construction) the root at
+    ``at_K`` is taken instead: when the wide bracket converged elsewhere,
+    the state is evaluated at ``at_K`` itself and checked like any other.  A root on the
+    valve's mixing branch that the temperature cannot resolve (mains just
+    below the target, see :func:`_solve_on_valve_fraction`) is located again
+    in the valve hot fraction.  The accepted state is then re-checked
+    against the *unscaled* residuals and the physical level bounds.
 
     Raises
     ------
@@ -999,14 +1045,15 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     else:
         raise RuntimeError("tank solver could not bracket the end temperature from below")
 
-    T_end, info = brentq(f, lo, hi, xtol=1e-9, maxiter=200, full_output=True)
-    if not getattr(info, "converged", False):
-        raise RuntimeError(f"tank solver did not converge: {info}")
-    state = tank_mass_energy_residual(float(T_end), inputs, Q_source)
     tank = inputs.tank
     tol_e = 1e-9 * tank.heat_capacity(inputs.level_start) * inputs.T_start_K + 1e-6
-    if not abs(state.r_energy) <= tol_e:
-        state = _solve_on_valve_fraction(inputs, Q_source, hi) or state
+    state = _solve_in_bracket(inputs, Q_source, f, lo, hi, tol_e)
+    if at_K is None:
+        earlier = _earlier_root_bracket(inputs, f, state.T_end_K, lo, hi, tol_e)
+        if earlier is not None:
+            state = _solve_in_bracket(inputs, Q_source, f, *earlier, tol_e)
+    elif not abs(state.T_end_K - at_K) <= CUTOFF_TOL_K:
+        state = tank_mass_energy_residual(at_K, inputs, Q_source)
     if not abs(state.r_energy) <= tol_e:
         raise RuntimeError(
             f"tank energy residual {state.r_energy:.3e} J exceeds {tol_e:.3e} J at T = {state.T_end_K:.6f} K"
@@ -1018,7 +1065,111 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     return state
 
 
-def _solve_on_valve_fraction(inputs: TankStepInputs, Q_source: float, T_hi_K: float) -> TankStepState | None:
+def _solve_in_bracket(
+    inputs: TankStepInputs, Q_source: float, f: Any, a: float, b: float, tol_e: float
+) -> TankStepState:
+    """Root of the energy residual ``f`` between ``a`` and ``b`` (a sign change), not yet checked.
+
+    Brent's method in the temperature; a root on the mixing branch that it
+    leaves outside the energy tolerance ``tol_e`` is located again in the
+    valve hot fraction (:func:`_solve_on_valve_fraction`).  ``a == b`` is a
+    root at that temperature.
+
+    Raises
+    ------
+    RuntimeError
+        If the root finder reports non-convergence.
+    """
+    if a == b:
+        return tank_mass_energy_residual(a, inputs, Q_source)
+    lo, hi = min(a, b), max(a, b)
+    T_end, info = brentq(f, lo, hi, xtol=1e-9, maxiter=200, full_output=True)
+    if not getattr(info, "converged", False):
+        raise RuntimeError(f"tank solver did not converge: {info}")
+    state = tank_mass_energy_residual(float(T_end), inputs, Q_source)
+    if not abs(state.r_energy) <= tol_e:
+        state = _solve_on_valve_fraction(inputs, Q_source, hi, lo) or state
+    return state
+
+
+REACHABLE_SCAN_RATIO: float = 1.02
+"""Spacing of the reachability scan on the valve's mixing branch: consecutive
+samples differ by 2 % in ``T − T_mains`` (see :func:`_earlier_root_bracket`)."""
+REACHABLE_SCAN_MAX: int = 1000
+"""Most samples of one reachability scan (the spacing widens beyond it)."""
+
+
+def _valve_regime_bound(inputs: TankStepInputs) -> float | None:
+    """End temperature [K] where the valve leaves the tank-only regime, or ``None``.
+
+    With a service demand and the mains below the target the valve draws
+    tank water alone (hot fraction 1) up to ``T = T_target`` and mixes above
+    it; otherwise its hot fraction does not depend on the tank temperature.
+    """
+    if inputs.dV_mix_req > 0 and inputs.T_sup_K < inputs.T_mix_target_K:
+        return inputs.T_mix_target_K
+    return None
+
+
+def _earlier_root_bracket(
+    inputs: TankStepInputs, f: Any, T_root: float, lo: float, hi: float, tol_e: float
+) -> tuple[float, float] | None:
+    """Bracket of the root reachable from the start state when it is not ``T_root``, else ``None``.
+
+    Why: the step balance ``r(T)`` is monotonic in the end temperature on
+    the valve's tank-only regime (hot fraction 1, ``T ≤ T_target``), but on
+    the mixing regime the withdrawal ``α(T) D`` falls as the tank warms, and
+    with makeup colder than the mains bypass ``r`` can turn back and cross
+    zero three times.  One Brent bracket then converges to any of them,
+    e.g. 53.64 °C with almost no withdrawal for a tank that can only reach
+    31.50 °C while it draws its full flow.  The root the tank reaches is the
+    first zero of ``r`` from the start temperature in the direction the
+    balance moves it (``r(T_start) < 0``: warming): the backward-Euler state
+    connected to the start state.
+
+    Method: walk from ``T_start`` towards ``T_root`` (or towards the bracket
+    end ``lo``/``hi`` when ``T_root`` lies on the wrong side) and look for an
+    earlier sign change of ``r`` beyond the energy tolerance: at the regime
+    bound ``T_target`` (the tank-only part is monotonic, so its sign there
+    settles it) and on the mixing part at samples spaced
+    :data:`REACHABLE_SCAN_RATIO` apart in ``T − T_mains``.  Two roots closer
+    than one sample spacing are not resolved.  Without a mixing regime
+    (:func:`_valve_regime_bound`) the balance is monotonic and ``T_root`` is
+    the only root.
+
+    Result: ``(a, b)`` with a sign change of ``r`` between them and none
+    before ``a`` (``a == b`` when the start state already balances), or
+    ``None`` when ``T_root`` is the reachable root.  No side effects.
+    """
+    T_t = _valve_regime_bound(inputs)
+    if T_t is None:
+        return None
+    T_s = inputs.T_start_K
+    r_s = f(T_s)
+    if r_s == 0.0:
+        return None if T_root == T_s else (T_s, T_s)
+    up = r_s < 0.0
+    wrong_side = T_root == T_s or (T_root > T_s) != up
+    far = (hi if up else lo) if wrong_side else T_root
+    a, b = min(T_s, far), max(T_s, far)
+    points = [T_t] if a < T_t < b else []
+    x0, x1 = max(a, T_t) - inputs.T_sup_K, b - inputs.T_sup_K
+    if x1 > x0:
+        n = min(REACHABLE_SCAN_MAX, math.ceil(math.log(x1 / x0) / math.log(REACHABLE_SCAN_RATIO)))
+        points += [inputs.T_sup_K + x0 * (x1 / x0) ** (k / n) for k in range(1, n)]
+    points.sort(reverse=not up)
+    prev = T_s
+    for T in points:
+        r = f(T)
+        if (r > tol_e) if up else (r < -tol_e):
+            return prev, T
+        prev = T
+    return None if far == T_root else (prev, far)
+
+
+def _solve_on_valve_fraction(
+    inputs: TankStepInputs, Q_source: float, T_hi_K: float, T_lo_K: float | None = None
+) -> TankStepState | None:
     """Locate a root on the valve's mixing branch in the hot fraction instead of the temperature.
 
     Why: on the mixing branch (mains ``T_c`` below the target ``T_t`` below
@@ -1036,12 +1187,14 @@ def _solve_on_valve_fraction(inputs: TankStepInputs, Q_source: float, T_hi_K: fl
     the state is evaluated with that ``α`` (not recomputed from the rounded
     ``T``).  The energy check of the caller is unchanged.
 
-    Preconditions: the temperature solve bracketed a root below ``T_hi_K``
-    (``r(T_hi_K) > 0``) but stopped outside the energy tolerance.
-    Result: the state at the root on the mixing branch, or ``None`` when the
-    valve cannot mix (``T_c ≥ T_t``) or the root does not lie above ``T_t``
-    (then the temperature is a well-conditioned variable and the caller
-    reports its failure).  No side effects.
+    Preconditions: the temperature solve bracketed a root between
+    ``T_lo_K`` (default: anywhere below ``T_hi_K``) and ``T_hi_K`` but
+    stopped outside the energy tolerance.
+    Result: the state at the root on the mixing branch between
+    ``max(T_lo_K, T_t)`` and ``T_hi_K``, or ``None`` when the valve cannot
+    mix (``T_c ≥ T_t``) or the residual does not change sign on that part of
+    the branch (then the temperature is a well-conditioned variable and the
+    caller reports its failure).  No side effects.
     """
     T_c, T_t = inputs.T_sup_K, inputs.T_mix_target_K
     if not T_c < T_t < T_hi_K:
@@ -1051,38 +1204,74 @@ def _solve_on_valve_fraction(inputs: TankStepInputs, Q_source: float, T_hi_K: fl
         return tank_mass_energy_residual(T_c + (T_t - T_c) / alp, inputs, Q_source, alp).r_energy
 
     alp_hi = (T_t - T_c) / (T_hi_K - T_c)
-    if not g(1.0) < 0.0 < g(alp_hi):
+    alp_lo = 1.0 if T_lo_K is None or T_lo_K <= T_t else (T_t - T_c) / (T_lo_K - T_c)
+    if not g(alp_lo) * g(alp_hi) < 0.0:
         return None
-    alp, info = brentq(g, alp_hi, 1.0, xtol=4.0 * np.finfo(float).eps, maxiter=200, full_output=True)
+    alp, info = brentq(g, alp_hi, alp_lo, xtol=4.0 * np.finfo(float).eps, maxiter=200, full_output=True)
     if not getattr(info, "converged", False):
         return None
     alp = float(alp)
     return tank_mass_energy_residual(T_c + (T_t - T_c) / alp, inputs, Q_source, alp)
 
 
+CUTOFF_TOL_K: float = 1e-6
+"""How far [K] a step the thermostat cut off may end from its upper bound (postcondition of
+:func:`solve_tank_step`; the re-solve ends there to the solver's 1e-9 K)."""
+
+
 def solve_tank_step(inputs: TankStepInputs, Q_source: float, T_cutoff_K: float | None = None) -> TankStepState:
     """Solve one tank step, with an optional in-step thermostat cutoff.
 
     Preconditions: as for :func:`tank_mass_energy_residual`; ``Q_source >= 0``.
-    Result: the accepted :class:`TankStepState`.  When ``T_cutoff_K`` is given
-    and the full source rate would end the step above it, the source is
-    reduced to the step-average rate that ends exactly at ``T_cutoff_K``
+    Result: the accepted :class:`TankStepState`, at the root reachable from
+    the start state (:func:`_solve_fixed_source`).  When ``T_cutoff_K`` is
+    given and the full source rate would end the step above it, the source
+    is reduced to the step-average rate that ends exactly at ``T_cutoff_K``
     (the thermostat switching off within the step); ``state.Q_source`` holds
-    the delivered rate and ``state.source_cut_off`` is true.  The re-solved end
-    temperature equals ``T_cutoff_K`` only to round-off, so the cut-off is
-    reported explicitly instead of being inferred from the temperature.
+    the delivered rate and ``state.source_cut_off`` is true.  The re-solved
+    end temperature equals ``T_cutoff_K`` only to round-off, so the cut-off
+    is reported explicitly instead of being inferred from the temperature.
+    The reduced rate is a step average of a source that ran at full rate
+    until the bound: its own balance may have an earlier root (below the
+    valve target the tank draws its full flow), but the step ends at the
+    bound, where the balance with the reduced rate is zero by construction.
+    A tank that passes the cutoff with the source off (heat from the makeup
+    or a collector) ends where those sources take it, with the source cut
+    to zero.
+
+    Postcondition of the cutoff: the reduced rate lies below the full rate
+    and the re-solved step ends within :data:`CUTOFF_TOL_K` of the bound.
+    A full-rate root above the bound whose balance at the bound would need
+    more than the full rate is not one the tank reaches (it would have to
+    pass the bound with the heater on), and is an error, not a clipped
+    result.
 
     Raises
     ------
     RuntimeError
-        Propagated from the solve when a step cannot be accepted.
+        Propagated from the solve when a step cannot be accepted, or when the
+        cutoff postcondition fails.
     """
     state = _solve_fixed_source(inputs, Q_source)
     if T_cutoff_K is not None and Q_source > 0 and state.T_end_K > T_cutoff_K:
         # The residual is linear in Q_source: r(T, Q) = r(T, 0) − dt·Q.
         r0 = tank_mass_energy_residual(T_cutoff_K, inputs, 0.0).r_energy
-        Q_needed = min(Q_source, max(0.0, r0 / inputs.dt))
-        state = replace(_solve_fixed_source(inputs, Q_needed), source_cut_off=True)
+        Q_needed = max(0.0, r0 / inputs.dt)
+        if not Q_needed < Q_source:
+            if state.T_end_K - T_cutoff_K <= CUTOFF_TOL_K:
+                return replace(state, source_cut_off=True)
+            raise RuntimeError(
+                f"thermostat cutoff postcondition failed: the step ends at {state.T_end_K:.6f} K above the "
+                f"bound {T_cutoff_K:.6f} K, but ending at the bound needs {Q_needed:.6g} W, not less than the "
+                f"full source {Q_source:.6g} W"
+            )
+        at = T_cutoff_K if Q_needed > 0 else None
+        state = replace(_solve_fixed_source(inputs, Q_needed, at), source_cut_off=True)
+        if at is not None and not abs(state.T_end_K - at) <= CUTOFF_TOL_K:
+            raise RuntimeError(
+                f"thermostat cutoff postcondition failed: the step with the reduced source {Q_needed:.6g} W "
+                f"ends at {state.T_end_K:.6f} K, not at the bound {T_cutoff_K:.6f} K"
+            )
     return state
 
 
@@ -1199,13 +1388,50 @@ def _device_exergy(name: str, sub: Any, df: pd.DataFrame, T0_K: pd.Series) -> Su
         raise
 
 
+def _declared_destruction(name: str, value: Any, df: pd.DataFrame) -> pd.Series:
+    """A subsystem's declared destruction ``Xc`` as a Series on the piece rows, checked.
+
+    Raises
+    ------
+    ValueError
+        If ``Xc`` is neither a number nor a Series on the rows' index, is not
+        finite, or is negative beyond :data:`DESTRUCTION_TOL_W` (the message
+        names the subsystem).
+    """
+    if isinstance(value, pd.Series):
+        if not value.index.equals(df.index):
+            raise ValueError(
+                f"subsystem {name!r} declares its destruction Xc on an index other than the run's piece rows "
+                f"({len(value)} values for {len(df)} rows)"
+            )
+        try:
+            arr = value.to_numpy(dtype=float)
+        except (TypeError, ValueError):
+            raise ValueError(f"subsystem {name!r} declares a non-numeric destruction Xc") from None
+    elif isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, (bool, np.bool_)):
+        arr = np.full(len(df), float(value))
+    else:
+        raise ValueError(
+            f"subsystem {name!r} declares its destruction Xc as {type(value).__name__}; give a pandas "
+            "Series on the run's piece rows or a number [W]"
+        )
+    if not np.isfinite(arr).all():
+        raise ValueError(f"subsystem {name!r} declares a destruction Xc that is not finite")
+    if (arr < -DESTRUCTION_TOL_W).any():
+        raise ValueError(
+            f"subsystem {name!r} declares a negative destruction Xc (lowest {arr.min():.6g} W) beyond the "
+            f"round-off tolerance {DESTRUCTION_TOL_W} W"
+        )
+    return pd.Series(arr, index=df.index)
+
+
 def _aggregate_subsystem_exergy(
     df: pd.DataFrame,
     subsystems: dict,
     T0_K: pd.Series,
     reserved: frozenset[str],
     columns: _RunColumns,
-) -> tuple[pd.Series, pd.Series, pd.Series]:
+) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series]:
     """Merge subsystem exergy columns into the run's piece rows and sum their ledger contributions.
 
     ``columns.result`` maps each subsystem result column to its subsystem;
@@ -1213,7 +1439,10 @@ def _aggregate_subsystem_exergy(
     electricity column (:meth:`StorageTankModel._electricity_exergy`) to the
     owner of that electricity column (``None`` for the host).
 
-    Result: ``(X_tot_add, X_in_tank_add, X_out_tank_add)`` as Series [W].
+    Result: ``(X_tot_add, X_in_tank_add, X_out_tank_add, Xc)`` as Series
+    [W], ``Xc`` the sum of the subsystems' declared destructions (each added
+    once; a subsystem without ``calc_exergy`` adds none, its destruction is
+    inside ``Xc_tank``).
     Effects: subsystem columns are written into ``df``; ``columns.exergy``
     receives ``{exergy column: subsystem name}``.
 
@@ -1222,6 +1451,7 @@ def _aggregate_subsystem_exergy(
     ValueError
         If a subsystem without its own exergy model reports heat different from
         its electricity (the default in-tank electrical-load rule cannot apply),
+        if its declared destruction is invalid (:func:`_declared_destruction`),
         if its ``calc_exergy`` reads a column nobody reported
         (:func:`_device_exergy`), if a subsystem exergy column is one of the
         host's ``reserved`` columns or a result column of any subsystem, if it
@@ -1234,7 +1464,7 @@ def _aggregate_subsystem_exergy(
     result_owners = columns.result
     converted_owners = columns.converted
     zero = pd.Series(0.0, index=df.index)
-    tot, xin, xout = zero.copy(), zero.copy(), zero.copy()
+    tot, xin, xout, xc = zero.copy(), zero.copy(), zero.copy(), zero.copy()
     written: dict[str, str] = {}
     for name, sub in subsystems.items():
         ex = _device_exergy(name, sub, df, T0_K)
@@ -1248,6 +1478,7 @@ def _aggregate_subsystem_exergy(
             tot = tot + E
             xin = xin + E
             continue
+        destruction = _declared_destruction(name, ex.Xc, df)
         shadow = sorted(c for c in ex.columns if c in reserved)
         if shadow:
             raise ValueError(
@@ -1280,8 +1511,9 @@ def _aggregate_subsystem_exergy(
         tot = tot + ex.X_tot_add
         xin = xin + ex.X_in_tank_add
         xout = xout + ex.X_out_tank_add
+        xc = xc + destruction
     columns.exergy.update(written)
-    return tot, xin, xout
+    return tot, xin, xout, xc
 
 
 ELECTRICITY_COLUMNS: tuple[str, ...] = ("E_heater [W]", "E_uv [W]", "E_stc_pump [W]")
@@ -1400,12 +1632,17 @@ class _SolarCollectorAdapter:
         ------
         ValueError
             If the rated loop flow ``dV_stc_w`` is not positive and finite, the
-            pump power ``E_stc_pump`` is negative or not finite, or ``T_max_C``
-            is not finite.
+            operating window (``stc_schedule``, else the collector's preheat
+            hours) holds a non-finite hour, the pump power ``E_stc_pump`` is
+            negative or not finite, or ``T_max_C`` is not finite.
         """
         dV = float(self.collector.dV_stc_w)
         if not (math.isfinite(dV) and dV > 0):
             raise ValueError(f"collector loop flow dV_stc_w must be positive and finite, got {dV}")
+        check_hour_windows(
+            "stc_schedule" if self.schedule is not None else "collector preheat_start_hour/preheat_end_hour",
+            self._windows(),
+        )
         E = float(self.collector.E_stc_pump)
         if not (math.isfinite(E) and E >= 0):
             raise ValueError(f"collector pump power E_stc_pump must be finite and >= 0, got {E}")
@@ -1573,6 +1810,7 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
         cols = self._exergy(df, T0_K)
         return SubsystemExergy(
             columns=cols,
+            Xc=cols["Xc_stc [W]"],
             X_tot_add=df["E_stc_pump [W]"],
             X_in_tank_add=cols["X_stc_pump_w_out [W]"],
             X_out_tank_add=cols["X_stc_w_in [W]"],
@@ -1659,7 +1897,8 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
     def calc_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> SubsystemExergy:
         """Collector destruction; the tank sees the preheated makeup as its inlet."""
-        return SubsystemExergy(columns=self._exergy(df, T0_K), X_tot_add=df["E_stc_pump [W]"])
+        cols = self._exergy(df, T0_K)
+        return SubsystemExergy(columns=cols, Xc=cols["Xc_stc [W]"], X_tot_add=df["E_stc_pump [W]"])
 
 
 def make_solar_subsystem(
@@ -1719,12 +1958,18 @@ class UVLampAdapter:
         Raises
         ------
         ValueError
-            For non-finite or negative ratings, a non-positive period or more
-            on-time per period than the period holds.
+            For non-finite or negative ratings, a switching count
+            ``num_switching`` that is not a finite non-negative integer (checked
+            before it is converted), a non-positive period or more on-time per
+            period than the period holds.
         """
         lamp = self.lamp
         P = float(lamp.period_sec)
-        n = int(lamp.num_switching)
+        n_raw = lamp.num_switching
+        integral = isinstance(n_raw, (int, float, np.integer, np.floating)) and not isinstance(n_raw, (bool, np.bool_))
+        if not (integral and math.isfinite(n_raw) and n_raw >= 0 and n_raw == int(n_raw)):
+            raise ValueError(f"UV lamp num_switching must be a finite non-negative integer, got {n_raw!r}")
+        n = int(n_raw)
         exposure = float(lamp.exposure_sec)
         watts = float(lamp.lamp_watts)
         if not (math.isfinite(P) and P > 0):
@@ -1739,7 +1984,6 @@ class UVLampAdapter:
             for i in range(n):
                 start = interval * (i + 1) + i * exposure
                 windows.append((start, min(P, start + exposure), watts))
-        self._watts = watts
         self._schedule = PeriodicSchedule.from_windows(windows, P)
 
     def breakpoints(self, t0: float, t1: float) -> list[float]:
@@ -1752,11 +1996,13 @@ class UVLampAdapter:
         return {"Q_contribution": E_uv, "E_subsystem": E_uv, "T_tank_w_in_override_K": None, "E_uv": E_uv}
 
     def assemble_results(self, ctx: StepContext, ctrl: ControlState, step_state: dict, T_solved_K: float) -> dict:
-        """UV power column (omitted for a lamp without power, as in TMHP)."""
-        E_uv = float(step_state.get("E_uv", 0.0))
-        if E_uv > 0 or self._watts > 0:
-            return {"E_uv [W]": E_uv}
-        return {}
+        """UV power column, in every piece: zero while the lamp is off or has no power.
+
+        The lamp's column is declared at run start (:func:`_declared_columns`),
+        so a configured lamp reports it even at zero watts (TMHP's own lamp
+        omits it then).
+        """
+        return {"E_uv [W]": float(step_state.get("E_uv", 0.0))}
 
     def calc_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> None:
         """No own exergy model: an in-tank electrical load (see :class:`Subsystem`)."""
@@ -2065,6 +2311,8 @@ class StorageTankModel:
     """Ratio columns (efficiencies) recomputed from the rates of every row (aggregation ``"ratio"``)."""
     _STEP_TOTAL_COLUMNS: tuple[str, ...] = ()
     """Sums of other columns that :meth:`_system_totals` recomputes on every row (linear, so exact on split rows)."""
+    _SUBSYSTEM_DESTRUCTION_COLUMN: str | None = None
+    """Column that receives the sum of the subsystems' declared destructions (``None``: not published)."""
     _subsystems: dict
     """Devices compiled from the public configuration by the last :meth:`validate_configuration`."""
     pieces: pd.DataFrame | None = None
@@ -2100,11 +2348,12 @@ class StorageTankModel:
         """Check the live configuration of the model and compile its devices.
 
         Tank description, makeup policy, component temperatures
-        (:meth:`validate_temperatures`), the service flow, the model's own
-        parameters (:meth:`_validate_parameters`, e.g. heater power,
-        combustion efficiency, PV routing) and the devices
-        (:meth:`_build_subsystems`: collector ratings, lamp switching,
-        subsystem names and kinds).  Called at construction and again at every
+        (:meth:`validate_temperatures`), the service flow, the heat-source
+        operating windows (``on_schedule``), the model's own parameters
+        (:meth:`_validate_parameters`, e.g. heater power, combustion
+        efficiency, PV and battery ratings) and the devices
+        (:meth:`_build_subsystems`: collector ratings and operating window,
+        lamp switching, subsystem names and kinds).  Called at construction and again at every
         dynamic run and steady snapshot, so a value changed after
         construction is checked, and used, from the next call on.
         Effects: sets ``_subsystems`` to the devices compiled from the
@@ -2122,6 +2371,7 @@ class StorageTankModel:
         self.validate_temperatures()
         if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
             raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
+        check_hour_windows("on_schedule", self._source_windows())
         self._validate_parameters()
         self._subsystems = self._build_subsystems()
 
@@ -2315,8 +2565,16 @@ class StorageTankModel:
     def _subsystem_exergy(
         self, df: pd.DataFrame, T0_K: pd.Series, columns: _RunColumns
     ) -> tuple[pd.Series, pd.Series, pd.Series]:
-        """:func:`_aggregate_subsystem_exergy` with the host's reserved columns and the run's column owners."""
-        return _aggregate_subsystem_exergy(df, self._subsystems, T0_K, self._host_columns(), columns)
+        """:func:`_aggregate_subsystem_exergy` with the host's reserved columns and the run's column owners.
+
+        Result: ``(X_tot_add, X_in_tank_add, X_out_tank_add)``.  Effects: a
+        model with :attr:`_SUBSYSTEM_DESTRUCTION_COLUMN` gets the sum of the
+        subsystems' declared destructions in that column of ``df``.
+        """
+        tot, xin, xout, xc = _aggregate_subsystem_exergy(df, self._subsystems, T0_K, self._host_columns(), columns)
+        if self._SUBSYSTEM_DESTRUCTION_COLUMN is not None:
+            df[self._SUBSYSTEM_DESTRUCTION_COLUMN] = xc
+        return tot, xin, xout
 
     # -- hooks --------------------------------------------------------------
 

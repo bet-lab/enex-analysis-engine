@@ -22,7 +22,7 @@ from test_tank_solar_pv import BASE, assert_closed, pv_model
 from enex_analysis import dynamic_context as dc
 from enex_analysis import eb_pv_ess, eb_stc_preheat, eb_stc_tank, electric_boiler, gas_boiler_tank
 from enex_analysis import solar_assisted_gas_boiler as sagb
-from enex_analysis.dynamic_context import SolarCollectorMainsPreheat, SolarCollectorTankLoop
+from enex_analysis.dynamic_context import SolarCollectorTankLoop
 from enex_analysis.eb_pv_ess import EB_PV_ESS, SYSTEM_DESTRUCTION_COLUMNS
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
 from enex_analysis.eb_stc_tank import EB_STC_tank
@@ -463,17 +463,9 @@ class _NoCollectorEntropy(SolarCollectorTankLoop):
         return cols
 
 
-class _NoCollectorDestruction(SolarCollectorMainsPreheat):
-    def calc_exergy(self, df, T0_K):
-        ex = super().calc_exergy(df, T0_K)
-        return dc.SubsystemExergy(
-            columns={k: v for k, v in ex.columns.items() if k != "Xc_stc [W]"}, X_tot_add=ex.X_tot_add
-        )
-
-
 class _ReadsMissing(_Exergy):
     def calc_exergy(self, df, T0_K):
-        return dc.SubsystemExergy(columns={"Xc_aux [W]": df["T_aux [°C]"] * 0.0})
+        return dc.SubsystemExergy(columns={"Xc_aux [W]": df["T_aux [°C]"] * 0.0}, Xc=0.0)
 
 
 class _Sometimes(_Column):
@@ -494,7 +486,6 @@ class _Sometimes(_Column):
             "stc",
             "S_sol_stc [W/K]",
         ),
-        (lambda: pv_model(subsystems={"sun": _NoCollectorDestruction(_collector())}), "sun", "Xc_stc [W]"),
         (lambda: ElectricBoiler(**BASE, subsystems={"aux": _ReadsMissing("Xc_aux [W]", 0.0)}), "aux", "T_aux [°C]"),
         (lambda: ElectricBoiler(**BASE, subsystems={"aux": _Sometimes("x_aux [-]")}), "aux", "x_aux [-]"),
         (
@@ -505,7 +496,7 @@ class _Sometimes(_Column):
             "dV_aux [m3/s]",
         ),
     ],
-    ids=["builtin-result", "builtin-declared", "builtin-exergy", "custom-input", "custom-some-pieces", "custom-weight"],
+    ids=["builtin-result", "builtin-declared", "custom-input", "custom-some-pieces", "custom-weight"],
 )
 def test_device_missing_a_column_is_named(make, device, column):
     """Missing device columns leaked KeyError or passed unnoticed (U8)."""

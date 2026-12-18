@@ -43,7 +43,7 @@ class _InlineHeater:
         T = df["T_sup_w [°C]"] + 273.15
         E = df["E_sub_boost [W]"]
         Xc = (E + flow_exergy(G, T, T0_K) - flow_exergy(G, T + 5.0, T0_K)).where(E > 0, 0.0)
-        return SubsystemExergy(columns={"Xc_boost [W]": Xc}, X_tot_add=E)
+        return SubsystemExergy(columns={"Xc_boost [W]": Xc}, Xc=Xc, X_tot_add=E)
 
 
 def _inlet_devices(keys):
