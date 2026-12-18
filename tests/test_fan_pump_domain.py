@@ -85,3 +85,76 @@ def test_fan_power_minus_a_line_is_monotone_between_breakpoints(index: int, slop
         steps = np.diff(values)
         tol = 1e-9 * max(1.0, float(np.abs(values).max()))
         assert np.all(steps >= -tol) or np.all(steps <= tol)
+
+
+# --- NumPy scalar operands give the result of the equal Python float ------------------------
+
+NARROW_KINDS = [np.float16, np.float32, np.float64]
+
+
+@pytest.mark.parametrize("kind", NARROW_KINDS, ids=lambda kind: kind.__name__)
+@pytest.mark.parametrize("name", sorted(PUMPS))
+def test_pump_power_of_a_numpy_flow_equals_the_python_float_of_equal_value(name, kind):
+    """``get_power(pump1, np.float16(.001), 50000.)`` raised ``ValueError`` (efficiency NaN): the domain
+    check converted the flow to float64 but the cubic was evaluated with the float16 value, whose cube
+    times the fitted coefficients overflows float16.  The equal Python float gave 153.7207405 W (pump 2:
+    150.6212241 W).
+    """
+    flow = kind(0.001)
+    expected = PUMP.get_power(PUMPS[name], float(flow), 50_000.0)
+    assert PUMP.get_power(PUMPS[name], flow, 50_000.0) == expected
+    assert type(PUMP.get_power(PUMPS[name], flow, 50_000.0)) is float
+
+
+def test_pump_float16_flow_reproduces_the_reported_powers():
+    """The reported values for the float16 flow 0.001 (= 0.0010004043579101562 m3/s), checked on both pumps.
+
+    The expected powers are the equal Python float's results, 153.7207405 W and 150.6212241 W, within the
+    1e-6 relative spread of the platform's ``curve_fit`` digits.
+    """
+    flow = np.float16(0.001)
+    assert PUMP.get_power(PUMP.pump1, flow, 50_000.0) == pytest.approx(153.7207405, rel=1e-6)
+    assert PUMP.get_power(PUMP.pump2, flow, 50_000.0) == pytest.approx(150.6212241, rel=1e-6)
+
+
+@pytest.mark.parametrize("kind", NARROW_KINDS, ids=lambda kind: kind.__name__)
+def test_pump_pressure_rise_of_a_numpy_type_equals_the_python_float(kind):
+    flow = 4.0 / 3600.0
+    pressure = kind(50_000.0 if kind is not np.float16 else 50_016.0)
+    expected = PUMP.get_power(PUMP.pump1, flow, float(pressure))
+    assert PUMP.get_power(PUMP.pump1, flow, pressure) == expected
+
+
+@pytest.mark.parametrize("kind", NARROW_KINDS, ids=lambda kind: kind.__name__)
+def test_pump_efficiency_of_a_numpy_flow_equals_the_python_float(kind):
+    flow = kind(0.001)
+    assert PUMP.get_efficiency(PUMP.pump1, flow) == PUMP.get_efficiency(PUMP.pump1, float(flow))
+    assert np.isfinite(PUMP.get_efficiency(PUMP.pump2, flow))
+
+
+def test_pump_efficiency_of_a_narrow_array_is_evaluated_in_float64():
+    flows = np.array([0.001, 0.0011], dtype=np.float16)
+    expected = PUMP.get_efficiency(PUMP.pump1, flows.astype(float))
+    result = PUMP.get_efficiency(PUMP.pump1, flows)
+    assert np.all(np.isfinite(result))
+    assert result.dtype == np.float64
+    np.testing.assert_array_equal(result, expected)
+
+
+@pytest.mark.parametrize("bad", [True, None, "0.001", 1j])
+def test_pump_power_rejects_a_non_real_operand(bad):
+    with pytest.raises(TypeError, match="V_pmp"):
+        PUMP.get_power(PUMP.pump1, bad, 50_000.0)
+    with pytest.raises(TypeError, match="dP_pmp"):
+        PUMP.get_power(PUMP.pump1, 0.001, bad)
+
+
+@pytest.mark.parametrize("kind", [np.float16, np.float32], ids=lambda kind: kind.__name__)
+@pytest.mark.parametrize("name", ["fan1", "fan2"])
+def test_fan_curves_of_a_numpy_flow_equal_the_python_float(name, kind):
+    """Fan efficiency and pressure used the narrow flow in the cubic as well."""
+    fan = FANS[name]
+    flow = kind(1.5)
+    assert FAN.get_efficiency(fan, flow) == FAN.get_efficiency(fan, float(flow))
+    assert FAN.get_pressure(fan, flow) == FAN.get_pressure(fan, float(flow))
+    assert FAN.get_power(fan, flow) == FAN.get_power(fan, float(flow))

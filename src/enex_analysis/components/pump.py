@@ -10,6 +10,7 @@ try:
 except ImportError:
     dm = None
 
+from .._inputs import as_python_float
 from ..enex_functions import cubic_function
 from ..tmhp import calc_util as cu
 
@@ -78,7 +79,9 @@ class Pump:
             Volume flow rate [m³/s].
         """
         q_min, q_max = float(min(pump["flow rate"])), float(max(pump["flow rate"]))
-        q = np.asarray(dV_pmp, dtype=float)
+        # The cubic is evaluated with the same float64 value the domain check uses: a NumPy float16
+        # flow overflowed the polynomial (NaN efficiency).  An array is widened to float64.
+        q = as_python_float("dV_pmp", dV_pmp) if np.ndim(dV_pmp) == 0 else np.asarray(dV_pmp, dtype=float)
         if np.any(q < q_min) or np.any(q > q_max):
             raise ValueError(
                 f"pump flow {dV_pmp} m3/s is outside the catalog flow range [{q_min}, {q_max}] m3/s; "
@@ -87,7 +90,7 @@ class Pump:
         self.efficiency_coeffs = _fit_efficiency(
             tuple(float(x) for x in pump["flow rate"]), tuple(float(x) for x in pump["efficiency"])
         )
-        eff = cubic_function(dV_pmp, *self.efficiency_coeffs)
+        eff = cubic_function(q, *self.efficiency_coeffs)
         return eff
 
     def get_power(self, pump, V_pmp, dP_pmp):
@@ -105,7 +108,10 @@ class Pump:
         Returns
         -------
         float
-            Electrical power draw [W]; 0 when ``V_pmp`` is 0.
+            Electrical power draw [W]; 0 when ``V_pmp`` is 0.  Both operands are
+            converted to Python ``float`` first (any real number is accepted,
+            NumPy scalars included; anything else raises :class:`TypeError`), so
+            equal values give identical results whatever their NumPy type.
 
         Raises
         ------
@@ -113,6 +119,8 @@ class Pump:
             If ``V_pmp`` is outside the catalog flow range (and not zero) or
             ``dP_pmp`` is negative.
         """
+        V_pmp = as_python_float("V_pmp", V_pmp)
+        dP_pmp = as_python_float("dP_pmp", dP_pmp)
         if dP_pmp < 0:
             raise ValueError(f"pump pressure rise {dP_pmp} Pa must be non-negative")
         if V_pmp == 0:

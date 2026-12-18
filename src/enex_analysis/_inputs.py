@@ -5,6 +5,20 @@ import numbers
 import numpy as np
 
 
+def as_python_float(name: str, value: object) -> float:
+    """``value`` as a Python ``float``; the function-argument form of :func:`as_python_floats`.
+
+    Every real number is accepted; ``bool``, ``None``, strings, complex numbers
+    and arrays raise :class:`TypeError` naming ``name``.  Evaluating a fitted
+    polynomial with a NumPy ``float16`` argument overflows or loses digits
+    (``np.float16(0.001)`` gave NaN pump efficiency), so functions that take a
+    scalar operand convert it here first.
+    """
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
+        raise TypeError(f"{name} must be a real number, got {type(value).__name__} {value!r}")
+    return float(value)
+
+
 def as_python_floats(model: object, names: tuple[str, ...]) -> None:
     """Replace the attributes ``names`` of ``model`` by the Python ``float`` of equal value.
 
@@ -19,9 +33,6 @@ def as_python_floats(model: object, names: tuple[str, ...]) -> None:
     """
     values = {}
     for name in names:
-        value = getattr(model, name)
-        if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
-            raise TypeError(f"{type(model).__name__}.{name} must be a real number, got {type(value).__name__} {value!r}")
-        values[name] = float(value)
+        values[name] = as_python_float(f"{type(model).__name__}.{name}", getattr(model, name))
     for name, value in values.items():
         setattr(model, name, value)

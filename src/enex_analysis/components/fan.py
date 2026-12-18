@@ -11,6 +11,7 @@ try:
 except ImportError:
     dm = None
 
+from .._inputs import as_python_float
 from ..enex_functions import cubic_function, quartic_function
 from ..tmhp import calc_util as cu
 
@@ -158,6 +159,16 @@ class Fan:
         return _fit(model, tuple(float(q) for q in fan["flow rate"]), tuple(float(v) for v in fan[key]))
 
     @staticmethod
+    def _flow_as_float64(dV_fan):
+        """A scalar flow as a Python ``float``, an array as float64: the cubic is evaluated in float64.
+
+        A NumPy ``float16`` flow would otherwise carry its narrow type through the polynomial.
+        """
+        if np.ndim(dV_fan) == 0:
+            return as_python_float("dV_fan", dV_fan)
+        return np.asarray(dV_fan, dtype=float)
+
+    @staticmethod
     def _check_in_catalog(fan, dV_fan):
         q_min, q_max = _flow_domain(fan)
         q = np.asarray(dV_fan, dtype=float)
@@ -171,6 +182,7 @@ class Fan:
         """Fitted fan efficiency [-] inside the catalog flow range."""
         if "efficiency" not in fan:
             raise ValueError("Selected fan does not have efficiency data.")
+        dV_fan = self._flow_as_float64(dV_fan)
         self._check_in_catalog(fan, dV_fan)
         self.efficiency_coeffs = self._fitted(fan, "efficiency")
         return cubic_function(dV_fan, *self.efficiency_coeffs)
@@ -179,6 +191,7 @@ class Fan:
         """Fitted fan pressure rise [Pa] inside the catalog flow range."""
         if "pressure" not in fan:
             raise ValueError("Selected fan does not have pressure data.")
+        dV_fan = self._flow_as_float64(dV_fan)
         self._check_in_catalog(fan, dV_fan)
         self.pressure_coeffs = self._fitted(fan, "pressure")
         return cubic_function(dV_fan, *self.pressure_coeffs)
