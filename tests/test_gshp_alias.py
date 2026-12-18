@@ -124,8 +124,11 @@ def _same(a: float, b: float) -> bool:
 
 
 def test_public_name_is_the_tmhp_class():
-    """The enex public name is the TMHP class object itself, not a copy."""
+    """The enex public name is the TMHP class object itself, not a copy, under either TMHP import name."""
+    import tmhp.gshp_empirical
+
     assert engine.GroundSourceHeatPumpEmpirical is TmhpEmpirical
+    assert engine.GroundSourceHeatPumpEmpirical is tmhp.gshp_empirical.GroundSourceHeatPumpEmpirical
 
 
 def test_legacy_single_mode_ground_classes_are_removed():
