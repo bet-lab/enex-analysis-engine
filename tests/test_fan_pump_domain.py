@@ -285,6 +285,14 @@ def test_a_non_finite_breakpoint_slope_is_a_value_error_naming_it(name, slope):
         FAN.monotone_breakpoints(getattr(FAN, name), slope)
 
 
+@pytest.mark.parametrize("slope", [1.7e308, -1.7e308])
+def test_a_finite_slope_too_large_for_the_root_finder_is_a_value_error_naming_it(slope):
+    """For fan 3 (a power curve) the breakpoints are the roots of ``P'(dV) - slope``; at ``|slope| = 1.7e308`` the
+    root finder's companion matrix overflowed and :class:`numpy.linalg.LinAlgError` escaped."""
+    with pytest.raises(ValueError, match="slope"):
+        FAN.monotone_breakpoints(FAN.fan3, slope)
+
+
 @pytest.mark.parametrize("slope", [-1e4, -250.0, -1e-3, 0.0, 400.0, 5e5])
 @pytest.mark.parametrize("name", ["fan1", "fan2", "fan3"])
 def test_finite_breakpoint_slopes_including_negative_ones_still_work(name, slope):

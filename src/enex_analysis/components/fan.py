@@ -247,7 +247,9 @@ class Fan:
         computed in float16 (0.38701171875 instead of 0.38706478885 m3/s), so
         the piece around it was not monotone.  A NaN or infinite ``slope`` raises
         :class:`ValueError` naming it (it failed inside the linear algebra of the
-        root finder); a negative finite slope, as for cooling, is valid.
+        root finder), and so does a finite one too large in magnitude for the
+        root finder (``1.7e308`` for fan 3); a negative finite slope, as for
+        cooling, is valid.
         """
         slope = as_python_float("slope", slope)
         if not math.isfinite(slope):
@@ -270,7 +272,16 @@ class Fan:
         else:
             raise ValueError("Fan must have either ('efficiency' + 'pressure') or 'power' data to compute power.")
         for poly in polys:
-            for root in poly.roots():
+            # At |slope| = 1.7e308 the companion matrix of P'(dV) - slope (fan 3) overflows and eigvals raises.
+            with np.errstate(over="ignore"):
+                try:
+                    roots = poly.roots()
+                except np.linalg.LinAlgError as error:
+                    raise ValueError(
+                        f"Fan.monotone_breakpoints: slope = {slope!r} W/(m3/s) is too large in magnitude for float64 "
+                        f"to find where the fan power derivative equals it ({error})"
+                    ) from error
+            for root in roots:
                 # Keep near-real roots too: an extra breakpoint only refines the split.
                 if abs(root.imag) <= 1e-6 * (1.0 + abs(root.real)):
                     points.add(float(root.real))
