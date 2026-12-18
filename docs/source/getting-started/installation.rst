@@ -24,9 +24,15 @@ Installing the package in another project with uv:
 
    uv add git+https://github.com/bet-lab/enex-analysis-engine.git
 
-Importing ``enex_analysis`` puts the vendored TMHP source on the import path.
-``tmhp`` and ``enex_analysis.tmhp`` are the same module objects, so classes from
-either path pass ``isinstance`` checks against each other.
+Importing ``enex_analysis`` loads the vendored TMHP package as
+``enex_analysis.tmhp`` and makes ``tmhp`` an alias of it; the vendored source is
+not added to ``sys.path``. ``tmhp.X`` and ``enex_analysis.tmhp.X`` are the same
+module objects, so classes from either name pass ``isinstance`` checks against
+each other, and pickled classes (for example, ones sent to a ``spawn`` process
+pool) are restored wherever ``enex_analysis`` is importable. Import
+``enex_analysis`` before using the name ``tmhp``. If a different ``tmhp`` is
+already imported, ``enex_analysis`` leaves it in place, keeps its own copy, and
+emits a ``RuntimeWarning``: classes of the two copies are then distinct.
 
 Dependencies
 ------------

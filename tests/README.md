@@ -30,7 +30,11 @@ Interface and hygiene checks added with the `fix/interfaces-hygiene` change:
   which the `dev` extra includes; the module skips cleanly when `fastapi` is
   absent.
 - `test_import_identity.py`: `tmhp.X` and `enex_analysis.tmhp.X` are one module
-  object in either import order, checked in fresh interpreters.
+  object in either import order (nested subpackages included, via a synthetic
+  one), with consistent `__name__`/`__spec__`/`__loader__`; a pickled class loads
+  in a fresh interpreter and in a `spawn` pool started before the import;
+  `importlib.reload` re-executes either name; reloading `enex_analysis` keeps one
+  finder. All checked in fresh interpreters.
 - `test_visualization_zero_values.py`: cycle plots keep real zero values.
 - `test_docs_examples.py`: the Python blocks of the Quick Start, configuration
   page, documentation index, user guide and README are executed.
@@ -65,7 +69,8 @@ tests; missing embedded TMHP is an import failure, not a skip.
   that they run and print what the text says, not that the operating points are
   physically validated.
 - When a different `tmhp` is already imported before `enex_analysis`, the package
-  warns and aliases that copy; the identity tests cover the vendored copy only.
+  leaves it in place, keeps its vendored copy as `enex_analysis.tmhp`, and warns
+  that the two copies' classes are distinct.
 
 The documentation workflow, scientific equations, input data, and tolerances
 are unchanged. These checks run on pull requests and main pushes, but making
