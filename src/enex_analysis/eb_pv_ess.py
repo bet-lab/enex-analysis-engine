@@ -25,7 +25,8 @@ from .electric_boiler import ElectricBoiler
 from .tmhp import calc_util as cu
 from .tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
 
-#: Destruction columns summed into ``Xc_sys_tot`` when present.
+#: Destruction columns summed into ``Xc_sys_tot``.  Every one is mandatory
+#: except :data:`OPTIONAL_DESTRUCTION_COLUMNS` (present only with a collector).
 SYSTEM_DESTRUCTION_COLUMNS: tuple[str, ...] = (
     "Xc_tank [W]",
     "Xc_mix [W]",
@@ -35,6 +36,7 @@ SYSTEM_DESTRUCTION_COLUMNS: tuple[str, ...] = (
     "X_c_ess [W]",
     "X_c_inv [W]",
 )
+OPTIONAL_DESTRUCTION_COLUMNS: tuple[str, ...] = ("Xc_stc [W]",)
 
 GRID_REL_TOL: float = 1e-9
 """Relative tolerance of the grid import against the AC load [-]."""
@@ -113,6 +115,18 @@ class EB_PV_ESS(ElectricBoiler):
         "ex_eff_sys [-]",
     )
     _AGGREGATION = {"SOC_ess [-]": "last"}  # noqa: RUF012 - read-only class constant
+    _RATIO_COLUMNS = (*ElectricBoiler._RATIO_COLUMNS, "cop_grid [-]", "ex_eff_sys [-]")
+    _STEP_TOTAL_COLUMNS = ("X_tot_sys [W]", "Xc_sys_tot [W]")
+    _INPUT_COLUMNS = (
+        *ElectricBoiler._INPUT_COLUMNS,
+        "E_tot [W]",
+        "X_sol [W]",
+        "E_grid_import [W]",
+        "X_c_pv [W]",
+        "X_c_ctrl [W]",
+        "X_c_ess [W]",
+        "X_c_inv [W]",
+    )
 
     def __init__(
         self,
@@ -213,16 +227,31 @@ class EB_PV_ESS(ElectricBoiler):
         return row
 
     def _postprocess(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Electric-boiler exergy plus system totals.
-
-        Result: ``Xc_sys_tot`` is the sum of the explicit destruction columns in
-        :data:`SYSTEM_DESTRUCTION_COLUMNS` (recomputed, so repeated calls do not
-        accumulate; a NaN in any of them gives NaN, it is never skipped);
-        ``X_tot_sys`` keeps its definition.
-        """
+        """Electric-boiler exergy plus the system totals of :meth:`_system_totals`."""
         if df.empty:
             return df
-        df = super()._postprocess(df)
+        return self._system_totals(super()._postprocess(df))
+
+    def _system_totals(self, df: pd.DataFrame) -> pd.DataFrame:
+        """System input and destruction totals of every row (in place).
+
+        Result: ``X_tot_sys = X_sol + E_grid_import`` and ``Xc_sys_tot`` the
+        sum of :data:`SYSTEM_DESTRUCTION_COLUMNS` (recomputed, so repeated
+        calls do not accumulate; a NaN in any term gives NaN, it is never
+        skipped).  Both are linear in their terms, so on a split row they
+        equal the time average of the pieces' totals exactly.
+
+        Raises
+        ------
+        ValueError
+            If a mandatory destruction column is missing; only the collector
+            destruction ``Xc_stc`` may be absent (a model without collector).
+        """
+        missing = [
+            c for c in SYSTEM_DESTRUCTION_COLUMNS if c not in df.columns and c not in OPTIONAL_DESTRUCTION_COLUMNS
+        ]
+        if missing:
+            raise ValueError(f"Xc_sys_tot needs the destruction columns {missing}, which the frame lacks")
         df["X_tot_sys [W]"] = df["X_sol [W]"] + df["E_grid_import [W]"]
         cols = [c for c in SYSTEM_DESTRUCTION_COLUMNS if c in df.columns]
         df["Xc_sys_tot [W]"] = df[cols].sum(axis=1, skipna=False)

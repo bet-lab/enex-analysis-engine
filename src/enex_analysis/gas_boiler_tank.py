@@ -118,6 +118,8 @@ class GasBoilerTank(StorageTankModel):
         "Xc_tank [W]",
         "X_eff_sys [-]",
     )
+    _RATIO_COLUMNS = ("X_eff_sys [-]",)
+    _INPUT_COLUMNS = ("E_NG [W]", "Q_exh [W]", "T_exh [°C]", "Q_comb_w [W]")
 
     def __init__(
         self,

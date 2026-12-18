@@ -1745,6 +1745,28 @@ CORE_EXERGY_COLUMNS: frozenset[str] = frozenset(
 )
 """Columns :func:`tank_core_exergy` writes (reserved for the host)."""
 
+CORE_INPUT_COLUMNS: tuple[str, ...] = (
+    "T0 [°C]",
+    "T_tank_w [°C]",
+    "T_sup_w [°C]",
+    "T_tank_w_in [°C]",
+    "T_mix_w_out [°C]",
+    "dV_tank_w_in [m3/s]",
+    "dV_tank_w_out [m3/s]",
+    "dV_mix_sup_w_in [m3/s]",
+    "dV_mix_w_out [m3/s]",
+    "Q_tank_loss [W]",
+)
+"""Columns :func:`tank_core_exergy` reads from every row."""
+
+CORE_DYNAMIC_INPUT_COLUMNS: tuple[str, ...] = (
+    "T_tank_w_start [°C]",
+    "tank_level_start [-]",
+    "tank_level [-]",
+    "dt [s]",
+)
+"""Further columns :func:`tank_core_exergy` reads from a dynamic row (the stored exergy)."""
+
 CORE_AGGREGATION: dict = {
     "time [s]": "first",
     "dt [s]": "step_dt",
@@ -1786,11 +1808,14 @@ def aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.DataF
         temperature), the last piece's value when nothing flows;
     ``"mean"`` (default for numbers)
         time average ``Σ x_k dt_k / Σ dt_k``, exactly the common value when
-        all pieces agree.
+        all pieces agree;
+    ``"ratio"``
+        NaN: a ratio (efficiency) of a split row is never an average of its
+        pieces' ratios; the model recomputes it from the aggregated rates
+        (:meth:`StorageTankModel.steps_from_pieces`).
 
     Boolean columns default to ``"any"``, other non-numeric columns to
-    ``"last"``.  Ratios (efficiencies) must be recomputed by the caller.
-    No side effects.
+    ``"last"``.  No side effects.
     """
     step = pieces["step [-]"].to_numpy()
     n = len(step)
@@ -1816,6 +1841,8 @@ def aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.DataF
             continue
         if rule == "first":
             vals = x[starts]
+        elif rule == "ratio":
+            vals = np.full(len(starts), np.nan)
         elif rule == "step_dt":
             vals = np.full(len(starts), float(dt_s))
         elif rule in ("any", "all"):
@@ -1869,8 +1896,16 @@ class StorageTankModel:
     _LEDGER_COLUMNS: tuple[str, ...] = ()
     _AUGMENT_COLUMNS: tuple[str, ...] = ()
     _AGGREGATION: dict = {}  # noqa: RUF012 - read-only class constant
+    _RATIO_COLUMNS: tuple[str, ...] = ()
+    """Ratio columns (efficiencies) recomputed from the rates of every row (aggregation ``"ratio"``)."""
+    _STEP_TOTAL_COLUMNS: tuple[str, ...] = ()
+    """Sums of other columns that :meth:`_system_totals` recomputes on every row (linear, so exact on split rows)."""
+    _INPUT_COLUMNS: tuple[str, ...] = ()
+    """Model columns post-processing reads, besides :data:`CORE_INPUT_COLUMNS` (see :meth:`_input_columns`)."""
     pieces: pd.DataFrame | None = None
     """Post-processed piece rows of the last ``analyze_dynamic`` run (column ``step [-]``)."""
+    dt: float | None = None
+    """Step width of the last dynamic run [s]."""
 
     # -- configuration -----------------------------------------------------
 
@@ -1939,6 +1974,7 @@ class StorageTankModel:
         """
         rules = dict(CORE_AGGREGATION)
         rules.update(self._AGGREGATION)
+        rules.update(dict.fromkeys(self._RATIO_COLUMNS, "ratio"))
         converted = getattr(self, "_converted_owners", {})
         host = self._host_columns() | set(rules) | {c for c, owner in converted.items() if owner is None}
         reported = {
@@ -2049,6 +2085,41 @@ class StorageTankModel:
         """Recompute ratio columns (efficiencies) from the rate columns, in place (subclass hook)."""
         return df
 
+    def _system_totals(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Recompute the :attr:`_STEP_TOTAL_COLUMNS` (linear sums of other columns), in place (subclass hook)."""
+        return df
+
+    def _input_columns(self, df: pd.DataFrame) -> list[str]:
+        """Columns post-processing reads from every row of ``df``.
+
+        The core tank states and flows (:data:`CORE_INPUT_COLUMNS`, with the
+        start state and step width of dynamic rows) and the model's
+        :attr:`_INPUT_COLUMNS`.
+        """
+        cols = list(CORE_INPUT_COLUMNS)
+        if "T_tank_w_start [°C]" in df.columns:
+            cols += list(CORE_DYNAMIC_INPUT_COLUMNS)
+        return cols + list(self._INPUT_COLUMNS)
+
+    def _integrated_columns(self, df: pd.DataFrame) -> set[str]:
+        """Exergy columns a split row must carry: only its pieces can give them.
+
+        Core and model exergy columns, converted electricity and the
+        subsystem exergy columns of the last post-processing, without the
+        ratios and linear totals that are recomputed from the row itself.
+        """
+        cols = set(CORE_EXERGY_COLUMNS) | set(self._LEDGER_COLUMNS) | set(getattr(self, "_exergy_owners", {}))
+        cols |= {"X_" + c[2:] for c in ELECTRICITY_COLUMNS if c in df.columns}
+        return cols - set(self._RATIO_COLUMNS) - set(self._STEP_TOTAL_COLUMNS)
+
+    def _finalize_steps(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Linear totals and ratios of aggregated rows from their own columns (in place).
+
+        This is what a split row needs after :func:`aggregate_pieces`: its
+        integrated columns are kept, sums of them and ratios are recomputed.
+        """
+        return self._ratio_columns(self._system_totals(df))
+
     def _steady_postprocess_blocker(self) -> str | None:
         """Why a steady snapshot cannot be post-processed, or ``None`` when it can."""
         if self._subsystems:
@@ -2093,35 +2164,83 @@ class StorageTankModel:
         from their states.  A row aggregated from several pieces
         (``n_pieces [-] > 1``) keeps the exergy columns integrated over its
         pieces: averaged flows and temperatures cannot give them (exergy is
-        not linear in temperature), so its other columns are not re-read.
-        To recompute such rows, post-process the piece frame ``self.pieces``
-        and aggregate it with :func:`aggregate_pieces`.
+        not linear in temperature), so no piece-level calculation runs on it;
+        only the linear totals and ratios of the row are recomputed from its
+        own columns (:meth:`_finalize_steps`), so an edit or a NaN in a term
+        reaches them as on a single row.  To recompute such rows from their
+        states, use :meth:`steps_from_pieces` on the piece frame
+        ``self.pieces``.  Index and row order of ``df`` are kept.
 
         Raises
         ------
         ValueError
             For a steady snapshot of a model with dynamic devices (subsystems,
-            PV routing), whose columns exist only in dynamic runs, or for
-            aggregated rows that lack their exergy columns.
+            PV routing), whose columns exist only in dynamic runs; for a frame
+            lacking a column post-processing reads (:meth:`_input_columns`);
+            for aggregated rows that lack their integrated exergy columns; or
+            for an invalid tank description.
         """
         if df.empty:
             return df
+        self.tank_properties()
         if "T_tank_w_start [°C]" not in df.columns:
             reason = self._steady_postprocess_blocker()
             if reason is not None:
                 raise ValueError(f"postprocess_exergy does not support a steady snapshot of this model: {reason}")
-        out = self._ratio_columns(self._postprocess(df))
+        missing = [c for c in dict.fromkeys(self._input_columns(df)) if c not in df.columns]
+        if missing:
+            raise ValueError(f"postprocess_exergy needs the columns {missing}, which the frame lacks")
         if "n_pieces [-]" in df.columns:
-            split = df["n_pieces [-]"].to_numpy() > 1
-            if split.any():
-                missing = sorted(c for c in out.columns if c not in df.columns)
-                if missing:
-                    raise ValueError(
-                        f"rows aggregated from several pieces lack the exergy columns {missing}; "
-                        "post-process the piece frame (model.pieces) and aggregate it with aggregate_pieces"
-                    )
-                out.loc[split, list(df.columns)] = df.loc[split, list(df.columns)]
-        return out
+            split = np.asarray(df["n_pieces [-]"].to_numpy() > 1, dtype=bool)
+        else:
+            split = np.zeros(len(df), dtype=bool)
+        if not split.any():
+            return self._ratio_columns(self._postprocess(df))
+        lacking = sorted(self._integrated_columns(df) - set(df.columns))
+        if lacking:
+            raise ValueError(
+                f"rows aggregated from several pieces lack the exergy columns {lacking}; "
+                "recompute them from the pieces with steps_from_pieces(model.pieces)"
+            )
+        split_rows = np.flatnonzero(split)
+        single_rows = np.flatnonzero(~split)
+        fixed = self._finalize_steps(df.iloc[split_rows].copy())
+        if not single_rows.size:
+            return fixed
+        single = self._ratio_columns(self._postprocess(df.iloc[single_rows]))
+        out = pd.concat([single, fixed])
+        out = out.iloc[np.argsort(np.r_[single_rows, split_rows], kind="stable")]
+        return out[list(single.columns)]
+
+    def steps_from_pieces(self, pieces: pd.DataFrame, dt_s: float | None = None) -> pd.DataFrame:
+        """Step rows from piece rows, exactly as :meth:`analyze_dynamic` builds them.
+
+        Post-processes ``pieces`` (rows with ``step [-]``, e.g. an edited copy
+        of ``self.pieces``), aggregates them with the model's rules
+        (:func:`aggregate_pieces`) and recomputes the linear totals and ratios
+        of every split row from its aggregated rates.  Applied to the
+        unchanged ``self.pieces`` it returns the frame of the run.
+
+        ``dt_s`` defaults to the step width of the last run.
+
+        Raises
+        ------
+        ValueError
+            As :meth:`postprocess_exergy`, or without a step width.
+        """
+        dt = self.dt if dt_s is None else dt_s
+        if dt is None:
+            raise ValueError("dt_s is required before a dynamic run has set the step width")
+        return self._steps(self.postprocess_exergy(pieces), float(dt))
+
+    def _steps(self, pieces: pd.DataFrame, dt_s: float) -> pd.DataFrame:
+        """Aggregate post-processed pieces and finalize the split rows."""
+        df = aggregate_pieces(pieces, self._aggregation_rules(), dt_s)
+        split = df["n_pieces [-]"].to_numpy() > 1
+        if split.any():
+            fixed = self._finalize_steps(df.loc[split].copy())
+            df.loc[split, list(fixed.columns)] = fixed
+        return df
 
     # -- driver -------------------------------------------------------------
 
@@ -2136,14 +2255,8 @@ class StorageTankModel:
         self._converted_owners: dict[str, str | None] = {}
         self._aggregation_rules()  # host-column and duplicate rules fail before the run
         raw = self._simulate(simulation_period_sec, dt_s, *args, **kwargs)
-        pieces = self._ratio_columns(self._postprocess(raw))
-        self.pieces = pieces
-        df = aggregate_pieces(pieces, self._aggregation_rules(), float(dt_s))
-        split = df["n_pieces [-]"].to_numpy() > 1
-        if split.any():
-            fixed = self._ratio_columns(df.loc[split].copy())
-            df.loc[split, list(fixed.columns)] = fixed
-        return df
+        self.pieces = self.postprocess_exergy(raw)
+        return self._steps(self.pieces, float(dt_s))
 
     def _breakpoints(self, draw: PeriodicSchedule, t0: float, t1: float) -> list[float]:
         """Sorted instants in ``(t0, t1)`` [s] where any schedule of the model changes.

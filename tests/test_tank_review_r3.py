@@ -7,17 +7,24 @@ T6 reprocessing pieces, T7 live configuration, T9 aggregation witnesses.
 
 from __future__ import annotations
 
+import re
+
+import numpy as np
+import pandas as pd
 import pytest
 from tank_checks import RHO_C
 from test_tank_review_fixes import one_step
 from test_tank_review_r2 import SPLIT_RUN, _Column, _Exergy, _Rule, preheat_system_residual
-from test_tank_solar_pv import BASE, assert_closed
+from test_tank_solar_pv import BASE, assert_closed, pv_model
 
+from enex_analysis import dynamic_context as dc
 from enex_analysis.dynamic_context import SolarCollectorMainsPreheat, SubsystemExergy, flow_exergy
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
 from enex_analysis.eb_stc_tank import EB_STC_tank
 from enex_analysis.electric_boiler import ElectricBoiler
-from enex_analysis.tmhp.subsystems import SolarThermalCollector, UVLamp
+from enex_analysis.gas_boiler_tank import GasBoilerTank
+from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
+from enex_analysis.tmhp.subsystems import EnergyStorageSystem, SolarThermalCollector, UVLamp
 
 HOUR = 3600
 
@@ -139,3 +146,141 @@ def test_subsystem_result_named_like_internal_refill_state_is_kept():
     df = ElectricBoiler(**BASE, subsystems={"c": _Column("_is_refilling")}).analyze_dynamic(*SPLIT_RUN)
     assert df["_is_refilling"].iloc[0] == 1.0
     assert "_is_refilling" not in ElectricBoiler(**BASE).analyze_dynamic(*SPLIT_RUN).columns
+
+
+# ----------------------------------------------------- T3 PV ledger inputs
+
+PV_TERMS = ["X_c_pv [W]", "X_c_ctrl [W]", "X_c_ess [W]", "X_c_inv [W]", "X_sol [W]", "E_grid_import [W]"]
+
+
+def _pv_run(draws):
+    model = pv_model()
+    return model, model.analyze_dynamic(HOUR, HOUR, 45.0, draws, [20.0], I_DN_schedule=[500.0])
+
+
+@pytest.mark.parametrize("draws", [[], SPLIT_RUN[3]], ids=["single", "split"])
+@pytest.mark.parametrize("column", PV_TERMS)
+def test_pv_postprocess_rejects_a_missing_ledger_term(draws, column):
+    """Without X_c_pv the single-row total silently lost 1,646 W; without X_sol it raised KeyError."""
+    model, df = _pv_run(draws)
+    assert df["n_pieces [-]"].iloc[0] == (1 if not draws else 3)
+    with pytest.raises(ValueError, match=re.escape(column)):
+        model.postprocess_exergy(df.drop(columns=column))
+
+
+def test_pv_postprocess_rejects_a_missing_tank_destruction():
+    model, df = _pv_run([])
+    with pytest.raises(ValueError, match=re.escape("Xc_mix [W]")):
+        model._system_totals(df.drop(columns="Xc_mix [W]"))
+
+
+@pytest.mark.parametrize("draws", [[], SPLIT_RUN[3]], ids=["single", "split"])
+def test_pv_nan_term_propagates_to_the_destruction_total(draws):
+    """A NaN destruction term gives a NaN total on single and split rows alike."""
+    model, df = _pv_run(draws)
+    df["X_c_pv [W]"] = np.nan
+    assert np.isnan(model.postprocess_exergy(df)["Xc_sys_tot [W]"].iloc[0])
+
+
+def test_pv_split_totals_are_the_time_average_of_the_piece_totals():
+    """Totals are linear, so the row's sums of averages equal the averages of the pieces' sums."""
+    model, df = _pv_run(SPLIT_RUN[3])
+    w = model.pieces["dt [s]"] / HOUR
+    for col in ["Xc_sys_tot [W]", "X_tot_sys [W]"]:
+        assert df[col].iloc[0] == pytest.approx((model.pieces[col] * w).sum(), rel=1e-12)
+    edited = df.copy()
+    edited["X_c_inv [W]"] += 5.0
+    assert model.postprocess_exergy(edited)["Xc_sys_tot [W]"].iloc[0] == pytest.approx(
+        df["Xc_sys_tot [W]"].iloc[0] + 5.0, rel=1e-12
+    )
+
+
+def test_pv_without_collector_needs_no_collector_destruction():
+    model, df = _pv_run(SPLIT_RUN[3])
+    assert "Xc_stc [W]" not in df.columns
+    pd.testing.assert_frame_equal(model.postprocess_exergy(df), df)
+
+
+# -------------------------------------- T5 re-post-processing split rows
+
+
+class _PieceOnly(_Exergy):
+    """Exergy model that holds only for single pieces (fully mixed outlet, piece widths)."""
+
+    def calc_exergy(self, df, T0_K):
+        if not np.allclose(df["T_tank_w [°C]"], df["T_tank_w_out [°C]"]):
+            raise ValueError("expected well-mixed piece T_out=T_end")
+        if (df["dt [s]"] > 3000).any():
+            raise ValueError("expected piece widths <= 3000")
+        return super().calc_exergy(df, T0_K)
+
+
+def test_postprocess_runs_piece_calculations_on_single_rows_only():
+    """Re-post-processing an unchanged split result passed T_end 50.2 vs T_out 41.7 °C and dt 3,600 s."""
+    model = ElectricBoiler(**BASE, subsystems={"extra": _PieceOnly("Xc_aux [W]", 1.0)})
+    df = model.analyze_dynamic(*SPLIT_RUN)
+    assert df["n_pieces [-]"].tolist() == [3]
+    assert model.pieces["dt [s]"].tolist() == [600.0, 600.0, 2400.0]
+    pd.testing.assert_frame_equal(model.postprocess_exergy(df), df)
+
+
+def test_postprocess_keeps_index_and_order_of_a_mixed_frame():
+    model = ElectricBoiler(**BASE)
+    df = model.analyze_dynamic(4 * HOUR, HOUR, 45.0, [("00:10", "00:20", 1.0), ("02:00", "03:00", 0.5)], [20.0] * 4)
+    assert df["n_pieces [-]"].tolist() == [3, 1, 1, 1]
+    shuffled = df.iloc[[2, 0, 3, 1]].set_axis(["c", "a", "d", "b"])
+    shuffled["X_mix_w_out [W]"] = -1.0
+    out = model.postprocess_exergy(shuffled)
+    assert out.index.tolist() == ["c", "a", "d", "b"]
+    assert out["n_pieces [-]"].tolist() == [1, 3, 1, 1]
+    assert out.loc["a", "X_mix_w_out [W]"] == -1.0
+    expected = df["X_mix_w_out [W]"].iloc[[2, 3, 1]].to_numpy()
+    np.testing.assert_allclose(out.loc[["c", "d", "b"], "X_mix_w_out [W]"], expected, rtol=1e-12)
+    assert out.loc["a", "X_eff_sys [-]"] == -1.0 / out.loc["a", "X_tot [W]"]
+
+
+# ----------------------------------------------- T6 reprocessing pieces
+
+DRAWS = [("00:10", "00:20", 1.0), ("01:00", "01:40", 0.4)]
+COLLECTOR = dict(preheat_start_hour=0.0, preheat_end_hour=1.5, dV_stc_w=3e-4)
+
+
+def _lamp():
+    return UVLamp(lamp_watts=100.0, exposure_sec=600.0, period_sec=3600.0, num_switching=1)
+
+
+MODELS = {
+    "electric": lambda: ElectricBoiler(**BASE, subsystems={"uv": _lamp()}),
+    "gas": lambda: GasBoilerTank(uv=_lamp(), dV_mix_w_out_max=1e-4),
+    "pv": lambda: pv_model(ess=EnergyStorageSystem(SOC_init=0.55)),
+    "loop": lambda: EB_STC_tank(stc=SolarThermalCollector(**COLLECTOR), **BASE),
+    "preheat": lambda: EB_STC_preheat(stc=SolarThermalCollector(**COLLECTOR), **BASE),
+    "solar-gas": lambda: SolarAssistedGasBoiler(
+        stc=SolarThermalCollector(**COLLECTOR), stc_mode="mains_preheat", dV_mix_w_out_max=1e-4
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(MODELS))
+def test_steps_from_pieces_reproduces_the_run(name):
+    """The documented recipe gives the run's rows, ratios included (0.4594 had become NaN)."""
+    model = MODELS[name]()
+    df = model.analyze_dynamic(2 * HOUR, HOUR, 45.0, DRAWS, [20.0, 20.0], I_DN_schedule=[600.0, 600.0])
+    assert (df["n_pieces [-]"] > 1).all()
+    pd.testing.assert_frame_equal(model.steps_from_pieces(model.pieces), df, check_exact=True)
+
+
+def test_ratio_of_a_split_row_is_never_an_average_of_piece_ratios():
+    """A zero-denominator piece made the averaged ratio NaN; the step ratio is 0.4594."""
+    model = ElectricBoiler(**{**BASE, "on_schedule": {"winter": [(0.0, 100.0 / 3600.0)]}})
+    df = model.analyze_dynamic(*SPLIT_RUN)
+    assert df["X_eff_sys [-]"].iloc[0] == pytest.approx(0.459408, abs=5e-7)
+    low = dc.aggregate_pieces(model.postprocess_exergy(model.pieces), model._aggregation_rules(), float(HOUR))
+    assert np.isnan(low["X_eff_sys [-]"].iloc[0])
+    assert model.postprocess_exergy(low)["X_eff_sys [-]"].iloc[0] == df["X_eff_sys [-]"].iloc[0]
+    assert model.steps_from_pieces(model.pieces)["X_eff_sys [-]"].iloc[0] == df["X_eff_sys [-]"].iloc[0]
+
+
+def test_steps_from_pieces_needs_a_step_width():
+    with pytest.raises(ValueError, match="dt_s"):
+        ElectricBoiler(**BASE).steps_from_pieces(pd.DataFrame({"step [-]": [0]}))

@@ -91,6 +91,8 @@ class ElectricBoiler(StorageTankModel):
     _progress_desc = "ElectricBoiler Simulating"
     _SOURCE_COLUMNS = ("heater_is_on", "E_heater [W]", "E_tot [W]")
     _LEDGER_COLUMNS = ("X_heater [W]", "X_tot [W]", "Xc_tank [W]", "X_eff_sys [-]")
+    _RATIO_COLUMNS = ("X_eff_sys [-]",)
+    _INPUT_COLUMNS = ("E_heater [W]",)
 
     def __init__(
         self,
