@@ -18,7 +18,8 @@ The suite covers fixed-capacity electric-boiler steady snapshots, both output
 forms, padded-N TDMA systems against `numpy.linalg.solve`, isolated installed
 TMHP imports, simulation-worker load transfer, Off rows and totals, air-source
 heat-pump conservation and second-law contracts, the ground-source alias,
-and fan and pump curve domains.
+fan and pump curve domains, and the electric-heater entropy and exergy
+ledgers.
 The numerical properties use deterministic Hypothesis examples. No managed
 dependency is replaced by a fake. Pytest returns failure when it collects no
 tests; missing embedded TMHP is an import failure, not a skip.
