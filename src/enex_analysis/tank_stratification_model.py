@@ -103,7 +103,10 @@ def _finite_real(name, value):
 
     Uses the same validator as the array inputs (``tdma._real_array``), so
     complex values are refused in every form, including NumPy complex scalars.
+    ``bool`` is refused in every form too (``True``, ``np.True_``, ``np.array(True)``).
     """
+    if isinstance(value, bool) or getattr(value, "dtype", None) == np.bool_:
+        raise ValueError(f"{name} must be a real number, got {value!r}")
     try:
         arr = _real_array(name, value)
     except ValueError as exc:
@@ -177,8 +180,6 @@ def _tank_inputs(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
         ("h_w", h_w, _TMHP_FLOOR),
         ("h_o", h_o, _TMHP_FLOOR),
     ):
-        if isinstance(value, bool | np.bool_):
-            raise ValueError(f"{name} must be a real number, got {value!r}")
         x = _finite_real(name, value)
         if low is None and not x >= 0.0:
             raise ValueError(f"{name} must be a non-negative finite number, got {value!r}")

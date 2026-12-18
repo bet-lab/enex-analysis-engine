@@ -98,7 +98,9 @@ INVALID_GEOMETRY = [
     pytest.param("k_shell", np.complex128(25 + 9j), "complex", id="numpy-complex-k_shell"),
     pytest.param("r0", np.complex128(0.2), "complex", id="numpy-complex-r0"),
     pytest.param("H", np.array([1.0, 1.0]), "H", id="array-H"),
-    pytest.param("h_w", True, "h_w", id="bool-h_w"),
+    pytest.param("h_w", True, "h_w must be a real number", id="bool-h_w"),
+    pytest.param("h_o", np.bool_(True), "h_o must be a real number", id="numpy-bool-h_o"),
+    pytest.param("H", np.array(True), "H must be a real number", id="zero-dim-bool-array-H"),
     pytest.param("H", 2**60 + 1, "exactly", id="non-representable-H"),
     pytest.param("x_ins", math.nan, "x_ins", id="nan-x_ins"),
     pytest.param("H", 0.0, "H must be a positive", id="zero-H"),
@@ -594,10 +596,13 @@ def test_complex_profile_is_rejected(T):
         (5, np.nan, "T0"),
         (5, np.inf, "T0"),
         (5, 293.0 + 0j, "T0"),
+        (1, True, "dt must be a real number"),
+        (1, np.array(True), "dt must be a real number"),
+        (3, np.False_, "dV_use must be a real number"),
     ],
 )
 def test_complex_or_non_finite_scalars_are_rejected(position, value, match):
-    """Every scalar, T0 included, goes through the same real-number validator."""
+    """Every scalar, T0 included, goes through the same real-number validator (bool is not a number)."""
     tank = make_tank(5)
     args = [np.full(5, 320.0), 60.0, T_MAINS, 0.0, T_AMB, T_AMB]
     args[position] = value
