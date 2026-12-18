@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from functools import cache
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -13,8 +14,39 @@ from ..enex_functions import cubic_function, quartic_function
 from ..tmhp import calc_util as cu
 
 
+@cache
+def _fit(model: str, flows: tuple[float, ...], values: tuple[float, ...]) -> tuple[float, ...]:
+    """Least-squares fit of one immutable catalog curve, computed once."""
+    func = cubic_function if model == "cubic" else quartic_function
+    coeffs, _ = curve_fit(func, np.asarray(flows), np.asarray(values))
+    return tuple(float(c) for c in coeffs)
+
+
+def _flow_domain(fan: dict) -> tuple[float, float]:
+    flows = fan["flow rate"]
+    return float(min(flows)), float(max(flows))
+
+
 @dataclass
 class Fan:
+    """Catalog fan curves with a documented validity domain.
+
+    Fans with ``pressure`` and ``efficiency`` data use cubic least-squares fits
+    of the catalog points; fans with ``power`` data use a quartic fit.  The
+    fits are only evaluated inside the tabulated flow range.
+
+    Domain rules for :meth:`get_power`:
+
+    * ``dV_fan < 0`` or ``dV_fan`` above the largest catalog flow raises
+      :class:`ValueError`; the fan cannot deliver that flow.
+    * ``dV_fan == 0`` returns 0 W (fan off).
+    * Below the smallest catalog flow the fan is taken to slow down on a
+      quadratic system curve through that catalog point (fan affinity laws,
+      constant efficiency), so power scales with ``(dV_fan / dV_min)**3``.
+    * Power-curve fans: the quartic fit dips slightly below zero just above
+      zero flow, so the fitted power is floored at 0 W.
+    """
+
     def __post_init__(self):
         # Fan reference: https://www.krugerfan.com/public/uploads/KATCAT006.pdf
         self.fan1 = {
@@ -121,31 +153,64 @@ class Fan:
         }
         self.fan_list = [self.fan1, self.fan2, self.fan3]
 
+    def _fitted(self, fan, key, model="cubic"):
+        return _fit(model, tuple(float(q) for q in fan["flow rate"]), tuple(float(v) for v in fan[key]))
+
+    @staticmethod
+    def _check_in_catalog(fan, dV_fan):
+        q_min, q_max = _flow_domain(fan)
+        q = np.asarray(dV_fan, dtype=float)
+        if np.any(q < q_min) or np.any(q > q_max):
+            raise ValueError(
+                f"fan flow {dV_fan} m3/s is outside the catalog flow range [{q_min}, {q_max}] m3/s; "
+                "the fitted curve is not valid there"
+            )
+
     def get_efficiency(self, fan, dV_fan):
+        """Fitted fan efficiency [-] inside the catalog flow range."""
         if "efficiency" not in fan:
             raise ValueError("Selected fan does not have efficiency data.")
-        self.efficiency_coeffs, _ = curve_fit(cubic_function, fan["flow rate"], fan["efficiency"])
-        eff = cubic_function(dV_fan, *self.efficiency_coeffs)
-        return eff
+        self._check_in_catalog(fan, dV_fan)
+        self.efficiency_coeffs = self._fitted(fan, "efficiency")
+        return cubic_function(dV_fan, *self.efficiency_coeffs)
 
     def get_pressure(self, fan, dV_fan):
+        """Fitted fan pressure rise [Pa] inside the catalog flow range."""
         if "pressure" not in fan:
             raise ValueError("Selected fan does not have pressure data.")
-        self.pressure_coeffs, _ = curve_fit(cubic_function, fan["flow rate"], fan["pressure"])
-        pressure = cubic_function(dV_fan, *self.pressure_coeffs)
-        return pressure
+        self._check_in_catalog(fan, dV_fan)
+        self.pressure_coeffs = self._fitted(fan, "pressure")
+        return cubic_function(dV_fan, *self.pressure_coeffs)
 
     def get_power(self, fan, dV_fan):
+        """Fan electrical power [W] at volume flow ``dV_fan`` [m3/s].
+
+        See the class docstring for the domain rules; the result is never
+        negative.
+        """
+        dV_fan = float(dV_fan)
+        q_min, q_max = _flow_domain(fan)
+        if not (0.0 <= dV_fan <= q_max):
+            raise ValueError(f"fan flow {dV_fan} m3/s must lie in [0, {q_max}] m3/s (catalog maximum)")
+        if dV_fan == 0.0:
+            return 0.0
         if "efficiency" in fan and "pressure" in fan:
+            if dV_fan < q_min:
+                # Fan affinity laws on a quadratic system curve: P ~ dV**3.
+                return self.get_power(fan, q_min) * (dV_fan / q_min) ** 3
             eff = self.get_efficiency(fan, dV_fan)
             pressure = self.get_pressure(fan, dV_fan)
             power = pressure * dV_fan / eff
         elif "power" in fan:
-            self.power_coeffs, _ = curve_fit(quartic_function, fan["flow rate"], fan["power"])
-            power = quartic_function(dV_fan, *self.power_coeffs)
+            if dV_fan < q_min:
+                return self.get_power(fan, q_min) * (dV_fan / q_min) ** 3
+            self.power_coeffs = self._fitted(fan, "power", model="quartic")
+            power = max(float(quartic_function(dV_fan, *self.power_coeffs)), 0.0)
         else:
             raise ValueError("Fan must have either ('efficiency' + 'pressure') or 'power' data to compute power.")
-        return power
+        if not power >= 0.0:
+            raise ValueError(f"fan curve gave non-physical power {power} W at {dV_fan} m3/s")
+        return float(power)
 
     def show_graph(self):
         """Plot flow-rate vs pressure and efficiency curves for all fans.

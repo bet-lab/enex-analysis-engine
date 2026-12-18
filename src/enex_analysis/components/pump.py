@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from functools import cache
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -13,12 +14,25 @@ from ..enex_functions import cubic_function
 from ..tmhp import calc_util as cu
 
 
+@cache
+def _fit_efficiency(flows: tuple[float, ...], values: tuple[float, ...]) -> tuple[float, ...]:
+    """Cubic least-squares fit of one immutable catalog curve, computed once."""
+    coeffs, _ = curve_fit(cubic_function, np.asarray(flows), np.asarray(values))
+    return tuple(float(c) for c in coeffs)
+
+
 @dataclass
 class Pump:
     """Pump performance dataclass with curve-fit interpolation.
 
     Stores flow-rate vs efficiency data for two reference pumps.
     Provides cubic curve-fit prediction of efficiency and power draw.
+
+    The fit is only valid inside the tabulated flow range of each pump.
+    Outside it the cubic extrapolates to negative efficiency (e.g. pump 1 at
+    8 m3/h), so :meth:`get_efficiency` and :meth:`get_power` raise
+    :class:`ValueError` for any flow outside the catalog range.  A flow of
+    exactly zero means the pump is off and :meth:`get_power` returns 0 W.
     """
 
     def __post_init__(self):
@@ -63,7 +77,16 @@ class Pump:
         dV_pmp : float
             Volume flow rate [m³/s].
         """
-        self.efficiency_coeffs, _ = curve_fit(cubic_function, pump["flow rate"], pump["efficiency"])
+        q_min, q_max = float(min(pump["flow rate"])), float(max(pump["flow rate"]))
+        q = np.asarray(dV_pmp, dtype=float)
+        if np.any(q < q_min) or np.any(q > q_max):
+            raise ValueError(
+                f"pump flow {dV_pmp} m3/s is outside the catalog flow range [{q_min}, {q_max}] m3/s; "
+                "the fitted efficiency curve is not valid there"
+            )
+        self.efficiency_coeffs = _fit_efficiency(
+            tuple(float(x) for x in pump["flow rate"]), tuple(float(x) for x in pump["efficiency"])
+        )
         eff = cubic_function(dV_pmp, *self.efficiency_coeffs)
         return eff
 
@@ -82,9 +105,21 @@ class Pump:
         Returns
         -------
         float
-            Electrical power draw [W].
+            Electrical power draw [W]; 0 when ``V_pmp`` is 0.
+
+        Raises
+        ------
+        ValueError
+            If ``V_pmp`` is outside the catalog flow range (and not zero) or
+            ``dP_pmp`` is negative.
         """
+        if dP_pmp < 0:
+            raise ValueError(f"pump pressure rise {dP_pmp} Pa must be non-negative")
+        if V_pmp == 0:
+            return 0.0
         efficiency = self.get_efficiency(pump, V_pmp)
+        if not efficiency > 0:
+            raise ValueError(f"pump efficiency fit gave {efficiency} at {V_pmp} m3/s")
         power = (V_pmp * dP_pmp) / efficiency
         return power
 
