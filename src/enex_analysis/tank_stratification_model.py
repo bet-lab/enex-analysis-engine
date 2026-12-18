@@ -678,15 +678,14 @@ class StratifiedTankTDMA:
 
         # ---- Effective conduction coefficient between adjacent nodes [W/K] ---------
         k_eff = np.array([self.effective_conductivity(T[i], T[i + 1]) for i in range(N - 1)], dtype=float)
-        with np.errstate(over="ignore"):
-            K_eff = k_eff * self.A / self.dh
-        overflowed = np.flatnonzero(~np.isfinite(K_eff))
-        if overflowed.size:
-            i = int(overflowed[0])
-            raise ValueError(
-                f"the conduction coefficient K_eff = k_eff A / dh between nodes {i + 1} and {i + 2} exceeds the "
-                f"largest float: k_eff = {k_eff[i]!r} W/(m K), A = {self.A!r} m^2, dh = {self.dh!r} m"
-            )
+        if N > 1:  # fl(fl(k A) / dh) is monotone in k >= 0: finite for the largest k_eff means finite for all
+            i = int(np.argmax(k_eff))
+            if not math.isfinite(float(k_eff[i]) * self.A / self.dh):  # Python floats: inf, no NumPy warning
+                raise ValueError(
+                    f"the conduction coefficient K_eff = k_eff A / dh between nodes {i + 1} and {i + 2} exceeds "
+                    f"the largest float: k_eff = {float(k_eff[i])!r} W/(m K), A = {self.A!r} m^2, dh = {self.dh!r} m"
+                )
+        K_eff = k_eff * self.A / self.dh
 
         # ---- Heater source ---------------------------------------------------------
         S = np.zeros(N)

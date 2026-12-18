@@ -929,9 +929,11 @@ def test_rayleigh_number_is_evaluated_when_only_dh_cubed_overflows():
 
 def test_overflowing_conduction_coefficient_raises_value_error_naming_the_pair():
     """k_eff is finite, but k_eff · A / dh is not: rejected before the solver sees an infinite coefficient."""
-    tank = make_tank(2, r0=1e105, x_shell=0.0, x_ins=0.0)
-    with pytest.raises(ValueError, match="K_eff.*nodes 1 and 2"):
-        tank.update_tank_temp([300.0, 1e290], 60.0, 295.0, 0.0, 300.0, 280.0)
+    tank = make_tank(3, r0=1e105, x_shell=0.0, x_ins=0.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no NumPy overflow warning on the way
+        with pytest.raises(ValueError, match="K_eff.*nodes 2 and 3"):
+            tank.update_tank_temp([300.0, 300.0, 1e290], 60.0, 295.0, 0.0, 300.0, 280.0)
 
 
 def test_layer_volume_and_reference_conductance_follow_the_fixture_geometry():
