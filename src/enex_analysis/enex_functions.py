@@ -525,7 +525,11 @@ def update_tank_temperature(T_tank_w_K, Q_gain, UA_tank, T0_K, C_tank, dt):
 
         T(t + dt) = T_eq + (T − T_eq) exp(−UA dt / C),   T_eq = T0 + Q_gain / UA
 
-    and ``T + Q_gain dt / C`` when ``UA = 0``.  Unlike the Crank–Nicolson
+    and ``T + Q_gain dt / C`` when ``UA = 0``.  It is evaluated in the
+    equivalent form ``T + (Q_gain − UA (T − T0)) (dt/C) φ(UA dt/C)`` with
+    ``φ(x) = −expm1(−x)/x`` (``φ(0) = 1``), which stays accurate and continuous
+    as ``UA → 0`` (the form through ``T_eq = T0 + Q_gain/UA`` loses all digits
+    for a small ``UA``).  Unlike the Crank–Nicolson
     update used previously, whose amplification factor
     ``(1 − r/2)/(1 + r/2)`` with ``r = UA dt / C`` turns negative for
     ``r > 2`` (the temperature then oscillates around ``T_eq``), the exact
@@ -558,10 +562,13 @@ def update_tank_temperature(T_tank_w_K, Q_gain, UA_tank, T0_K, C_tank, dt):
     """
     if not C_tank > 0 or UA_tank < 0 or dt < 0:
         raise ValueError("update_tank_temperature needs C_tank > 0, UA_tank >= 0 and dt >= 0")
-    if UA_tank == 0:
-        return T_tank_w_K + Q_gain * dt / C_tank
-    T_eq = T0_K + Q_gain / UA_tank
-    return T_eq + (T_tank_w_K - T_eq) * math.exp(-UA_tank * dt / C_tank)
+    # Same exact solution written without T_eq = T0 + Q/UA, which cancels
+    # catastrophically for a small UA:
+    #   T_new = T + (Q − UA (T − T0)) · dt/C · φ(x),  x = UA dt / C,
+    #   φ(x) = (1 − e^{−x}) / x = −expm1(−x) / x,     φ(0) = 1.
+    x = UA_tank * dt / C_tank
+    phi = 1.0 if x == 0 else -math.expm1(-x) / x
+    return T_tank_w_K + (Q_gain - UA_tank * (T_tank_w_K - T0_K)) * dt / C_tank * phi
 
 
 def calc_stc_performance(
