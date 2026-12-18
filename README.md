@@ -121,7 +121,7 @@ The constructor uses heater power in W, tank volume in m³, the explicitly named
 - Schedules must be finite: irradiance ≥ 0 W/m², dead-state and mains temperatures above 0 K (`ValueError` otherwise).
 - A mains-preheat collector runs only while makeup flows inside its operating window; below its rated loop flow it runs at that flow for part of the piece (`stc_duty`), so pump power and pump heat scale with the makeup. A collector outlet above `T_stc_w_max_C` (default 100 °C) raises `RuntimeError`.
 - Component temperatures (set points, mains, makeup, service target, exhaust and inverter temperatures) must be finite and above 0 K, and the lower thermostat bound must not exceed the upper one; this is checked at construction and again at the start of every run (`ValueError`).
-- Subsystem result columns may not reuse a column the host model writes (for example the name `tank`, which would produce `Q_sub_tank [W]`), and two subsystems may not report the same column (`ValueError`).
+- Subsystem result columns may not reuse a column the host model writes (for example the name `tank`, which would produce `Q_sub_tank [W]`), two subsystems may not report the same column, an exergy column may not overwrite a subsystem result column, and a subsystem's `aggregation` rules may cover only its own columns (`ValueError`).
 - Stored exergy is the exact inventory difference, `Xst_tank = [C(L1) b(T1) − C(L0) b(T_start)] / dt` with `b(T) = T − T0 − T0 ln(T/T0)` and `C(L) = C_wall + ρ c V_full L`, both inventories evaluated at the step's dead-state temperature.
 
 See the [I/O reference](IO_DOCS.md#동적-저장-탱크-모델) for the result columns and the subsystem coupling contract.

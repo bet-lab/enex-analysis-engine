@@ -480,11 +480,11 @@ $$P = \frac{\Delta P \cdot \dot{V}}{\eta}$$
 
 #### 서브시스템 결합 계약
 
-`step(ctx, ctrl, dt, T_tank_w_in_K)` 는 부분 구간마다 한 번(`dt` 는 구간 폭), `assemble_results` 는 그 구간의 풀이 뒤 한 번, `calc_exergy` 는 후처리에서 구간 행에 한 번 호출됩니다. 서브시스템은 `breakpoints(t0, t1)` 로 자기 일정의 경계를, `aggregation` 으로 자기 열을 스텝 행에 모으는 규칙(기본은 시간 평균)을 줄 수 있습니다. `step` 의 반환값:
+`step(ctx, ctrl, dt, T_tank_w_in_K)` 는 부분 구간마다 한 번(`dt` 는 구간 폭), `assemble_results` 는 그 구간의 풀이 뒤 한 번, `calc_exergy` 는 후처리에서 구간 행에 한 번 호출됩니다. 서브시스템은 `breakpoints(t0, t1)` 로 자기 일정의 경계를, `aggregation` 으로 자기 열을 스텝 행에 모으는 규칙(기본은 시간 평균)을 줄 수 있습니다. `aggregation` 은 그 서브시스템이 내는 열에만 줄 수 있습니다. 호스트 열이나 다른 서브시스템의 열에 규칙을 주거나, 두 서브시스템이 같은 열에 규칙을 주면 `ValueError` 입니다. `step` 의 반환값:
 - `Q_contribution` — 탱크 물로 들어가는 열 [W] (수 또는 `f(T_tank_K, dV_tank_w_in)`), 에너지 수지에 한 번 들어갑니다.
 - `E_subsystem` — 구입 전력 [W] (수 또는 `f(T_tank_K, dV_tank_w_in)`, 예: 보충 유량에 따라 운전 시간이 달라지는 예열 펌프). `E_tot`·`X_tot` 에 한 번 들어갑니다(탱크 에너지 수지에는 직접 들어가지 않음).
 - `T_tank_w_in_override_K` — 보충수 입구 온도(수 또는 함수, 예: 상수 예열).
-`calc_exergy` 가 없거나 `None` 을 돌려주는 서브시스템(예: `UVLamp`)은 탱크 안에서 소산되는 전기 부하로 봅니다(열 = 전력이어야 함). TMHP `UVLamp` 는 `UVLampAdapter` 로 감싸 점등·소등 시각에서 스텝을 나누고, 구간마다 그 구간의 전력을 씁니다. `tmhp.subsystems.UVLamp` 로 가져온 램프는 이 브랜치에서 `enex_analysis.tmhp.subsystems.UVLamp` 와 다른 클래스로 잡혀 어댑터로 감싸지지 않습니다(PR #19 의 import 일치 수정 뒤에 같아집니다). 결과 열: `Q_sub_tank [W]`, `E_sub [W]`, `Q_sub_<이름> [W]`, `E_sub_<이름> [W]`. 서브시스템 결과 열이나 엑서지 열이 호스트 모델이 쓰는 열(공통 결과·엑서지 열, 열원·모델 열)과 같거나, 두 서브시스템이 같은 열을 내면 실행 중 `ValueError` 입니다.
+`calc_exergy` 가 없거나 `None` 을 돌려주는 서브시스템(예: `UVLamp`)은 탱크 안에서 소산되는 전기 부하로 봅니다(열 = 전력이어야 함). TMHP `UVLamp` 는 `UVLampAdapter` 로 감싸 점등·소등 시각에서 스텝을 나누고, 구간마다 그 구간의 전력을 씁니다. `tmhp.subsystems.UVLamp` 로 가져온 램프는 이 브랜치에서 `enex_analysis.tmhp.subsystems.UVLamp` 와 다른 클래스로 잡혀 어댑터로 감싸지지 않습니다(PR #19 의 import 일치 수정 뒤에 같아집니다). 결과 열: `Q_sub_tank [W]`, `E_sub [W]`, `Q_sub_<이름> [W]`, `E_sub_<이름> [W]`. 서브시스템 결과 열이나 엑서지 열이 호스트 모델이 쓰는 열(공통 결과·엑서지 열, 열원·모델 열)과 같거나, 두 서브시스템이 같은 열을 내면(서로 다른 스텝에서 내더라도) 실행 중 `ValueError` 입니다. 엑서지 열이 어느 서브시스템의 결과 열(`assemble_results`)과 같아도 덮어쓰지 않고 `ValueError` 입니다.
 
 집열기(`SolarThermalCollector`)는 `tank_circuit` 또는 `mains_preheat` 어댑터로 감쌉니다. 펌프는 운전 창 안의 구간에서 일사가 있고 집열기가 물을 데울 때(구간 시작 상태로 판단)만 돕니다. 운전 창 경계는 스텝을 나누므로 창 밖 구간에서는 돌지 않습니다. `mains_preheat` 는 여기에 더해 실제 보충 유량이 있어야 하고, 정격보다 작은 보충에서는 부분 운전합니다(위 `EB_STC_preheat`). 쉬는 집열기는 열·유량 0, 온도 NaN 으로 보고합니다.
 
