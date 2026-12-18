@@ -193,6 +193,69 @@ def test_a_rejected_number_leaves_every_attribute_as_it_was():
     assert type(m.heater_capacity) is np.float32 and m.T_sup_w == "15"
 
 
+def _numpy_model(kind: str, **kw):
+    """A model whose thermostat bounds and source are float32, with ``kw`` changed after construction."""
+    m = _model(kind, lower=np.float32(50.0), upper=np.float32(60.0), power=np.float32(3000.0))
+    for attr in ("T_tank_w_lower_bound", "T_tank_w_upper_bound", "UA_tank"):
+        setattr(m, attr, np.float32(getattr(m, attr)))
+    for attr, value in kw.items():
+        setattr(m, attr, value)
+    return m
+
+
+@pytest.mark.parametrize("kind", ["electric", "gas"])
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        ({"T_tank_w_lower_bound": np.float32(65.0)}, "lower"),
+        ({"dV_mix_w_out_max": np.float32(-1.0)}, "dV_mix_w_out_max"),
+        ({"UA_tank": np.float32(np.nan)}, "UA"),
+    ],
+    ids=["bounds-reversed", "negative-flow", "nan-UA"],
+)
+def test_a_range_failure_leaves_every_number_as_it_was(kind, change, message):
+    """The numbers are stored as floats before the range checks run; a failing range check put back nothing,
+    so the model's NumPy numbers came back as Python floats although the configuration was rejected."""
+    m = _numpy_model(kind, **change)
+    before = {a: (type(v), v) for a, v in vars(m).items() if isinstance(v, np.floating)}
+    with pytest.raises(ValueError, match=message):
+        m.validate_configuration()
+    after = {a: (type(getattr(m, a)), getattr(m, a)) for a in before}
+    assert {a: t for a, (t, _) in after.items()} == {a: t for a, (t, _) in before.items()}
+    assert all(type(getattr(m, a)) is not float for a in before)
+
+
+def test_a_failing_device_leaves_the_devices_checked_before_it_as_they_were():
+    """PV numbers are stored before the battery is checked: a battery out of range must not leave the PV
+    converted."""
+    pv = PhotovoltaicSystem(**{k: np.float32(v) for k, v in PV_NUMBERS.items()})
+    ess = EnergyStorageSystem(SOC_min=0.5, SOC_init=np.float32(0.25), SOC_max=0.9)
+    with pytest.raises(ValueError, match="SOC_init"):
+        EB_PV_ESS(pv=pv, ess=ess, **_kw())
+    assert all(type(getattr(pv, k)) is np.float32 for k in PV_NUMBERS)
+    assert type(ess.SOC_init) is np.float32
+
+
+def test_a_failing_lamp_leaves_the_collector_as_it_was():
+    """The collector's numbers are stored before the lamp is checked."""
+    stc = SolarThermalCollector(
+        preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=np.float32(1e-4), E_stc_pump=np.float32(50.0)
+    )
+    lamp = UVLamp(lamp_watts=np.float32(-100.0), period_sec=HOUR, exposure_sec=600.0, num_switching=1)
+    with pytest.raises(ValueError, match="lamp_watts"):
+        EB_STC_tank(stc=stc, subsystems={"uv": lamp}, **_kw())
+    assert type(stc.dV_stc_w) is np.float32 and type(stc.E_stc_pump) is np.float32
+    assert type(lamp.lamp_watts) is np.float32
+
+
+def test_a_direct_boiler_range_failure_leaves_its_numbers_as_they_were():
+    g = GasBoiler()
+    g.T_sup_w, g.eta_comb = np.float32(10.0), np.float32(1.5)
+    with pytest.raises(ValueError, match="eta_comb"):
+        g.validate_configuration()
+    assert type(g.T_sup_w) is np.float32 and type(g.eta_comb) is np.float32
+
+
 @pytest.mark.parametrize("dtype", NUMPY_FLOATS, ids=lambda t: t.__name__)
 def test_numpy_collector_and_lamp_ratings_are_used_as_their_floats(dtype):
     """The TMHP collector computes its outlet with its own E_stc_pump: the adapter stores the float there."""
