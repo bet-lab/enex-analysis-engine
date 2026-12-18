@@ -116,9 +116,9 @@ def _parse_timestamps(df: pd.DataFrame) -> pd.DatetimeIndex:
 
     Layouts: ``msrDate`` + ``msrTime`` (a date and an hour, joined as
     ``<date> <HH>:00:00``); a single ``msrDate`` (or ``MSR_DATE``) holding a
-    full date and time; ``msr_dt`` as ``YYYYMMDDHHMM``; otherwise the first
-    column whose name contains ``date`` or ``time``, which must also hold a
-    full date and time.
+    full date and time; ``msr_dt`` as exactly twelve digits
+    ``YYYYMMDDHHMM``; otherwise the first column whose name contains
+    ``date`` or ``time``, which must also hold a full date and time.
 
     Raises ``ValueError`` when no date column can be found, a date or hour
     field is missing or blank (checked separately, before they are joined, and
@@ -137,7 +137,7 @@ def _parse_timestamps(df: pd.DataFrame) -> pd.DatetimeIndex:
         if date_col in df.columns:
             return to_local_index(df[date_col], TIMEZONE)
     if "msr_dt" in df.columns:
-        return to_local_index(df["msr_dt"], TIMEZONE, fmt="%Y%m%d%H%M")
+        return to_local_index(df["msr_dt"], TIMEZONE, compact=True)
     time_cols = [c for c in df.columns if "date" in c.lower() or "time" in c.lower()]
     if not time_cols:
         raise ValueError("Could not find a measurement time column in NIER API response")

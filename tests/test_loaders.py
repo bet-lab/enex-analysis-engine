@@ -1188,3 +1188,34 @@ def test_boolean_total_count_with_a_matching_number_of_rows_is_refused(loader, t
         load("2024-01-01", "2024-01-01", api_key=key)
     assert_fixed_response_error(caught, key)
     assert list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------------------------ compact NIER times
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    ["2024010101", "20240101010", "202401010", "2024010101000", "20240101 0100", "2024-01-01 01:00"],
+    ids=["10-digits", "11-digits", "9-digits", "13-digits", "with-space", "iso-text"],
+)
+def test_nier_compact_time_needs_exactly_twelve_digits(nier_http, tmp_path, stamp):
+    """``msr_dt`` is ``YYYYMMDDHHMM``: anything but twelve digits is refused, not read with one-digit fields.
+
+    Before, ``strptime`` accepted one-digit fields, so ``2024010101`` became
+    00:01 and ``20240101010`` became 01:00 without any error.
+    """
+    rows = [{"msr_dt": "202401010000", "M38": "1"}, {"msr_dt": stamp, "M38": "2"}]
+    nier_http([nier_page(rows)])
+    with pytest.raises(ValueError, match=r"row 1\b"):
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_nier_compact_twelve_digit_times_are_read(nier_http):
+    """Twelve-digit ``msr_dt`` values are local wall-clock times."""
+    nier_http([nier_page([{"msr_dt": "202401010000", "M38": "1"}, {"msr_dt": "202401012330", "M38": "2"}])])
+    df = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert list(df.index) == [
+        pd.Timestamp("2024-01-01 00:00", tz="Asia/Seoul"),
+        pd.Timestamp("2024-01-01 23:30", tz="Asia/Seoul"),
+    ]

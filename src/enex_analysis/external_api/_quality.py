@@ -41,6 +41,11 @@ _FULL_TIME = re.compile(
     r"(?P<offset>Z|[+-]\d{2}:?\d{2})?"
 )
 TIME_FORMS = "YYYY-MM-DD HH:MM[:SS[.fff]] (also YYYY/MM/DD or YYYYMMDD, T or a space, optional Z or ±HH:MM)"
+# The compact form of NIER's ``msr_dt``: exactly twelve digits, YYYYMMDDHHMM. It is
+# matched, not parsed with strptime, whose one-digit fields would read
+# "2024010101" as 00:01 instead of refusing it.
+_COMPACT_TIME = re.compile(r"(?P<year>\d{4})(?P<month>\d{2})(?P<day>\d{2})(?P<hour>\d{2})(?P<minute>\d{2})")
+COMPACT_FORM = "YYYYMMDDHHMM (exactly twelve digits)"
 
 
 def normalize_day(value, label: str) -> str:
@@ -69,19 +74,26 @@ def _iso_text(match: re.Match[str] | None) -> str:
     return f"{match['year']}-{match['month']}-{match['day']}T{match['clock']}{match['offset'] or ''}"
 
 
+def _compact_iso_text(match: re.Match[str] | None) -> str:
+    """Return the ISO 8601 spelling of a matched twelve-digit time, or ``""`` when it did not match."""
+    if match is None:
+        return ""
+    return f"{match['year']}-{match['month']}-{match['day']}T{match['hour']}:{match['minute']}"
+
+
 def _rows_named(positions: np.ndarray) -> str:
     """Return ``"row 1, 4"`` style text for at most five 0-based positions, with a count of the rest."""
     shown = ", ".join(str(i) for i in positions[:5])
     return f"row {shown}" + (f" and {len(positions) - 5} more" if len(positions) > 5 else "")
 
 
-def to_local_index(raw: pd.Series, timezone: str, fmt: str | None = None) -> pd.DatetimeIndex:
+def to_local_index(raw: pd.Series, timezone: str, compact: bool = False) -> pd.DatetimeIndex:
     """Parse measurement times into a ``timezone``-aware, nanosecond ``DatetimeIndex``.
 
     Every time must be a full date and clock time in one of the forms of
-    :data:`TIME_FORMS` (or, when ``fmt`` is given, exactly that
-    ``strftime`` format); each row is matched and parsed on its own as ISO
-    8601, so rows may differ in fraction and offset spelling. Times that carry
+    :data:`TIME_FORMS` (or, with ``compact=True``, exactly twelve digits
+    ``YYYYMMDDHHMM``, :data:`COMPACT_FORM`); each row is matched, rewritten
+    and parsed on its own as ISO 8601, so rows may differ in fraction and offset spelling. Times that carry
     a UTC offset (``+09:00``, ``Z``) are converted to ``timezone``; times
     without one are read as local wall-clock times of ``timezone``. Pure
     function.
@@ -99,22 +111,22 @@ def to_local_index(raw: pd.Series, timezone: str, fmt: str | None = None) -> pd.
     """
     absent = raw.isna().to_numpy()
     text = raw.astype(object).where(~absent, "").map(lambda v: str(v).strip())
-    if fmt is None:
+    if compact:
+        iso = text.map(lambda v: _compact_iso_text(_COMPACT_TIME.fullmatch(v)))
+        has_offset = np.zeros(len(text), dtype=bool)
+        forms = COMPACT_FORM
+    else:
         matches = text.map(_FULL_TIME.fullmatch)
         iso = matches.map(_iso_text)
         has_offset = matches.map(lambda m: m is not None and m["offset"] is not None).to_numpy(dtype=bool)
-        parsed_format = "ISO8601"
-    else:
-        iso = text
-        has_offset = np.zeros(len(text), dtype=bool)
-        parsed_format = fmt
+        forms = TIME_FORMS
     with_offset = bool(has_offset.any())
-    parsed = pd.DatetimeIndex(pd.to_datetime(iso, utc=with_offset, format=parsed_format, errors="coerce"))
+    parsed = pd.DatetimeIndex(pd.to_datetime(iso, utc=with_offset, format="ISO8601", errors="coerce"))
     unread = np.flatnonzero((iso == "").to_numpy() | parsed.isna())
     if len(unread):
         raise ValueError(
             f"Measurement times are missing or cannot be read at {_rows_named(unread)} (0-based positions in the "
-            f"response); each needs a full date and time, {TIME_FORMS}; no row is dropped."
+            f"response); each needs a full date and time, {forms}; no row is dropped."
         )
     if with_offset and not has_offset.all():
         raise ValueError("Measurement times mix values with and without a UTC offset; cannot place them in time.")

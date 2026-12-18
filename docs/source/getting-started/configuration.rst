@@ -137,7 +137,8 @@ and an optional ``Z`` or ``±HH:MM`` offset (times with one are converted to
 Asia/Seoul, times without one are Asia/Seoul wall-clock times; a column may not
 mix the two). Each row is parsed on its own, so rows may differ in fraction and
 offset spelling. NIER rows are read from ``msrDate`` plus an hour in
-``msrTime``, or from a single field holding a full date and time. A clock
+``msrTime``, from ``msr_dt`` as exactly twelve digits ``YYYYMMDDHHMM``, or from
+a single field holding a full date and time. A clock
 alone (``11:00``), a date alone (``2024-01-01``) or a bare hour is never
 completed with the run date or midnight. Every time must also fall, after
 conversion to Asia/Seoul, on one of the requested days (``start_date`` to
