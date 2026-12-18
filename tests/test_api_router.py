@@ -132,9 +132,10 @@ def test_temperature_is_the_mean_over_each_step_not_a_point_sample(monkeypatch, 
 
 def per_second_step_means(per_minute: np.ndarray, dt_s: int, n_steps: int) -> np.ndarray:
     """Independent oracle: expand to one value per second, repeat daily, and average each step."""
-    per_second = np.repeat(per_minute, 60)
-    covered = np.resize(per_second, n_steps * dt_s)
-    return covered.reshape(n_steps, dt_s).mean(axis=1)
+    per_second = np.repeat(np.asarray(per_minute, dtype=float), 60)
+    covered: np.ndarray = np.resize(per_second, n_steps * dt_s)
+    means: np.ndarray = covered.reshape(n_steps, dt_s).mean(axis=1)
+    return means
 
 
 @pytest.mark.parametrize(
