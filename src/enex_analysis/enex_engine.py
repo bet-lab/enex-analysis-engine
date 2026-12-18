@@ -174,10 +174,13 @@ def _correlation_cop(hp, mode):
       and ``X_in >= Q_r_int/COP_Carnot + E_fan_int``; the fan heat cancels, so
       ``X_eff <= 1 + t/Q_r_int`` and ``-X_c <= (t/Q_r_int)*X_in``, also where
       the fan heat cancels the load (``Q_a_int = 0``).  ``t <= 1.126*tol +
-      2**-1072`` W with ``tol`` the solver's float tolerance of the balance.
-      The model's own roundings come on top, observed only (within ``3.7*u``
-      of the exact efficiency; ``X_eff - 1`` up to 32 float64 spacings, with
-      subnormal and with normal flows).
+      2**-1072`` W with ``tol`` the solver's float tolerance of the balance
+      (the terms scaled before adding where their sum overflows).  The model's
+      own roundings come on top, observed only: at most about ``3.73*u`` from
+      the exact efficiency, so a stored value can exceed the bound at the
+      actual ``t`` (by up to about ``2.6*u`` observed) and stayed within it
+      with ``t`` replaced by its upper bound; ``X_eff - 1`` up to 32 float64
+      spacings, with subnormal and with normal flows.
     """
     inputs = f"T0={hp.T0} °C, T_a_room={hp.T_a_room} °C, Q_r_int={hp.Q_r_int} W, Q_r_max={hp.Q_r_max} W" + (
         f", COP_ref={hp.COP_ref}" if mode == "cooling" else ""
