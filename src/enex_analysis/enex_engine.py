@@ -29,6 +29,37 @@ __all__ = [
 ]
 
 
+def _check_offsets(hp):
+    """Reject approach offsets that would reverse heat flow or divide by zero."""
+    for name in ("dT_a_int", "dT_r_int", "dT_a_ext", "dT_r_ext"):
+        if not getattr(hp, name) > 0:
+            raise ValueError(f"{type(hp).__name__}.{name} must be positive, got {getattr(hp, name)}")
+    if not (hp.dT_r_int > hp.dT_a_int and hp.dT_r_ext > hp.dT_a_ext):
+        raise ValueError(
+            f"{type(hp).__name__}: refrigerant offsets must exceed the air offsets so the refrigerant "
+            f"stays beyond the air outlet (dT_r_int={hp.dT_r_int}, dT_a_int={hp.dT_a_int}, "
+            f"dT_r_ext={hp.dT_r_ext}, dT_a_ext={hp.dT_a_ext})"
+        )
+
+
+def _set_kelvin(hp):
+    """Set the Kelvin twins (``*_K``) of all air-source temperatures [°C]."""
+    hp.T0_K = cu.C2K(hp.T0)
+    hp.T_a_room_K = cu.C2K(hp.T_a_room)
+    hp.T_a_int_in_K = cu.C2K(hp.T_a_int_in)
+    hp.T_a_int_out_K = cu.C2K(hp.T_a_int_out)
+    hp.T_r_int_K = cu.C2K(hp.T_r_int)
+    hp.T_a_ext_in_K = cu.C2K(hp.T_a_ext_in)
+    hp.T_a_ext_out_K = cu.C2K(hp.T_a_ext_out)
+    hp.T_r_ext_K = cu.C2K(hp.T_r_ext)
+    coldest = min(hp.T0_K, hp.T_a_room_K, hp.T_r_int_K, hp.T_r_ext_K)
+    if not coldest > 0:
+        raise ValueError(
+            f"{type(hp).__name__}: absolute temperatures must be positive "
+            f"(T0={hp.T0} °C, T_a_room={hp.T_a_room} °C, lowest derived {coldest} K)"
+        )
+
+
 # class - AirSourceHeatPump
 @dataclass
 class AirSourceHeatPump_cooling:
@@ -48,15 +79,17 @@ class AirSourceHeatPump_cooling:
         # COP
         self.Q_r_max = 20000  # [W]
 
-        # temperature
-        self.T0 = 32  # environmental temperature [°C]
+        # temperature inputs [°C]
+        self.T0 = 32  # environmental (dead-state) and outdoor air temperature [°C]
         self.T_a_room = 20  # room air temperature [°C]
 
-        self.T_r_int = self.T_a_room - 15  # internal unit refrigerant temperature [°C]
-        self.T_a_int_out = self.T_a_room - 10  # internal unit air outlet temperature [°C]
-
-        self.T_a_ext_out = self.T0 + 10  # external unit air outlet temperature [°C]
-        self.T_r_ext = self.T0 + 15  # external unit refrigerant temperature [°C]
+        # approach offsets [K]: outlet and refrigerant temperatures are derived
+        # from the current T0 and T_a_room on every system_update()
+        self.dT_a_int = 10  # room air minus internal unit air outlet [K]
+        self.dT_r_int = 15  # room air minus internal unit refrigerant [K]
+        self.dT_a_ext = 10  # external unit air outlet minus outdoor air [K]
+        self.dT_r_ext = 15  # external unit refrigerant minus outdoor air [K]
+        self._derive_temperatures()
 
         # load
         self.Q_r_int = 6000  # [W]
@@ -64,23 +97,26 @@ class AirSourceHeatPump_cooling:
         # COP의 reference로 삼을 수 있는 값
         self.COP_ref = 4
 
-    def system_update(self):
-        # Celcius to Kelvin
-        self.T0 = cu.C2K(self.T0)
-        self.T_a_room = cu.C2K(self.T_a_room)
-        self.T_a_int_out = cu.C2K(self.T_a_int_out)
-        self.T_a_ext_out = cu.C2K(self.T_a_ext_out)
-        self.T_r_int = cu.C2K(self.T_r_int)
-        self.T_r_ext = cu.C2K(self.T_r_ext)
+    def _derive_temperatures(self):
+        """Derive outlet/refrigerant temperatures [°C] and Kelvin values from the current inputs."""
+        _check_offsets(self)
+        self.T_a_int_in = self.T_a_room  # internal unit air inlet temperature [°C]
+        self.T_a_int_out = self.T_a_room - self.dT_a_int  # internal unit air outlet temperature [°C]
+        self.T_r_int = self.T_a_room - self.dT_r_int  # internal unit refrigerant temperature [°C]
+        self.T_a_ext_in = self.T0  # external unit air inlet temperature [°C]
+        self.T_a_ext_out = self.T0 + self.dT_a_ext  # external unit air outlet temperature [°C]
+        self.T_r_ext = self.T0 + self.dT_r_ext  # external unit refrigerant temperature [°C]
+        _set_kelvin(self)
 
-        # temperature
-        self.T_a_int_in = self.T_a_room  # internal unit air inlet temperature [K]
-        self.T_a_ext_in = self.T0  # external unit air inlet temperature [K]
+    def system_update(self):
+        # Inputs stay in °C; every Kelvin value is recomputed, so repeated
+        # calls and changed inputs give the same result as a fresh instance.
+        self._derive_temperatures()
 
         # others
         self.COP = calc_ASHP_cooling_COP(
-            self.T_a_int_out,
-            self.T_a_ext_in,
+            self.T_a_int_out_K,
+            self.T_a_ext_in_K,
             self.Q_r_int,
             self.Q_r_max,
             self.COP_ref,
@@ -90,10 +126,10 @@ class AirSourceHeatPump_cooling:
 
         # internal, external unit
         self.dV_int = self.Q_r_int / (
-            c_a * rho_a * (abs(self.T_a_int_out - self.T_a_int_in))
+            c_a * rho_a * (abs(self.T_a_int_out_K - self.T_a_int_in_K))
         )  # volumetric flow rate of internal unit [m3/s]
         self.dV_ext = self.Q_r_ext / (
-            c_a * rho_a * (abs(self.T_a_ext_out - self.T_a_ext_in))
+            c_a * rho_a * (abs(self.T_a_ext_out_K - self.T_a_ext_in_K))
         )  # volumetric flow rate of external unit [m3/s]
 
         # fan power
@@ -105,20 +141,32 @@ class AirSourceHeatPump_cooling:
 
         # exergy result
         self.X_a_int_in = (
-            c_a * rho_a * self.dV_int * ((self.T_a_int_in - self.T0) - self.T0 * math.log(self.T_a_int_in / self.T0))
+            c_a
+            * rho_a
+            * self.dV_int
+            * ((self.T_a_int_in_K - self.T0_K) - self.T0_K * math.log(self.T_a_int_in_K / self.T0_K))
         )
         self.X_a_int_out = (
-            c_a * rho_a * self.dV_int * ((self.T_a_int_out - self.T0) - self.T0 * math.log(self.T_a_int_out / self.T0))
+            c_a
+            * rho_a
+            * self.dV_int
+            * ((self.T_a_int_out_K - self.T0_K) - self.T0_K * math.log(self.T_a_int_out_K / self.T0_K))
         )
         self.X_a_ext_in = (
-            c_a * rho_a * self.dV_ext * ((self.T_a_ext_in - self.T0) - self.T0 * math.log(self.T_a_ext_in / self.T0))
+            c_a
+            * rho_a
+            * self.dV_ext
+            * ((self.T_a_ext_in_K - self.T0_K) - self.T0_K * math.log(self.T_a_ext_in_K / self.T0_K))
         )
         self.X_a_ext_out = (
-            c_a * rho_a * self.dV_ext * ((self.T_a_ext_out - self.T0) - self.T0 * math.log(self.T_a_ext_out / self.T0))
+            c_a
+            * rho_a
+            * self.dV_ext
+            * ((self.T_a_ext_out_K - self.T0_K) - self.T0_K * math.log(self.T_a_ext_out_K / self.T0_K))
         )
 
-        self.X_r_int = -self.Q_r_int * (1 - self.T0 / self.T_r_int)
-        self.X_r_ext = self.Q_r_ext * (1 - self.T0 / self.T_r_ext)
+        self.X_r_int = -self.Q_r_int * (1 - self.T0_K / self.T_r_int_K)
+        self.X_r_ext = self.Q_r_ext * (1 - self.T0_K / self.T_r_ext_K)
 
         # Internal unit of ASHP
         self.X_in_int = self.E_fan_int + self.X_r_int
@@ -207,44 +255,48 @@ class AirSourceHeatPump_heating:
         # COP
         self.Q_r_max = 20000  # maximum heating capacity [W]
 
-        # temperature
-        self.T0 = 0  # environmental temperature [°C]
+        # temperature inputs [°C]
+        self.T0 = 0  # environmental (dead-state) and outdoor air temperature [°C]
         self.T_a_room = 20  # room air temperature [°C]
 
-        self.T_r_int = self.T_a_room + 15  # internal unit refrigerant temperature [°C]
-        self.T_a_int_out = self.T_a_room + 10  # internal unit air outlet temperature [°C]
-
-        self.T_a_ext_out = self.T0 - 10  # external unit air outlet temperature [°C]
-        self.T_r_ext = self.T0 - 15  # external unit refrigerant temperature [°C]
+        # approach offsets [K]: outlet and refrigerant temperatures are derived
+        # from the current T0 and T_a_room on every system_update()
+        self.dT_a_int = 10  # internal unit air outlet minus room air [K]
+        self.dT_r_int = 15  # internal unit refrigerant minus room air [K]
+        self.dT_a_ext = 10  # outdoor air minus external unit air outlet [K]
+        self.dT_r_ext = 15  # outdoor air minus external unit refrigerant [K]
+        self._derive_temperatures()
 
         # load
         self.Q_r_int = 6000  # [W]
 
+    def _derive_temperatures(self):
+        """Derive outlet/refrigerant temperatures [°C] and Kelvin values from the current inputs."""
+        _check_offsets(self)
+        self.T_a_int_in = self.T_a_room  # internal unit air inlet temperature [°C]
+        self.T_a_int_out = self.T_a_room + self.dT_a_int  # internal unit air outlet temperature [°C]
+        self.T_r_int = self.T_a_room + self.dT_r_int  # internal unit refrigerant temperature [°C]
+        self.T_a_ext_in = self.T0  # external unit air inlet temperature [°C]
+        self.T_a_ext_out = self.T0 - self.dT_a_ext  # external unit air outlet temperature [°C]
+        self.T_r_ext = self.T0 - self.dT_r_ext  # external unit refrigerant temperature [°C]
+        _set_kelvin(self)
+
     def system_update(self):
-
-        # Celcius to Kelvin
-        self.T0 = cu.C2K(self.T0)
-        self.T_a_room = cu.C2K(self.T_a_room)
-        self.T_a_int_out = cu.C2K(self.T_a_int_out)
-        self.T_a_ext_out = cu.C2K(self.T_a_ext_out)
-        self.T_r_int = cu.C2K(self.T_r_int)
-        self.T_r_ext = cu.C2K(self.T_r_ext)
-
-        # temperature
-        self.T_a_int_in = self.T_a_room
-        self.T_a_ext_in = self.T0  # external unit air inlet temperature [K]
+        # Inputs stay in °C; every Kelvin value is recomputed, so repeated
+        # calls and changed inputs give the same result as a fresh instance.
+        self._derive_temperatures()
 
         # others
-        self.COP = calc_ASHP_heating_COP(T0=self.T0, Q_r_int=self.Q_r_int, Q_r_max=self.Q_r_max)  # COP [-]
+        self.COP = calc_ASHP_heating_COP(T0=self.T0_K, Q_r_int=self.Q_r_int, Q_r_max=self.Q_r_max)  # COP [-]
         self.E_cmp = self.Q_r_int / self.COP  # compressor power input [W]
         self.Q_r_ext = self.Q_r_int - self.E_cmp  # heat transfer from external unit to refrigerant [W]
 
         # internal, external unit
         self.dV_int = self.Q_r_int / (
-            c_a * rho_a * abs(self.T_a_int_out - self.T_a_int_in)
+            c_a * rho_a * abs(self.T_a_int_out_K - self.T_a_int_in_K)
         )  # volumetric flow rate of internal unit [m3/s]
         self.dV_ext = self.Q_r_ext / (
-            c_a * rho_a * abs(self.T_a_ext_out - self.T_a_ext_in)
+            c_a * rho_a * abs(self.T_a_ext_out_K - self.T_a_ext_in_K)
         )  # volumetric flow rate of external unit [m3/s]
 
         # fan power
@@ -256,20 +308,32 @@ class AirSourceHeatPump_heating:
 
         # exergy result
         self.X_a_int_in = (
-            c_a * rho_a * self.dV_int * ((self.T_a_int_in - self.T0) - self.T0 * math.log(self.T_a_int_in / self.T0))
+            c_a
+            * rho_a
+            * self.dV_int
+            * ((self.T_a_int_in_K - self.T0_K) - self.T0_K * math.log(self.T_a_int_in_K / self.T0_K))
         )
         self.X_a_int_out = (
-            c_a * rho_a * self.dV_int * ((self.T_a_int_out - self.T0) - self.T0 * math.log(self.T_a_int_out / self.T0))
+            c_a
+            * rho_a
+            * self.dV_int
+            * ((self.T_a_int_out_K - self.T0_K) - self.T0_K * math.log(self.T_a_int_out_K / self.T0_K))
         )
         self.X_a_ext_in = (
-            c_a * rho_a * self.dV_ext * ((self.T_a_ext_in - self.T0) - self.T0 * math.log(self.T_a_ext_in / self.T0))
+            c_a
+            * rho_a
+            * self.dV_ext
+            * ((self.T_a_ext_in_K - self.T0_K) - self.T0_K * math.log(self.T_a_ext_in_K / self.T0_K))
         )
         self.X_a_ext_out = (
-            c_a * rho_a * self.dV_ext * ((self.T_a_ext_out - self.T0) - self.T0 * math.log(self.T_a_ext_out / self.T0))
+            c_a
+            * rho_a
+            * self.dV_ext
+            * ((self.T_a_ext_out_K - self.T0_K) - self.T0_K * math.log(self.T_a_ext_out_K / self.T0_K))
         )
 
-        self.X_r_int = self.Q_r_int * (1 - self.T0 / self.T_r_int)
-        self.X_r_ext = -self.Q_r_ext * (1 - self.T0 / self.T_r_ext)
+        self.X_r_int = self.Q_r_int * (1 - self.T0_K / self.T_r_int_K)
+        self.X_r_ext = -self.Q_r_ext * (1 - self.T0_K / self.T_r_ext_K)
 
         # Internal unit of ASHP
         self.X_in_int = self.E_fan_int + self.X_r_int
