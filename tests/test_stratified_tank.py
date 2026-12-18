@@ -8,7 +8,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from enex_analysis.tank_stratification_model import StratifiedTankTDMA
-from enex_analysis.tmhp.constants import c_w, rho_w
+from enex_analysis.tmhp.constants import c_w, k_w, rho_w
 
 # Geometry used throughout: 1 m tall, 0.2 m inner radius, steel shell, foam insulation.
 GEOMETRY = {
@@ -236,3 +236,185 @@ def test_negative_draw_and_wrong_profile_length_raise():
         tank.update_tank_temp(np.full(5, 320.0), 60.0, T_MAINS, -1e-5, T_AMB, T_AMB)
     with pytest.raises(ValueError, match="T"):
         tank.update_tank_temp(np.full(4, 320.0), 60.0, T_MAINS, 0.0, T_AMB, T_AMB)
+
+
+# ---------------------------------------------------------------------------
+# Node-by-node energy balance, assembled here from the physics
+# ---------------------------------------------------------------------------
+
+
+def node_energy_residuals(
+    tank, T, T_next, dt, T_in, dV_use, T_amb, heater_node, heater, out_node, in_node, dV_loop, Q_loop
+):
+    """Return each node's backward-Euler energy residual [W] and its term scale [W].
+
+    Residual_i = C·V·(T'_i - T_i)/dt - (conduction + wall + heater + draw + loop)
+    with every term written from the physical description, not from the solver:
+
+    - conduction between neighbours with K_eff = k_eff(T_upper, T_lower)·A/dh
+      evaluated on the old profile; k_eff may not fall below the molecular
+      conductivity k_w, since buoyant mixing can only add to conduction;
+    - wall loss UA_i (T_amb - T'_i);
+    - draw: mains water enters the bottom node, every node receives the water
+      of the node below it and the top node is drawn off;
+    - loop: water leaves at ``out_node`` and returns at ``in_node`` with
+      T'_out + Q_loop / G_loop; inside the tank each node between the two ports
+      receives the stream from its neighbour on the return side.
+    """
+    n = T.size
+    terms = np.zeros((n, 6))  # storage, conduction, wall, heater, draw, loop
+    terms[:, 0] = tank.C * tank.V * (T_next - T) / dt
+    for i in range(n - 1):
+        k_eff = tank.effective_conductivity(T[i], T[i + 1])
+        assert k_eff >= k_w, f"k_eff between nodes {i + 1} and {i + 2} is {k_eff} < k_w = {k_w}"
+        flux = k_eff * tank.A / tank.dh * (T_next[i + 1] - T_next[i])  # into node i from node i+1
+        terms[i, 1] += flux
+        terms[i + 1, 1] -= flux
+    terms[:, 2] = tank.UA * (T_amb - T_next)
+    if heater_node is not None:
+        terms[heater_node - 1, 3] = heater
+    G_use = c_w * rho_w * dV_use
+    upstream = np.r_[T_next[1:], T_in]  # node i receives water from node i + 1; the bottom from mains
+    terms[:, 4] = G_use * (upstream - T_next)
+    if dV_loop > 0.0:
+        G = c_w * rho_w * dV_loop
+        ret, out = in_node - 1, out_node - 1
+        step = 1 if out > ret else -1
+        terms[ret, 5] += G * (T_next[out] + Q_loop / G - T_next[ret])
+        for k in range(ret + step, out + step, step):
+            terms[k, 5] += G * (T_next[k - step] - T_next[k])
+    residual = terms[:, 0] - terms[:, 1:].sum(axis=1)
+    scale = np.abs(terms).max(axis=1)
+    return residual, scale
+
+
+NODE_LOOP_CASES = [
+    pytest.param(None, None, 0.0, 0.0, id="no-loop"),
+    pytest.param(1, 6, 2.0e-4, 3000.0, id="top-out-bottom-return"),
+    pytest.param(6, 1, 1.5e-4, -2000.0, id="bottom-out-top-return"),
+    pytest.param(2, 5, 1.0e-4, 1500.0, id="interior-downward"),
+    pytest.param(5, 2, 1.0e-4, 0.0, id="interior-upward-no-heat"),
+    pytest.param(4, 3, 3.0e-4, 2500.0, id="adjacent-upward"),
+    pytest.param(3, 4, 3.0e-4, 2500.0, id="adjacent-downward"),
+]
+
+
+@pytest.mark.parametrize(("out_node", "in_node", "dV_loop", "Q_loop"), NODE_LOOP_CASES)
+@pytest.mark.parametrize("dV_use", [0.0, 1.2e-4], ids=["no-draw", "draw"])
+@pytest.mark.parametrize("dt", [30.0, 600.0])
+def test_every_node_balance_closes(out_node, in_node, dV_loop, Q_loop, dV_use, dt):
+    """Each node, not only the sum, satisfies its own backward-Euler energy balance.
+
+    The profile has stable and unstable pairs so k_eff covers both branches;
+    wall losses, heater, draw and loop all act in the same step.
+    """
+    tank = make_tank(6)
+    T = np.array([335.0, 340.0, 320.0, 318.0, 300.0, 305.0])
+    heater_node, heater = 3, 1800.0
+    T_next = tank.update_tank_temp(
+        T, dt, T_MAINS, dV_use, T_AMB, T_AMB, heater_node, heater, out_node, in_node, dV_loop, Q_loop
+    )
+    residual, scale = node_energy_residuals(
+        tank, T, T_next, dt, T_MAINS, dV_use, T_AMB, heater_node, heater, out_node, in_node, dV_loop, Q_loop
+    )
+    assert np.all(np.abs(residual) <= 1e-9 * scale), residual
+
+
+@pytest.mark.parametrize(
+    ("T_upper", "T_lower"),
+    [(330.0, 330.0), (340.0, 300.0), (300.0, 300.001), (300.0, 300.5), (300.0, 340.0)],
+    ids=["equal", "stable", "unstable-conduction", "unstable-laminar", "unstable-turbulent"],
+)
+def test_effective_conductivity_never_drops_below_molecular(T_upper, T_lower):
+    """Mixing can only add to molecular conduction: k_eff >= k_w in every regime."""
+    tank = make_tank(10)
+    k_eff = tank.effective_conductivity(T_upper, T_lower)
+    assert k_eff >= k_w
+    if T_lower - T_upper > 1.0:
+        assert k_eff > 2.0 * k_w  # buoyancy-driven convection dominates
+
+
+# ---------------------------------------------------------------------------
+# Inputs that would otherwise be dropped, truncated or turned into NaN
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        pytest.param({"heater_capacity": 1500.0}, "heater_node", id="capacity-without-node"),
+        pytest.param({"heater_node": 5.9, "heater_capacity": 1500.0}, "heater_node", id="fractional-heater-node"),
+        pytest.param({"heater_node": True, "heater_capacity": 1500.0}, "heater_node", id="bool-heater-node"),
+        pytest.param({"heater_node": "3", "heater_capacity": 1500.0}, "heater_node", id="string-heater-node"),
+        pytest.param(
+            {"loop_outlet_node": 1.5, "loop_inlet_node": 5, "dV_loop": 1e-4}, "loop_outlet_node", id="fractional-outlet"
+        ),
+        pytest.param(
+            {"loop_outlet_node": 1, "loop_inlet_node": 4.2, "dV_loop": 1e-4}, "loop_inlet_node", id="fractional-inlet"
+        ),
+        pytest.param({"loop_outlet_node": 1, "loop_inlet_node": 5, "dV_loop": np.nan}, "dV_loop", id="nan-loop-flow"),
+        pytest.param({"loop_outlet_node": 1, "loop_inlet_node": 5, "dV_loop": np.inf}, "dV_loop", id="inf-loop-flow"),
+        pytest.param(
+            {"loop_outlet_node": 1, "loop_inlet_node": 5, "dV_loop": 1e-4, "Q_loop": np.nan}, "Q_loop", id="nan-Q_loop"
+        ),
+        pytest.param({"heater_node": 2, "heater_capacity": np.nan}, "heater_capacity", id="nan-heater"),
+        pytest.param({"heater_node": 2, "heater_capacity": np.inf}, "heater_capacity", id="inf-heater"),
+    ],
+)
+def test_ambiguous_or_non_finite_step_inputs_raise(kwargs, match):
+    """A heater without a node, fractional node numbers and NaN flows are rejected."""
+    tank = make_tank(5)
+    with pytest.raises(ValueError, match=match):
+        tank.update_tank_temp(np.full(5, 320.0), 60.0, T_MAINS, 0.0, T_AMB, T_AMB, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("position", "value", "match"),
+    [
+        (1, np.nan, "dt"),
+        (1, np.inf, "dt"),
+        (2, np.nan, "T_in"),
+        (3, np.nan, "dV_use"),
+        (3, np.inf, "dV_use"),
+        (4, np.nan, "T_amb"),
+        (4, -np.inf, "T_amb"),
+    ],
+)
+def test_non_finite_scalar_arguments_raise(position, value, match):
+    """dt, T_in, dV_use and T_amb must be finite numbers."""
+    tank = make_tank(5)
+    args = [np.full(5, 320.0), 60.0, T_MAINS, 0.0, T_AMB, T_AMB]
+    args[position] = value
+    with pytest.raises(ValueError, match=match):
+        tank.update_tank_temp(*args)
+
+
+def test_non_finite_profile_raises():
+    """A NaN in the temperature profile is rejected before it spreads through the solve."""
+    tank = make_tank(5)
+    T = np.full(5, 320.0)
+    T[2] = np.nan
+    with pytest.raises(ValueError, match="T must"):
+        tank.update_tank_temp(T, 60.0, T_MAINS, 0.0, T_AMB, T_AMB)
+
+
+@pytest.mark.parametrize(
+    "node",
+    [5, 5.0, np.int64(5), np.float64(5.0)],
+    ids=["int", "float", "np-int", "np-float"],
+)
+def test_integer_valued_node_numbers_are_accepted(node):
+    """Python and NumPy integers and integer-valued floats select the same node."""
+    tank = make_tank(5)
+    T = np.full(5, 320.0)
+    reference = tank.update_tank_temp(T, 60.0, T_MAINS, 0.0, T_AMB, T_AMB, 5, 1500.0, 1, 5, 1e-4, 500.0)
+    actual = tank.update_tank_temp(T, 60.0, T_MAINS, 0.0, T_AMB, T_AMB, node, 1500.0, 1, node, 1e-4, 500.0)
+    np.testing.assert_array_equal(actual, reference)
+
+
+def test_zero_heater_capacity_without_node_is_allowed():
+    """0 W (or None) without a heater node drops nothing and stays valid."""
+    tank = make_tank(5)
+    T = np.full(5, 320.0)
+    base = tank.update_tank_temp(T, 60.0, T_MAINS, 0.0, T_AMB, T_AMB)
+    np.testing.assert_array_equal(tank.update_tank_temp(T, 60.0, T_MAINS, 0.0, T_AMB, T_AMB, None, 0.0), base)

@@ -11,7 +11,7 @@ import numbers
 
 import numpy as np
 
-from .tdma import _add_loop_advection_terms, solve_tridiagonal_with_entry
+from .tdma import _add_loop_advection_terms, _integer_value, solve_tridiagonal_with_entry
 from .tmhp.constants import beta, c_w, g, k_w, mu_w, rho_w
 from .tmhp.heat_transfer import calc_UA_tank_arr
 
@@ -85,6 +85,34 @@ def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     ua[0] += ua_cap
     ua[-1] += ua_cap
     return ua
+
+
+def _finite_real(name, value):
+    """Return ``value`` as a float, or raise ValueError unless it is a finite real number."""
+    if isinstance(value, complex | np.complexfloating):
+        raise ValueError(f"{name} must be a finite real number, got {value!r}")
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a finite real number, got {value!r}") from None
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be a finite real number, got {value!r}")
+    return number
+
+
+def _node_index(value, name, N):
+    """Convert a 1-based node number to a 0-based index in ``range(N)``.
+
+    Integers and integer-valued floats are accepted; fractional values
+    (which ``int()`` would truncate), ``bool`` and non-numeric values raise.
+    """
+    try:
+        number = _integer_value(value, name)
+    except ValueError:
+        raise ValueError(f"{name} must be an integer node number in 1..{N}, got {value!r}") from None
+    if not 1 <= number <= N:
+        raise ValueError(f"{name} must be in 1..{N}, got {value!r}")
+    return number - 1
 
 
 def _validate_layer_count(N):
@@ -386,9 +414,12 @@ class StratifiedTankTDMA:
             Dead-state (reference) temperature for exergy [K]; stored as
             ``self.T0`` and not used in the balance.
         heater_node : int, optional
-            1-based node index of the heater, in ``1..N``.
+            1-based node index of the heater, in ``1..N``. Node numbers
+            (here and for the loop) must be integers; integer-valued floats
+            such as ``5.0`` are accepted, fractional values are rejected.
         heater_capacity : float, optional
-            Heater thermal output [W]. ``None`` means 0 W.
+            Heater thermal output [W]. ``None`` means 0 W. A non-zero value
+            requires ``heater_node``.
         loop_outlet_node : int, optional
             1-based node index where the external loop leaves the tank.
         loop_inlet_node : int, optional
@@ -409,11 +440,14 @@ class StratifiedTankTDMA:
         Raises
         ------
         ValueError
-            If ``T`` does not have shape (N,), ``dt`` is not positive, a flow
-            rate is negative, the heater node is out of range, loop nodes are
-            missing, equal or out of range while ``dV_loop > 0``, or
+            If ``T`` does not have shape (N,) or holds a non-finite value;
+            ``dt``, ``T_in``, ``T_amb``, ``dV_use``, ``dV_loop``, ``Q_loop``
+            or ``heater_capacity`` is not a finite real number; ``dt`` is not
+            positive; a flow rate is negative; ``heater_capacity`` is non-zero
+            without ``heater_node``; a node number is not an integer or out of
+            range; loop nodes are missing or equal while ``dV_loop > 0``; or
             ``Q_loop`` is non-zero without loop flow. These inputs would
-            otherwise drop a source or sink silently.
+            otherwise drop, move or corrupt a source or sink silently.
         numpy.linalg.LinAlgError
             If the linear system is singular (not expected for C, UA ≥ 0).
 
@@ -426,6 +460,15 @@ class StratifiedTankTDMA:
         T = np.asarray(T, dtype=float)
         if T.shape != (N,):
             raise ValueError(f"T must have shape ({N},), got {T.shape}")
+        if not np.all(np.isfinite(T)):
+            raise ValueError("T must contain only finite temperatures")
+        dt = _finite_real("dt", dt)
+        T_in = _finite_real("T_in", T_in)
+        T_amb = _finite_real("T_amb", T_amb)
+        dV_use = _finite_real("dV_use", dV_use)
+        dV_loop = _finite_real("dV_loop", dV_loop)
+        Q_loop = _finite_real("Q_loop", Q_loop)
+        heater = 0.0 if heater_capacity is None else _finite_real("heater_capacity", heater_capacity)
         if not dt > 0.0:
             raise ValueError(f"dt must be positive, got {dt}")
         if dV_use < 0.0:
@@ -445,10 +488,9 @@ class StratifiedTankTDMA:
         # ---- Heater source ---------------------------------------------------------
         S = np.zeros(N)
         if heater_node is not None:
-            idx = int(heater_node) - 1
-            if not 0 <= idx < N:
-                raise ValueError(f"heater_node must be in 1..{N}, got {heater_node}")
-            S[idx] = 0.0 if heater_capacity is None else heater_capacity
+            S[_node_index(heater_node, "heater_node", N)] = heater
+        elif heater != 0.0:
+            raise ValueError(f"heater_capacity = {heater} W needs a heater_node to reach the tank")
 
         # ---- Padded-N coefficients: a[i]·T'[i-1] + b[i]·T'[i] + c[i]·T'[i+1] = d[i] ----
         cap = self.C * self.V / dt
@@ -473,12 +515,10 @@ class StratifiedTankTDMA:
         if G_loop > 0.0:
             if loop_outlet_node is None or loop_inlet_node is None:
                 raise ValueError("dV_loop > 0 requires both loop_outlet_node and loop_inlet_node")
-            out_idx = int(loop_outlet_node) - 1
-            in_idx = int(loop_inlet_node) - 1
-            if out_idx == in_idx or not (0 <= out_idx < N and 0 <= in_idx < N):
-                raise ValueError(
-                    f"loop nodes must be distinct and in 1..{N}; got outlet={loop_outlet_node}, inlet={loop_inlet_node}"
-                )
+            out_idx = _node_index(loop_outlet_node, "loop_outlet_node", N)
+            in_idx = _node_index(loop_inlet_node, "loop_inlet_node", N)
+            if out_idx == in_idx:
+                raise ValueError(f"loop nodes must be distinct; got outlet={loop_outlet_node}, inlet={loop_inlet_node}")
             extra = _add_loop_advection_terms(a, b, c, d, in_idx, out_idx, G_loop, Q_loop)
         elif Q_loop != 0.0:
             raise ValueError(f"Q_loop = {Q_loop} W needs a positive dV_loop to reach the tank")
