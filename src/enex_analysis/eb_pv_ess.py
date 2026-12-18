@@ -8,9 +8,14 @@ Electricity routing per step (after the tank solve, which does not depend on it)
     battery discharge → DC bus;  grid → AC load (separate bus, not through the inverter)
 
 ``E_inv_out = η_inv · E_dc_to_inv``; the grid covers ``load − E_inv_out``.
+A shortfall within :func:`grid_tolerance` of the load is round-off of the
+``/η · η`` round trip and is reported as no grid import; efficiencies whose
+denominator lies within that tolerance are NaN.
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -30,6 +35,14 @@ SYSTEM_DESTRUCTION_COLUMNS: tuple[str, ...] = (
     "X_c_ess [W]",
     "X_c_inv [W]",
 )
+
+GRID_REL_TOL: float = 1e-9
+"""Relative tolerance of the grid import against the AC load [-]."""
+
+
+def grid_tolerance(load: Any) -> Any:
+    """Grid-import tolerance [W]: ``GRID_REL_TOL · max(load, 1 W)``."""
+    return GRID_REL_TOL * np.maximum(load, 1.0)
 
 
 class EB_PV_ESS(ElectricBoiler):
@@ -113,7 +126,10 @@ class EB_PV_ESS(ElectricBoiler):
             E_dc_to_inv = E_ctrl_out + ess_r["E_ess_dis"]
             E_dump = 0.0
         E_inv_out = self._eta_inv * E_dc_to_inv
-        E_grid_import = max(0.0, load - E_inv_out)
+        E_grid_import = load - E_inv_out
+        if E_grid_import <= grid_tolerance(load):
+            # PV and battery cover the load; any remainder is round-off of load/η·η.
+            E_grid_import = 0.0
 
         Q_l_inv = (1.0 - self._eta_inv) * E_dc_to_inv
         S_l_inv = Q_l_inv / self._T_inv_K
@@ -150,14 +166,20 @@ class EB_PV_ESS(ElectricBoiler):
 
         Result: ``Xc_sys_tot`` is the sum of the explicit destruction columns in
         :data:`SYSTEM_DESTRUCTION_COLUMNS` (recomputed, so repeated calls do not
-        accumulate); ``X_tot_sys`` and ``ex_eff_sys`` keep their definitions.
+        accumulate; a NaN in any of them gives NaN, it is never skipped);
+        ``X_tot_sys`` and ``ex_eff_sys`` keep their definitions.  ``cop_grid``
+        and ``ex_eff_sys`` are NaN where their denominator is within
+        :func:`grid_tolerance` of the row's load.
         """
         if df.empty:
             return df
         df = super()._postprocess(df)
         df["X_tot_sys [W]"] = df["X_sol [W]"] + df["E_grid_import [W]"]
         cols = [c for c in SYSTEM_DESTRUCTION_COLUMNS if c in df.columns]
-        df["Xc_sys_tot [W]"] = df[cols].sum(axis=1)
-        df["cop_grid [-]"] = df["Q_tank_w_out [W]"] / df["E_grid_import [W]"].replace(0, np.nan)
-        df["ex_eff_sys [-]"] = (df["Xst_tank [W]"] + df["X_mix_w_out [W]"]) / df["X_tot_sys [W]"].replace(0, np.nan)
+        df["Xc_sys_tot [W]"] = df[cols].sum(axis=1, skipna=False)
+        tol = grid_tolerance(df["E_tot [W]"])
+        grid = df["E_grid_import [W]"].where(df["E_grid_import [W]"].abs() > tol)
+        x_tot = df["X_tot_sys [W]"].where(df["X_tot_sys [W]"].abs() > tol)
+        df["cop_grid [-]"] = df["Q_tank_w_out [W]"] / grid
+        df["ex_eff_sys [-]"] = (df["Xst_tank [W]"] + df["X_mix_w_out [W]"]) / x_tot
         return df
