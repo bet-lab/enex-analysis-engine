@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
-from .dynamic_context import PeriodicSchedule, dhw_schedule
+from .dynamic_context import PeriodicSchedule, celsius_K, dhw_schedule, real_array, real_number, store_real_numbers
 from .enex_functions import (
     calc_mixing_valve_flows,
     calc_mixing_valve_temp,
@@ -66,22 +66,36 @@ class GasBoiler:
         self.Q_comb_load_threshold = 100.0  # Minimum combustion load [W]
         self.validate_configuration()
 
-    # Kelvin views of the Celsius attributes (the single source of truth).
-    T_serv_w_K = property(lambda self: cu.C2K(self.T_serv_w), doc="Service target [K].")
-    T_sup_w_K = property(lambda self: cu.C2K(self.T_sup_w), doc="Mains temperature [K].")
-    T_exh_K = property(lambda self: cu.C2K(self.T_exh), doc="Exhaust temperature [K].")
-    T_comb_setpoint_K = property(lambda self: cu.C2K(self.T_comb_setpoint), doc="Boiler outlet setpoint [K].")
+    # Kelvin views of the Celsius attributes (the single source of truth), each
+    # checked as given before it is converted (celsius_K).
+    T_serv_w_K = property(lambda self: celsius_K("T_serv_w", self.T_serv_w), doc="Service target [K].")
+    T_sup_w_K = property(lambda self: celsius_K("T_sup_w", self.T_sup_w), doc="Mains temperature [K].")
+    T_exh_K = property(lambda self: celsius_K("T_exh", self.T_exh), doc="Exhaust temperature [K].")
+    T_comb_setpoint_K = property(
+        lambda self: celsius_K("T_comb_setpoint", self.T_comb_setpoint), doc="Boiler outlet setpoint [K]."
+    )
+
+    NUMBER_FIELDS = ("eta_comb", "T_serv_w", "T_sup_w", "T_exh", "T_comb_setpoint", "dV_w_serv_m3s",
+                     "Q_comb_load_threshold")
+    """Numbers checked as given and stored as Python floats at every :meth:`validate_configuration`."""
 
     def validate_configuration(self):
         """Check the live configuration (called at construction and by every analysis).
 
+        Every number of :data:`NUMBER_FIELDS` is first checked as given and
+        stored as a Python float (``store_real_numbers``), like the tank
+        models; later code reads the stored floats.
+
         Raises
         ------
         ValueError
-            If ``eta_comb`` is not in (0, 1], a temperature is not finite and
-            above 0 K, ``T_comb_setpoint`` does not exceed ``T_sup_w``, or the
-            service flow ``dV_w_serv_m3s`` is not finite and >= 0.
+            If a number is not a real number (``bool``, ``str``, ``None``,
+            complex, NumPy time spans; the message names it), ``eta_comb`` is
+            not in (0, 1], a temperature is not finite and above 0 K,
+            ``T_comb_setpoint`` does not exceed ``T_sup_w``, or the service
+            flow ``dV_w_serv_m3s`` is not finite and >= 0.
         """
+        store_real_numbers(self, {name: name for name in self.NUMBER_FIELDS})
         if not 0 < self.eta_comb <= 1:
             raise ValueError(f"eta_comb must be in (0, 1], got {self.eta_comb}")
         for name in ("T_serv_w", "T_sup_w", "T_exh", "T_comb_setpoint"):
@@ -394,11 +408,14 @@ class GasBoiler:
         ------
         ValueError
             If the configuration is invalid (:meth:`validate_configuration`),
-            ``T0`` is not finite and above 0 K, ``Q_heat_target`` is not
-            finite, or the setpoint or service temperature does not exceed
+            ``T0`` or ``Q_heat_target`` is not a real number (checked as
+            given; the snapshot then uses their floats), ``T0`` is not finite
+            and above 0 K, ``Q_heat_target`` is not finite, or the setpoint or service temperature does not exceed
             the mains.
         """
         self.validate_configuration()
+        T0 = real_number("T0", T0)
+        Q_heat_target = real_number("Q_heat_target", Q_heat_target)
         if not (math.isfinite(T0) and cu.C2K(T0) > 0):
             raise ValueError(f"T0 must be finite and above 0 K (-273.15 °C), got {T0} °C")
         if not math.isfinite(Q_heat_target):
@@ -467,7 +484,9 @@ class GasBoiler:
         ------
         ValueError
             For an invalid configuration (:meth:`validate_configuration`), a
-            non-divisible period, mismatched schedules, negative or
+            non-divisible period, a schedule element or capacity that is not
+            a real number (checked as given, naming the schedule and the first
+            offending index), mismatched schedules, negative or
             non-finite capacities or dead-state temperatures, or both
             capacity arguments at once.
         """
@@ -483,17 +502,17 @@ class GasBoiler:
 
         time = np.arange(0, simulation_period_sec, dt_s)
         tN = len(time)
-        T0_schedule = np.array(T0_schedule, dtype=float)
+        T0_schedule = real_array("T0_schedule", T0_schedule)
         if len(T0_schedule) != tN:
             raise ValueError(f"T0_schedule length ({len(T0_schedule)}) must match time array length ({tN})")
         if not (np.isfinite(T0_schedule).all() and (cu.C2K(T0_schedule) > 0).all()):
             raise ValueError("T0_schedule must hold finite temperatures above 0 K")
         if heater_capacity_schedule is not None:
-            capacity = np.asarray(heater_capacity_schedule, dtype=float).reshape(-1)
+            capacity = real_array("heater_capacity_schedule", heater_capacity_schedule)
             if capacity.size != tN:
                 raise ValueError(f"heater_capacity_schedule length ({capacity.size}) must be {tN}")
         elif heater_capacity_const is not None:
-            capacity = np.full(tN, float(heater_capacity_const))
+            capacity = np.full(tN, real_number("heater_capacity_const", heater_capacity_const))
         else:
             capacity = np.full(tN, np.inf)
         limited = heater_capacity_schedule is not None or heater_capacity_const is not None
