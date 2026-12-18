@@ -973,3 +973,17 @@ def test_rounded_tank_matrix_can_lose_dominance_or_fail_the_growth_check():
     assert 1e305 < single.C * single.V / 1e-300 < sys.float_info.max
     with pytest.raises(ValueError, match="right-hand side is too large"):
         single.update_tank_temp([320.0], 1e-300, 295.0, 0.0, 290.0, 280.0)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        pytest.param({"r0": 1e-160, "h_w": 1e-10}, "ua_cap = 0.0", id="end-disc-conductance-underflows"),
+        pytest.param({"H": 1e-315, "h_o": 1e-10}, "ua_side = 0.0", id="side-conductance-underflows"),
+    ],
+)
+def test_conductance_that_rounds_to_zero_is_refused_even_if_the_node_sum_is_positive(overrides, match):
+    """π r0² h_w ≈ 3e-330 and 2π r2 dz h_o ≈ 1.6e-325 round to 0 W/K; the other part stays positive."""
+    geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
+    with pytest.raises(ValueError, match=match):
+        calc_node_UA_arr(N=3, **{**geometry, **overrides})
