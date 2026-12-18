@@ -1180,3 +1180,27 @@ def test_station_codes_longer_than_int_accepts_are_compared_exactly_through_the_
     assert t0 == pytest.approx(np.full(24, 7.0))
     status, body = post_simulation({"season_profile": "Mild", "simulation_period_hours": 1, "dt_s": 180})
     assert status == 200 and len(body["results"]) == 20
+
+
+@pytest.mark.parametrize(("digits", "status"), [(131_072, 200), (131_073, 422)], ids=["at-the-limit", "one-over"])
+def test_station_code_longer_than_the_csv_field_limit_makes_the_file_unreadable(monkeypatch, tmp_path, digits, status):
+    """108 padded with zeros to 131,072 digits is station 108; one more digit is a 422 for the whole file.
+
+    Python's ``csv`` module, which splits the records, accepts a field of at
+    most ``csv.field_size_limit()`` (131,072) characters. A longer one is
+    the named table-read 422 before the station column is read, not an
+    error about the station code and not a 500.
+    """
+    import csv
+
+    assert csv.field_size_limit() == 131_072
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    rows = "119,27\n" + "0" * (digits - 3) + "108,7\n" + "108,7\n" * 1440
+    (tmp_path / MILD_FILE).write_bytes(("지점,기온(°C)\n" + rows).encode("cp949"))
+    configure_data(monkeypatch, tmp_path)
+    code, body = post_simulation({"season_profile": "Mild", "simulation_period_hours": 1, "dt_s": 180})
+    assert code == status
+    if status == 422:
+        assert body["detail"] == f"{MILD_FILE} cannot be read as a CSV table (Error)."
+    else:
+        assert len(body["results"]) == 20

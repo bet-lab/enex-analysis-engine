@@ -15,13 +15,16 @@ Data files are configured explicitly:
   ``기온(°C)``; the station is the column named exactly ``지점``, whose
   cells must be station numbers written as ASCII digits (read as text and
   compared with 108 by their digits after any leading zeros, so a code of
-  any length is compared exactly; any other cell is 422 naming the rows).
+  any length the CSV reader accepts is compared exactly; any other cell is
+  422 naming the rows).
 
 Every table (profiles and annual) must be unambiguous: each record has exactly
 as many fields as the header (empty trailing fields count), no column name
 repeats, no column is taken as an index, and no C0 control character other
 than tab, CR and LF appears; lines holding only spaces and tabs outside quotes
-are skipped. Files may be plain or compressed
+are skipped. Records are split with Python's ``csv`` module, which accepts a
+field of at most ``csv.field_size_limit()`` characters (131,072 by default);
+a longer field makes the file unreadable as a CSV table (422). Files may be plain or compressed
 as ``.gz``, ``.bz2``, ``.xz`` or a single-file ``.zip``; tar and zstd are
 refused.
 
@@ -355,7 +358,11 @@ def _read_table(path: Path, encoding: str = "utf-8-sig", text_columns: tuple[str
     an empty file, a malformed or ambiguous table, undecodable text, a file
     that cannot be opened, a corrupt compressed file or any other read failure
     is 422, reported by file name and a fixed reason or exception class only;
-    the server's directory is not disclosed.
+    the server's directory is not disclosed. A field longer than the ``csv``
+    module's limit (``csv.field_size_limit()``, 131,072 characters by
+    default; this module does not raise it) makes the file unreadable as a
+    CSV table: 422 ``<name> cannot be read as a CSV table (Error).``, before
+    any column is read.
     """
     failure: str | None = None
     try:
@@ -392,7 +399,10 @@ def _station_codes(cells: pd.Series, name: str) -> np.ndarray:
     A code is a string of ASCII digits and nothing else. It is not converted to
     a number: leading zeros are removed (``0108`` is ``108``, ``000`` is ``0``)
     and the digits are compared as text, so no digit is lost and a code of any
-    length is compared exactly (``int`` refuses more than 4,300 digits). Any
+    length the table reader accepts is compared exactly (``int`` refuses more
+    than 4,300 digits). The table reader accepts a field of at most
+    ``csv.field_size_limit()`` characters (131,072 by default); a longer one
+    makes the whole file a 422 from :func:`_read_table` before this check. Any
     other cell (``108.0``,
     ``108.000000000000001``, empty, ``inf``, ``invalid``, a code with spaces)
     raises ``ProfileDataError`` (422) naming the column and the 0-based data
