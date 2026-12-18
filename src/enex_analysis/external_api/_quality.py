@@ -57,18 +57,31 @@ def to_local_index(raw: pd.Series, timezone: str, fmt: str | None = None) -> pd.
     Raises
     ------
     ValueError
-        If the column mixes times with and without an offset, or a local time
-        does not exist or is ambiguous in ``timezone`` (the 1987–1988 Korean
-        daylight-saving changes); the message names those times. No guess is
-        made about which offset was meant.
+        If a time is missing (``None``, NaN, blank) or cannot be parsed (the
+        message names the row positions, not the text), the column mixes times
+        with and without an offset, or a local time does not exist or is
+        ambiguous in ``timezone`` (the 1987–1988 Korean daylight-saving
+        changes; the message names those times). No row is dropped and no
+        guess is made about which offset was meant.
     """
-    text = raw.astype(str).str.strip()
-    has_offset = text.str.contains(_OFFSET_SUFFIX, regex=True)
-    if bool(has_offset.all()):
-        return pd.DatetimeIndex(pd.to_datetime(text, utc=True, format=fmt)).tz_convert(timezone).as_unit("ns")
-    if bool(has_offset.any()):
+    absent = raw.isna().to_numpy()
+    text = raw.astype(str).str.strip().where(~absent, "")
+    has_offset = text.str.contains(_OFFSET_SUFFIX, regex=True, na=False).to_numpy()
+    if has_offset.any() and not has_offset[text.to_numpy() != ""].all():
         raise ValueError("Measurement times mix values with and without a UTC offset; cannot place them in time.")
-    naive = pd.DatetimeIndex(pd.to_datetime(text, format=fmt))
+    with_offset = bool(has_offset.any())
+    parsed = pd.DatetimeIndex(pd.to_datetime(text, utc=with_offset, format=fmt, errors="coerce"))
+    unread = np.flatnonzero(parsed.isna())
+    if len(unread):
+        shown = ", ".join(str(i) for i in unread[:5])
+        raise ValueError(
+            f"Measurement times are missing or cannot be read at row {shown}"
+            + (f" and {len(unread) - 5} more" if len(unread) > 5 else "")
+            + " (0-based positions in the response); no row is dropped."
+        )
+    if with_offset:
+        return parsed.tz_convert(timezone).as_unit("ns")
+    naive = parsed
     local = naive.tz_localize(timezone, ambiguous="NaT", nonexistent="NaT")
     unplaceable = naive[local.isna() & naive.notna()]
     if len(unplaceable):

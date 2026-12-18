@@ -160,8 +160,9 @@ def build_kma_frame(
     Raises
     ------
     ValueError
-        If no temperature was read at all, or a time cannot be placed (see
-        :func:`~enex_analysis.external_api._quality.to_local_index`).
+        If no temperature was read at all, a time is missing or cannot be
+        placed (see :func:`~enex_analysis.external_api._quality.to_local_index`),
+        or a time is not on the hour (it would vanish from the hourly grid).
 
     Effects
     -------
@@ -170,6 +171,14 @@ def build_kma_frame(
     """
     df = pd.DataFrame(items)
     stamps = to_local_index(df["tm"], TIMEZONE)
+    off_grid = (stamps.minute != 0) | (stamps.second != 0) | (stamps.microsecond != 0) | (stamps.nanosecond != 0)
+    if off_grid.any():
+        shown = ", ".join(t.strftime("%Y-%m-%d %H:%M:%S") for t in stamps[off_grid][:5])
+        raise ValueError(
+            f"KMA hourly times are not on the hour: {shown}"
+            + (f" and {int(off_grid.sum()) - 5} more" if off_grid.sum() > 5 else "")
+            + "; the hourly grid would drop them."
+        )
     df = df.assign(_t=stamps).drop_duplicates("_t").set_index("_t").sort_index()
     # The grid is built on absolute (zone-aware) times, so a daylight-saving
     # change never creates a non-existent or doubled hour.

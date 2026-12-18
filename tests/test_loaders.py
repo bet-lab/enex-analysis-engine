@@ -534,3 +534,32 @@ def test_v3_caches_that_may_hold_over_bridged_gaps_are_not_reused(kma_http, nier
     http_n = nier_http([nier_page(nier_items)])
     df_n = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01", max_gap_hours=3)
     assert len(http_n.calls) == 1 and not df_n["Ts_filled"].any()
+
+
+@pytest.mark.parametrize("bad", [None, "", "not a time", "2024-13-45 99:00"])
+def test_kma_missing_or_unparseable_time_is_rejected_not_dropped(kma_http, tmp_path, bad):
+    """A row whose time is missing or cannot be read raises naming its row; nothing is dropped or cached."""
+    items = [kma_item(0, 1.0, 0), {"tm": bad, "ta": "20", "icsr": "0"}, kma_item(2, 3.0, 0)]
+    kma_http([kma_page(items)])
+    with pytest.raises(ValueError, match=r"missing or cannot be read.*row 1\b"):
+        kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("bad", [None, "", "not a date"])
+def test_nier_missing_or_unparseable_time_is_rejected_not_kept_as_nat(nier_http, tmp_path, bad):
+    """A NIER row without a usable time raises instead of becoming a ``NaT`` index entry."""
+    items = [nier_item(0, 1.0), {"msrDate": bad, "msrTime": "1", "M38": "20"}, nier_item(2, 3.0)]
+    nier_http([nier_page(items)])
+    with pytest.raises(ValueError, match=r"missing or cannot be read.*row 1\b"):
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_kma_time_off_the_hourly_grid_is_rejected_not_dropped(kma_http, tmp_path):
+    """An hourly KMA row at 01:30 is not silently discarded by the hourly reindex."""
+    items = [kma_item(0, 1.0, 0), {"tm": "2024-01-01 01:30", "ta": "20", "icsr": "0"}, kma_item(2, 3.0, 0)]
+    kma_http([kma_page(items)])
+    with pytest.raises(ValueError, match=r"not on the hour.*2024-01-01 01:30"):
+        kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []

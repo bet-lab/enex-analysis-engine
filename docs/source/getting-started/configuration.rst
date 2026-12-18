@@ -114,5 +114,8 @@ directory. The file formats are listed in the
 Loader output keeps missing readings visible: values the service did not report
 are NaN and flagged in ``*_missing`` columns, and only short interior gaps
 (``max_gap_hours``, default 3 h) are interpolated and flagged ``*_filled``.
+A row whose measurement time is missing or cannot be read, or a KMA time that
+is not on the hour, raises ``ValueError`` naming the row instead of being
+dropped.
 
 See the :doc:`../guides/user-guide` for the models and their results.

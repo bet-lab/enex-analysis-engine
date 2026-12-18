@@ -149,7 +149,7 @@ def build_nier_frame(
     ------
     ValueError
         If there is no temperature column, every reading is missing, or a
-        time cannot be placed.
+        time is missing or cannot be placed.
 
     Effects
     -------
