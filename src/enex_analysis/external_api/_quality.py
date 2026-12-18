@@ -17,6 +17,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+# pandas 2 parses CSV floats with a fast parser that can be one unit in the last place off;
+# "round_trip" is exact. pandas 3 parses exactly by default and deprecates the option.
+_EXACT_FLOATS: dict[str, str] = {} if int(pd.__version__.split(".")[0]) >= 3 else {"float_precision": "round_trip"}
+
 MOSTLY_MISSING_THRESHOLD = 0.5
 DEFAULT_MAX_GAP_HOURS = 3.0
 
@@ -258,9 +262,12 @@ def read_cached_frame(path, timezone: str, flag_columns) -> pd.DataFrame:
     and without fractional seconds may alternate) through UTC and converted to
     ``timezone``, so it has the original dtype, zone and instants even when the file holds
     rows on both sides of a daylight-saving change (mixed offsets). Columns in
-    ``flag_columns`` are restored to ``bool``. Reads ``path`` only.
+    ``flag_columns`` are restored to ``bool``. Floats are parsed exactly, so
+    every value comes back bit for bit (pandas 2's default fast parser can be
+    one unit in the last place off, e.g. for 2.777777777777778e305; pandas 3
+    is exact by default). Reads ``path`` only.
     """
-    cached = pd.read_csv(path, index_col="datetime")
+    cached = pd.read_csv(path, index_col="datetime", **_EXACT_FLOATS)
     # ISO 8601 per entry: pandas 2.2 writes 00:00:00 without a fraction and 00:01:00.5 with one,
     # and inferring a single format from the first row would reject the second.
     index = pd.DatetimeIndex(pd.to_datetime(cached.index, format="ISO8601", utc=True))

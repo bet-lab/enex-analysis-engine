@@ -1609,3 +1609,15 @@ def test_interpolation_never_fills_with_a_non_finite_value():
     index = pd.date_range("2024-01-01", periods=3, freq="h", tz="Asia/Seoul")
     values, filled = interpolate_limited(pd.Series([np.inf, np.nan, 1.0], index=index), 3.0)
     assert np.isnan(values.iloc[1]) and filled.tolist() == [False, False, False]
+
+
+def test_cache_round_trip_keeps_every_float_bit_for_bit(kma_http):
+    """The cache reader parses floats exactly: 2.777777777777778e305 W/m² comes back unchanged.
+
+    Before, ``read_csv``'s default fast parser read it one unit in the last place off.
+    """
+    kma_http([kma_page([kma_item(0, 5.0, 1e303), kma_item(1, 0.1 + 0.2, 0.3)])])
+    fresh = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    cached = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert_same_frame(cached, fresh)
+    assert cached["ghi"].iloc[0] == fresh["ghi"].iloc[0]
