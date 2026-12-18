@@ -31,6 +31,7 @@ import pandas as pd
 
 from .dynamic_context import (
     STC_MODES,
+    STC_T_W_MAX_C,
     StepContext,
     StorageTankModel,
     adapt_subsystem,
@@ -38,6 +39,7 @@ from .dynamic_context import (
     electricity_to_exergy,
     is_solar_collector,
     make_solar_subsystem,
+    register_subsystems,
     tank_core_exergy,
 )
 from .tmhp import calc_util as cu
@@ -85,6 +87,10 @@ class GasBoilerTank(StorageTankModel):
         ``"tank_circuit"`` (default) or ``"mains_preheat"``.
     stc_schedule : list of (start_h, end_h), optional
         Pump windows overriding the collector's own preheat window.
+    T_stc_w_max_C : float
+        Maximum collector water temperature [°C]; a collector outlet above it
+        stops the run with ``RuntimeError`` (default
+        :data:`~enex_analysis.dynamic_context.STC_T_W_MAX_C`).
 
     Raises
     ------
@@ -131,6 +137,7 @@ class GasBoilerTank(StorageTankModel):
         # 7. Tank details ----------------------------------
         tank_level_min: float = 0.05,
         C_tank_wall: float = 0.0,
+        T_stc_w_max_C: float = STC_T_W_MAX_C,
     ):
         """Store and validate the configuration (see class docstring)."""
         if eta_comb <= 0 or eta_comb > 1:
@@ -177,14 +184,15 @@ class GasBoilerTank(StorageTankModel):
             raise ValueError(f"stc_mode must be one of {STC_MODES}, got {stc_mode!r}")
         self.stc_mode: str = stc_mode
         self.use_stc: bool = stc is not None
-        self._subsystems: dict = {}
+        subsystems: dict = {}
         if stc is not None:
             if is_solar_collector(stc):
-                self._subsystems["stc"] = make_solar_subsystem(stc, stc_mode, stc_schedule)
+                subsystems["stc"] = make_solar_subsystem(stc, stc_mode, stc_schedule, T_stc_w_max_C)
             else:
-                self._subsystems["stc"] = adapt_subsystem(stc)
+                subsystems["stc"] = adapt_subsystem(stc)
         if uv is not None:
-            self._subsystems["uv"] = adapt_subsystem(uv)
+            subsystems["uv"] = adapt_subsystem(uv)
+        self._subsystems: dict = register_subsystems(subsystems)
 
         self.tank_properties()
         self.refill_policy()

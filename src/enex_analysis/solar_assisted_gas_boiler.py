@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import pandas as pd
 
+from .dynamic_context import STC_T_W_MAX_C
 from .gas_boiler_tank import GasBoilerTank
 
 
@@ -31,6 +32,8 @@ class SolarAssistedGasBoiler(GasBoilerTank):
     I_DN_schedule, I_dH_schedule : array-like, optional
         Default irradiance schedules [W/m²] used when ``analyze_dynamic`` is
         called without them.
+    T_stc_w_max_C : float
+        Maximum collector water temperature [°C] (see :class:`GasBoilerTank`).
 
     Raises
     ------
@@ -71,6 +74,7 @@ class SolarAssistedGasBoiler(GasBoilerTank):
         I_dH_schedule=None,
         tank_level_min: float = 0.05,
         C_tank_wall: float = 0.0,
+        T_stc_w_max_C: float = STC_T_W_MAX_C,
     ):
         """Build the shared gas-tank model with the collector on ``preheat_schedule``."""
         self.preheat_schedule: list[tuple[float, float]] = (
@@ -104,6 +108,7 @@ class SolarAssistedGasBoiler(GasBoilerTank):
             stc_schedule=self.preheat_schedule,
             tank_level_min=tank_level_min,
             C_tank_wall=C_tank_wall,
+            T_stc_w_max_C=T_stc_w_max_C,
         )
         self.I_DN_schedule = I_DN_schedule
         self.I_dH_schedule = I_dH_schedule

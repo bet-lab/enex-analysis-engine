@@ -114,8 +114,13 @@ def test_eb_stc_preheat_uses_actual_makeup_flow():
     np.testing.assert_allclose(df["T_stc_w_in [°C]"], 15.0)
     np.testing.assert_allclose(df["T_tank_w_in [°C]"], df["T_stc_pump_w_out [°C]"])
     assert (df["T_stc_pump_w_out [°C]"] > df["T_stc_w_out [°C]"]).all()
-    np.testing.assert_allclose(df["E_stc_pump [W]"], 50.0)
-    np.testing.assert_allclose(df["E_tot [W]"], df["E_heater [W]"] + 50.0)
+    # The makeup (~5.6e-5 m3/s) is below the rated loop flow (1e-3 m3/s): the
+    # pump runs at its rated flow for the duty dV_in / dV_rated of each step.
+    duty = df["dV_tank_w_in [m3/s]"] / 1e-3
+    assert (duty < 1).all()
+    np.testing.assert_allclose(df["stc_duty [-]"], duty, rtol=1e-12)
+    np.testing.assert_allclose(df["E_stc_pump [W]"], 50.0 * duty, rtol=1e-12)
+    np.testing.assert_allclose(df["E_tot [W]"], df["E_heater [W]"] + df["E_stc_pump [W]"])
     np.testing.assert_allclose(collector_energy_residual(df), 0.0, atol=1e-6)
     assert df["Xc_stc [W]"].min() >= -1e-6
     assert_closed(df, model)
