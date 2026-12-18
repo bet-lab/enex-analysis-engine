@@ -343,7 +343,7 @@ A steady-state air-source heat pump in cooling mode (`enex_analysis.enex_engine`
 
 Temperature inputs stay in °C. The air-outlet and refrigerant temperatures are derived from the approach offsets (`dT_*`) on every `system_update()` call, and Kelvin values are stored separately in `*_K` attributes (`T0_K`, `T_a_int_out_K`, ...). Repeated calls on one instance therefore give the same result, and changing `T0` updates every derived temperature.
 
-Every scalar input is converted to a Python `float` when `system_update()` starts (NumPy `float16`, `float32`, `float64` and integers are accepted and give the result of the equal Python float; `bool`, `None`, strings, complex numbers and arrays raise `TypeError`). The refrigerant temperature lift is the difference of the Celsius refrigerant temperatures, so a lift of 1e-15 K is still a lift and a lift of exactly 0 raises `ValueError`.
+Every scalar input is converted to a Python `float` when `system_update()` starts (NumPy `float16`, `float32`, `float64` and integers are accepted and give the result of the equal Python float; `bool`, `None`, strings, complex numbers and arrays raise `TypeError`). The refrigerant temperature lift is the difference of the Celsius refrigerant temperatures, so a lift of 1e-15 K is still a lift and a lift of exactly 0 raises `ValueError`. After the conversion every scalar input (except `COP_ref`, which the COP guard rejects) must be finite: NaN or infinity raises `ValueError` naming the attribute, before the Off branch (`simulate_ashp_step` returns it as an `Error` row). An infinite outdoor temperature used to return an Off row with NaN exergy, and an infinite load a Cooling row with infinite electricity and zero indoor flow, both as successes.
 
 #### Input Parameters
 
@@ -390,7 +390,7 @@ All offsets must be positive, and each refrigerant offset must exceed the matchi
 **Off and errors:**
 - `Q_r_int = 0` is Off: the heat pump is not evaluated and every power, flow, ratio and exergy is 0 (never NaN). A negative `Q_r_int` raises `ValueError`.
 - A non-physical COP from the correlation raises `ValueError` naming the reason and the inputs. Cooling and heating share the guard: a vanishing correlation denominator (non-finite COP, e.g. 10 °C room air and -38 °C outdoor air in cooling), cooling COP <= 0, no refrigerant temperature lift (`T_r_ext - T_r_int <= 0` in cooling, so the Carnot COP is undefined; outdoor air at or below -10 °C with the default offsets), or a COP above the Carnot COP between the refrigerant temperatures. A COP equal to the Carnot COP is accepted.
-- Each air flow is the lowest flow in the fan catalog range `[0, maximum]` that satisfies the air-side energy balance, including a tangency where the balance holds at a single flow (a double root). The balance is accepted when its residual is within `tol(dV) = 16 * eps * (|Q_coil| + E_fan + c_a * rho_a * dT * dV)`, so the returned flow is the lowest flow at which the balance holds within `tol(dV)`. Near a tangency this can be a breakpoint where the exact fitted polynomial has no root, by at most that residual (about 1e-12 W at a few hundred watts: loads constructed 32 ulp above the exact affinity-segment maximum were 4.5e-13 to 9.0e-13 W short, and the solver returned the breakpoint although the exact fitted curve has no root there). The fan coefficients differ by about 1e-9 between platforms, so exact root existence at a tangency is not a stable property; a miss of 1e-9 of the terms is rejected.
+- Each air flow is the lowest flow in the fan catalog range `[0, maximum]` that satisfies the air-side energy balance, including a tangency where the balance holds at a single flow (a double root). The balance is accepted when its residual is within `tol(dV) = 16 * eps * (|Q_coil| + E_fan + c_a * rho_a * dT * dV)`, so the returned flow is the lowest flow at which the balance holds within `tol(dV)`. Near a tangency this can be a breakpoint where the exact fitted polynomial has no root, by at most that residual (about 1e-12 W at a few hundred watts: loads constructed 32 ulp above the exact affinity-segment maximum were 4.5e-13 to 9.0e-13 W short, and the solver returned the breakpoint although the exact fitted curve has no root there). The fan coefficients differ by about 1e-9 between platforms, so exact root existence at a tangency is not a stable property; a miss of 1e-9 of the terms is rejected. The root inside a bracket is found with a relative-only tolerance (`rtol = 4 * eps`, absolute `xtol` the smallest positive normal float), so an ordinary root meets the same bound `|r(dV)| <= tol(dV)` (with the old absolute `xtol = 1e-15` the default heating case at 100 W had an indoor residual of 2.885e-12 W against the bound 7.1e-13 W, and a 1e-12 W load got zero flow instead of the balancing 8.1e-17 m3/s). A root that still exceeds the bound is bisected within its bracket until it meets it, and `ValueError` is raised if no flow there does. A NaN or infinite coil heat or air temperature change raises `ValueError`.
 
 ---
 
@@ -462,7 +462,7 @@ A model for an electric heater with transient analysis.
 | `epsilon_rs` | float | - | 1 | Room surface emissivity |
 | `dt` | float | s | 10 | Time step |
 
-Scalar inputs are converted to Python `float` when `system_update()` starts (non-real values raise `TypeError`). The march ends when the body temperature changes by less than 1e-8 relative per step and the body energy balance `E_heater = Q_st + Q_cond` closes; a march that does not meet both within 10000 steps raises `RuntimeError`.
+Scalar inputs are converted to Python `float` when `system_update()` starts (non-real values raise `TypeError`). Steady state is decided from the power the body still stores: the march ends when `|Q_st| <= 1e-6 * E_heater` and the body energy balance `E_heater = Q_st + Q_cond` closes (within `1000 * eps` times the size of its terms). The criterion does not depend on `dt` (the old test, a body temperature change below 1e-8 relative per step, ended after one step at `dt = 1e-5` s with 955 W of 1000 W still stored). A march that does not meet both within 10000 steps, a time step too short included, raises `RuntimeError`. The default heater takes 950 steps to 344.412 K. `E_heater` must be a finite positive power, otherwise `ValueError`.
 
 #### Output Attributes
 
@@ -518,7 +518,7 @@ The `Pump` class has predefined pump data:
 #### Methods
 
 - `get_efficiency(pump, dV_pmp)`: Get efficiency at given flow rate
-- `get_power(pump, V_pmp, dP_pmp)`: Get power consumption for given flow rate and pressure difference
+- `get_power(pump, V_pmp, dP_pmp)`: Get power consumption for given flow rate and pressure difference. Both operands are converted to Python `float` first: NumPy `float16`/`float32` values give the result of the equal Python float (`np.float16(0.001)` used to give a NaN efficiency and a `ValueError`), and `bool`, `None`, strings and complex numbers raise `TypeError`. `Fan.get_efficiency` and `Fan.get_pressure` behave the same.
 - `show_graph()`: Display performance curves
 
 ---
