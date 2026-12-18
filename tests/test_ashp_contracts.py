@@ -627,3 +627,19 @@ def test_a_numpy_non_finite_input_is_rejected_too(cls):
     model.Q_r_int = np.float32("inf")
     with pytest.raises(ValueError, match="Q_r_int must be finite"):
         model.system_update()
+
+
+# --- Rated capacity and the reference COP ----------------------------------------------------
+
+
+@pytest.mark.parametrize("cls", MODELS)
+@pytest.mark.parametrize("load", [0.0, 6000.0], ids=["off", "on"])
+@pytest.mark.parametrize("capacity", [-20000.0, -1.0, 0.0])
+def test_a_rated_capacity_that_is_not_positive_is_rejected(cls, load, capacity):
+    """``Q_r_max = -20000`` W gave a part-load ratio below 0.2, which the correlation clamps to 0.2: cooling COP
+    2.69 and heating COP 3.77 without an error.  Zero divided by zero inside the correlation."""
+    model = cls()
+    model.Q_r_int = load
+    model.Q_r_max = capacity
+    with pytest.raises(ValueError, match=r"Q_r_max=.* must be a positive rated capacity"):
+        model.system_update()

@@ -291,12 +291,21 @@ def _start_update(hp):
     temperature used to return an Off row with NaN exergy, and an infinite
     load a Cooling row with infinite electricity and zero indoor flow.
 
+    The rated capacity ``Q_r_max`` must be positive (:class:`ValueError`
+    otherwise, also in Off).  The correlations divide the load by it and clamp
+    the part-load ratio to [0.2, 1]; a negative capacity gave a negative ratio
+    that was clamped to 0.2 without an error (cooling COP 2.69, heating COP
+    3.77 at -20000 W), and zero divided by zero.  This check is separate from
+    the clamp, which still applies to loads above the rated capacity.
+
     ``Q_r_int == 0`` is Off: the heat pump is not evaluated and every power,
     flow, ratio and exergy term is exactly 0 (never NaN).
     """
     as_python_floats(hp, hp._SCALAR_INPUTS)
     # COP_ref is not a physical operating point; the COP guard rejects its non-finite values with its own message.
     require_finite(hp, tuple(name for name in hp._SCALAR_INPUTS if name != "COP_ref"))
+    if not hp.Q_r_max > 0:
+        raise ValueError(f"{type(hp).__name__}: Q_r_max={hp.Q_r_max} W must be a positive rated capacity")
     hp._derive_temperatures()
     if not hp.Q_r_int >= 0:
         raise ValueError(
