@@ -51,7 +51,7 @@ from tqdm import tqdm
 
 from .tmhp import calc_util as cu
 from .tmhp.constants import c_w, rho_w
-from .tmhp.dhw import build_dhw_usage_ratio
+from .tmhp.subsystems import UVLamp
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -216,6 +216,182 @@ class Subsystem(Protocol):
     def calc_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> SubsystemExergy | None:
         """Return subsystem exergy columns and its contributions to the host ledgers."""
         ...
+
+
+# ------------------------------------------------------------------
+# Time-window schedules (step averages)
+# ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PeriodicSchedule:
+    """Piecewise-constant non-negative function of time repeating every ``period`` [s].
+
+    Built from windows ``(start_s, end_s, value)`` inside one period; where
+    windows overlap the largest value applies, outside every window the value
+    is 0.  A window with ``start_s > end_s`` wraps over the period boundary
+    (e.g. a daily window from 22:00 to 02:00); ``start_s == end_s`` is empty.
+
+    This is the single helper through which every time schedule of the tank
+    models is evaluated (service-water draws, UV lamp switching, heat-source
+    and collector operating windows), so a step ``[t, t + dt)`` sees the
+    average of the schedule over the step instead of its value at ``t``.
+
+    Attributes
+    ----------
+    period : float
+        Repetition period [s].
+    edges : numpy.ndarray
+        Sorted breakpoints ``0 = e_0 < … < e_K = period`` [s].
+    values : numpy.ndarray
+        Value on each ``[e_i, e_{i+1})``.
+    cumulative : numpy.ndarray
+        Integral of the schedule from 0 to ``e_i`` [value·s].
+    """
+
+    period: float
+    edges: Any
+    values: Any
+    cumulative: Any
+
+    @classmethod
+    def from_windows(cls, windows: Sequence[tuple[float, float, float]], period: float) -> PeriodicSchedule:
+        """Build the schedule from ``(start_s, end_s, value)`` windows.
+
+        Raises
+        ------
+        ValueError
+            If ``period`` is not positive and finite, a window boundary lies
+            outside ``[0, period]`` or a value is negative or not finite.
+        """
+        if not (math.isfinite(period) and period > 0):
+            raise ValueError(f"schedule period must be positive and finite, got {period}")
+        pieces: list[tuple[float, float, float]] = []
+        for start, end, value in windows:
+            start, end, value = float(start), float(end), float(value)
+            if not (0.0 <= start <= period and 0.0 <= end <= period):
+                raise ValueError(f"schedule window ({start}, {end}) s lies outside [0, {period}] s")
+            if not (math.isfinite(value) and value >= 0.0):
+                raise ValueError(f"schedule values must be finite and >= 0, got {value}")
+            if start < end:
+                pieces.append((start, end, value))
+            elif start > end:
+                pieces.extend([(start, period, value), (0.0, end, value)])
+        edges = np.unique(np.array([0.0, period] + [x for a, b, _ in pieces for x in (a, b)], dtype=float))
+        mids = 0.5 * (edges[:-1] + edges[1:])
+        values = np.zeros(len(mids))
+        for a, b, v in pieces:
+            inside = (mids >= a) & (mids < b)
+            values[inside] = np.maximum(values[inside], v)
+        cumulative = np.concatenate(([0.0], np.cumsum(values * np.diff(edges))))
+        return cls(period=float(period), edges=edges, values=values, cumulative=cumulative)
+
+    def _integral(self, r: Any) -> Any:
+        """Integral from 0 to ``r`` for ``r >= 0`` (any number of periods) [value·s]."""
+        n = np.floor(r / self.period)
+        rr = r - n * self.period
+        i = np.clip(np.searchsorted(self.edges, rr, side="right") - 1, 0, len(self.values) - 1)
+        return n * self.cumulative[-1] + self.cumulative[i] + self.values[i] * (rr - self.edges[i])
+
+    def instant(self, t: Any) -> Any:
+        """Schedule value at the instants ``t`` [s] (half-open windows)."""
+        r = np.mod(np.asarray(t, dtype=float), self.period)
+        i = np.clip(np.searchsorted(self.edges, r, side="right") - 1, 0, len(self.values) - 1)
+        return self.values[i]
+
+    def step_average(self, t: Any, dt: float) -> Any:
+        """Average of the schedule over each step ``[t, t + dt)``.
+
+        Preconditions: ``dt > 0``.  Result: an array shaped like ``t``.  A step
+        that contains no breakpoint returns exactly :meth:`instant` at ``t``,
+        so schedules aligned with the step grid are evaluated bit for bit as
+        instantaneous values; other steps use the exact integral over the
+        overlap with every window, including windows of later days or periods.
+        """
+        t = np.asarray(t, dtype=float)
+        r0 = np.mod(t, self.period)
+        i = np.clip(np.searchsorted(self.edges, r0, side="right") - 1, 0, len(self.values) - 1)
+        inside_piece = r0 + dt <= self.edges[i + 1]
+        avg = (self._integral(r0 + dt) - self._integral(r0)) / dt
+        return np.where(inside_piece, self.values[i], avg)
+
+
+def clock_seconds(text: str) -> int:
+    """Seconds after midnight of a ``"HH:MM"`` or ``"HH:MM:SS"`` clock time (``"24:00"`` allowed).
+
+    Raises
+    ------
+    ValueError
+        If the text is malformed or lies outside ``00:00``–``24:00``.
+    """
+    parts = str(text).split(":")
+    if not 1 <= len(parts) <= 3:
+        raise ValueError(f"clock time {text!r} must be 'HH:MM' or 'HH:MM:SS'")
+    h = int(parts[0])
+    m = int(parts[1]) if len(parts) > 1 else 0
+    sec = int(parts[2]) if len(parts) > 2 else 0
+    total = h * 3600 + m * 60 + sec
+    if not (0 <= total <= SECONDS_PER_DAY and 0 <= m < 60 and 0 <= sec < 60):
+        raise ValueError(f"clock time {text!r} lies outside 00:00-24:00")
+    return total
+
+
+def dhw_schedule(entries: Sequence[tuple[str, str, float]] | None) -> PeriodicSchedule:
+    """Daily service-water schedule from ``(start "HH:MM", end "HH:MM", fraction)`` entries.
+
+    Overlapping entries take the largest fraction; an entry whose end is
+    earlier than its start runs over midnight.
+
+    Raises
+    ------
+    ValueError
+        For malformed times or negative / non-finite fractions.
+    """
+    windows = [(clock_seconds(a), clock_seconds(b), float(frac)) for a, b, frac in (entries or [])]
+    for _, _, frac in windows:
+        if not (math.isfinite(frac) and frac >= 0.0):
+            raise ValueError(f"DHW usage fractions must be finite and >= 0, got {frac}")
+    return PeriodicSchedule.from_windows(windows, SECONDS_PER_DAY)
+
+
+def hour_window_schedule(windows: Sequence[tuple[float, float]]) -> PeriodicSchedule:
+    """Daily 0/1 schedule from ``(start_h, end_h)`` hour windows.
+
+    Hours are clipped to ``[0, 24]`` (``(0, 24)`` is always on) and rounded to
+    a microsecond so that clock times such as 7.0833… h fall on their second;
+    ``start_h > end_h`` runs over midnight.
+
+    Raises
+    ------
+    ValueError
+        For non-finite hours.
+    """
+    out = []
+    for start, end in windows:
+        if not (math.isfinite(start) and math.isfinite(end)):
+            raise ValueError(f"schedule hours must be finite, got ({start}, {end})")
+        a = round(min(24.0, max(0.0, float(start))) * 3600.0, 6)
+        b = round(min(24.0, max(0.0, float(end))) * 3600.0, 6)
+        out.append((a, b, 1.0))
+    return PeriodicSchedule.from_windows(out, SECONDS_PER_DAY)
+
+
+def window_fraction(windows: Sequence[tuple[float, float]], t_s: float, dt: float) -> float:
+    """Fraction of the step ``[t_s, t_s + dt)`` that lies inside the hour windows (0–1)."""
+    return float(_cached_hour_schedule(tuple((float(a), float(b)) for a, b in windows)).step_average(t_s, dt))
+
+
+_HOUR_SCHEDULE_CACHE: dict[tuple, PeriodicSchedule] = {}
+
+
+def _cached_hour_schedule(windows: tuple) -> PeriodicSchedule:
+    """Memoised :func:`hour_window_schedule` (window lists are small and reused every step)."""
+    sched = _HOUR_SCHEDULE_CACHE.get(windows)
+    if sched is None:
+        sched = hour_window_schedule(windows)
+        if len(_HOUR_SCHEDULE_CACHE) < 256:
+            _HOUR_SCHEDULE_CACHE[windows] = sched
+    return sched
 
 
 # ------------------------------------------------------------------
@@ -1029,11 +1205,87 @@ def make_solar_subsystem(
     raise ValueError(f"stc_mode must be one of {STC_MODES}, got {mode!r}")
 
 
+# ------------------------------------------------------------------
+# UV lamp adapter (TMHP UVLamp)
+# ------------------------------------------------------------------
+
+
+class UVLampAdapter:
+    """TMHP ``UVLamp`` with its switching evaluated as a step average.
+
+    The lamp is on ``num_switching`` times per ``period_sec`` for
+    ``exposure_sec`` each, at the instants of
+    :func:`tmhp.uv_treatment.calc_uv_lamp_power`.  The TMHP lamp reports its
+    power at the start of a step; this adapter reports the average power over
+    the step through :class:`PeriodicSchedule`, so the lamp energy does not
+    depend on the step width.  All electricity becomes heat in the tank.
+    """
+
+    def __init__(self, lamp: Any) -> None:
+        """Validate the lamp parameters and build its switching schedule.
+
+        Raises
+        ------
+        ValueError
+            For non-finite or negative ratings, a non-positive period or more
+            on-time per period than the period holds.
+        """
+        P = float(lamp.period_sec)
+        n = int(lamp.num_switching)
+        exposure = float(lamp.exposure_sec)
+        watts = float(lamp.lamp_watts)
+        if not (math.isfinite(P) and P > 0):
+            raise ValueError(f"UV lamp period_sec must be positive and finite, got {P}")
+        if not (math.isfinite(watts) and watts >= 0 and math.isfinite(exposure) and exposure >= 0):
+            raise ValueError("UV lamp lamp_watts and exposure_sec must be finite and >= 0")
+        if n > 0 and n * exposure > P:
+            raise ValueError(f"UV lamp on-time {n} x {exposure} s exceeds its period {P} s")
+        windows: list[tuple[float, float, float]] = []
+        if n > 0 and watts > 0:
+            interval = (P - n * exposure) / (n + 1)
+            for i in range(n):
+                start = interval * (i + 1) + i * exposure
+                windows.append((start, min(P, start + exposure), watts))
+        self.lamp = lamp
+        self._schedule = PeriodicSchedule.from_windows(windows, P)
+
+    def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
+        """Step-average lamp power; all of it is heat in the tank."""
+        E_uv = float(self._schedule.step_average(ctx.current_time_s, dt))
+        return {"Q_contribution": E_uv, "E_subsystem": E_uv, "T_tank_w_in_override_K": None, "E_uv": E_uv}
+
+    def assemble_results(self, ctx: StepContext, ctrl: ControlState, step_state: dict, T_solved_K: float) -> dict:
+        """UV power column (omitted for a lamp without power, as in TMHP)."""
+        E_uv = float(step_state.get("E_uv", 0.0))
+        if E_uv > 0 or float(self.lamp.lamp_watts) > 0:
+            return {"E_uv [W]": E_uv}
+        return {}
+
+    def calc_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> None:
+        """No own exergy model: an in-tank electrical load (see :class:`Subsystem`)."""
+        return None
+
+
+# ------------------------------------------------------------------
+# Subsystem registration
+# ------------------------------------------------------------------
+
+
+def _subsystem_kind(sub: Any) -> str | None:
+    """Kind of a known subsystem whose result columns have fixed names, else ``None``."""
+    if isinstance(sub, _SolarCollectorAdapter):
+        return "solar collector"
+    if isinstance(sub, UVLampAdapter):
+        return "UV lamp"
+    return None
+
+
 def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit") -> Any:
     """Return ``sub`` ready for the coupling contract.
 
-    A raw collector is wrapped for ``stc_mode``; objects with a ``step``
-    method are used as they are.
+    A raw collector is wrapped for ``stc_mode``; a TMHP ``UVLamp`` is wrapped
+    in :class:`UVLampAdapter` (step-average power); other objects with a
+    ``step`` method are used as they are.
 
     Raises
     ------
@@ -1042,6 +1294,8 @@ def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit") -> Any:
     ValueError
         For an unsupported ``stc_mode`` of a raw collector.
     """
+    if isinstance(sub, UVLamp):
+        return UVLampAdapter(sub)
     if hasattr(sub, "step"):
         return sub
     if is_solar_collector(sub):
@@ -1134,6 +1388,34 @@ class StorageTankModel:
     def _reset_run_state(self) -> None:
         """Reset run-local state of the model and its devices before a run."""
 
+    def _thermostat(
+        self,
+        ctx: StepContext,
+        is_on_prev: bool,
+        windows: Sequence[tuple[float, float]],
+        capacity: float,
+    ) -> tuple[bool, float, float | None]:
+        """Shared heat-source control: hysteresis thermostat within operating windows.
+
+        Result: ``(is_on, offered capacity [W], cutoff [K])``.  The source is on
+        when the thermostat (bounds ``T_tank_w_lower_bound``/``T_tank_w_upper_bound``
+        [°C]) asks for heat and part of the step lies inside ``windows`` (hour
+        windows); it then offers ``capacity`` times that part of the step, i.e.
+        the step average of an operating window that opens or closes within
+        the step.  No side effects.
+        """
+        demand = determine_heat_source_on_off(
+            T_tank_w_C=cu.K2C(ctx.T_tank_w_K),
+            T_lower=self.T_tank_w_lower_bound,
+            T_upper=self.T_tank_w_upper_bound,
+            is_on_prev=is_on_prev,
+            hour_of_day=ctx.hour_of_day,
+            on_schedule=[(0.0, 24.0)],
+        )
+        share = window_fraction(windows, ctx.current_time_s, ctx.dt_s)
+        is_on = demand and share > 0
+        return is_on, (capacity * share if is_on else 0.0), cu.C2K(self.T_tank_w_upper_bound)
+
     # -- driver -------------------------------------------------------------
 
     def _simulate(
@@ -1156,9 +1438,11 @@ class StorageTankModel:
         ``tank_level_init`` lies in ``[tank_level_min, 1]`` (exactly 1 for an
         always-full tank with simultaneous makeup).
         Result: a raw result DataFrame (one row per step) before exergy
-        post-processing.
-        Effects: sets ``self.time``, ``self.dt`` and ``self.w_use_frac``;
-        resets run-local state first, so repeated runs give identical results.
+        post-processing.  The service draw of a step is the average of the
+        daily schedule over ``[t, t + dt)`` (see :class:`PeriodicSchedule`).
+        Effects: sets ``self.time``, ``self.dt`` and ``self.w_use_frac`` (the
+        step-average usage fractions); resets run-local state first, so
+        repeated runs give identical results.
 
         Raises
         ------
@@ -1194,9 +1478,7 @@ class StorageTankModel:
         else:
             T_sup = cu.C2K(_schedule(T_sup_w_schedule, tN, "T_sup_w_schedule"))
             T_makeup = T_sup
-        w_use = build_dhw_usage_ratio(list(dhw_usage_schedule or []), time % SECONDS_PER_DAY)
-        if (w_use < 0).any():
-            raise ValueError("DHW usage fractions must be >= 0")
+        w_use = dhw_schedule(list(dhw_usage_schedule or [])).step_average(time, float(dt_s))
 
         self.time = time
         self.dt = dt_s

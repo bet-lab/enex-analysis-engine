@@ -20,7 +20,6 @@ from .dynamic_context import (
     StorageTankModel,
     adapt_subsystem,
     aggregate_subsystem_exergy,
-    determine_heat_source_on_off,
     electricity_to_exergy,
     tank_core_exergy,
 )
@@ -49,7 +48,8 @@ class ElectricBoiler(StorageTankModel):
         Service flow at usage fraction 1 [m³/s].
     on_schedule : dict, optional
         ``{"winter": [(start_h, end_h), ...]}`` heater operating windows;
-        default always allowed.
+        default always allowed.  A window that opens or closes within a step
+        offers the heater capacity for that part of the step only.
     UA_tank : float
         Loss coefficient to the dead-state air [W/K].
     M_tank_empty : float
@@ -216,18 +216,11 @@ class ElectricBoiler(StorageTankModel):
     def _control(self, ctx: StepContext, is_on_prev: bool) -> tuple[bool, float, float | None]:
         """Thermostat decision from the start-of-step tank temperature.
 
-        Result: ``(is_on, capacity [W], upper bound [K])``.
+        Result: ``(is_on, capacity [W], upper bound [K])``; see
+        :meth:`StorageTankModel._thermostat`.
         """
         schedule = self.on_schedule.get("winter", []) if self.on_schedule else [(0.0, 24.0)]
-        is_on = determine_heat_source_on_off(
-            T_tank_w_C=cu.K2C(ctx.T_tank_w_K),
-            T_lower=self.T_tank_w_lower_bound,
-            T_upper=self.T_tank_w_upper_bound,
-            is_on_prev=is_on_prev,
-            hour_of_day=ctx.hour_of_day,
-            on_schedule=schedule,
-        )
-        return is_on, (self.heater_capacity if is_on else 0.0), cu.C2K(self.T_tank_w_upper_bound)
+        return self._thermostat(ctx, is_on_prev, schedule, self.heater_capacity)
 
     def _source_columns(self, ctx: StepContext, is_on: bool, Q_delivered: float) -> dict:
         """Heater columns: step-average electric power equals heat to the water."""

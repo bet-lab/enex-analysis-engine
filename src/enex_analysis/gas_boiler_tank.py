@@ -35,7 +35,6 @@ from .dynamic_context import (
     StorageTankModel,
     adapt_subsystem,
     aggregate_subsystem_exergy,
-    determine_heat_source_on_off,
     electricity_to_exergy,
     is_solar_collector,
     make_solar_subsystem,
@@ -75,7 +74,9 @@ class GasBoilerTank(StorageTankModel):
     dV_tank_w_in_refill, prevent_simultaneous_flow, tank_level_min
         Makeup policy, see :class:`enex_analysis.dynamic_context.RefillPolicy`.
     on_schedule : list of (start_h, end_h), optional
-        Burner operating windows; default always allowed.
+        Burner operating windows; default always allowed.  A window that
+        opens or closes within a step offers the capacity for that part of
+        the step only.
     stc : SolarThermalCollector, optional
         TMHP collector, placed according to ``stc_mode``.
     uv : UVLamp, optional
@@ -236,16 +237,11 @@ class GasBoilerTank(StorageTankModel):
         return self.T_sup_w_K, self.T_tank_w_in_K
 
     def _control(self, ctx: StepContext, is_on_prev: bool) -> tuple[bool, float, float | None]:
-        """Burner thermostat from the start-of-step temperature: ``(on, capacity, cutoff K)``."""
-        is_on = determine_heat_source_on_off(
-            T_tank_w_C=cu.K2C(ctx.T_tank_w_K),
-            T_lower=self.T_tank_w_lower_bound,
-            T_upper=self.T_tank_w_upper_bound,
-            is_on_prev=is_on_prev,
-            hour_of_day=ctx.hour_of_day,
-            on_schedule=self.on_schedule,
-        )
-        return is_on, (self.burner_capacity if is_on else 0.0), cu.C2K(self.T_tank_w_upper_bound)
+        """Burner thermostat from the start-of-step temperature: ``(on, capacity, cutoff K)``.
+
+        See :meth:`StorageTankModel._thermostat`.
+        """
+        return self._thermostat(ctx, is_on_prev, self.on_schedule, self.burner_capacity)
 
     def _source_columns(self, ctx: StepContext, is_on: bool, Q_delivered: float) -> dict:
         """Combustor columns for the delivered step-average heat."""

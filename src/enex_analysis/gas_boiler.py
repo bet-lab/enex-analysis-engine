@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
+from .dynamic_context import dhw_schedule
 from .enex_functions import (
     calc_mixing_valve_flows,
     calc_mixing_valve_temp,
@@ -21,7 +22,6 @@ from .tmhp.constants import (
     ex_eff_NG,
     rho_w,
 )
-from .tmhp.dhw import build_dhw_usage_ratio
 
 
 class GasBoiler:
@@ -365,7 +365,8 @@ class GasBoiler:
         dt_s : int
             Time step size [s].
         dhw_usage_schedule : list of tuple
-            ``(start "HH:MM", end "HH:MM", fraction)`` entries applied every day.
+            ``(start "HH:MM", end "HH:MM", fraction)`` entries applied every
+            day; each step uses the average of the schedule over the step.
         T0_schedule : array-like
             Dead-state temperature per time step [°C].
         heater_capacity_const : float, optional
@@ -418,8 +419,8 @@ class GasBoiler:
         results_data = []
         self.time = time
         self.dt = dt_s
-        # The DHW schedule is defined on seconds within the day.
-        self.w_use_frac = build_dhw_usage_ratio(dhw_usage_schedule, self.time % 86400)
+        # Step average of the daily DHW schedule over [t, t + dt).
+        self.w_use_frac = dhw_schedule(dhw_usage_schedule).step_average(self.time, float(dt_s))
 
         for n in tqdm(range(tN), desc="GasBoiler Simulating"):
             T0 = T0_schedule[n]
