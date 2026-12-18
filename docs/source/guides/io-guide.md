@@ -746,9 +746,10 @@ every record has exactly as many fields as the header. Empty trailing fields
 count, so the row `0,1000,` under the header `time_h,E_tot [W]` has three
 fields and is rejected; pandas would otherwise drop the empty field, rename a
 repeated column, or move the first field into the index. Blank lines are
-skipped. Files may be plain text or compressed as `.gz`, `.bz2`, `.xz` or a
-`.zip` holding exactly one file; a tar archive (`.tar`, `.tar.gz`, ...) or a
-zstd file (`.zst`) is rejected. The weather profiles are read as cp949, the
+skipped. Files may be plain text or compressed as `.gz`, `.bz2`, `.xz` or an
+unencrypted `.zip` holding exactly one file (stored, deflate, bzip2 or lzma); a
+tar archive (`.tar`, `.tar.gz`, ...), a zstd file (`.zst`), an encrypted zip
+member or one in another zip method (for example deflate64) is rejected. The weather profiles are read as cp949, the
 other files as UTF-8 (a byte-order mark is allowed).
 
 A file is rejected with 422 when it exists but cannot be opened (for example no

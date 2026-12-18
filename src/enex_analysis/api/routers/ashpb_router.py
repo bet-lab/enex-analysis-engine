@@ -158,6 +158,8 @@ def _require_file(path: Path) -> Path:
 # need archives or optional decoders and are refused with a 422.
 _DECOMPRESS = {".gz": gzip.decompress, ".bz2": bz2.decompress, ".xz": lzma.decompress}
 _UNSUPPORTED_SUFFIXES = (".tar", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zst")
+# Zip member methods the standard library decodes on every supported Python.
+_ZIP_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA})
 
 # Everything reading, decompressing, decoding or parsing can raise for content
 # or access it cannot use: unopenable files (``PermissionError``), corrupt or
@@ -179,16 +181,25 @@ _READ_FAILURES: tuple[type[BaseException], ...] = (
 
 
 class _UnsupportedCompression(Exception):
-    """The file name asks for a compression this router does not read."""
+    """The file asks for a compression (or zip encryption) this router does not read."""
 
 
 def _unzip_single(data: bytes) -> bytes:
-    """Return the only file of a zip archive; raise ``ValueError`` unless there is exactly one."""
+    """Return the only file of a zip archive.
+
+    Raises ``ValueError`` unless there is exactly one file, and
+    ``_UnsupportedCompression`` when that file is encrypted or stored with a
+    method outside :data:`_ZIP_METHODS` (``zipfile`` would raise
+    ``RuntimeError`` or ``NotImplementedError``, which are not read failures).
+    """
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         members = [info for info in archive.infolist() if not info.is_dir()]
         if len(members) != 1:
             raise ValueError("a zip archive must hold exactly one file")
-        return archive.read(members[0])
+        member = members[0]
+        if member.flag_bits & 0x1 or member.compress_type not in _ZIP_METHODS:
+            raise _UnsupportedCompression
+        return archive.read(member)
 
 
 def _decoded_text(path: Path, encoding: str) -> str:
@@ -267,8 +278,8 @@ def _read_table(path: Path, encoding: str = "utf-8-sig") -> pd.DataFrame:
     if failure == "compression":
         raise ProfileDataError(
             422,
-            f"{path.name} uses a compression that is not supported; use plain text, .gz, .bz2, .xz or a "
-            "single-file .zip.",
+            f"{path.name} uses a compression or encryption that is not supported; use plain text, .gz, .bz2, "
+            ".xz or an unencrypted single-file .zip (stored, deflate, bzip2 or lzma).",
         )
     raise ProfileDataError(422, f"{path.name} cannot be read as a CSV table ({failure}).")
 

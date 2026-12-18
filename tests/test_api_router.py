@@ -667,3 +667,54 @@ def test_annual_file_with_a_utf8_byte_order_mark_is_read(monkeypatch, tmp_path):
     path.write_bytes(b"\xef\xbb\xbftime_h,E_tot [W]\n0,1000\n1,0\n2,0\n")
     monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
     assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(1.0)
+
+
+def zip_with_member_flags(method: int, encrypted: bool) -> bytes:
+    """Return a one-file zip whose member claims compression ``method`` and, optionally, encryption."""
+    import io
+    import struct
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr("annual_results.csv", "time_h,E_tot [W]\n0,1000\n1,0\n")
+    raw = bytearray(buffer.getvalue())
+    central = raw.rfind(b"PK\x01\x02")
+    for flags, method_at in ((6, 8), (central + 8, central + 10)):
+        raw[method_at : method_at + 2] = struct.pack("<H", method)
+        if encrypted:
+            raw[flags] |= 1
+    return bytes(raw)
+
+
+@pytest.mark.parametrize(
+    ("method", "encrypted"),
+    [(9, False), (99, False), (0, True)],
+    ids=["deflate64", "unknown-method", "encrypted"],
+)
+def test_zip_member_that_cannot_be_decoded_is_422(monkeypatch, tmp_path, method, encrypted):
+    """A zip member in a method the standard library cannot read, or encrypted, is 422, not a 500.
+
+    Before, ``zipfile`` raised ``NotImplementedError`` or ``RuntimeError``, which no handler caught.
+    """
+    path = tmp_path / "annual_results.zip"
+    path.write_bytes(zip_with_member_flags(method, encrypted))
+    error = annual_route_error(monkeypatch, path)
+    assert error.status_code == 422
+    assert "annual_results.zip" in error.detail and "not supported" in error.detail
+    assert str(tmp_path) not in error.detail
+
+
+@pytest.mark.parametrize("method", ["ZIP_STORED", "ZIP_DEFLATED", "ZIP_BZIP2", "ZIP_LZMA"])
+def test_zip_member_in_a_standard_method_is_read(monkeypatch, tmp_path, method):
+    """Every method ``zipfile`` decodes on all supported Pythons is accepted: 1000 W for 1 h is 1 kWh."""
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=getattr(zipfile, method)) as archive:
+        archive.writestr("annual_results.csv", "time_h,E_tot [W]\n0,1000\n1,0\n2,0\n")
+    path = tmp_path / "annual_results.zip"
+    path.write_bytes(buffer.getvalue())
+    monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
+    assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(1.0)

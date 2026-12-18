@@ -111,7 +111,8 @@ answers a missing data file with an explicit HTTP error (503 not configured,
 404 file not found, 422 a file that cannot be opened or unusable content such
 as an empty, malformed or ambiguous CSV (a record with more or fewer fields
 than the header, empty trailing fields included, or a repeated column name),
-an unsupported compression (tar, zstd), a missing required column, or a
+an unsupported compression (tar, zstd, an encrypted zip member or a zip
+method other than stored, deflate, bzip2 or lzma), a missing required column, or a
 non-numeric, boolean or non-finite value) instead of simulating with
 placeholder weather. Error messages name only the file's base name, never its
 directory. The file formats are listed in the
