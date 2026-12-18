@@ -60,6 +60,14 @@ ANNUAL_DATA_PATH: Path | None = None
 DHW_FILE = "Annex_42_DHW_1min_200L.csv"
 SEASON_FILES = {"Mild": "Seoul_251101_T0.csv", "Summer": "Seoul_250801_T0.csv", "Winter": "Seoul_250101_T0.csv"}
 POWER_COLUMN = "E_tot [W]"
+# Weather profile columns. The station code column is the one named exactly
+# STATION_COLUMN (KMA downloads also carry "지점명", the station name). The
+# observation column is chosen by an explicit rule, see _temperature_column.
+STATION_COLUMN = "지점"
+STATION_ID = 108
+_TEMPERATURE_MARKS = ("기온", "temp", "t0")
+_QUALITY_MARKS = ("qc", "flag", "플래그", "품질", "quality")
+_CELSIUS_MARKS = ("°c", "℃", "degc", "[c]", "(c)")
 PROFILE_DT_S = 60
 PROFILE_ROWS = 1440
 ANNUAL_THIN_STEP = 15
@@ -390,6 +398,38 @@ def rebin_mean(values_per_period: np.ndarray, period_s: float, dt_s: float, n_st
     return np.diff(np.interp(dst_edges, src_edges, cumulative)) / dt_s
 
 
+def _temperature_column(columns, name: str) -> str:
+    """Return the outdoor-temperature column of a weather profile, or raise ``ProfileDataError`` (422).
+
+    Rule, applied to the lower-cased column names:
+
+    1. candidates mention a temperature (``기온``, ``temp`` or ``t0``) and do
+       not mention a quality marker (``qc``, ``flag``, ``플래그``, ``품질``,
+       ``quality``), so ``기온 QC플래그`` is never read as degrees;
+    2. if several remain, only those carrying a Celsius unit (``°C``,
+       ``℃``, ``degC``, ``[C]``, ``(C)``) are kept, when any does;
+    3. exactly one must remain: none is "no temperature column", several is
+       an ambiguity whose message names the candidates.
+    """
+    names = [str(column) for column in columns]
+    candidates = [
+        c
+        for c in names
+        if any(mark in c.lower() for mark in _TEMPERATURE_MARKS)
+        and not any(mark in c.lower() for mark in _QUALITY_MARKS)
+    ]
+    if len(candidates) > 1:
+        with_unit = [c for c in candidates if any(unit in c.lower() for unit in _CELSIUS_MARKS)]
+        candidates = with_unit or candidates
+    if not candidates:
+        raise ProfileDataError(422, f"{name} has no temperature column.")
+    if len(candidates) > 1:
+        raise ProfileDataError(
+            422, f"{name} has several temperature columns {sorted(candidates)}; which one to use is ambiguous."
+        )
+    return candidates[0]
+
+
 def load_season_data(season: str, tN: int, dt_s: int):
     """Load one season's outdoor temperature and DHW draw on the simulation grid.
 
@@ -413,7 +453,10 @@ def load_season_data(season: str, tN: int, dt_s: int):
         a file cannot be read as an unambiguous CSV table (a record whose
         field count differs from the header's, a repeated column name, an
         unsupported compression), is shorter than one day, lacks a
-        temperature column, or has non-numeric or non-finite values (422).
+        temperature column or has several that the rule of
+        :func:`_temperature_column` cannot tell apart, or has non-numeric or
+        non-finite values (422). Rows of other stations are left out by the
+        column named exactly ``지점`` (not ``지점명``), when present.
     """
     data_dir = _data_dir()
 
@@ -424,13 +467,9 @@ def load_season_data(season: str, tN: int, dt_s: int):
 
     weather_name = SEASON_FILES[season]
     t0_df = _read_table(_require_file(data_dir / weather_name), encoding="cp949")
-    loc_cols = [c for c in t0_df.columns if "지점" in c]
-    if loc_cols:
-        t0_df = t0_df[t0_df[loc_cols[0]] == 108]
-    temp_cols = [c for c in t0_df.columns if "기온" in c or "temp" in c.lower() or "t0" in c.lower()]
-    if not temp_cols:
-        raise ProfileDataError(422, f"{weather_name} has no temperature column.")
-    t0_1day = _one_day(t0_df[temp_cols[0]], weather_name)
+    if STATION_COLUMN in t0_df.columns:
+        t0_df = t0_df[t0_df[STATION_COLUMN] == STATION_ID]
+    t0_1day = _one_day(t0_df[_temperature_column(t0_df.columns, weather_name)], weather_name)
 
     return (
         rebin_mean(t0_1day, PROFILE_DT_S, dt_s, tN),

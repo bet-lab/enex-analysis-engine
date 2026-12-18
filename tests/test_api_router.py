@@ -767,6 +767,77 @@ def test_whitespace_lines_inside_quotes_are_kept(tmp_path):
     assert table["E_tot [W]"].tolist() == [1000, 2000]
 
 
+# ------------------------------------------------- weather column selection
+
+
+def write_weather(root: Path, header: str, row: str) -> None:
+    """Write the Mild weather profile in cp949 with ``header`` and 1440 copies of ``row``."""
+    (root / MILD_FILE).write_bytes((header + "\r\n" + (row + "\r\n") * 1440).encode("cp949"))
+
+
+@pytest.mark.parametrize(
+    ("header", "row"),
+    [
+        ("지점,기온(°C)", "108,7.5"),
+        ("지점,기온 QC플래그,기온(°C)", "108,0,7.5"),
+        ("지점,기온(°C),기온 QC플래그", "108,7.5,0"),
+        ("지점명,지점,기온(°C)", "서울,108,7.5"),
+        ("지점,지점명,일시,기온(°C),기온 QC플래그", "108,서울,2025-11-01 00:00,7.5,9"),
+        ("지점,temp_flag,T0 [°C]", "108,1,7.5"),
+        ("지점,기온", "108,7.5"),
+    ],
+    ids=["code-and-temperature", "qc-first", "qc-last", "name-first", "kma-download", "english-flag", "no-unit"],
+)
+def test_weather_profile_uses_the_temperature_column_and_the_station_code(monkeypatch, tmp_path, header, row):
+    """The observation column is the temperature column that is not a QC flag; the station is the exact ``지점`` column.
+
+    Before, ``기온 QC플래그`` came first and 0 (the flag) was used as 0 °C, and
+    a ``지점명`` column before ``지점`` was compared with 108, leaving no rows.
+    """
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    write_weather(tmp_path, header, row)
+    configure_data(monkeypatch, tmp_path)
+    t0, _ = router_mod.load_season_data("Mild", 24, 3600)
+    assert t0 == pytest.approx(np.full(24, 7.5))
+
+
+def test_other_stations_are_left_out_by_the_exact_station_column(monkeypatch, tmp_path):
+    """Rows of station 119 are dropped by the ``지점`` column, even with a ``지점명`` column first."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    rows = "".join("서울,108,7.5\r\n수원,119,30.0\r\n" for _ in range(1440))
+    (tmp_path / MILD_FILE).write_bytes(("지점명,지점,기온(°C)\r\n" + rows).encode("cp949"))
+    configure_data(monkeypatch, tmp_path)
+    t0, _ = router_mod.load_season_data("Mild", 24, 3600)
+    assert t0 == pytest.approx(np.full(24, 7.5))
+
+
+@pytest.mark.parametrize(
+    ("header", "row", "named"),
+    [
+        ("지점,기온(°C),최고기온(°C)", "108,7.5,9.0", ["기온(°C)", "최고기온(°C)"]),
+        ("지점,기온,temp", "108,7.5,8.0", ["temp", "기온"]),
+    ],
+    ids=["two-with-units", "two-without-units"],
+)
+def test_ambiguous_temperature_columns_are_422_naming_the_candidates(monkeypatch, tmp_path, header, row, named):
+    """Two temperature columns that the rule cannot separate are not guessed between."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    write_weather(tmp_path, header, row)
+    error = season_error(monkeypatch, tmp_path)
+    assert error.status_code == 422
+    assert MILD_FILE in error.detail and all(name in error.detail for name in named)
+    assert str(tmp_path) not in error.detail
+
+
+@pytest.mark.parametrize("header", ["지점,기온 QC플래그", "지점,temp_flag"], ids=["korean-flag", "english-flag"])
+def test_weather_profile_with_only_a_quality_flag_has_no_temperature(monkeypatch, tmp_path, header):
+    """A QC flag alone is not a temperature: 422, not 0 °C."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    write_weather(tmp_path, header, "108,0")
+    error = season_error(monkeypatch, tmp_path)
+    assert error.status_code == 422 and "no temperature column" in error.detail
+
+
 # ------------------------------------------------------------------ zip folders
 
 
