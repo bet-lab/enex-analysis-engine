@@ -163,8 +163,11 @@ class ElectricHeater:
         sample, timestamp included, is appended to every history only when its
         step is complete, so the histories always have equal lengths.
 
-        Steady state is decided from powers, which do not depend on ``dt``.  The
-        march ends when all three of these hold at the end of a step:
+        Steady state is decided from powers.  The tolerances are fractions of
+        ``E_heater``, so their scale does not depend on ``dt`` (the old ones
+        shrank or grew with it); the powers of a step do (the first step stores
+        954.90 W at ``dt = 1`` s and 949.88 W at 10 s).  The march ends when
+        all three of these hold at the end of a step:
 
         1. the body stores almost nothing: ``|Q_st| <= _STORAGE_RTOL * E_heater``
            (``_STORAGE_RTOL = 1e-6``);
@@ -228,7 +231,9 @@ class ElectricHeater:
         A march that does not meet all three within ``_MAX_STEPS`` steps raises
         :class:`RuntimeError` with the three residuals.  The number of steps
         depends on ``dt``: the default heater needs 950 steps at 10 s and 9439 at
-        1 s, so shorter steps run out.  So does a step too short for float64 to
+        1 s, so shorter steps run out (a step so short that ``C*V/dt``
+        overflows, such as ``dt = 5e-324`` s, is the :class:`ValueError` of the
+        derived quantities instead).  So does a step too short for float64 to
         move the body temperature (``dt = 1e-13`` s: the full-power change
         ``E_heater*dt/(C*V)`` is 6.4e-15 K, below the 5.7e-14 K spacing at
         293.15 K), whose body balance misses 955 W at every step.  When one
