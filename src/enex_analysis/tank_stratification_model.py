@@ -523,13 +523,27 @@ class StratifiedTankTDMA:
         k_eff : float
             Effective thermal conductivity [W/m·K].
 
+        Raises
+        ------
+        ValueError
+            If ``T_upper`` or ``T_lower`` is not a finite real number exactly
+            representable in float64 (``bool`` and NumPy booleans, complex
+            values, durations, dates, strings, masked values, NaN and
+            infinities are refused, naming the argument), or if ``Ra``
+            exceeds the largest float (the message names both temperatures
+            and ``dh``).
+
         References
         ----------
         Incropera & DeWitt, *Fundamentals of Heat and Mass Transfer*, 7th ed.
         Bejan, *Convection Heat Transfer*, 4th ed.
         """
+        return self._effective_conductivity(_finite_real("T_upper", T_upper), _finite_real("T_lower", T_lower))
+
+    def _effective_conductivity(self, T_upper, T_lower):
+        """``effective_conductivity`` for two finite Python floats, already validated by the caller."""
         k_molecular = self.k_molecular  # Molecular conductivity [W/m·K]
-        dT = float(T_lower) - float(T_upper)  # Temperature difference [K], in Python floats
+        dT = T_lower - T_upper  # Temperature difference [K]; zero exactly when the temperatures are equal
         if dT == 0:
             return k_molecular  # Ra = 0: conduction only, whatever the node height
         L_char = self.dh  # Characteristic length = node height [m]
@@ -563,13 +577,13 @@ class StratifiedTankTDMA:
     def _exact_rayleigh(self, T_upper, T_lower):
         """Return ``Ra`` from exact rationals rounded once, or raise ValueError if no float holds it."""
         g_, beta_, nu, alpha, dh = (Fraction(float(v)) for v in (self.g, self.beta, self.nu, self.alpha, self.dh))
-        dT = Fraction(float(T_lower)) - Fraction(float(T_upper))
+        dT = Fraction(T_lower) - Fraction(T_upper)
         try:
             return float(abs(g_ * beta_ * dT) * dh**3 / (nu * alpha))
         except OverflowError:
             raise ValueError(
                 f"the Rayleigh number Ra = g beta |dT| dh^3 / (nu alpha) of the stratification correlation "
-                f"exceeds the largest float for T_upper = {float(T_upper)!r} K, T_lower = {float(T_lower)!r} K "
+                f"exceeds the largest float for T_upper = {T_upper!r} K, T_lower = {T_lower!r} K "
                 f"and node height dh = {float(self.dh)!r} m"
             ) from None
 
@@ -721,7 +735,9 @@ class StratifiedTankTDMA:
             raise ValueError(f"Q_loop = {Q_loop} W needs a positive dV_loop to reach the tank")
 
         # ---- Effective conduction coefficient between adjacent nodes [W/K] ---------
-        k_eff = np.array([self.effective_conductivity(T[i], T[i + 1]) for i in range(N - 1)], dtype=float)
+        temps = T.tolist()  # Python floats, validated above
+        k_list = [self._effective_conductivity(temps[i], temps[i + 1]) for i in range(N - 1)]
+        k_eff = np.array(k_list, dtype=float)
         if N > 1:  # fl(fl(k A) / dh) is monotone in k >= 0: finite for the largest k_eff means finite for all
             i = int(np.argmax(k_eff))
             if not math.isfinite(float(k_eff[i]) * self.A / self.dh):  # Python floats: inf, no NumPy warning

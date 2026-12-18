@@ -1070,3 +1070,37 @@ def test_smallest_scale_tank_stores_its_heater_power():
     stored = capacity * (Fraction(T_next[0]) - 300) / Fraction(dt)
     assert 0.5 < T_next[0] - 300.0 < 1.0
     assert math.isclose(float(stored), power, rel_tol=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# effective_conductivity validates its arguments like the step's inputs
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("T_upper", "T_lower", "match"),
+    [
+        pytest.param(True, 310.0, "T_upper", id="bool"),
+        pytest.param(310.0, np.bool_(False), "T_lower", id="numpy-bool"),
+        pytest.param(np.timedelta64(1, "ns"), 0.0, "T_upper", id="duration"),
+        pytest.param(np.complex128(310 + 1j), 310.0, "T_upper", id="numpy-complex"),
+        pytest.param(310.0, 300 + 0j, "T_lower", id="complex"),
+        pytest.param(np.ma.masked, 310.0, "T_upper", id="masked"),
+        pytest.param(np.inf, 0.0, "T_upper", id="infinite"),
+        pytest.param(310.0, math.nan, "T_lower", id="nan"),
+        pytest.param("310", 300.0, "T_upper", id="string"),
+        pytest.param(Fraction(1, 3), 300.0, "T_upper", id="inexact-fraction"),
+    ],
+)
+def test_effective_conductivity_validates_its_arguments(T_upper, T_lower, match):
+    """The public method refuses what update_tank_temp refuses in T, naming the argument."""
+    tank = make_tank(2)
+    with pytest.raises(ValueError, match=match):
+        tank.effective_conductivity(T_upper, T_lower)
+
+
+def test_effective_conductivity_accepts_exact_real_numbers_of_any_type():
+    tank = make_tank(2)
+    expected = tank.effective_conductivity(310.0, 320.5)
+    for upper, lower in [(310, np.float64(320.5)), (np.int32(310), Fraction(641, 2)), (np.float32(310), 320.5)]:
+        assert tank.effective_conductivity(upper, lower) == expected
