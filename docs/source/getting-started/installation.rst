@@ -4,40 +4,74 @@ Installation
 Installing the Package
 ----------------------
 
-To use the models, you need to install the required packages. Run the following commands:
-
-Using uv (recommended)
-^^^^^^^^^^^^^^^^^^^^^^^
-
-.. code-block:: bash
-
-   uv add git+https://github.com/bet-lab/enex_analysis_engine.git
+The package vendors the TMHP heat-pump library as a git submodule at
+``src/enex_analysis/tmhp``. Clone with submodules, or initialize them in an
+existing checkout, before installing:
 
 .. code-block:: bash
 
+   git clone --recurse-submodules https://github.com/bet-lab/enex-analysis-engine.git
+   cd enex-analysis-engine
    uv sync
 
-Using pip
-^^^^^^^^^
+.. code-block:: bash
+
+   git submodule update --init --recursive   # in an existing checkout
+
+Installing the package in another project with uv:
 
 .. code-block:: bash
 
-   pip install git+https://github.com/bet-lab/enex_analysis_engine.git
+   uv add git+https://github.com/bet-lab/enex-analysis-engine.git
+
+Importing ``enex_analysis`` puts the vendored TMHP source on the import path.
+``tmhp`` and ``enex_analysis.tmhp`` are the same module objects, so classes from
+either path pass ``isinstance`` checks against each other.
 
 Dependencies
 ------------
 
-The package requires the following dependencies:
+Core dependencies (installed by default):
 
-* `dartwork-mpl <https://github.com/dartwork-repo/dartwork-mpl>`_
-* `ipykernel <https://pypi.org/project/ipykernel/>`_ (>=6.29.5)
+* `CoolProp <https://pypi.org/project/CoolProp/>`_ (>=7.2.0)
+* `dartwork-mpl <https://pypi.org/project/dartwork-mpl/>`_ (>=0.5.2)
 * `matplotlib <https://pypi.org/project/matplotlib/>`_ (>=3.10.0)
-* `notebook <https://pypi.org/project/notebook/>`_ (>=7.3.2)
 * `numpy <https://pypi.org/project/numpy/>`_ (>=2.2.3)
 * `pandas <https://pypi.org/project/pandas/>`_ (>=2.2.3)
-* `salib <https://pypi.org/project/SALib/>`_ (>=1.5.1)
+* `pvlib <https://pypi.org/project/pvlib/>`_ (>=0.15.0)
+* `pygfunction <https://pypi.org/project/pygfunction/>`_ (>=2.3.1)
+* `requests <https://pypi.org/project/requests/>`_ (>=2.32.0), used by the weather and water-temperature loaders
 * `scipy <https://pypi.org/project/scipy/>`_ (>=1.15.2)
 * `tqdm <https://pypi.org/project/tqdm/>`_ (>=4.67.1)
 
-These will be automatically installed when you install the package.
+Optional extras
+^^^^^^^^^^^^^^^
 
+Install an extra with ``uv sync --extra <name>`` (or
+``pip install "enex-analysis-engine[<name>]"``):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 15 55 30
+
+   * - Extra
+     - Adds
+     - Needed for
+   * - ``notebook``
+     - ``notebook``, ``ipykernel``
+     - running the example notebooks
+   * - ``api``
+     - ``fastapi``, ``pydantic``, ``uvicorn``
+     - ``enex_analysis.api`` (the HTTP service)
+   * - ``study``
+     - ``SALib``, ``opencv-python``, ``xlrd``, ``openpyxl``
+     - sensitivity studies, image and spreadsheet scripts
+   * - ``dev``
+     - pytest, hypothesis, ruff, mypy, plus the API libraries
+     - running the test suite
+   * - ``docs``
+     - Sphinx and theme packages, plus the API libraries
+     - building this documentation
+
+Importing ``enex_analysis.api`` without the ``api`` extra fails with an
+``ImportError`` that names the missing package.

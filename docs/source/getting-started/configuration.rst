@@ -1,48 +1,86 @@
 Configuration
 =============
 
-This page explains how to configure and customize the Energy-Exergy Analysis Engine for your specific needs.
+This page explains how the models and the optional data services are configured.
 
-System Parameters
------------------
+Model Parameters
+----------------
 
-Reference Temperature
-^^^^^^^^^^^^^^^^^^^^^
-
-The reference temperature (``T0``) is crucial for exergy calculations. It represents the dead state temperature:
+Models are configured through explicit constructor arguments, not by setting
+attributes after construction. For the electric boiler the arguments are
+documented in :doc:`quickstart`; the ambient (dead-state) temperature is passed
+per call as ``T0`` in °C:
 
 .. code-block:: python
 
-   system.T0 = 10  # Reference temperature in °C
+   from enex_analysis.electric_boiler import ElectricBoiler
+
+   boiler = ElectricBoiler(
+       heater_capacity=3000.0,
+       V_tank_full=0.15,
+       T_sup_w_C=10.0,
+       T_tank_w_lower_bound_C=45.0,
+       T_tank_w_upper_bound_C=55.0,
+       T_tank_w_in_C=10.0,
+       T_mix_w_out_C=40.0,
+       dV_mix_w_out_max=5.0e-5,
+       UA_tank=1.5,                      # tank loss coefficient [W/K]
+       prevent_simultaneous_flow=False,
+   )
+   cold_day = boiler.analyze_steady(T_tank_w=50.0, T0=-5.0, Q_heat_target=1.0)
+   mild_day = boiler.analyze_steady(T_tank_w=50.0, T0=15.0, Q_heat_target=1.0)
 
 .. note::
-   The reference temperature should represent the ambient conditions. Typical values are 0°C, 10°C, or 25°C.
+   The reference temperature should represent the ambient conditions. Typical
+   values are 0 °C, 10 °C or 25 °C. Use the same ``T0`` for every model you
+   compare.
 
-Default Values
---------------
+Physical Constants
+------------------
 
-Each system class comes with sensible default values for physical properties:
-
-* Water density: 1000 kg/m³
-* Water specific heat: 4186 J/(kg·K)
-* Air density: 1.2 kg/m³
-* Insulation thermal conductivity: 0.03 W/(m·K)
-
-You can override these defaults by setting the attributes directly:
+Water properties and unit conversions come from the embedded TMHP package:
 
 .. code-block:: python
 
-   EB = enex.ElectricBoiler()
-   EB.k_ins = 0.04  # Custom insulation conductivity
-   EB.rho_w = 995   # Custom water density
+   from enex_analysis.tmhp.calc_util import L2m3
+   from enex_analysis.tmhp.constants import c_w, rho_w
 
-Advanced Configuration
+   print(rho_w, c_w)                 # 1000 kg/m³, 4186 J/(kg·K)
+   six_litres_per_minute = 6.0 * L2m3 / 60.0   # [m³/s]
+
+The constants are module values; changing them affects every model that
+imports them.
+
+External Data Services
 ----------------------
 
-For more complex scenarios, you can:
+Weather and water-temperature loaders (``enex_analysis.external_api``) and the
+HTTP service (``enex_analysis.api``) read their configuration from the
+environment. No credentials or data paths are built into the package.
 
-* Modify subsystem parameters
-* Adjust calculation tolerances iterative solvers
-* Customize output formats
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
 
-See the :doc:`../guides/user-guide` for detailed examples.
+   * - Variable
+     - Meaning
+   * - ``KMA_API_KEY``
+     - Service key for the KMA ASOS hourly loader. Alternatively pass ``api_key=``.
+   * - ``NIER_API_KEY``
+     - Service key for the NIER water-temperature loader. Alternatively pass ``api_key=``.
+   * - ``ENEX_DATA_DIR``
+     - Directory with the one-day DHW and outdoor-temperature profile files used by the
+       ``Mild``, ``Summer`` and ``Winter`` API profiles.
+   * - ``ENEX_ANNUAL_DATA_PATH``
+     - Annual result table served by the ``/annual-data`` and ``/cycle-diagram`` routes.
+
+A missing key raises ``MissingApiKeyError`` before any request is sent. The API
+answers a missing data file with an explicit HTTP error (503 not configured,
+404 file not found, 422 unusable content) instead of simulating with
+placeholder weather.
+
+Loader output keeps missing readings visible: values the service did not report
+are NaN and flagged in ``*_missing`` columns, and only short interior gaps
+(``max_gap_hours``, default 3 h) are interpolated and flagged ``*_filled``.
+
+See the :doc:`../guides/user-guide` for the models and their results.
