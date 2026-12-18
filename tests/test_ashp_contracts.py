@@ -2088,7 +2088,52 @@ def test_a_coil_change_whose_per_flow_series_term_is_subnormal_is_rounded_once(d
             * Decimal(model.dV_int)
             * (d - T0_K * (1 + d / Decimal(model.T_a_int_in_K)).ln())
         )
+        outlet = _decimal_stream_exergy(model.dV_int, d, T0_K + d, T0_K)
     assert model.X_out_int == pytest.approx(float(want), rel=U, abs=0)
+    # The outlet flow exergy has the same subnormal per-flow value (T - T0)**2/T0_K and is rounded once as well.
+    assert model.X_a_int_out == pytest.approx(outlet, rel=U, abs=0)
+
+
+def test_exergy_products_that_no_model_input_reaches_are_rounded_once():
+    """Branches the model cannot reach, called directly.  The air exergy products are at least the coil heat, which
+    is a normal float64, so ``c_a*rho_a*dV*T0_K`` of a stream below half the dead state is not subnormal in a run;
+    a kelvin ratio below the smallest normal needs an inlet beyond 4.5e307 times its outlet; and ``T0_K*log1p(r)``
+    of a coil change passes float64 only with a dead state far above the inlet.  Each matches the Decimal of its
+    form: left to right the stream product was subnormal (1.2e-310) before its last factor, the plain log of the
+    ratio 5.7e-322 has two digits, and ``D - T0_K*log1p(r)`` was ``-inf``."""
+    from types import SimpleNamespace
+
+    from enex_analysis.enex_engine import _air_exergy, _air_exergy_change
+
+    hp = SimpleNamespace(Q_r_int=1.0)
+    with localcontext() as context:
+        context.prec = 120
+        # A stream at 1e-264 K against a dead state at 1e-3 K with a subnormal flow: x = -1, the ratio branch, and an
+        # exergy of 7.4e-308 W, a normal float64.
+        T0 = -273.149
+        T0_K = T0 + 273.15
+        T_K = 1e-264
+        difference = T_K - T0_K
+        got = _air_exergy(1e-310, T_K - 273.15, T_K, difference, T0, T0_K, "indoor-unit inlet", hp)
+        want = _decimal_stream_exergy(1e-310, Decimal(difference), Decimal(T_K), Decimal(T0_K))
+        assert got == pytest.approx(want, rel=2 * U, abs=0)
+        # Cooling from a 1e308 C inlet at the dead state to an outlet 5.7e-14 K above absolute zero: r = -1, and the
+        # first term is 0, so the change is c_a*rho_a*dV*T0_K*(r - ln(T_out_K/T_in_K)).
+        T_out_K = 5.7e-14
+        got = _air_exergy_change(1e-10, 1e308, -1e308, T_out_K, 1e308, 1e308, "indoor unit", hp)
+        T_in_K = 1e308 + 273.15
+        r = -1e308 / T_in_K
+        ratio = Decimal(T_out_K) / Decimal(T_in_K)
+        want = Decimal(c_a) * Decimal(rho_a) * Decimal(1e-10) * Decimal(1e308) * (Decimal(r) - ratio.ln())
+        assert got == pytest.approx(float(want), rel=4 * U, abs=0)
+        # Heating air at 1 K by 1e308 K against a dead state at 1.7e308 C: T0_K*log1p(r) is beyond float64.
+        T_in = -272.15
+        T_in_K = T_in + 273.15
+        got = _air_exergy_change(1e-10, T_in, 1e308, T_in_K + 1e308, 1.7e308, 1.7e308, "indoor unit", hp)
+        D = Decimal(1e308)
+        want = Decimal(c_a) * Decimal(rho_a) * Decimal(1e-10) * (D - Decimal(1.7e308) * (1 + D / Decimal(T_in_K)).ln())
+        assert math.isfinite(got)
+        assert got == pytest.approx(float(want), rel=4 * U, abs=0)
 
 
 def _decimal_stream_exergy(dV: float, offset: Decimal, T_K: Decimal, T0_K: Decimal) -> float:
