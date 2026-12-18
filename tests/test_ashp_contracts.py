@@ -304,3 +304,21 @@ def test_heating_flow_is_found_when_fan_heat_outgrows_the_air_capacity_at_maximu
     capacity = c_a * rho_a * model.dT_a_int
     for dV in [model.dV_int * k / 50 for k in range(1, 50)]:
         assert capacity * dV < model.Q_r_int + Fan().get_power(model.fan_int, dV)
+
+
+@pytest.mark.parametrize(
+    ("unit", "dT_air", "coil_heat"), [("int", 0.3, 91.578), ("ext", 0.6, 266.539), ("ext", 1.0, 573.502)]
+)
+def test_lowest_balancing_flow_is_found_in_a_narrow_window(unit: str, dT_air: float, coil_heat: float):
+    # Just below the q_min kink the residual c*rho*dT*dV - Q - E_fan(dV) rises
+    # above zero only in a narrow flow window; that window is the operating
+    # point, not the larger flow where the residual crosses zero again.
+    from enex_analysis.enex_engine import _air_flow_with_fan_heat
+
+    fan = getattr(AirSourceHeatPump_heating(), f"fan_{unit}")
+    dV, E_fan = _air_flow_with_fan_heat(fan, coil_heat, dT_air, unit)
+    capacity = c_a * rho_a * dT_air
+    flows = [max(fan["flow rate"]) * k / 20000 for k in range(20001)]
+    lowest = next(q for q in flows if capacity * q >= coil_heat + Fan().get_power(fan, q))
+    assert dV == pytest.approx(lowest, abs=2 * flows[1])
+    assert capacity * dV == pytest.approx(coil_heat + E_fan, rel=1e-9)

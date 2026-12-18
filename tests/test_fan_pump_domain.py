@@ -69,3 +69,19 @@ def test_pump_rejects_flow_outside_catalog(name, flow_m3h):
     """8 m3/h at 50 kPa used to return about -1.07 kW from the extrapolated efficiency."""
     with pytest.raises(ValueError, match="flow"):
         PUMP.get_power(PUMPS[name], flow_m3h / 3600.0, 50_000.0)
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+@pytest.mark.parametrize("slope", [-500.0, 0.0, 50.0, 200.0, 361.0, 1200.0, 5000.0])
+def test_fan_power_minus_a_line_is_monotone_between_breakpoints(index: int, slope: float):
+    fan_model = Fan()
+    fan = fan_model.fan_list[index]
+    points = fan_model.monotone_breakpoints(fan, slope)
+    assert points[0] == 0.0
+    assert points[-1] == max(fan["flow rate"])
+    for lo, hi in zip(points[:-1], points[1:], strict=True):
+        flows = np.linspace(lo, hi, 401)
+        values = np.array([fan_model.get_power(fan, q) - slope * q for q in flows])
+        steps = np.diff(values)
+        tol = 1e-9 * max(1.0, float(np.abs(values).max()))
+        assert np.all(steps >= -tol) or np.all(steps <= tol)

@@ -494,6 +494,7 @@ The `Fan` class has predefined fan data:
 - `get_efficiency(fan, dV_fan)`: Get efficiency at given flow rate
 - `get_pressure(fan, dV_fan)`: Get pressure at given flow rate
 - `get_power(fan, dV_fan)`: Get power consumption at given flow rate
+- `monotone_breakpoints(fan, slope)`: Flows splitting `[0, catalog maximum]` into pieces on which `get_power(fan, dV) - slope * dV` is monotone (used to find the lowest air flow that balances a coil with its fan heat)
 - `show_graph()`: Display performance curves
 
 ---

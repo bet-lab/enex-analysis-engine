@@ -3,6 +3,7 @@ from functools import cache
 
 import matplotlib.pyplot as plt
 import numpy as np
+from numpy.polynomial import Polynomial
 from scipy.optimize import curve_fit
 
 try:
@@ -211,6 +212,42 @@ class Fan:
         if not power >= 0.0:
             raise ValueError(f"fan curve gave non-physical power {power} W at {dV_fan} m3/s")
         return float(power)
+
+    def monotone_breakpoints(self, fan, slope):
+        """Flows [m3/s] that split ``[0, catalog maximum]`` into pieces on which
+        ``get_power(fan, dV) - slope * dV`` is monotone.
+
+        The returned sorted list holds 0, the smallest and largest catalog
+        flows, and every flow where the derivative of the fan power equals
+        ``slope`` or the power curve is not smooth (the affinity-law segment
+        joint, the zero floor of a power-curve fan).  These are polynomial
+        roots of the fitted curves, so no critical point is missed: a function
+        of the form ``a * dV - get_power(fan, dV)`` changes sign at most once
+        between consecutive breakpoints.
+        """
+        q_min, q_max = _flow_domain(fan)
+        points = {0.0, q_min, q_max}
+        E_min = self.get_power(fan, q_min)
+        if E_min > 0.0 and slope > 0.0:
+            # Affinity segment E = E_min (dV/q_min)**3 has dE/ddV = slope here.
+            points.add(q_min * float(np.sqrt(slope * q_min / (3.0 * E_min))))
+        if "efficiency" in fan and "pressure" in fan:
+            pressure = Polynomial(self._fitted(fan, "pressure")[::-1])
+            eff = Polynomial(self._fitted(fan, "efficiency")[::-1])
+            air_power = pressure * Polynomial([0.0, 1.0])
+            # d/ddV (air_power / eff) = slope, cleared of the eff**2 denominator.
+            polys = [air_power.deriv() * eff - air_power * eff.deriv() - slope * eff**2, eff]
+        elif "power" in fan:
+            power = Polynomial(self._fitted(fan, "power", model="quartic")[::-1])
+            polys = [power.deriv() - slope, power]
+        else:
+            raise ValueError("Fan must have either ('efficiency' + 'pressure') or 'power' data to compute power.")
+        for poly in polys:
+            for root in poly.roots():
+                # Keep near-real roots too: an extra breakpoint only refines the split.
+                if abs(root.imag) <= 1e-6 * (1.0 + abs(root.real)):
+                    points.add(float(root.real))
+        return sorted(q for q in points if 0.0 <= q <= q_max)
 
     def show_graph(self):
         """Plot flow-rate vs pressure and efficiency curves for all fans.

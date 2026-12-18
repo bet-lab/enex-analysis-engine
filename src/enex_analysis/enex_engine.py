@@ -12,7 +12,7 @@ import warnings
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.optimize import brentq, minimize_scalar
+from scipy.optimize import brentq
 
 from .components.fan import Fan
 from .tmhp import calc_util as cu
@@ -94,9 +94,6 @@ def _check_cop(hp, mode):
         )
 
 
-_FLOW_SCAN_POINTS = 65
-
-
 def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
     """Air flow [m3/s] and fan power [W] of one unit with the fan's heat in the air stream.
 
@@ -109,9 +106,10 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
     The balance is solved over the fan's admissible flow range
     ``[0, catalog maximum]``.  When the coil heats the air the fan heat adds to
     it, and fan power can grow faster than the air capacity, so the balance can
-    hold at two flows or fail only at the maximum flow; the range is therefore
-    scanned and the lowest balancing flow (least fan power) is returned.  No
-    flow in the range satisfying the balance raises :class:`ValueError`.
+    hold at two flows, or inside the range only.  The range is split where the
+    residual is monotone (:meth:`Fan.monotone_breakpoints`) and the lowest
+    balancing flow (least fan power) is returned.  No flow in the range
+    satisfying the balance raises :class:`ValueError`.
     """
     capacity = c_a * rho_a * dT_air
     sign = 1.0 if coil_heat_to_air > 0 else -1.0
@@ -121,26 +119,18 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
         # Air heat carried by the flow minus the heat the coil and fan supply.
         return capacity * dV - sign * (coil_heat_to_air + Fan().get_power(fan, dV))
 
-    flows = np.linspace(0.0, q_max, _FLOW_SCAN_POINTS)
-    values = np.array([imbalance(q) for q in flows])
-    crossing = np.flatnonzero(values >= 0)
-    if crossing.size:
-        hi = max(int(crossing[0]), 1)
-        lo_flow, hi_flow = float(flows[hi - 1]), float(flows[hi])
-    else:
-        # The residual may touch zero between scan points: refine its maximum.
-        k = int(values.argmax())
-        left, right = float(flows[max(k - 1, 0)]), float(flows[min(k + 1, flows.size - 1)])
-        peak = minimize_scalar(
-            lambda q: -imbalance(q), bounds=(left, right), method="bounded", options={"xatol": 1e-12}
+    # imbalance' = capacity - sign * E_fan', monotone between these flows.
+    points = Fan().monotone_breakpoints(fan, sign * capacity)
+    first = next((i for i, q in enumerate(points) if imbalance(q) >= 0), None)
+    if first is None:
+        raise ValueError(
+            f"{unit}: coil heat {coil_heat_to_air:.6g} W with a {dT_air} K air temperature change "
+            f"cannot be carried by any air flow in the fan catalog range [0, {q_max}] m3/s"
         )
-        if not -peak.fun >= 0:
-            raise ValueError(
-                f"{unit}: coil heat {coil_heat_to_air:.6g} W with a {dT_air} K air temperature change "
-                f"cannot be carried by any air flow in the fan catalog range [0, {q_max}] m3/s"
-            )
-        lo_flow, hi_flow = left, float(peak.x)
-    dV = brentq(imbalance, lo_flow, hi_flow, xtol=1e-15, rtol=4 * np.finfo(float).eps)
+    if first == 0:
+        dV = 0.0
+    else:
+        dV = brentq(imbalance, points[first - 1], points[first], xtol=1e-15, rtol=4 * np.finfo(float).eps)
     E_fan = Fan().get_power(fan, dV)
     if not sign * (coil_heat_to_air + E_fan) > 0:
         raise ValueError(
