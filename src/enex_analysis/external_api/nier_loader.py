@@ -41,7 +41,10 @@ CACHE_DIR = Path("00_data/.api_cache")
 # built after a row with a missing or off-grid time was dropped; they are never read.
 # v6: files written by v5 may hold a partial answer cached as complete, boolean readings
 # counted as values, or (NIER) a row with a blank hour read as midnight; they are never read.
-CACHE_VERSION = "v6"
+# v7: files written by v6 may hold a repeated page cached as a complete answer, a clock-only
+# or date-only time completed with the run date or midnight, or rows outside the requested
+# days; they are never read.
+CACHE_VERSION = "v7"
 PAGE_SIZE = 999
 REQUEST_TIMEOUT_S = 30
 URL = "https://apis.data.go.kr/1480523/WaterQualityService/getRealTimeWaterQualityList"
@@ -239,7 +242,11 @@ def get_nier_water_temp(
     -------
     Reads or writes ``CACHE_DIR`` (the file name carries the format version and
     ``max_gap_hours``, so a call with another limit never reuses another call's
-    frame; caches written by earlier format versions, including v3 files that may hold over-bridged gaps and v4 files that may hold unchecked values, are not reused) and may issue HTTP requests.
+    frame; caches written by earlier format versions, including v3 files that
+    may hold over-bridged gaps, v4 files that may hold unchecked values and v6
+    files that may hold a repeated page, completed times or rows outside the
+    requested days, are not reused) and may issue HTTP requests. Nothing is
+    written when the answer is refused.
     A cache file whose ``Ts_C`` is entirely NaN is treated as a miss: it is
     deleted (with a log warning) and the data are fetched again.
 

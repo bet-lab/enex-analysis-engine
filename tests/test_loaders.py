@@ -487,7 +487,7 @@ def test_slash_dates_are_normalized_for_the_cache_and_the_request(kma_http, nier
     http = kma_http([kma_page([kma_item(0, 0.0, 0), kma_item(1, 1.0, 0)])])
     kma_loader.get_kma_weather_data("2024/01/01", "2024/01/02")
     assert (http.calls[0]["params"]["startDt"], http.calls[0]["params"]["endDt"]) == ("20240101", "20240102")
-    assert [p.name for p in tmp_path.glob("kma_*")] == ["kma_v6_108_2024-01-01_2024-01-02_gap3.0_nopos.csv"]
+    assert [p.name for p in tmp_path.glob("kma_*")] == ["kma_v7_108_2024-01-01_2024-01-02_gap3.0_nopos.csv"]
     kma_loader.get_kma_weather_data("2024-01-01", "20240102")
     assert len(http.calls) == 1
 
@@ -495,7 +495,7 @@ def test_slash_dates_are_normalized_for_the_cache_and_the_request(kma_http, nier
     nier_loader.get_nier_water_temp("2024/01/01", "2024/01/02")
     params = http_n.calls[0]["params"]
     assert (params["startDate"], params["endDate"]) == ("20240101000000", "20240102235959")
-    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v6_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
+    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v7_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
 
 
 def test_unparseable_date_is_a_value_error(kma_http):
@@ -508,7 +508,7 @@ def test_unparseable_date_is_a_value_error(kma_http):
 
 def test_nier_cache_with_no_valid_temperature_is_a_miss(nier_http, tmp_path):
     """A cache file whose Ts_C is all NaN is discarded and the data are fetched again (as on main)."""
-    stale = tmp_path / "nier_v6_S04005_2024-01-01_2024-01-01_gap3.0.csv"
+    stale = tmp_path / "nier_v7_S04005_2024-01-01_2024-01-01_gap3.0.csv"
     stale.write_text(
         "datetime,Ts_C,Ts_K,Ts_missing,Ts_filled\n"
         "2024-01-01 00:00:00+09:00,,,True,False\n2024-01-01 01:00:00+09:00,,,True,False\n"
@@ -617,14 +617,16 @@ def test_nier_follows_pagination_and_keeps_the_rows_of_every_page(nier_http, mon
     assert [t.hour for t in df.index] == [0, 1, 2]
 
 
-@pytest.mark.parametrize("version", ["v4", "v5"])
+@pytest.mark.parametrize("version", ["v4", "v5", "v6"])
 def test_older_caches_that_may_hold_unchecked_values_are_not_reused(kma_http, nier_http, tmp_path, version):
-    """v4 and v5 files were written before the current checks; they are never read.
+    """v4, v5 and v6 files were written before the current checks; they are never read.
 
     v4 predates non-finite readings becoming missing and bad times being
     rejected; v5 predates the checks on partial answers, boolean readings and
-    blank NIER hours. Each stale file holds an infinite temperature reported as
-    observed, the kind of value the current loaders no longer produce.
+    blank NIER hours; v6 predates the checks on repeated pages, incomplete
+    times and rows outside the requested days. Each stale file holds an
+    infinite temperature reported as observed, the kind of value the current
+    loaders no longer produce.
     """
     (tmp_path / f"kma_{version}_108_2024-01-01_2024-01-01_gap3.0_nopos.csv").write_text(
         "datetime,T0_K,ghi,T0_missing,T0_filled,ghi_missing,ghi_night_assumed\n"
