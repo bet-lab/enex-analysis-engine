@@ -184,8 +184,6 @@ def _real_array(name, value):
         except (TypeError, ValueError):
             raise ValueError(f"{name} must be a real number or an array of real numbers, got {value!r}") from None
     kind = value.dtype.kind
-    if kind == "c":
-        raise ValueError(f"{name} is complex; only real values are supported")
     if kind == "O":
         return np.array([_exact_float(name, item) for item in value.flat], dtype=float).reshape(value.shape)
     if kind not in "biuf":

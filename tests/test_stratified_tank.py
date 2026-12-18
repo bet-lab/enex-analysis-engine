@@ -131,6 +131,26 @@ def test_invalid_geometry_is_rejected_by_both_entry_points(name, value, match):
         make_tank(3, **{name: value})
 
 
+def test_end_node_conductance_that_overflows_is_rejected():
+    """Side wall and cap are finite but their sum at a single node (side + 2 caps) is not."""
+    huge = {"H": 1.0, "r0": 11.5, "x_shell": 0.0, "x_ins": 0.0, "k_shell": 1e308, "k_ins": 1e308}
+    huge.update(h_w=4e305, h_o=4e305)
+    assert np.isfinite(calc_node_UA_arr(N=2, **huge)).all()
+    with pytest.raises(ValueError, match="UA = inf"):
+        calc_node_UA_arr(N=1, **huge)
+    with pytest.raises(ValueError, match="UA = inf"):
+        make_tank(1, **huge)
+
+
+@pytest.mark.parametrize(("r0", "match"), [(1e151, "capacity = inf"), (7e153, "A = inf")])
+def test_constructor_rejects_a_tank_whose_capacity_overflows(r0, match):
+    """calc_node_UA_arr accepts these radii; the cross-section or the node heat capacity overflows."""
+    geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
+    assert np.isfinite(calc_node_UA_arr(N=3, **{**geometry, "r0": r0})).all()
+    with pytest.raises(ValueError, match=match):
+        make_tank(3, r0=r0)
+
+
 def test_tmhp_floor_itself_is_accepted():
     """1e-10, the floor itself, gives the same coefficients to side wall and end discs."""
     geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
@@ -656,7 +676,7 @@ def test_failed_step_leaves_cached_state_unchanged(bad, match):
     args.update({"dt": 30.0, "dV_use": 3e-4, **bad})
     if "UA" in args:
         tank.UA = args["UA"]
-    with pytest.raises(ValueError, match=match):
+    with pytest.raises(ValueError, match=match) as raised:
         tank.update_tank_temp(
             args["T"],
             args["dt"],
@@ -671,6 +691,7 @@ def test_failed_step_leaves_cached_state_unchanged(bad, match):
             args.get("dV_loop", 0.0),
             0.0,
         )
+    assert raised.type is ValueError  # np.linalg.LinAlgError is a ValueError subclass
     for name, value in before.items():
         np.testing.assert_array_equal(getattr(tank, name), value, err_msg=name)
 

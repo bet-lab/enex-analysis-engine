@@ -90,11 +90,11 @@ def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     except ArithmeticError as exc:  # ZeroDivisionError, or OverflowError from a float power
         raise ValueError(f"the tank dimensions give no finite wall conductance ({type(exc).__name__})") from None
     _require_positive(ua_side=ua_side, ua_cap=ua_cap)
+    _require_positive(UA=ua_side + ua_cap + (ua_cap if N == 1 else 0.0))  # the largest node, in Python floats
 
     ua = np.full(N, ua_side)
     ua[0] += ua_cap
     ua[-1] += ua_cap
-    _require_positive(UA=float(ua.max()))
     return ua
 
 
