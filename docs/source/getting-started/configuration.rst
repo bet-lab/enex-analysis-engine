@@ -70,7 +70,8 @@ environment. No credentials or data paths are built into the package.
      - Service key for the NIER water-temperature loader. Alternatively pass ``api_key=``.
    * - ``ENEX_DATA_DIR``
      - Directory with the one-day DHW and outdoor-temperature profile files used by the
-       ``Mild``, ``Summer`` and ``Winter`` API profiles.
+       ``Mild``, ``Summer`` and ``Winter`` API profiles, each as plain ``.csv`` or the same name
+       plus ``.gz``, ``.bz2``, ``.xz`` or ``.zip`` (exactly one form per file).
    * - ``ENEX_ANNUAL_DATA_PATH``
      - Annual result table served by the ``/annual-data`` and ``/cycle-diagram`` routes. It must
        have a finite, strictly increasing ``time_h`` [h] column and a finite ``E_tot [W]`` column.
@@ -94,9 +95,11 @@ services take the key in the request URL, so a failed request is reported as
 ``ServiceConnectionError`` (transport failure or non-200 status; a
 ``ConnectionError``) or ``ServiceResponseError`` (a ``ValueError``: a service
 error code, an unreadable body, a body that is not the expected JSON object, a
-``totalCount`` that is not a whole number from 0 to 10,000,000, or a partial
-answer whose rows do not add up to the ``totalCount`` of the first page; a
-partial answer is never returned or cached). Their messages name only the
+``totalCount`` that is not a whole number from 0 to 10,000,000 (``true`` and
+``false`` are not counts), a partial answer whose rows do not add up to the
+``totalCount`` of the first page, a page that reports a ``pageNo`` other than
+the page requested, or a page whose rows repeat an earlier page; such an answer
+is never returned or cached). Their messages name only the
 service, the exception class, the HTTP status, or the service's result code
 with a fixed description written in this package (for example ``KMA API error 30: service
 key is not registered``); text the service sends back is never shown, and no
@@ -112,7 +115,9 @@ answers a missing data file with an explicit HTTP error (503 not configured,
 as an empty, malformed or ambiguous CSV (a record with more or fewer fields
 than the header, empty trailing fields included, or a repeated column name),
 an unsupported compression (tar, zstd, an encrypted zip member or a zip
-method other than stored, deflate, bzip2 or lzma), a missing required column, or a
+method other than stored, deflate, bzip2 or lzma), a C0 control character other
+than tab, CR and LF, a missing required column, an ambiguous temperature column,
+a profile present in more than one compressed form, or a
 non-numeric, boolean or non-finite value) instead of simulating with
 placeholder weather. Error messages name only the file's base name, never its
 directory. The file formats are listed in the
@@ -122,12 +127,32 @@ Loader output keeps missing readings visible: values the service did not
 report, and values that are not finite numbers (``inf``, text, and the
 booleans ``true``/``false``), are NaN and flagged in ``*_missing`` columns, and
 only short interior gaps (``max_gap_hours``, default 3 h) are interpolated and
-flagged ``*_filled``. A row whose measurement time is missing or cannot be
-read, a NIER row whose date or hour field is blank (each is checked before they
-are joined, so a blank hour is never read as midnight), or a KMA time that is
-not on the hour, raises ``ValueError`` naming the row instead of being dropped;
-so does a KMA answer in which no row has a ``tm`` time field. Nothing is cached
-when a loader raises. Cache files are read back with their times parsed as
-ISO 8601 entry by entry, so fractional seconds survive the round trip.
+flagged ``*_filled``; a gap whose two bracketing observations are exactly
+``max_gap_hours`` apart is bridged, whatever rows come before it.
+
+A measurement time must be a full date and clock time: ``YYYY-MM-DD HH:MM``
+with optional seconds and fraction (``2024-01-01 13:00``,
+``2024-01-01T13:00:00.5``), the date also as ``YYYY/MM/DD`` or ``YYYYMMDD``,
+and an optional ``Z`` or ``±HH:MM`` offset (times with one are converted to
+Asia/Seoul, times without one are Asia/Seoul wall-clock times; a column may not
+mix the two). Each row is parsed on its own, so rows may differ in fraction and
+offset spelling. NIER rows are read from ``msrDate`` plus an hour in
+``msrTime``, or from a single field holding a full date and time. A clock
+alone (``11:00``), a date alone (``2024-01-01``) or a bare hour is never
+completed with the run date or midnight. Every time must also fall, after
+conversion to Asia/Seoul, on one of the requested days (``start_date`` to
+``end_date`` inclusive); a stray row means the service answered another query,
+so the whole answer is refused rather than trimmed.
+
+A row whose measurement time is missing, incomplete or cannot be read, a NIER
+row whose date or hour field is blank (each is checked before they are joined,
+so a blank hour is never read as midnight), a row outside the requested days,
+or a KMA time that is not on the hour, raises ``ValueError`` naming the row
+position instead of being dropped; so does a KMA answer in which no row has a
+``tm`` time field. Nothing is cached when a loader raises. Cache files carry
+the format version ``v7`` in their name; files of earlier versions are never
+read, because they may hold answers the current checks refuse. They are read
+back with their times parsed as ISO 8601 entry by entry, so fractional seconds
+survive the round trip.
 
 See the :doc:`../guides/user-guide` for the models and their results.

@@ -738,24 +738,45 @@ never padded, coerced to zero or silently skipped.
 | File | Variable | Required content |
 |------|----------|------------------|
 | `Annex_42_DHW_1min_200L.csv` | `ENEX_DATA_DIR` | At least 1440 one-minute rows of hot-water draw in L/h, in a `Jan` column (else the first column). |
-| `Seoul_250101_T0.csv`, `Seoul_250801_T0.csv`, `Seoul_251101_T0.csv` | `ENEX_DATA_DIR` | cp949 text; a temperature column (`기온`, `temp` or `T0` in its name); at least 1440 one-minute rows for station 108 when a `지점` column is present. |
+| `Seoul_250101_T0.csv`, `Seoul_250801_T0.csv`, `Seoul_251101_T0.csv` | `ENEX_DATA_DIR` | cp949 text; one outdoor-temperature column (rule below); at least 1440 one-minute rows for station 108 when a column named exactly `지점` is present (`지점명`, the station name, is not used). |
 | annual result table | `ENEX_ANNUAL_DATA_PATH` | `time_h` [h], finite and strictly increasing, and `E_tot [W]`, a finite number (not `True`/`False`), in every row; at least two rows. |
 
 Every file must be an unambiguous table: each column name appears once, and
 every record has exactly as many fields as the header. Empty trailing fields
 count, so the row `0,1000,` under the header `time_h,E_tot [W]` has three
 fields and is rejected; pandas would otherwise drop the empty field, rename a
-repeated column, or move the first field into the index. Blank lines are
-skipped. Files may be plain text or compressed as `.gz`, `.bz2`, `.xz` or an
-unencrypted `.zip` holding exactly one file (stored, deflate, bzip2 or lzma); a
-tar archive (`.tar`, `.tar.gz`, ...), a zstd file (`.zst`), an encrypted zip
-member or one in another zip method (for example deflate64) is rejected. The weather profiles are read as cp949, the
-other files as UTF-8 (a byte-order mark is allowed).
+repeated column, or move the first field into the index. Blank lines, and
+lines holding only spaces and tabs outside quotes, are skipped; a quoted cell
+or a quoted multi-line field keeps its whitespace. A C0 control character other
+than tab, CR and LF (for example NUL) anywhere in the file makes it unusable:
+pandas 2.2 would otherwise read `1<NUL>000` as 1. Files may be plain text or
+compressed as `.gz`, `.bz2`, `.xz` or an unencrypted `.zip` holding exactly
+one file, which may sit in a folder inside the archive (stored, deflate, bzip2
+or lzma); a tar archive (`.tar`, `.tar.gz`, ...), a zstd file (`.zst`), an
+encrypted zip member or one in another zip method (for example deflate64) is
+rejected. The weather profiles are read as cp949, the other files as UTF-8 (a
+byte-order mark is allowed).
+
+The annual table is read from the configured path, whatever its suffix. The
+DHW and weather profiles are looked up in `ENEX_DATA_DIR` under their `.csv`
+name or that name plus `.gz`, `.bz2`, `.xz` or `.zip` (for example
+`Seoul_251101_T0.csv.gz`); exactly one of these forms must exist. None is 404
+naming the `.csv` name; two or more (say `Seoul_251101_T0.csv` and
+`Seoul_251101_T0.csv.gz`) is 422 naming every form found.
+
+The outdoor-temperature column of a weather profile is chosen by one rule.
+Candidates are columns whose name contains `기온`, `temp` or `T0` (any case)
+and no quality marker (`QC`, `flag`, `플래그`, `품질`, `quality`), so the KMA
+column `기온 QC플래그` is never read as degrees. If several candidates remain,
+those carrying a Celsius unit (`°C`, `℃`, `degC`, `[C]`, `(C)`) are preferred.
+Exactly one must remain: none is 422 "no temperature column"; several (for
+example `기온(°C)` and `최고기온(°C)`) is 422 naming the candidates.
 
 A file is rejected with 422 when it exists but cannot be opened (for example no
 read permission, or a corrupt or truncated `.csv.gz`), uses an unsupported
 compression, is empty or not a parseable CSV table, is ambiguous as described
-above, is not decodable, lacks a required column, or holds a non-numeric,
+above, holds a control character, is not decodable, lacks a required column or
+has an ambiguous temperature column, or holds a non-numeric,
 boolean (`True`/`False`), empty or non-finite (`inf`) value in a required
 column. The annual table is also rejected when its values are so large that the
 energy sum overflows. A file that is absent, or removed while it is being read,
