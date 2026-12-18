@@ -273,6 +273,38 @@ class GasBoiler:
 
         return result
 
+    def _flow_state_for_heat(self, Q_comb: float, dV_w_serv_req: float | None = None) -> dict:
+        """Flow state that heats mains water to the setpoint with ``Q_comb`` [W].
+
+        Preconditions: ``T_comb_setpoint > T_sup_w`` and ``T_serv_w > T_sup_w``.
+        Result: combustor flow ``Q / (ρ c (T_set − T_sup))``, the valve state at
+        the setpoint, and the service flow that this hot flow supports
+        (``dV_comb / α``).  With ``dV_w_serv_req`` the served flow is capped at
+        the request and the unmet part is reported.  No side effects.
+
+        Raises
+        ------
+        ValueError
+            If the setpoint or service temperature does not exceed the mains.
+        """
+        lift = self.T_comb_setpoint_K - self.T_sup_w_K
+        if not lift > 0 or not self.T_serv_w_K > self.T_sup_w_K:
+            raise ValueError("T_comb_setpoint and T_serv_w must exceed T_sup_w")
+        mix_state = calc_mixing_valve_temp(self.T_comb_setpoint_K, self.T_sup_w_K, self.T_serv_w_K)
+        alp = mix_state["alp"]
+        dV_comb = Q_comb / (c_w * rho_w * lift)
+        dV_serv = dV_comb / alp if alp > 0 else 0.0
+        if dV_w_serv_req is not None:
+            dV_serv = min(dV_serv, dV_w_serv_req)
+        flows = calc_mixing_valve_flows(dV_serv, alp)
+        return {
+            "alp": alp,
+            "dV_w_serv": dV_serv,
+            "dV_w_sup_comb": flows["dV_hot_in"],
+            "dV_w_sup_mix": flows["dV_cold_in"],
+            "T_serv_w_actual_K": mix_state["T_mix_w_out_K"],
+        }
+
     def analyze_steady(
         self,
         T0: float,
@@ -280,24 +312,24 @@ class GasBoiler:
         *,
         return_dict: bool = True,
     ) -> dict | pd.DataFrame:
-        """Run a steady-state performance snapshot."""
+        """Steady snapshot that delivers ``Q_heat_target`` [W] to the water.
 
-        # Empty flow state as steady state ignores dynamic withdrawal/refill
-        flow_state = {
-            "dV_w_serv": 0.0,
-            "dV_w_sup_comb": 0.0,
-            "dV_w_sup_mix": 0.0,
-            "alp": 0.0,
-            "T_serv_w_actual_K": self.T_sup_w_K,
-        }
+        Result: for ``Q_heat_target`` above the 100 W firing threshold the
+        combustor flow is derived from the target heat
+        (``dV = Q / (ρ c (T_set − T_sup))``) and the service flow from the valve,
+        so energy, entropy and exergy balances close; otherwise the off state.
+        Returns a dict, or a one-row DataFrame when ``return_dict`` is false.
 
-        is_on = Q_heat_target > self.Q_comb_load_threshold
-
-        if abs(Q_heat_target) <= self.Q_comb_load_threshold or not is_on:
+        Raises
+        ------
+        ValueError
+            If the setpoint or service temperature does not exceed the mains.
+        """
+        if Q_heat_target <= self.Q_comb_load_threshold:
             result = self._calc_off_state(T0=T0)
         else:
+            flow_state = self._flow_state_for_heat(Q_heat_target)
             result = self._calc_on_state(Q_comb_load=Q_heat_target, T0=T0, flow_state=flow_state)
-
         if return_dict:
             return result
         return pd.DataFrame([result])
@@ -312,29 +344,38 @@ class GasBoiler:
         heater_capacity_schedule=None,
         result_save_csv_path=None,
     ):
-        """Run a time-stepping dynamic simulation.
+        """Run a time-stepping simulation of the direct boiler.
 
         Parameters
         ----------
         simulation_period_sec : int
-            Total simulation duration [s].
+            Total simulation duration [s]; must be divisible by ``dt_s``.
         dt_s : int
             Time step size [s].
         dhw_usage_schedule : list of tuple
-            DHW schedule as ``(start_str, end_str, fraction)`` entries.
+            ``(start "HH:MM", end "HH:MM", fraction)`` entries applied every day.
         T0_schedule : array-like
             Dead-state temperature per time step [°C].
         heater_capacity_const : float, optional
-            Fixed heater power [W].
+            Maximum heat delivered to the water [W] (not fuel input).
         heater_capacity_schedule : array-like, optional
-            Time-varying heater power [W].
+            Time-varying maximum delivered heat [W], one value per step.
         result_save_csv_path : str, optional
             Path to save result CSV.
 
         Returns
         -------
         pd.DataFrame
-            Per-timestep simulation results.
+            Per-timestep results.  When the capacity limits the heat, the
+            setpoint and service temperature are kept and the service flow is
+            reduced; the shortfall is reported in ``dV_w_serv_unmet [m3/s]``
+            and ``Q_w_serv_unmet [W]`` (service heat relative to the mains).
+
+        Raises
+        ------
+        ValueError
+            For a non-divisible period, mismatched schedules, negative
+            capacities or both capacity arguments at once.
         """
         if simulation_period_sec % dt_s != 0:
             raise ValueError("simulation_period_sec must be divisible by dt_s")
@@ -342,46 +383,51 @@ class GasBoiler:
             raise ValueError("dV_w_serv_m3s must be greater than 0")
         if dhw_usage_schedule is None or len(dhw_usage_schedule) == 0:
             raise ValueError("dhw_usage_schedule must be provided")
+        if heater_capacity_const is not None and heater_capacity_schedule is not None:
+            raise ValueError("give either heater_capacity_const or heater_capacity_schedule, not both")
 
         time = np.arange(0, simulation_period_sec, dt_s)
         tN = len(time)
-        T0_schedule = np.array(T0_schedule)
+        T0_schedule = np.array(T0_schedule, dtype=float)
         if len(T0_schedule) != tN:
             raise ValueError(f"T0_schedule length ({len(T0_schedule)}) must match time array length ({tN})")
+        if heater_capacity_schedule is not None:
+            capacity = np.asarray(heater_capacity_schedule, dtype=float).reshape(-1)
+            if capacity.size != tN:
+                raise ValueError(f"heater_capacity_schedule length ({capacity.size}) must be {tN}")
+        else:
+            capacity = np.full(tN, np.inf if heater_capacity_const is None else float(heater_capacity_const))
+        if (capacity < 0).any():
+            raise ValueError("heater capacity must be >= 0")
 
         results_data = []
         self.time = time
         self.dt = dt_s
-
-        # Build schedule ratio array
-        self.w_use_frac = build_dhw_usage_ratio(dhw_usage_schedule, self.time)
+        # The DHW schedule is defined on seconds within the day.
+        self.w_use_frac = build_dhw_usage_ratio(dhw_usage_schedule, self.time % 86400)
 
         for n in tqdm(range(tN), desc="GasBoiler Simulating"):
-            step_results = {}
             T0 = T0_schedule[n]
-
-            # Current service flow
-            dV_w_serv = self.w_use_frac[n] * self.dV_w_serv_m3s
-
-            flow_state = self._calc_mixing_flow_context(
-                dV_w_serv=dV_w_serv,
+            dV_w_serv_req = self.w_use_frac[n] * self.dV_w_serv_m3s
+            demand = self._calc_mixing_flow_context(
+                dV_w_serv=dV_w_serv_req,
                 T_serv_w_K=self.T_serv_w_K,
                 T_sup_w_K=self.T_sup_w_K,
                 T_comb_setpoint_K=self.T_comb_setpoint_K,
             )
-            dV_w_sup_comb = flow_state["dV_w_sup_comb"]
-
-            # Required combustion load
-            Q_comb_load = c_w * rho_w * dV_w_sup_comb * (self.T_comb_setpoint_K - self.T_sup_w_K)
-
-            is_on = (self.T_serv_w > self.T_sup_w) and (dV_w_sup_comb > 0)
+            Q_req = c_w * rho_w * demand["dV_w_sup_comb"] * (self.T_comb_setpoint_K - self.T_sup_w_K)
+            Q_comb_load = min(Q_req, capacity[n])
+            flow_state = demand if Q_comb_load >= Q_req else self._flow_state_for_heat(Q_comb_load, dV_w_serv_req)
+            is_on = Q_comb_load > 0 and flow_state["dV_w_sup_comb"] > 0
 
             result = self._calc_on_state(Q_comb_load=Q_comb_load, T0=T0, flow_state=flow_state)
-
-            step_results.update(result)
-            step_results["is_on"] = is_on
-            step_results["time [s]"] = time[n]
-            results_data.append(step_results)
+            unmet = dV_w_serv_req - flow_state["dV_w_serv"]
+            result["is_on"] = is_on
+            result["dV_w_serv_req [m3/s]"] = dV_w_serv_req
+            result["dV_w_serv_unmet [m3/s]"] = unmet
+            result["Q_w_serv_unmet [W]"] = c_w * rho_w * unmet * (self.T_serv_w_K - self.T_sup_w_K)
+            result["time [s]"] = time[n]
+            results_data.append(result)
 
         results_df = pd.DataFrame(results_data)
         if result_save_csv_path:
