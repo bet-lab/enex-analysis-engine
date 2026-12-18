@@ -72,31 +72,41 @@ def _assert_lowest_tangent(fan: dict, coil: float, dT: float, x_star: Decimal) -
     assert capacity * dV == pytest.approx(coil + E_fan, rel=1e-12)
 
 
+def _round_down(value: Decimal) -> float:
+    """Largest float not above ``value``: a load the tangent maximum can still carry."""
+    result = float(value)
+    return math.nextafter(result, 0.0) if Decimal(result) > value else result
+
+
 @pytest.mark.parametrize(
-    ("fan_name", "dT", "coil", "flow", "fan_power"),
+    ("fan_name", "dT", "reported_load", "flow", "fan_power"),
     [
         ("fan1", 0.2557, 72.06289887451646, 0.343376, 36.03145),
         ("fan2", 0.3129, 100.37931156640342, 0.390866, 50.18966),
         ("fan2", 0.467, 183.02532594715754, 0.477511, 91.51266),
     ],
 )
-def test_reported_tangencies_return_the_lowest_flow(fan_name, dT, coil, flow, fan_power):
-    """The three reported heating loads touch zero below the catalog (affinity segment)."""
+def test_reported_tangencies_return_the_lowest_flow(fan_name, dT, reported_load, flow, fan_power):
+    """The three reported heating loads touch zero below the catalog (affinity segment).
+
+    The reported loads are the exact tangencies of the fan fits on the machine
+    that found them.  ``curve_fit`` gives coefficients that differ between
+    platforms in about the ninth digit, which moves the tangent load by more
+    than the solver's tolerance (on Linux CI one load then has two close roots
+    and another none).  So the load is rebuilt as this platform's tangency,
+    rounded down, and checked against the reported value.
+    """
     fan = getattr(FAN, fan_name)
     q_min = min(fan["flow rate"])
     capacity = c_a * rho_a * dT
     # Exact maximum of capacity*q - E_min*(q/q_min)**3: dE/dq = capacity.
     x_star = (Decimal(capacity) * Decimal(q_min) ** 3 / (3 * Decimal(FAN.get_power(fan, q_min)))).sqrt()
+    coil = _round_down(Decimal(capacity) * x_star - _dec_power(fan, x_star))
+    assert coil == pytest.approx(reported_load, rel=1e-7)
     _assert_lowest_tangent(fan, coil, dT, x_star)
     dV, E_fan = _air_flow_with_fan_heat(fan, coil, dT, "unit")
     assert dV == pytest.approx(flow, abs=1e-6)
     assert E_fan == pytest.approx(fan_power, abs=1e-4)
-
-
-def _round_down(value: Decimal) -> float:
-    """Largest float not above ``value``: a load the tangent maximum can still carry."""
-    result = float(value)
-    return math.nextafter(result, 0.0) if Decimal(result) > value else result
 
 
 @pytest.mark.parametrize("fan_name", ["fan1", "fan2"])
