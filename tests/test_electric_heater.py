@@ -336,3 +336,50 @@ def test_a_rounding_sized_body_residual_is_accepted(bias):
     heater.bias = bias
     heater.system_update()
     assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-3)
+
+
+# --- Radiation entropy and exergy of the blackbody split, from hand values -------------------
+
+SIGMA = 5.67e-8  # Stefan-Boltzmann constant used by the model [W/m2K4]
+
+
+def _radiation_entropy(area: float, emissivity: float, t_kelvin: float, t0_kelvin: float) -> float:
+    """``4/3 * eps * sigma * A * (T**3 - T0**3)``: entropy flow of blackbody radiation against ``T0`` [W/K]."""
+    return 4.0 / 3.0 * emissivity * SIGMA * area * (t_kelvin**3 - t0_kelvin**3)
+
+
+def test_incoming_room_surface_radiation_entropy_at_the_defaults_by_hand():
+    """Default panel: A = 2*0.8*1.0 = 1.6 m2, eps = 1 * 1, T_mr = 288.15 K, T0 = 273.15 K.
+
+    4/3 * 1.6 * 5.67e-8 * (288.15**3 - 273.15**3) = 4/3 * 9.072e-8 * 3.544e6 = 0.4287 W/K.  A coefficient of 1.32
+    or 1.334 instead of 4/3 moves it by 1 % or 0.05 %, far above the 1e-12 allowed here.
+    """
+    heater = _heater()
+    by_hand = 4.0 / 3.0 * 1.6 * 5.67e-8 * (288.15**3 - 273.15**3)
+    assert by_hand == pytest.approx(0.4287, abs=1e-4)  # sanity of the hand value
+    assert heater.S_rad_rs == pytest.approx(by_hand, rel=1e-12)
+    assert heater.S_rad_rs_list[-1] == pytest.approx(by_hand, rel=1e-12)
+    assert heater.S_rad_rs == pytest.approx(_radiation_entropy(1.6, 1.0, 288.15, 273.15), rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [{}, {"T_mr": 5.0, "T0": 10.0}, {"epsilon_hs": 0.9, "epsilon_rs": 0.8, "T0": -5.0, "E_heater": 600.0}],
+)
+def test_radiation_entropy_of_the_surface_and_the_room_follow_the_blackbody_formula(inputs):
+    """Emitted (surface) and absorbed (room) radiation entropy, with the exchange factor eps_hs * eps_rs."""
+    heater = _heater(**inputs)
+    emissivity = heater.epsilon_hs * heater.epsilon_rs
+    t0 = heater.T0 + 273.15
+    assert heater.S_rad_rs == pytest.approx(_radiation_entropy(1.6, emissivity, heater.T_mr + 273.15, t0), rel=1e-12)
+    assert heater.S_rad_hs == pytest.approx(_radiation_entropy(1.6, emissivity, heater.T_hs, t0), rel=1e-12)
+    for t_hs, s_rad_hs in zip(heater.T_hs_list, heater.S_rad_hs_list, strict=True):
+        assert s_rad_hs == pytest.approx(_radiation_entropy(1.6, emissivity, t_hs, t0), rel=1e-12)
+
+
+def test_radiation_exergy_of_the_room_surfaces_by_hand():
+    """X = Q - T0*S = A*eps*sigma*((T**4 - T0**4) - 4/3 * T0 * (T**3 - T0**3)) for the incoming radiation."""
+    heater = _heater()
+    t, t0 = 288.15, 273.15
+    by_hand = 1.6 * 5.67e-8 * ((t**4 - t0**4) - 4.0 / 3.0 * t0 * (t**3 - t0**3))
+    assert heater.X_rad_rs == pytest.approx(by_hand, rel=1e-9)
