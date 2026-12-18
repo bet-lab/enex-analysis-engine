@@ -190,62 +190,21 @@ def test_failed_csv_write_leaves_the_last_results(make, tmp_path):
     assert saved.exists()
 
 
-def _break_csv_writes(monkeypatch):
-    """Make ``DataFrame.to_csv`` write part of the rows and then fail, as a full disk does."""
-    write = pd.DataFrame.to_csv
+def test_csv_is_written_in_place_by_to_csv(tmp_path):
+    """The CSV is pandas' to_csv on the given path: same bytes, written into the file that is there.
 
-    def partial(self, path, *args, **kwargs):
-        write(self.iloc[:1], path, *args, **kwargs)
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(pd.DataFrame, "to_csv", partial)
-
-
-def test_failed_csv_write_keeps_the_existing_file(tmp_path, monkeypatch):
-    """to_csv truncated the target before it wrote: a failure part-way left a cut CSV behind."""
-    model = pv_model(ess=EnergyStorageSystem(SOC_init=0.55))
-    saved = tmp_path / "out.csv"
-    model.analyze_dynamic(*SPLIT_RUN, **SUNNY, result_save_csv_path=str(saved))
-    before, pieces, soc = saved.read_bytes(), model.pieces, model.ess.SOC_ess
-    _break_csv_writes(monkeypatch)
-    with pytest.raises(OSError, match="No space left"):
-        model.analyze_dynamic(
-            2 * HOUR,
-            1200,
-            30.0,
-            SPLIT_RUN[3],
-            [20.0] * 6,
-            I_DN_schedule=[800.0] * 6,
-            result_save_csv_path=str(saved),
-        )
-    assert saved.read_bytes() == before
-    assert [p.name for p in tmp_path.iterdir()] == ["out.csv"]  # no partial file left
-    assert model.pieces is pieces and model.ess.SOC_ess == soc
-
-
-def test_csv_write_matches_to_csv_and_keeps_the_file_mode(tmp_path):
-    frame = pd.DataFrame({"a [W]": [1.5, np.nan], "b": ["x", "y,z"]})
-    direct, replaced = tmp_path / "direct.csv", tmp_path / "replaced.csv"
-    frame.to_csv(direct, index=False)
-    replaced.write_text("old\n")
-    replaced.chmod(0o640)
-    dc._write_csv_replacing(frame, str(replaced))
-    assert replaced.read_bytes() == direct.read_bytes()
-    assert replaced.stat().st_mode & 0o777 == 0o640
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["direct.csv", "replaced.csv"]
-
-
-def test_csv_write_infers_compression_and_follows_links(tmp_path):
-    frame = pd.DataFrame({"a": [1.0, 2.0]})
-    packed = tmp_path / "out.csv.gz"
-    dc._write_csv_replacing(frame, packed)
-    pd.testing.assert_frame_equal(pd.read_csv(packed), frame)
-    real, link = tmp_path / "real.csv", tmp_path / "link.csv"
-    real.write_text("old\n")
-    link.symlink_to(real)
-    dc._write_csv_replacing(frame, str(link))
-    assert link.is_symlink()
-    pd.testing.assert_frame_equal(pd.read_csv(real), frame)
+    A hard link to the file sees the new rows, as with a direct ``to_csv``;
+    a replace-by-rename write would leave the link on the old file.
+    """
+    model = ElectricBoiler(**BASE)
+    saved, link = tmp_path / "out.csv", tmp_path / "link.csv"
+    saved.write_text("old\n")
+    link.hardlink_to(saved)
+    df = model.analyze_dynamic(*SPLIT_RUN, result_save_csv_path=str(saved))
+    direct = tmp_path / "direct.csv"
+    df.to_csv(direct, index=False)
+    assert saved.read_bytes() == link.read_bytes() == direct.read_bytes()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["direct.csv", "link.csv", "out.csv"]
 
 
 def test_pieces_are_a_copy_of_the_run_state():
