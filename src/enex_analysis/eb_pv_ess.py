@@ -228,10 +228,13 @@ class EB_PV_ESS(ElectricBoiler):
             outside its range (see the class docstring; the message names the
             field), ``eta_inv`` outside (0, 1] or ``SOC_init`` outside
             [SOC_min, SOC_max].  The device's numbers are checked as given,
-            then range-checked as floats, and only then stored back on the
-            device as Python floats (:func:`store_real_numbers`), so the TMHP
-            device computes with the floats and a rejected device is left
-            as it was.
+            then range-checked as floats, and only then is a number that is
+            not already a plain Python ``float`` or ``int`` stored back on
+            the device as its Python float (:func:`store_real_numbers` with
+            ``device``), so the TMHP device computes with the floats, a
+            device rejected by its own check is left as it was, and a later
+            failure leaves the numbers already stored as the floats of the
+            same values.
         """
         super()._validate_parameters()
         if not isinstance(self.pv, PhotovoltaicSystem):
@@ -246,7 +249,7 @@ class EB_PV_ESS(ElectricBoiler):
         ):
             names = (*fractions, *positive, *finite, *(ESS_SOC if prefix == "ess" else ()))
             check = partial(_check_device, prefix, fractions, positive, finite)
-            store_real_numbers(device, {name: f"{prefix}.{name}" for name in names}, check=check)
+            store_real_numbers(device, {name: f"{prefix}.{name}" for name in names}, check=check, device=True)
 
     def _number_fields(self) -> dict[str, str]:
         """Electric-boiler numbers plus the inverter efficiency and loss temperature."""

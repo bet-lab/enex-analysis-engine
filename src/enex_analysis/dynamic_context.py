@@ -68,10 +68,8 @@ differences.
 
 from __future__ import annotations
 
-import contextvars
 import math
 import numbers
-from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -85,7 +83,7 @@ from .tmhp.constants import c_w, rho_w
 from .tmhp.subsystems import UVLamp
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Sequence
 
 RHO_C_W: float = rho_w * c_w
 """Volumetric heat capacity of water [J/(m³·K)]."""
@@ -1973,7 +1971,7 @@ class UVLampAdapter:
     """Result column the lamp owns (declared at run start, see :func:`_declared_columns`)."""
 
     _schedule: PeriodicSchedule
-    """Switching schedule of the last accepted ratings (set by :meth:`check_ratings`)."""
+    """Switching schedule built by the last :meth:`check_ratings` from the lamp's values then."""
 
     def __init__(self, lamp: Any) -> None:
         """Wrap ``lamp`` and build its switching schedule (see :meth:`check_ratings`)."""
@@ -1983,10 +1981,11 @@ class UVLampAdapter:
     def check_ratings(self) -> None:
         """Validate the lamp's current ratings and rebuild its switching schedule.
 
-        Inside a model's configuration check the new schedule, like the
-        stored floats, is put back if a later check fails
-        (:func:`restored_on_failure`), so the adapter keeps the schedule of
-        its last accepted configuration.
+        The schedule is rebuilt from the lamp's current values on every
+        validation and is not put back when a later check of the same
+        configuration fails: it then reflects the lamp's current values,
+        which is harmless because every run validates again before it reads
+        the schedule.
 
         Raises
         ------
@@ -2013,7 +2012,7 @@ class UVLampAdapter:
                 raise ValueError(f"UV lamp on-time {n} x {exposure} s exceeds its period {P} s")
 
         fields = {name: f"UV lamp {name}" for name in ("period_sec", "lamp_watts", "exposure_sec")}
-        values = store_real_numbers(lamp, fields, check=check)
+        values = store_real_numbers(lamp, fields, check=check, device=True)
         P, watts, exposure = values["period_sec"], values["lamp_watts"], values["exposure_sec"]
         windows: list[tuple[float, float, float]] = []
         if n > 0 and watts > 0:
@@ -2021,7 +2020,7 @@ class UVLampAdapter:
             for i in range(n):
                 start = interval * (i + 1) + i * exposure
                 windows.append((start, min(P, start + exposure), watts))
-        set_restorable(self, "_schedule", PeriodicSchedule.from_windows(windows, P))
+        self._schedule = PeriodicSchedule.from_windows(windows, P)
 
     def breakpoints(self, t0: float, t1: float) -> list[float]:
         """Instants in ``(t0, t1)`` [s] where the lamp switches."""
@@ -2242,91 +2241,33 @@ def celsius_K(name: str, value: Any) -> float:
     return float(cu.C2K(real_number(name, value)))
 
 
-_ABSENT = object()
-"""Marks an attribute :func:`set_restorable` created, so that undoing it removes the attribute."""
-
-_STORE_JOURNAL: contextvars.ContextVar[list[tuple[Any, str, Any]] | None] = contextvars.ContextVar(
-    "_STORE_JOURNAL", default=None
-)
-"""Attributes replaced by :func:`set_restorable` inside :func:`restored_on_failure` (owner, name, old value)."""
-
-
-@contextmanager
-def restored_on_failure() -> Iterator[None]:
-    """Undo every attribute :func:`set_restorable` replaced in the block if the block raises.
-
-    A configuration check stores floats owner by owner (the model, then its
-    collector, lamp, PV and battery), range-checks some of them only later
-    and rebuilds a lamp adapter's switching schedule, so a failure after an
-    earlier step would leave that owner changed.  Inside this block each
-    replacement is recorded and,
-    on any exception, put back in reverse order before the exception
-    propagates: a rejected configuration leaves every attribute as it was.
-    Undoing goes on past an entry that cannot be undone, so the others are
-    still put back; the block's own exception propagates (on Python 3.11+
-    with a note naming each attribute that could not be put back).  A
-    nested block joins the outer one.  Effects: none when the block passes.
-    """
-    if _STORE_JOURNAL.get() is not None:
-        yield
-        return
-    journal: list[tuple[Any, str, Any]] = []
-    token = _STORE_JOURNAL.set(journal)
-    try:
-        yield
-    except BaseException as exc:
-        for owner, attr, old in reversed(journal):
-            try:
-                if old is _ABSENT:
-                    delattr(owner, attr)
-                else:
-                    setattr(owner, attr, old)
-            except Exception as undo:  # noqa: BLE001 - keep undoing the others
-                add_note = getattr(exc, "add_note", None)
-                if add_note is not None:
-                    add_note(f"could not put back {type(owner).__name__}.{attr}: {undo!r}")
-        raise
-    finally:
-        _STORE_JOURNAL.reset(token)
-
-
-def set_restorable(owner: Any, attr: str, value: Any) -> None:
-    """``setattr(owner, attr, value)``, undone if the enclosing :func:`restored_on_failure` block raises.
-
-    Outside such a block it is a plain assignment: the old value is not even
-    read.  Every state a configuration check changes goes through here; an
-    attribute that did not exist before is removed again.  The change is
-    recorded only once the assignment has succeeded, so a failed assignment
-    leaves nothing to undo.
-    """
-    journal = _STORE_JOURNAL.get()
-    if journal is None:
-        setattr(owner, attr, value)
-        return
-    old = getattr(owner, attr, _ABSENT)
-    setattr(owner, attr, value)
-    journal.append((owner, attr, old))
-
-
 def store_real_numbers(
     owner: Any,
     fields: dict[str, str],
     *,
     optional: Sequence[str] = (),
     check: Callable[[dict[str, float]], None] | None = None,
+    device: bool = False,
 ) -> dict[str, float]:
     """Check the attributes ``fields`` (``{attribute: name in messages}``) of ``owner`` and store them as floats.
 
     Every value is checked as given (:func:`real_number`), then ``check``
     (the caller's range checks, raising ``ValueError``) runs on the floats;
-    only when both pass is each attribute replaced by its Python float, so a
-    rejected value leaves every attribute as it was.  Inside
-    :func:`restored_on_failure` the replacement is undone when a later check
-    of the same block fails.  An attribute listed in
-    ``optional`` may be ``None`` and is then kept.  This is the one place a
-    model or device turns its numbers into floats: later code reads the
-    stored attribute and never converts it again.
-    Result: ``{attribute: float}`` of the stored values.
+    only when both pass is an attribute replaced by its Python float, so a
+    value this call rejects leaves the attributes of ``owner`` as they were.
+    Nothing is undone when a *later* check fails: a rejected configuration
+    may leave numbers that an earlier call accepted converted in place to
+    the Python float of the same value (the value never changes).  An
+    attribute listed in ``optional`` may be ``None`` and is then kept.  This
+    is the one place a model or device turns its numbers into floats: later
+    code reads the stored attribute and never converts it again.
+
+    With ``device`` (a user-supplied TMHP collector, lamp, PV or battery)
+    a value is written back only when its type would change the device's
+    computation, i.e. when it is not already a plain Python ``float`` or
+    ``int``; so no instance attribute is created over a class default that
+    holds a plain Python number.
+    Result: ``{attribute: float}`` of the checked values.
 
     Raises
     ------
@@ -2334,15 +2275,13 @@ def store_real_numbers(
         For the first attribute that is not a real number (the message names
         it), or from ``check``.
     """
-    values = {
-        attr: real_number(name, getattr(owner, attr))
-        for attr, name in fields.items()
-        if not (attr in optional and getattr(owner, attr) is None)
-    }
+    given = {attr: getattr(owner, attr) for attr in fields if not (attr in optional and getattr(owner, attr) is None)}
+    values = {attr: real_number(fields[attr], value) for attr, value in given.items()}
     if check is not None:
         check(values)
     for attr, value in values.items():
-        set_restorable(owner, attr, value)
+        if not (device and type(given[attr]) in (float, int)):
+            setattr(owner, attr, value)
     return values
 
 
@@ -2584,12 +2523,16 @@ class StorageTankModel:
         lamp switching, subsystem names and kinds).  Called at construction and again at every
         dynamic run and steady snapshot, so a value changed after
         construction is checked, and used, from the next call on.
-        Effects: when every check passes, replaces the numbers of
-        :meth:`_number_fields` and of the devices by their Python floats
-        (equal values) and sets ``_subsystems`` to the devices compiled from
-        the current public attributes.  When a check fails, every number
-        already stored is put back (:func:`restored_on_failure`), so a
-        rejected configuration leaves the model and its devices as they were.
+        Effects: replaces the numbers of :meth:`_number_fields` by their
+        Python floats, and a device number that is not a plain Python
+        ``float`` or ``int`` by its float (:func:`store_real_numbers`; equal
+        values), and, when every check passes, sets ``_subsystems`` to the
+        devices compiled from the current public attributes.  Nothing is put
+        back when a later check fails: a rejected configuration may leave
+        numbers it had already accepted converted in place to the Python
+        float of the same value (values never change), and a lamp adapter's
+        switching schedule rebuilt from the lamp's current values
+        (:meth:`UVLampAdapter.check_ratings`); every run validates again.
 
         Raises
         ------
@@ -2600,16 +2543,15 @@ class StorageTankModel:
         TypeError
             For a device that implements no supported interface.
         """
-        with restored_on_failure():
-            store_real_numbers(self, self._number_fields(), optional=("dV_tank_w_in_refill",))
-            self.tank_properties()
-            self.refill_policy()
-            self.validate_temperatures()
-            if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
-                raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
-            check_hour_windows("on_schedule", self._source_windows())
-            self._validate_parameters()
-            self._subsystems = self._build_subsystems()
+        store_real_numbers(self, self._number_fields(), optional=("dV_tank_w_in_refill",))
+        self.tank_properties()
+        self.refill_policy()
+        self.validate_temperatures()
+        if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
+            raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
+        check_hour_windows("on_schedule", self._source_windows())
+        self._validate_parameters()
+        self._subsystems = self._build_subsystems()
 
     def _number_fields(self) -> dict[str, str]:
         """``{attribute: name in messages}`` of the model's numbers checked and stored as floats.

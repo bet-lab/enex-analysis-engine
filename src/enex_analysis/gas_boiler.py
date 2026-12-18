@@ -17,7 +17,6 @@ from .dynamic_context import (
     dhw_schedule,
     real_array,
     real_number,
-    restored_on_failure,
     store_real_numbers,
 )
 from .enex_functions import (
@@ -92,9 +91,10 @@ class GasBoiler:
 
         Every number of :data:`NUMBER_FIELDS` is first checked as given and
         stored as a Python float (``store_real_numbers``), like the tank
-        models; later code reads the stored floats.  If a later check fails
-        the stored numbers are put back (``restored_on_failure``), so a
-        rejected configuration leaves the attributes as they were.
+        models; later code reads the stored floats.  Nothing is put back when
+        a later check fails: a rejected configuration may leave these numbers
+        converted in place to the Python float of the same value (values never
+        change).
 
         Raises
         ------
@@ -105,20 +105,17 @@ class GasBoiler:
             ``T_comb_setpoint`` does not exceed ``T_sup_w``, or the service
             flow ``dV_w_serv_m3s`` is not finite and >= 0.
         """
-        with restored_on_failure():
-            store_real_numbers(self, {name: name for name in self.NUMBER_FIELDS})
-            if not 0 < self.eta_comb <= 1:
-                raise ValueError(f"eta_comb must be in (0, 1], got {self.eta_comb}")
-            for name in ("T_serv_w", "T_sup_w", "T_exh", "T_comb_setpoint"):
-                value = getattr(self, name)
-                if not (math.isfinite(value) and cu.C2K(value) > 0):
-                    raise ValueError(f"{name} must be finite and above 0 K, got {value}")
-            if not self.T_comb_setpoint_K > self.T_sup_w_K:
-                raise ValueError(
-                    f"T_comb_setpoint ({self.T_comb_setpoint} °C) must exceed T_sup_w ({self.T_sup_w} °C)"
-                )
-            if not (math.isfinite(self.dV_w_serv_m3s) and self.dV_w_serv_m3s >= 0):
-                raise ValueError(f"dV_w_serv_m3s must be finite and >= 0, got {self.dV_w_serv_m3s}")
+        store_real_numbers(self, {name: name for name in self.NUMBER_FIELDS})
+        if not 0 < self.eta_comb <= 1:
+            raise ValueError(f"eta_comb must be in (0, 1], got {self.eta_comb}")
+        for name in ("T_serv_w", "T_sup_w", "T_exh", "T_comb_setpoint"):
+            value = getattr(self, name)
+            if not (math.isfinite(value) and cu.C2K(value) > 0):
+                raise ValueError(f"{name} must be finite and above 0 K, got {value}")
+        if not self.T_comb_setpoint_K > self.T_sup_w_K:
+            raise ValueError(f"T_comb_setpoint ({self.T_comb_setpoint} °C) must exceed T_sup_w ({self.T_sup_w} °C)")
+        if not (math.isfinite(self.dV_w_serv_m3s) and self.dV_w_serv_m3s >= 0):
+            raise ValueError(f"dV_w_serv_m3s must be finite and >= 0, got {self.dV_w_serv_m3s}")
 
     @staticmethod
     def _calc_mixing_flow_context(
