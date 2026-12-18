@@ -150,3 +150,68 @@ def test_a_model_input_beyond_float64_is_a_value_error_naming_the_attribute(cls)
 def test_invalid_types_stay_type_errors(bad):
     with pytest.raises(TypeError, match="elapsed"):
         as_python_float("elapsed", bad)
+
+
+# --- arrays inside lists and tuples -----------------------------------------------------------
+
+_INNER_ARRAYS = {
+    "timedelta64[ns]": np.array([1], dtype="timedelta64[ns]"),
+    "datetime64[ns]": np.array([1], dtype="datetime64[ns]"),
+    "empty timedelta64[ns]": np.array([], dtype="timedelta64[ns]"),
+    "empty object": np.array([], dtype=object),
+    "float64": np.array([0.001]),
+    "0-d float64": np.array(0.001),
+}
+
+
+def _containers(inner):
+    """A list, a tuple and mixed containers holding the array ``inner`` next to a valid real flow."""
+    return {
+        "list": [inner],
+        "tuple": (inner,),
+        "mixed list": [0.001, inner],
+        "mixed tuple": (inner, 0.001),
+        "nested list": [[0.001], [inner]],
+    }
+
+
+@pytest.mark.parametrize("container", list(_containers(None)))
+@pytest.mark.parametrize("inner", list(_INNER_ARRAYS))
+def test_an_array_inside_a_list_or_tuple_is_not_a_scalar(inner, container):
+    """``get_pressure(fan1, [np.array([1], dtype="timedelta64[ns]")])`` materialised the list as an object array,
+    which unboxed the duration into the tick count 1, and returned the pressure at 1 m3/s; a pump saw an
+    out-of-range flow, and empty inner arrays skipped the element check.  A list or tuple holds scalars."""
+    value = _containers(_INNER_ARRAYS[inner])[container]
+    for call in (FAN.get_pressure, FAN.get_efficiency):
+        with pytest.raises(TypeError, match=r"dV_fan element must be a real number, got ndarray"):
+            call(FAN.fan1, value)
+    with pytest.raises(TypeError, match=r"dV_pmp element must be a real number, got ndarray"):
+        PUMP.get_efficiency(PUMP.pump1, value)
+
+
+@pytest.mark.parametrize(
+    "shape", [[], (), [[]], [1, 2], (1, np.float32(2)), [[1], [2]]], ids=["[]", "()", "[[]]", "list", "tuple", "nested"]
+)
+def test_lists_and_tuples_of_real_scalars_still_work(shape):
+    """Containers of real scalars, empty ones included, give the result of the equal float64 array."""
+
+    def scaled(value, unit):
+        if isinstance(value, (list, tuple)):
+            return type(value)(scaled(item, unit) for item in value)
+        return value * unit
+
+    for call, curve, unit in (
+        (FAN.get_pressure, FAN.fan1, 1.0),
+        (FAN.get_efficiency, FAN.fan1, 1.0),
+        (PUMP.get_efficiency, PUMP.pump1, 0.0006),
+    ):
+        value = scaled(shape, unit)
+        expected = np.array(value, dtype=np.float64)
+        result = call(curve, value)
+        assert np.shape(result) == expected.shape
+        assert np.array_equal(result, call(curve, expected))
+
+
+def test_a_ragged_list_is_a_type_error():
+    with pytest.raises(TypeError, match="dV_fan must be a rectangular nesting"):
+        FAN.get_pressure(FAN.fan1, [[0.001, 0.002], [0.003]])

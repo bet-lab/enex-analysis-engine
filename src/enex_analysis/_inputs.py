@@ -49,21 +49,35 @@ def as_float64(name: str, value: object) -> "float | np.ndarray":
       is widened to float64, since the cast
       ``np.asarray(x, dtype=float)`` turned ``array([True])`` into 1.0 and dropped the
       imaginary part of ``array([0.001+2j])`` with only a warning;
-    * a list or tuple is checked element by element with the scalar rule
-      (``np.asarray([True, 1.5])`` is already a float array, so its dtype cannot tell).
+    * a list or tuple holds real scalars, or further lists and tuples of them, each checked with
+      the scalar rule before anything is converted (``np.asarray([True, 1.5])`` is already a
+      float array, so its dtype cannot tell).  An array inside a list or tuple is not a scalar
+      and raises :class:`TypeError`: materialising the list as an object array unboxed
+      ``[np.array([1], dtype="timedelta64[ns]")]`` into the tick count 1, which ran as 1 m3/s.
+      A ragged nesting raises :class:`TypeError` as well.
 
     Anything else array-like (a pandas Series, for example) is converted with
     :func:`numpy.asarray` and must then have an integer or floating dtype.
     """
     if isinstance(value, (list, tuple)):
-        items = np.asarray(value, dtype=object)
-        return np.array([as_python_float(f"{name} element", item) for item in items.ravel()]).reshape(items.shape)
+        tree = _real_tree(f"{name} element", value)
+        try:
+            return np.array(tree, dtype=np.float64)
+        except ValueError as error:  # nested lists of Python floats fail here only by their shape
+            raise TypeError(f"{name} must be a rectangular nesting of lists of real numbers: {error}") from error
     if not isinstance(value, np.ndarray) and np.ndim(value) == 0:
         return as_python_float(name, value)
     array = np.asarray(value)
     if array.dtype.kind not in "iuf":
         raise TypeError(f"{name} must hold real numbers (integer or float dtype), got an array of dtype {array.dtype}")
     return array.astype(np.float64)
+
+
+def _real_tree(name: str, value: object) -> "float | list":
+    """``value`` with every list or tuple kept as a list and every leaf converted by :func:`as_python_float`."""
+    if isinstance(value, (list, tuple)):
+        return [_real_tree(name, item) for item in value]
+    return as_python_float(name, value)
 
 
 def as_python_floats(model: object, names: tuple[str, ...]) -> None:
