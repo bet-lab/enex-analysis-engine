@@ -788,18 +788,57 @@ _DESTRUCTIONS = ("X_c_int", "X_c_r", "X_c_ext", "X_c_exh", "X_c")
 # Unit roundoff of float64 and the relative factor 16*eps of the air-flow balance bound.
 U = 2.0**-53
 BALANCE_TOLERANCE = 2.0**-48
+# The model's own roundings of X_out, X_in and their quotient, on top of the derived bound: observed up to 3.7*u from
+# the exact efficiency at the model's flow, fan powers and COP.  An allowance for the tests, not a derived bound.
+ROUNDING_ALLOWANCE = Fraction(8, 2**53)
 
 
-def _excess_bound(model: Any) -> float:
-    """The bound on ``X_eff - 1`` and ``-X_c/X_in`` at a COP at or below the exact Carnot COP: ``beta + 10*u``.
+def _air_heat(model: Any) -> Fraction:
+    """The heat the indoor air must carry, exactly: ``Q_r_int - E_fan_int`` (cooling) or ``Q_r_int + E_fan_int``."""
+    fan = Fraction(model.E_fan_int)
+    return Fraction(model.Q_r_int) + (fan if isinstance(model, AirSourceHeatPump_heating) else -fan)
 
-    ``beta = 16*eps*(Q_r_int + E_fan_int + c_a*rho_a*dT_a_int*dV_int)/|Q_a_int|`` is the largest relative excess of
-    the heat the indoor air carries over the indoor air heat ``Q_a_int`` that the flow balance admits, and ``X_out``
-    scales with the carried heat; ``10*u`` counts the roundings of the inlet and dead-state kelvin values, the two
-    terms of the change and their sum, the compressor power, the two additions of ``X_in`` and the quotient."""
+
+def _exact_balance_residual(model: Any) -> Fraction:
+    """``t = |c_a*rho_a*dT_a_int*dV_int - (Q_r_int -/+ E_fan_int)|``, the exact residual of the indoor air-flow balance
+    at the model's float flow and fan power."""
+    carried = Fraction(c_a) * Fraction(rho_a) * Fraction(model.dT_a_int) * Fraction(model.dV_int)
+    return abs(carried - _air_heat(model))
+
+
+def _residual_bound(model: Any) -> Fraction:
+    """An upper bound on :func:`_exact_balance_residual` from what the solver checked.
+
+    The solver holds the float residual ``fl(fl(fl(c_a*rho_a)*dT)*dV) - fl(Q_r_int -/+ E_fan_int)`` to the float
+    tolerance ``tol = 2**-48*fl(fl(Q_r_int + E_fan_int) + carried)``.  The exact residual differs from it by the
+    roundings of that evaluation: the subtraction (relative ``u``, exact where its result is subnormal), the three
+    products of the carried heat (``gamma_3 = 3u/(1 - 3u)`` of it, plus at most 6.01 half subnormal spacings that
+    a subnormal ``fl(c_a*rho_a)*dT`` carries through ``dV <= 5`` m3/s and the last product) and the air heat
+    (relative ``u``).  So ``t <= tol/(1 - u) + gamma_3*carried + u*|Q_a|/(1 - u) + 7*2**-1075``, at most
+    ``1.126*tol + 2**-1072`` W."""
     carried = c_a * rho_a * model.dT_a_int * model.dV_int
-    beta: float = BALANCE_TOLERANCE * (model.Q_r_int + model.E_fan_int + carried) / abs(model.Q_a_int)
-    return beta + 10 * U
+    tolerance = Fraction(BALANCE_TOLERANCE * (model.Q_r_int + model.E_fan_int + carried))
+    exact_carried = Fraction(c_a) * Fraction(rho_a) * Fraction(model.dT_a_int) * Fraction(model.dV_int)
+    u = Fraction(U)
+    return (
+        tolerance / (1 - u)
+        + 3 * u / (1 - 3 * u) * exact_carried
+        + u * abs(_air_heat(model)) / (1 - u)
+        + 7 * Fraction(1, 2**1075)
+    )
+
+
+def _excess_bound(model: Any) -> Fraction:
+    """The derived bound on ``X_eff - 1`` at a COP at or below the exact Carnot COP: ``t/Q_r_int``.
+
+    In exact arithmetic at the model's flow, fan powers and COP, the indoor air carries at most ``Q_r_int -/+ E_fan_int
+    + t`` (cooling/heating), its exergy gain per unit heat is at most ``1/COP_Carnot = lift/T_r_int_K`` (the air stays
+    between its inlet and the indoor refrigerant, the outdoor refrigerant beyond the dead state), and ``X_in >= Q_r_int/COP
+    + E_fan_int >= Q_r_int/COP_Carnot + E_fan_int``.  The fan heat cancels: ``X_out - X_in <= t/COP_Carnot`` (heating
+    needs ``COP_Carnot >= 1``, which ``COP >= 1`` gives), so ``X_eff <= 1 + t/Q_r_int`` and ``-X_c <=
+    (t/Q_r_int)*X_in``, with ``t`` bounded by :func:`_residual_bound`.  The model's own roundings come on top
+    (``ROUNDING_ALLOWANCE``)."""
+    return _residual_bound(model) / Fraction(model.Q_r_int)
 
 
 @pytest.mark.parametrize(
@@ -2210,33 +2249,101 @@ _NEAR_CARNOT = {
     },
 }
 
+# Further cases of the bound: a normal flow 32 spacings above 1, the fan heat cancelling the load, and heating.
+_BOUND_CASES = {
+    **{name: (AirSourceHeatPump_cooling, inputs) for name, inputs in _NEAR_CARNOT.items()},
+    # A normal indoor flow, 1.44e-306 m3/s: X_eff 32 spacings above 1, as with a subnormal flow.
+    "normal flow, 32 spacings": (
+        AirSourceHeatPump_cooling,
+        {
+            "T0": 1.9246422406029227e28,
+            "T_a_room": 1.767986992513519e27,
+            "dT_a_int": 2.3847718390335718e-05,
+            "dT_r_int": 4.7695436780671435e-05,
+            "dT_a_ext": 4.7695436780671435e-05,
+            "dT_r_ext": 9.539087356134287e-05,
+            "Q_r_int": 4.233478333739376e-308,
+            "COP_ref": 3.8070270121353926e25,
+        },
+    ),
+    # The indoor fan's heat equals the load: E_fan_int = 200 W, Q_a_int = 0 W, the COP 1.9e-16 below the exact Carnot
+    # COP.  A bound normalised by |Q_a_int| divides by zero here.
+    "fan heat equal to the load": (
+        AirSourceHeatPump_cooling,
+        {"Q_r_int": 200.0, "dT_a_int": 1e-17, "COP_ref": 12.03462333333333},
+    ),
+    # The fan heat exceeds the load by one rounding: Q_a_int = -5.7e-14 W.
+    "fan heat above the load": (
+        AirSourceHeatPump_cooling,
+        {"Q_r_int": 500.0, "dT_a_int": 1e-17, "COP_ref": 12.03462333333333},
+    ),
+    # The fan heat 7.9e-8 W short of the load (E_fan_int = 199.999999921 W): the old bound was 1.8e-5.
+    "fan heat near the load": (AirSourceHeatPump_cooling, {"Q_r_int": 200.0, "dT_a_int": 1e-10, "COP_ref": 4.0}),
+    # Heating near its exact Carnot COP with a tiny flow, 1.7e-296 m3/s: X_eff 26 spacings above 1.
+    "heating near the Carnot COP": (
+        AirSourceHeatPump_heating,
+        {
+            "T0": -24.987984918140395,
+            "T_a_room": 285.71478699465496,
+            "dT_a_int": 6.283383274346982e-14,
+            "dT_r_int": 1.2566766548693965e-13,
+            "dT_a_ext": 1.2566766548693965e-13,
+            "dT_r_ext": 2.513353309738793e-13,
+            "Q_r_int": 1.3242433907577825e-306,
+        },
+    ),
+    # Heating near its exact Carnot COP at ordinary temperatures with a normal flow.
+    "heating at ordinary temperatures": (
+        AirSourceHeatPump_heating,
+        {
+            "T0": 15.174845351849108,
+            "T_a_room": 89.8141562508227,
+            "dT_a_int": 0.00017326583499986523,
+            "dT_r_int": 0.00034653166999973047,
+            "dT_a_ext": 0.00034653166999973047,
+            "dT_r_ext": 0.0006930633399994609,
+            "Q_r_int": 2.3379108594297026e-108,
+        },
+    ),
+}
 
-@pytest.mark.parametrize("inputs", list(_NEAR_CARNOT.values()), ids=list(_NEAR_CARNOT))
-def test_a_cop_at_the_carnot_cop_keeps_the_efficiency_within_the_bound_of_the_flow_balance(inputs):
-    """A cooling COP within a few roundings below the exact Carnot COP runs at an ideal efficiency of 1.  The indoor
-    flow balance admits carried heat up to ``beta`` above ``Q_a_int`` and ``X_out`` scales with the flow, so ``X_eff``
-    can exceed 1 and ``X_c`` fall below 0 by ``beta + 10*u`` of ``X_in`` (:func:`_excess_bound`), not by one spacing:
-    the subnormal flow is 31 spacings above 1 (32 observed).  ``X_eff`` is ``X_out/X_in`` rounded, not clipped, ``X_out`` matches a
-    250-digit Decimal at the model's flow, and the flow meets the balance bound as the solver evaluates it."""
-    model = _model(AirSourceHeatPump_cooling, inputs)
+
+@pytest.mark.parametrize(("cls", "inputs"), list(_BOUND_CASES.values()), ids=list(_BOUND_CASES))
+def test_the_efficiency_stays_within_the_bound_of_the_indoor_flow_balance(cls, inputs):
+    """At a COP at or below the exact Carnot COP the efficiency is at most 1 in exact arithmetic at the exact flow.  The
+    indoor flow balance admits a residual ``t``, so in exact arithmetic at the model's flow, fan powers and COP
+    ``X_eff <= 1 + t/Q_r_int`` and ``X_out - X_in <= t/COP_Carnot`` (:func:`_excess_bound`); this is checked on
+    250-digit Decimals, also where the fan heat cancels the load (``Q_a_int = 0``).  The stored ``X_eff`` is
+    ``X_out/X_in`` rounded, not clipped, ``X_out`` matches the Decimal, and with the model's roundings
+    (``ROUNDING_ALLOWANCE``) ``X_eff`` and ``X_c`` stay within the bound: the subnormal flow is 31 spacings above 1,
+    the normal flow of 1.44e-306 m3/s 32.  The flow meets the balance bound as the solver evaluates it."""
+    model = _model(cls, inputs)
     model.system_update()
+    heating = cls is AirSourceHeatPump_heating
+    carnot = _exact_carnot(model)
+    assert Fraction(model.COP) <= carnot
+    residual = _exact_balance_residual(model)
+    assert residual <= _residual_bound(model)
     with localcontext() as context:
         context.prec = 250
         kelvin = Decimal(273.15)
-        room, T0, d = Decimal(model.T_a_room), Decimal(model.T0), -Decimal(model.dT_a_int)
-        lift = T0 - room + Decimal(model.dT_r_int) + Decimal(model.dT_r_ext)
-        carnot = (room - Decimal(model.dT_r_int) + kelvin) / lift
-        assert Decimal(model.COP) <= carnot
-        assert Decimal(model.COP) / carnot - 1 > Decimal(-1e-15)
-        change = (
-            Decimal(c_a) * Decimal(rho_a) * Decimal(model.dV_int) * (d - (T0 + kelvin) * (1 + d / (room + kelvin)).ln())
+        room, T0 = Decimal(model.T_a_room), Decimal(model.T0)
+        d = Decimal(model.dT_a_int) if heating else -Decimal(model.dT_a_int)
+        X_out = (
+            Decimal(c_a)
+            * Decimal(rho_a)
+            * Decimal(model.dV_int)
+            * (d - (T0 + kelvin) * ((room + kelvin + d) / (room + kelvin)).ln())
         )
-    assert model.X_out == pytest.approx(float(change), rel=4 * U, abs=0)
+        X_in = Decimal(model.E_fan_int) + Decimal(model.Q_r_int) / Decimal(model.COP) + Decimal(model.E_fan_ext)
+        t = Decimal(residual.numerator) / Decimal(residual.denominator)
+        assert X_out / X_in <= 1 + t / Decimal(model.Q_r_int)
+        assert X_out - X_in <= t * Decimal(carnot.denominator) / Decimal(carnot.numerator)
+    assert model.X_out == pytest.approx(float(X_out), rel=4 * U, abs=0)
     assert model.X_eff == model.X_out / model.X_in
-    bound = _excess_bound(model)
-    assert model.X_eff <= 1.0 + bound
-    assert model.X_c >= -bound * model.X_in
+    bound = _excess_bound(model) + ROUNDING_ALLOWANCE
+    assert Fraction(model.X_eff) <= 1 + bound
+    assert -Fraction(model.X_c) <= bound * Fraction(model.X_in)
     carried = c_a * rho_a * model.dT_a_int * model.dV_int
-    assert abs(carried - (model.Q_r_int - model.E_fan_int)) <= BALANCE_TOLERANCE * (
-        model.Q_r_int + model.E_fan_int + carried
-    )
+    air_heat = model.Q_r_int + model.E_fan_int if heating else model.Q_r_int - model.E_fan_int
+    assert abs(carried - air_heat) <= BALANCE_TOLERANCE * (model.Q_r_int + model.E_fan_int + carried)

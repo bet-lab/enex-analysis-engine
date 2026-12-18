@@ -164,12 +164,20 @@ def _correlation_cop(hp, mode):
       subnormal: cooling a room at -273.1499999999999 °C with ``T0 = 1.7e308``
       °C has an exact limit of 3.3437e-322, which rounds to the stored COP
       3.36e-322 (0.48% above it), and ran at ``X_eff = 1.00476``.  At or
-      below the limit the efficiency is exactly at most 1, and rounding can
-      put ``X_eff`` above 1 and ``X_c`` below 0 by at most ``beta + 10*u`` of
-      ``X_in``: ``beta = 16*eps*(Q_r_int + E_fan_int + carried)/|Q_a_int|`` is
-      how far the indoor flow balance lets the carried heat exceed
-      ``Q_a_int``, and ``X_out`` scales with the flow (up to 32 float64
-      spacings observed with a subnormal flow, 2 with a normal one).
+      below the limit the efficiency is at most 1 in exact arithmetic at the
+      exact flow.  In exact arithmetic at the model's flow, fan powers and COP
+      the indoor air carries at most ``Q_r_int -/+ E_fan_int + t`` (cooling/
+      heating; ``t`` the exact residual of the indoor flow balance), gains at
+      most ``1/COP_Carnot`` of exergy per unit heat (it stays between its
+      inlet and the indoor refrigerant, the outdoor refrigerant lies beyond the
+      dead state),
+      and ``X_in >= Q_r_int/COP_Carnot + E_fan_int``; the fan heat cancels, so
+      ``X_eff <= 1 + t/Q_r_int`` and ``-X_c <= (t/Q_r_int)*X_in``, also where
+      the fan heat cancels the load (``Q_a_int = 0``).  ``t <= 1.126*tol +
+      2**-1072`` W with ``tol`` the solver's float tolerance of the balance.
+      The model's own roundings come on top, observed only (within ``3.7*u``
+      of the exact efficiency; ``X_eff - 1`` up to 32 float64 spacings, with
+      subnormal and with normal flows).
     """
     inputs = f"T0={hp.T0} °C, T_a_room={hp.T_a_room} °C, Q_r_int={hp.Q_r_int} W, Q_r_max={hp.Q_r_max} W" + (
         f", COP_ref={hp.COP_ref}" if mode == "cooling" else ""
