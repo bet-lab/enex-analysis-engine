@@ -860,20 +860,26 @@ def _evaluate(value: Any, T_K: float, dV_in: float) -> float:
     return float(out)
 
 
-def tank_mass_energy_residual(T_end_K: float, inputs: TankStepInputs, Q_source: float) -> TankStepState:
+def tank_mass_energy_residual(
+    T_end_K: float, inputs: TankStepInputs, Q_source: float, alp: float | None = None
+) -> TankStepState:
     """Evaluate the tank step at a candidate end temperature.
 
-    Preconditions: ``T_end_K > 0``; ``inputs`` describe a valid start state.
+    Preconditions: ``T_end_K > 0``; ``inputs`` describe a valid start state;
+    ``alp``, when given, is the valve hot fraction of ``T_end_K`` (see
+    :func:`_solve_on_valve_fraction`, which locates the root in that variable).
     Result: a :class:`TankStepState` whose flows, level, valve state, makeup
-    inlet temperature and subsystem heat are all evaluated at ``T_end_K``,
-    together with the unscaled energy and mass residuals.  Withdrawal is
-    limited so that the end level never falls below ``tank.level_min``.
-    No side effects (subsystem callables must be pure).
+    inlet temperature and subsystem heat are all evaluated at ``T_end_K``
+    (and the valve at ``alp``, by default :func:`valve_hot_fraction` of
+    ``T_end_K``), together with the unscaled energy and mass residuals.
+    Withdrawal is limited so that the end level never falls below
+    ``tank.level_min``.  No side effects (subsystem callables must be pure).
     """
     tank = inputs.tank
     dt = inputs.dt
     D = inputs.dV_mix_req
-    alp = valve_hot_fraction(T_end_K, inputs.T_sup_K, inputs.T_mix_target_K)
+    if alp is None:
+        alp = valve_hot_fraction(T_end_K, inputs.T_sup_K, inputs.T_mix_target_K)
     want_out = alp * D
     cap = inputs.plan.outflow_capacity(inputs.level_start, tank.level_min, tank.V_full, dt)
     limited = want_out > cap
@@ -939,7 +945,11 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
 
     Brackets the energy residual (expanding until it changes sign), finds the
     root with Brent's method and then re-checks the *unscaled* residuals and
-    the physical level bounds.
+    the physical level bounds.  A root on the valve's mixing branch that the
+    temperature cannot resolve (mains just below the target, see
+    :func:`_solve_on_valve_fraction`) is located again in the valve hot
+    fraction before the check; every other step is accepted exactly as the
+    temperature solve found it.
 
     Raises
     ------
@@ -977,6 +987,8 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     tank = inputs.tank
     tol_e = 1e-9 * tank.heat_capacity(inputs.level_start) * inputs.T_start_K + 1e-6
     if not abs(state.r_energy) <= tol_e:
+        state = _solve_on_valve_fraction(inputs, Q_source, hi) or state
+    if not abs(state.r_energy) <= tol_e:
         raise RuntimeError(
             f"tank energy residual {state.r_energy:.3e} J exceeds {tol_e:.3e} J at T = {state.T_end_K:.6f} K"
         )
@@ -985,6 +997,48 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     if not (tank.level_min - 1e-12 <= state.level_end <= 1.0 + 1e-12):
         raise RuntimeError(f"tank level {state.level_end:.12f} left [{tank.level_min}, 1]")
     return state
+
+
+def _solve_on_valve_fraction(inputs: TankStepInputs, Q_source: float, T_hi_K: float) -> TankStepState | None:
+    """Locate a root on the valve's mixing branch in the hot fraction instead of the temperature.
+
+    Why: on the mixing branch (mains ``T_c`` below the target ``T_t`` below
+    the tank ``T``) the hot fraction is ``α = (T_t − T_c)/(T − T_c)``, whose
+    slope ``|∂α/∂T| = (T_t − T_c)/(T − T_c)²`` reaches ``1/(T_t − T_c)`` at
+    ``T = T_t``.  Withdrawal ``α D`` and the makeup it draws enter the energy
+    residual, so ``|∂r/∂T| ≥ ρ c D dt |T_in − T| · |∂α/∂T|``: with 60 °C
+    makeup and a mains 1 μK below the target this is ~1e11 J/K, so the 1e-9 K
+    stopping distance of the temperature solve leaves ~100 J and even one
+    rounding step of ``T`` (5.7e-14 K at 313 K) can exceed the energy
+    tolerance; no stopping distance in ``T`` can be chosen.  As a function
+    of ``α``, with ``T(α) = T_c + (T_t − T_c)/α``, the residual's slope is
+    ``ρ c D dt (T − T_in) − (C + …)(T_t − T_c)/α²``, bounded and free of the
+    ``1/(T_t − T_c)`` factor, so the root is found to round-off in ``α`` and
+    the state is evaluated with that ``α`` (not recomputed from the rounded
+    ``T``).  The energy check of the caller is unchanged.
+
+    Preconditions: the temperature solve bracketed a root below ``T_hi_K``
+    (``r(T_hi_K) > 0``) but stopped outside the energy tolerance.
+    Result: the state at the root on the mixing branch, or ``None`` when the
+    valve cannot mix (``T_c ≥ T_t``) or the root does not lie above ``T_t``
+    (then the temperature is a well-conditioned variable and the caller
+    reports its failure).  No side effects.
+    """
+    T_c, T_t = inputs.T_sup_K, inputs.T_mix_target_K
+    if not T_c < T_t < T_hi_K:
+        return None
+
+    def g(alp: float) -> float:
+        return tank_mass_energy_residual(T_c + (T_t - T_c) / alp, inputs, Q_source, alp).r_energy
+
+    alp_hi = (T_t - T_c) / (T_hi_K - T_c)
+    if not g(1.0) < 0.0 < g(alp_hi):
+        return None
+    alp, info = brentq(g, alp_hi, 1.0, xtol=4.0 * np.finfo(float).eps, maxiter=200, full_output=True)
+    if not getattr(info, "converged", False):
+        return None
+    alp = float(alp)
+    return tank_mass_energy_residual(T_c + (T_t - T_c) / alp, inputs, Q_source, alp)
 
 
 def solve_tank_step(inputs: TankStepInputs, Q_source: float, T_cutoff_K: float | None = None) -> TankStepState:
