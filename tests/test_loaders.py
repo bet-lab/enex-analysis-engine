@@ -1122,3 +1122,39 @@ def test_times_on_the_first_and_last_requested_local_days_are_kept(service, stam
     df = load("2024-01-01", "2024-01-02")
     assert df.index[0] == pd.Timestamp("2024-01-01 00:00", tz="Asia/Seoul")
     assert df.index[-1] == pd.Timestamp("2024-01-02 23:00", tz="Asia/Seoul")
+
+
+# ------------------------------------------------------------ exact gap boundary
+
+
+@pytest.mark.parametrize("start_minute", [68, 69, 83, 84, 98, 99, 113, 128])
+@pytest.mark.parametrize("unit", ["ns", "us", "ms", "s"])
+def test_exact_three_hour_gap_is_bridged_whatever_came_before(start_minute, unit):
+    """Two observations exactly 3 h apart bracket a fillable gap, with or without an earlier midnight row.
+
+    Before, the span was the difference of two float hours measured from the
+    first row: adding a 00:00 row turned 01:08 to 04:08 into 3.0000000000000004 h.
+    """
+    from enex_analysis.external_api._quality import interpolate_limited
+
+    origin = pd.Timestamp("2024-01-01")
+    minutes = [start_minute, start_minute + 90, start_minute + 180]
+    for prefix in ([], [0]):
+        index = pd.DatetimeIndex([origin + pd.Timedelta(minutes=m) for m in prefix + minutes]).as_unit(unit)
+        series = pd.Series([5.0] * len(prefix) + [10.0, np.nan, 20.0], index=index)
+        values, filled = interpolate_limited(series, max_gap_hours=3.0)
+        assert bool(filled.iloc[-2]), (start_minute, prefix)
+        assert values.iloc[-2] == pytest.approx(15.0)
+
+
+def test_gap_limit_of_infinity_or_huge_value_bridges_every_interior_gap():
+    """An unbounded limit (``inf`` or beyond the Timedelta range) bridges every interior gap; NaN bridges none."""
+    from enex_analysis.external_api._quality import interpolate_limited
+
+    index = pd.date_range("2024-01-01", periods=4, freq="D")
+    series = pd.Series([0.0, np.nan, np.nan, 3.0], index=index)
+    for limit in (float("inf"), 1e300):
+        _values, filled = interpolate_limited(series, max_gap_hours=limit)
+        assert filled.tolist() == [False, True, True, False]
+    _values, filled = interpolate_limited(series, max_gap_hours=float("nan"))
+    assert not filled.any()

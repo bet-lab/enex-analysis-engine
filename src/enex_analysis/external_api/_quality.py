@@ -249,6 +249,11 @@ def interpolate_limited(series: pd.Series, max_gap_hours: float) -> tuple[pd.Ser
         duplicates.
     max_gap_hours:
         Largest allowed time between the two observations bracketing a gap.
+        The span is the difference of the two observation times, compared
+        with ``pandas.Timedelta(hours=max_gap_hours)`` (nanosecond
+        resolution), so a gap exactly at the limit is bridged whatever rows
+        come before it. ``inf``, or a limit beyond the ``Timedelta`` range,
+        bridges every interior gap; NaN bridges none.
 
     Returns
     -------
@@ -270,19 +275,32 @@ def interpolate_limited(series: pd.Series, max_gap_hours: float) -> tuple[pd.Ser
     if not missing.any() or missing.all():
         return values, filled
 
-    # Elapsed hours from the first stamp, computed through Timedelta arithmetic so
-    # the result does not depend on the index resolution (ns, us, ms or s):
-    # ``DatetimeIndex.asi8`` counts in the index's own unit, not always ns.
     index = pd.DatetimeIndex(values.index)
+    observed_at = index[~missing]
+    right = observed_at.searchsorted(index[missing])
+    inside = (right > 0) & (right < len(observed_at))
+    # Which gaps may be bridged is decided on the observation times themselves:
+    # their difference is an exact Timedelta (in the index's own unit), compared
+    # with the limit as a Timedelta. Float hours measured from the first row would
+    # make an exactly-at-the-limit gap depend on how far that row lies before it.
+    bridge = inside.copy()
+    if np.isnan(max_gap_hours):  # no comparison holds, as with a float span
+        bridge[:] = False
+    else:
+        try:
+            limit: pd.Timedelta | None = pd.Timedelta(hours=max_gap_hours)
+        except OverflowError:  # inf, or beyond the Timedelta range: no bound
+            limit = None
+        if limit is not None:
+            span = observed_at[right[inside]] - observed_at[right[inside] - 1]
+            bridge[inside] = np.asarray(span <= limit, dtype=bool)
+
+    # Interpolation weights only: elapsed hours through Timedelta arithmetic, so
+    # they do not depend on the index resolution (``asi8`` counts in its own unit).
     stamps = np.asarray((index - index[0]) / pd.Timedelta(hours=1), dtype=float)
     observed_t = stamps[~missing]
     observed_v = values.to_numpy()[~missing]
     gap_t = stamps[missing]
-    right = np.searchsorted(observed_t, gap_t)
-    inside = (right > 0) & (right < len(observed_t))
-    span_h = np.full(gap_t.shape, np.inf)
-    span_h[inside] = observed_t[right[inside]] - observed_t[right[inside] - 1]
-    bridge = inside & (span_h <= max_gap_hours)
 
     reconstructed = np.interp(gap_t, observed_t, observed_v)
     positions = np.flatnonzero(missing)[bridge]
