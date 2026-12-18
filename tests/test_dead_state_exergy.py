@@ -1,0 +1,137 @@
+"""The exergy of heat at ``T`` is ``Q (T - T0)/T_K`` with the dead-state offset formed from the Celsius values.
+
+The exhaust and combustor-to-tank exergy of the gas boilers, the tank loss
+exergy of the storage-tank engine and the collector loss exergy used
+``Q (1 - T0_K/T_K)`` from rounded kelvin values. The subtraction cancels the
+leading digits where ``T`` is near ``T0``: at ``T0 = 20`` °C an offset of
+1.4e-14 K gave 0 and 1e-9 K a coefficient 1.85e-5 too small, and at
+``T0 = 1e20`` °C an offset of 16,384 K was 32 % off. In ordinary runs the
+relative error was up to 9.4e-13 (tank water 0.05 K from the dead state).
+
+Each check compares the reported exergy with the exact value computed from the
+values in the same result (or the inputs), so it does not depend on how a
+platform rounds anything upstream.
+"""
+
+from __future__ import annotations
+
+from fractions import Fraction
+
+import numpy as np
+import pandas as pd
+import pytest
+from test_tank_solar_pv import BASE, DAY_DRAWS, daylight
+
+from enex_analysis import dynamic_context as dc
+from enex_analysis.eb_stc_tank import EB_STC_tank
+from enex_analysis.electric_boiler import ElectricBoiler
+from enex_analysis.gas_boiler import GasBoiler
+from enex_analysis.gas_boiler_tank import GasBoilerTank
+from enex_analysis.tmhp.subsystems import SolarThermalCollector
+
+KELVIN = Fraction(273.15)  # the float the models add, exactly
+REL = 4 * 2.0**-53  # three roundings and the float 273.15 of the kelvin value
+NEAR = 2.0**-46  # 1.4e-14 K: below the spacing of a kelvin value near 293 K (5.7e-14 K)
+
+
+def exact(Q: float, T: float, T0: float) -> Fraction:
+    """``Q (T - T0)/(T + 273.15)`` in rational arithmetic, all temperatures in °C."""
+    return Fraction(Q) * (Fraction(T) - Fraction(T0)) / (Fraction(T) + KELVIN)
+
+
+def assert_heat_exergy(X, Q, T, T0) -> None:
+    """Every ``X`` is within ``REL`` of the exact exergy of ``Q`` at ``T`` (relative; 0 exactly when exact is 0)."""
+    worst = 0.0
+    for x, q, t, t0 in zip(*(np.asarray(v, dtype=float) for v in (X, Q, T, T0)), strict=True):
+        e = exact(q, t, t0)
+        if e == 0:
+            assert x == 0.0
+            continue
+        worst = max(worst, float(abs(Fraction(x) - e) / abs(e)))
+    assert worst <= REL
+
+
+# ------------------------------------------------------------ gas boiler (tankless)
+
+
+@pytest.mark.parametrize(
+    "T0, T_exh", [(20.0, 20.0 + NEAR), (20.0, 20.0 + 1e-9), (-15.0, 70.0), (40.0, 200.0)], ids=repr
+)
+def test_gas_boiler_exhaust_exergy(T0, T_exh):
+    """Near the dead state the old form gave 0 (1.4e-14 K) or a coefficient 1.85e-5 too small (1e-9 K)."""
+    r = GasBoiler(T_exh=T_exh).analyze_steady(T0, 10000.0)
+    assert r["Q_exh [W]"] > 0
+    assert_heat_exergy([r["X_exh [W]"]], [r["Q_exh [W]"]], [T_exh], [T0])
+
+
+# ------------------------------------------------------------- gas boiler with tank
+
+
+@pytest.mark.parametrize("T0", [20.0, 1e15], ids=repr)
+def test_gas_boiler_tank_snapshot_near_the_dead_state(T0):
+    """Exhaust and tank 1.4e-14 K (at 1e15 °C: 0.125 K, a few spacings) above the dead state."""
+    offset = NEAR if T0 == 20.0 else 0.125
+    model = GasBoilerTank(T_exh=T0 + offset)
+    row = model.analyze_steady(T0 + offset, T0, 1000.0)
+    assert row["Q_comb_w [W]"] > 0 and row["Q_exh [W]"] > 0
+    assert_heat_exergy([row["X_exh [W]"]], [row["Q_exh [W]"]], [T0 + offset], [T0])
+    assert_heat_exergy([row["X_comb_w [W]"]], [row["Q_comb_w [W]"]], [T0 + offset], [T0])
+
+
+@pytest.mark.parametrize("T0", [-15.0, 0.0, 20.0, 40.0])
+def test_gas_boiler_tank_day(T0):
+    """One day with three draws: every row's burner exergy terms are exact to a few roundings."""
+    df = GasBoilerTank(dV_mix_w_out_max=1e-4).analyze_dynamic(86400, 600, 55.0, DAY_DRAWS, np.full(144, T0))
+    assert (df["Q_comb_w [W]"] > 0).any()
+    assert_heat_exergy(df["X_exh [W]"], df["Q_exh [W]"], df["T_exh [°C]"], df["T0 [°C]"])
+    assert_heat_exergy(df["X_comb_w [W]"], df["Q_comb_w [W]"], df["T_tank_w [°C]"], df["T0 [°C]"])
+    assert_heat_exergy(df["X_tank_loss [W]"], df["Q_tank_loss [W]"], df["T_tank_w [°C]"], df["T0 [°C]"])
+
+
+# ------------------------------------------------------------------ tank heat loss
+
+
+@pytest.mark.parametrize("offset", [1e-12, 1e-9, 30.0], ids=repr)
+def test_tank_loss_exergy_near_the_dead_state(offset):
+    """A tank ``offset`` K above the dead state, heater off, no draw: the loss exergy of the reported loss.
+
+    The solver forms the loss from kelvin values, so an offset below their spacing (5.7e-14 K) reports no loss;
+    1e-12 K is about 17 spacings, where the old coefficient was 1 % off."""
+    kw = BASE | dict(T_tank_w_lower_bound_C=5.0, T_tank_w_upper_bound_C=95.0, UA_tank=50.0)
+    df = ElectricBoiler(**kw).analyze_dynamic(1200, 600, 20.0 + offset, [], [20.0, 20.0])
+    assert (df["Q_tank_loss [W]"] > 0).all()
+    assert_heat_exergy(df["X_tank_loss [W]"], df["Q_tank_loss [W]"], df["T_tank_w [°C]"], df["T0 [°C]"])
+
+
+@pytest.mark.parametrize("T0", [-15.0, 0.0, 20.0, 40.0])
+def test_collector_loss_exergy_over_a_day(T0):
+    """The collector loss exergy of a clear day, row by row, and the tank loss of the same run."""
+    n = 144
+    irr = daylight(n, 600)
+    model = EB_STC_tank(stc=SolarThermalCollector(), T_stc_w_max_C=150.0, **BASE)
+    df = model.analyze_dynamic(86400, 600, 45.0, DAY_DRAWS, np.full(n, T0), I_DN_schedule=irr, I_dH_schedule=0.2 * irr)
+    on = df["dV_stc [m3/s]"] > 0
+    assert on.any() and (df.loc[~on, "X_l_stc [W]"] == 0).all()
+    rows = df[on]
+    assert_heat_exergy(rows["X_l_stc [W]"], rows["Q_l_stc [W]"], rows["T_stc [°C]"], rows["T0 [°C]"])
+    assert_heat_exergy(df["X_tank_loss [W]"], df["Q_tank_loss [W]"], df["T_tank_w [°C]"], df["T0 [°C]"])
+
+
+def test_collector_loss_exergy_near_the_dead_state():
+    """The collector adapter's exergy from a loss at a collector temperature 1.4e-14 K above the dead state."""
+    adapter = dc.make_solar_subsystem(SolarThermalCollector(), "tank_circuit")
+    df = pd.DataFrame(
+        {
+            "T0 [°C]": [20.0],
+            "dV_stc [m3/s]": [1e-4],
+            "E_stc_pump [W]": [0.0],
+            "T_stc [°C]": [20.0 + NEAR],
+            "T_stc_w_in [°C]": [20.0],
+            "T_stc_w_out [°C]": [20.0],
+            "T_stc_pump_w_out [°C]": [20.0],
+            "Q_l_stc [W]": [500.0],
+            "X_sol_stc [W]": [0.0],
+        }
+    )
+    cols = adapter._exergy(df, df["T0 [°C]"] + 273.15)
+    assert_heat_exergy(cols["X_l_stc [W]"], [500.0], [20.0 + NEAR], [20.0])

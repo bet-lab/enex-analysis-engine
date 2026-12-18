@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
+from ._exponent_range import product_quotient
 from .dynamic_context import (
     PeriodicSchedule,
     celsius_K,
@@ -199,7 +200,8 @@ class GasBoiler:
             * dV_w_sup_comb
             * ((self.T_comb_setpoint_K - T0_K) - T0_K * math.log(self.T_comb_setpoint_K / T0_K))
         )
-        X_exh = (1 - T0_K / self.T_exh_K) * Q_exh
+        # Q_exh (T_exh - T0)/T_exh_K: the offset from the Celsius inputs, the product rounded once
+        X_exh = product_quotient((Q_exh, self.T_exh - T0), (self.T_exh_K,))
         X_c_comb = S_g_comb * T0_K
 
         X_w_sup_mix = c_w * rho_w * dV_w_sup_mix * ((self.T_sup_w_K - T0_K) - T0_K * math.log(self.T_sup_w_K / T0_K))

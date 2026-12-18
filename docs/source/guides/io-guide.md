@@ -149,7 +149,7 @@ Temperatures are in °C, flows in m³/s, powers, heat and exergy rates in W:
 - State and flows: `T_tank_w`, `tank_level`, `T_mix_w_out`, `dV_mix_w_out_req`, `dV_mix_w_out`, `dV_tank_w_out`, `dV_tank_w_in`, `dV_mix_sup_w_in`.
 - Unmet service: `dV_mix_w_out_unmet` and `Q_mix_w_out_unmet` (heat short of the set point relative to the mains, including water delivered below the set point).
 - Energy: the heat source (`E_heater` or `E_NG`, `Q_comb_w`, `Q_exh`), `Q_tank_loss`, `Q_sub_tank`, `E_sub`, `E_tot`.
-- Exergy: `X_tank_w_in`, `X_tank_w_out`, `X_mix_sup_w_in`, `X_mix_w_out`, `X_tank_loss`, `Xst_tank` (change of the tank's exergy inventory), the destructions `Xc_tank` and `Xc_mix`, `X_tot` and the efficiency `X_eff_sys`.
+- Exergy: `X_tank_w_in`, `X_tank_w_out`, `X_mix_sup_w_in`, `X_mix_w_out`, `X_tank_loss`, `Xst_tank` (change of the tank's exergy inventory), the destructions `Xc_tank` and `Xc_mix`, `X_tot` and the efficiency `X_eff_sys`. The exergy of heat (tank loss, burner heat `X_comb_w`, exhaust `X_exh`, collector loss `X_l_stc`) is `Q (T - T0)/T_K`, its offset from the dead state the difference of the two Celsius temperatures, so it keeps its digits and its sign near the dead state.
 
 The full contract (makeup policies, the mixing valve, subsystem coupling, the standalone step solve `solve_tank_step` and its inputs) is in `IO_DOCS.md` of the repository (in Korean) and in the API reference of `enex_analysis.dynamic_context`.
 

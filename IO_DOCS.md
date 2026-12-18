@@ -157,7 +157,7 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 `enex_analysis.gas_boiler_tank.GasBoilerTank` — 연소실 열 `Q_comb_w = η E_NG` (`burner_capacity` 는 물에 전달하는 열 [W])로 저탕조를 데우는 동적 모델입니다. `stc=`·`stc_mode=`·`stc_schedule=` 로 집열기를, `uv=` 로 UV 램프를 붙입니다. `C_tank_wall` [J/K] (기본 0), `tank_level_min` (기본 0.05), `T_stc_w_max_C` (집열기 최대 수온, 기본 100 °C) 를 받습니다. 보충 정책과 결과 열은 아래 동적 절과 같습니다. `analyze_steady` 결과에는 `T_tank_w_in [°C]` (상수), `T_mix_w_out [°C]`, 유량 열(`dV_mix_w_out`, `dV_tank_w_out`, `dV_tank_w_in`, `dV_mix_sup_w_in`; 흐름이 없으므로 NaN)이 있습니다. `analyze_dynamic(..., T0_schedule, tank_level_init=1.0, result_save_csv_path=None, *, I_DN_schedule=None, I_dH_schedule=None, T_sup_w_schedule=None)`.
 
 엑서지 위상:
-- 연소실(열전달 경계): `Xc_comb = X_NG − X_exh − X_comb_w`, `X_NG = 0.93 E_NG`, `X_comb_w = Q_comb_w (1 − T0/T_tank)`. 상수는 연소실을 지나지 않으므로 탱크 입구에서 한 번만 셉니다.
+- 연소실(열전달 경계): `Xc_comb = X_NG − X_exh − X_comb_w`, `X_NG = 0.93 E_NG`, `X_comb_w = Q_comb_w (T_tank − T0)/T_tank_K`. 사점과의 온도차는 두 섭씨 온도의 차로 구하므로(배기 `X_exh`, 탱크 손실 `X_tank_loss`, 집열기 손실 `X_l_stc` 도 같습니다) 사점 가까이에서도 자릿수와 부호를 잃지 않습니다. 예전의 `1 − T0_K/T_K` 는 두 켈빈 값이 맞물려, `T0 = 20` °C 에서 1.4e-14 K 떨어진 물의 엑서지가 0, 1e-9 K 에서 상대 1.85e-5 작았고, 보통 실행에서도 계수가 상대 9.4e-13 까지 어긋났습니다. 상수는 연소실을 지나지 않으므로 탱크 입구에서 한 번만 셉니다.
 - 탱크: `Xc_tank = X_comb_w + X_tank_w_in + 서브시스템 유입 − X_tank_w_out − X_tank_loss − Xst_tank − 서브시스템 유출`.
 - 효율 `X_eff_sys = X_comb_w / X_tot` (정의 변경 없음, `X_tot = X_NG + 서브시스템 구입 전력`).
 - 집열기를 붙이면 일사의 엔트로피는 TMHP `SolarThermalCollector` 가 `S_sol_stc = (k_D I_DN^0.9 + k_d I_dH^0.9) · A_stc_pipe` [W/K] 로 계산합니다(`k_D = 0.000462`, `k_d = 0.0014`, `tmhp.constants`). 집열기 엑서지 열(`X_sol_stc`, `Xc_stc` 등)은 이 값에서 나옵니다.

@@ -37,6 +37,13 @@ Storage tanks and the tri-diagonal solver:
 - `test_tank_result_checks.py`: numbers the engine reads back or hands out at
   its edges (device results, the standalone step solve and thermostat, ledgers
   beyond the float range, masked schedules).
+- `test_tank_draw_request.py`: the service-flow request of a step
+  (`dV_mix_req`) must be finite and non-negative, in the standalone step solve
+  and through the models.
+- `test_tank_aggregated_values.py`: a value a step aggregation cannot read as a
+  number names its column, rule and step; missing values stay missing.
+- `test_dead_state_exergy.py`: the exergy of heat near the dead state (tank
+  loss, collector loss, burner heat and exhaust) keeps its digits and its sign.
 - `test_tank_helpers.py`, `test_gas_boiler_direct.py`: the collector and
   one-node tank helpers of `enex_functions`, and the tankless `GasBoiler`.
 - `test_stratified_tank.py`: `StratifiedTankTDMA` construction, node

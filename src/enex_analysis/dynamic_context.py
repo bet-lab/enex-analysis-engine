@@ -1574,6 +1574,22 @@ def flow_exergy(G: Any, T_K: Any, T0_K: Any) -> Any:
     return out
 
 
+def heat_exergy(Q: Any, T_C: Any, T0_C: Any) -> Any:
+    """Exergy of the heat ``Q`` [W] at ``T_C`` for the dead state ``T0_C`` [°C]: ``Q (T - T0)/T_K`` [W].
+
+    The offset from the dead state is the difference of the two Celsius values
+    (one rounding), divided by the kelvin value of ``T_C``.  The equal form
+    ``Q (1 - T0_K/T_K)`` from the two rounded kelvin values cancels the
+    leading digits where ``T`` is near ``T0``: at ``T0 = 20`` °C an offset of
+    1.4e-14 K gave 0 and 1e-9 K a coefficient 1.85e-5 too small (relative), at
+    ``T0 = 1e20`` °C an offset of 16,384 K was 32 % off, and in ordinary
+    runs the coefficient was off by up to 9.4e-13 (water 0.05 K from the dead
+    state).  Here the result is within about four roundings of the exact
+    value, and its sign is that of ``T - T0``.
+    """
+    return Q * ((T_C - T0_C) / cu.C2K(T_C))
+
+
 def specific_exergy(T_K: Any, T0_K: Any) -> Any:
     """Specific thermal exergy per unit heat capacity ``T − T0 − T0 ln(T/T0)`` [K]."""
     return (T_K - T0_K) - T0_K * np.log(T_K / T0_K)
@@ -1605,7 +1621,7 @@ def _tank_core_exergy(df: pd.DataFrame, tank_wall_C: float, V_full: float, *, sn
     df["X_mix_sup_w_in [W]"] = flow_exergy(G_cold, T_sup, T0)
     df["X_mix_w_out [W]"] = flow_exergy(G_mix, T_mix, T0)
     df["Q_tank_w_out [W]"] = (G_mix * (T_mix - T_sup)).where(G_mix > 0, 0.0)
-    df["X_tank_loss [W]"] = df["Q_tank_loss [W]"] * (1.0 - T0 / T1)
+    df["X_tank_loss [W]"] = heat_exergy(df["Q_tank_loss [W]"], df["T_tank_w [°C]"], df["T0 [°C]"])
 
     if snapshot:
         df["Xst_tank [W]"] = 0.0
@@ -2156,13 +2172,12 @@ class _SolarCollectorAdapter:
         """Collector exergy columns from the reported (step-average) collector states."""
         G = RHO_C_W * df["dV_stc [m3/s]"]
         E_pump = df["E_stc_pump [W]"]
-        T_stc = cu.C2K(df["T_stc [°C]"])
         cols = {
             "X_stc_w_in [W]": flow_exergy(G, cu.C2K(df["T_stc_w_in [°C]"]), T0_K),
             "X_stc_w_out [W]": flow_exergy(G, cu.C2K(df["T_stc_w_out [°C]"]), T0_K),
             "X_stc_pump_w_out [W]": flow_exergy(G, cu.C2K(df["T_stc_pump_w_out [°C]"]), T0_K),
             "X_stc_pump [W]": E_pump,
-            "X_l_stc [W]": (df["Q_l_stc [W]"] * (1.0 - T0_K / T_stc)).where(G > 0, 0.0),
+            "X_l_stc [W]": heat_exergy(df["Q_l_stc [W]"], df["T_stc [°C]"], df["T0 [°C]"]).where(G > 0, 0.0),
         }
         cols["Xc_stc [W]"] = (
             df["X_sol_stc [W]"] + cols["X_stc_w_in [W]"] + E_pump - cols["X_stc_pump_w_out [W]"] - cols["X_l_stc [W]"]

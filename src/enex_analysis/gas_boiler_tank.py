@@ -14,7 +14,7 @@ Exergy topology
 ---------------
 1. Combustor (heat-transfer boundary): ``Xc_comb = X_NG − X_exh − X_comb_w``
    with ``X_NG = 0.93 E_NG`` (chemical exergy factor of natural gas) and
-   ``X_comb_w = Q_comb_w (1 − T0/T_tank)``.  The mains water does not pass
+   ``X_comb_w = Q_comb_w (T_tank − T0)/T_tank_K``.  The mains water does not pass
    the combustor, so it is counted once, at the tank inlet.
 2. Tank: ``Xc_tank = X_comb_w + X_tank_w_in + subsystem inputs
    − X_tank_w_out − X_tank_loss − Xst_tank − subsystem outputs``.
@@ -37,6 +37,7 @@ from .dynamic_context import (
     _RunColumns,
     _tank_core_exergy,
     celsius_K,
+    heat_exergy,
     is_solar_collector,
     make_solar_subsystem,
     real_number,
@@ -475,11 +476,10 @@ class GasBoilerTank(StorageTankModel):
             return df
         df = df.copy()
         T0_K = cu.C2K(df["T0 [°C]"])
-        T_tank_K = cu.C2K(df["T_tank_w [°C]"])
 
         df["X_NG [W]"] = ex_eff_NG * df["E_NG [W]"]
-        df["X_exh [W]"] = df["Q_exh [W]"] * (1.0 - T0_K / cu.C2K(df["T_exh [°C]"]))
-        df["X_comb_w [W]"] = df["Q_comb_w [W]"] * (1.0 - T0_K / T_tank_K)
+        df["X_exh [W]"] = heat_exergy(df["Q_exh [W]"], df["T_exh [°C]"], df["T0 [°C]"])
+        df["X_comb_w [W]"] = heat_exergy(df["Q_comb_w [W]"], df["T_tank_w [°C]"], df["T0 [°C]"])
         _tank_core_exergy(df, self.C_tank_wall, self.V_tank_full, snapshot=snapshot)
         self._electricity_exergy(df, columns)
         X_sub_tot, X_sub_in, X_sub_out = self._subsystem_exergy(df, T0_K, columns)
