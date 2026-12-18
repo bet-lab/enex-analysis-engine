@@ -5,7 +5,8 @@ at construction, at every run and snapshot, and for a device's inlet
 override; W2 with that input excluded the step balance increases in the end
 temperature (one root); W3 a cut-off step with the source off agrees with a
 fine-step reference within the one-step bound; W4 a declared destruction
-Series must hold real numbers; W5 ratings must be real numbers.
+Series must hold real numbers; W5 ratings must be real numbers; W6 witnesses
+for the mutations that survived the sixth review.
 """
 
 from __future__ import annotations
@@ -392,3 +393,36 @@ def test_numpy_ratings_are_accepted():
     ess = EnergyStorageSystem(SOC_init=np.float64(0.5))
     ess.C_ess_max = np.int64(10_000_000)
     assert one_step(EB_PV_ESS(pv=pv, ess=ess, **BASE), T_init=45.0)["solver_converged [-]"]
+
+
+# ------------------------------------------------------ W6 mutation witnesses
+
+
+def test_every_declared_destruction_is_summed_across_split_steps():
+    """Keeping only the last declared destruction gave Xc_sub 20 instead of 30 W (sixth review, P3-5).
+
+    Two meters vary independently over the pieces of a step that the draw splits at 00:02 and 00:08.
+    """
+    a = _Declares(lambda df: 10.0 * (df["dV_mix_w_out_req [m3/s]"] > 0) + 5.0)
+    b = _Declares(lambda df: df["dt [s]"] / 60.0)
+    m = pv_model(subsystems={"a": a, "b": b})
+    df = m.analyze_dynamic(600, 600, 45.0, [("00:02", "00:08", 1.0)], [20.0], I_DN_schedule=[0.0])
+    p = m.pieces
+    assert p["dt [s]"].tolist() == [120.0, 360.0, 120.0]
+    per_piece = 10.0 * (p["dV_mix_w_out_req [m3/s]"] > 0) + 5.0 + p["dt [s]"] / 60.0
+    assert p["Xc_sub [W]"].tolist() == pytest.approx(per_piece.tolist(), rel=1e-15)
+    expected = float((per_piece * p["dt [s]"]).sum() / 600.0)
+    assert expected == pytest.approx((7.0 * 120 + 21.0 * 360 + 7.0 * 120) / 600)  # 15.4 W
+    assert df["Xc_sub [W]"].iloc[0] == pytest.approx(expected, rel=1e-12)
+    two = pv_model(subsystems={"a": _Declares(lambda df: df["dt [s]"] * 0.0 + 10.0), "b": _Declares(lambda df: 20.0)})
+    assert one_step(two, T_init=45.0)["Xc_sub [W]"] == pytest.approx(30.0, rel=1e-15)
+
+
+def test_a_battery_may_start_and_stay_at_zero_charge():
+    """Rejecting SOC_min = 0 survived the fifth review's suite."""
+    ess = EnergyStorageSystem(SOC_init=0.0)
+    ess.SOC_min = 0.0
+    m = pv_model(ess=ess)
+    r = m.analyze_dynamic(HOUR, HOUR, 45.0, FULL_DAY, [20.0], I_DN_schedule=[0.0]).iloc[0]
+    assert r["SOC_ess [-]"] == 0.0 and r["E_ess_dis [W]"] == 0.0
+    assert r["E_grid_import [W]"] == pytest.approx(r["E_tot [W]"], rel=1e-12)
