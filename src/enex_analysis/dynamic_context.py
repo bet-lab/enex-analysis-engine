@@ -909,6 +909,8 @@ def tank_core_exergy(df: pd.DataFrame, tank_wall_C: float, V_full: float) -> pd.
 
     Preconditions: ``df`` holds the core columns written by
     :class:`StorageTankModel` (start/end states, flows, temperatures, ``dt``).
+    A steady snapshot (``analyze_steady`` rows) has no start state: its
+    ``Xst_tank`` is 0.
     Result: ``df`` (modified in place and returned) with ``X_tank_w_in``,
     ``X_tank_w_out``, ``X_mix_sup_w_in``, ``X_mix_w_out``, ``X_tank_loss``,
     ``Xst_tank`` (exact inventory difference), ``Xc_mix`` and the service
@@ -916,7 +918,6 @@ def tank_core_exergy(df: pd.DataFrame, tank_wall_C: float, V_full: float) -> pd.
     """
     T0 = cu.C2K(df["T0 [°C]"])
     T1 = cu.C2K(df["T_tank_w [°C]"])
-    Ts = cu.C2K(df["T_tank_w_start [°C]"])
     T_sup = cu.C2K(df["T_sup_w [°C]"])
     T_mix = cu.C2K(df["T_mix_w_out [°C]"])
     G_in = RHO_C_W * df["dV_tank_w_in [m3/s]"]
@@ -931,9 +932,13 @@ def tank_core_exergy(df: pd.DataFrame, tank_wall_C: float, V_full: float) -> pd.
     df["Q_tank_w_out [W]"] = (G_mix * (T_mix - T_sup)).where(G_mix > 0, 0.0)
     df["X_tank_loss [W]"] = df["Q_tank_loss [W]"] * (1.0 - T0 / T1)
 
-    C1 = tank_wall_C + RHO_C_W * V_full * df["tank_level [-]"]
-    C0 = tank_wall_C + RHO_C_W * V_full * df["tank_level_start [-]"]
-    df["Xst_tank [W]"] = (C1 * specific_exergy(T1, T0) - C0 * specific_exergy(Ts, T0)) / df["dt [s]"]
+    if "T_tank_w_start [°C]" in df.columns:
+        Ts = cu.C2K(df["T_tank_w_start [°C]"])
+        C1 = tank_wall_C + RHO_C_W * V_full * df["tank_level [-]"]
+        C0 = tank_wall_C + RHO_C_W * V_full * df["tank_level_start [-]"]
+        df["Xst_tank [W]"] = (C1 * specific_exergy(T1, T0) - C0 * specific_exergy(Ts, T0)) / df["dt [s]"]
+    else:
+        df["Xst_tank [W]"] = 0.0
     df["Xc_mix [W]"] = df["X_tank_w_out [W]"] + df["X_mix_sup_w_in [W]"] - df["X_mix_w_out [W]"]
     return df
 

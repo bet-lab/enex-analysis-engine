@@ -217,13 +217,21 @@ class GasBoilerTank(StorageTankModel):
         """Fixed-capacity steady snapshot of the burner at a given tank temperature.
 
         Result: the burner fires at ``burner_capacity`` iff ``Q_heat_target > 0``;
-        no tank balance is solved and the loss is reported as 0.
+        no tank balance is solved, no water flows (flows and the mixed
+        temperature are NaN, the inlet is the mains) and the loss is reported
+        as 0.
         """
         on = Q_heat_target > 0
         result = {
             "burner_is_on": on,
             "T_tank_w [°C]": T_tank_w,
             "T_sup_w [°C]": self.T_sup_w,
+            "T_tank_w_in [°C]": cu.K2C(self.T_tank_w_in_K),
+            "T_mix_w_out [°C]": np.nan,
+            "dV_mix_w_out [m3/s]": np.nan,
+            "dV_tank_w_out [m3/s]": np.nan,
+            "dV_tank_w_in [m3/s]": np.nan,
+            "dV_mix_sup_w_in [m3/s]": np.nan,
             "T_exh [°C]": self.T_exh,
             "T0 [°C]": T0,
             "T_NG [K]": cu.C2K(T0) / (1.0 - ex_eff_NG),
