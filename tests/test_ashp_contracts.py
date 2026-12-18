@@ -12,7 +12,9 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
+from enex_analysis.components.fan import Fan
 from enex_analysis.enex_engine import AirSourceHeatPump_cooling, AirSourceHeatPump_heating
+from enex_analysis.tmhp.constants import c_a, rho_a
 
 MODELS = (AirSourceHeatPump_cooling, AirSourceHeatPump_heating)
 
@@ -141,8 +143,6 @@ def test_accepted_operating_points_are_physical(outdoor, load, heating):
 
 def _air_heat_gain(model: Any, unit: str) -> float:
     """Sensible heat gained by the air stream of one unit [W] from its flow and temperatures."""
-    from enex_analysis.tmhp.constants import c_a, rho_a
-
     flow = getattr(model, f"dV_{unit}")
     rise = getattr(model, f"T_a_{unit}_out_K") - getattr(model, f"T_a_{unit}_in_K")
     return float(c_a * rho_a * flow * rise)
@@ -288,3 +288,19 @@ def test_flow_beyond_the_fan_catalog_is_rejected():
     model.dT_a_int = 5.0
     with pytest.raises(ValueError, match="flow"):
         model.system_update()
+
+
+def test_heating_flow_is_found_when_fan_heat_outgrows_the_air_capacity_at_maximum_flow():
+    # At a 0.3 K indoor air rise the fan heat grows faster than c*rho*dT*dV, so
+    # the balance residual peaks inside the catalog range and falls again at the
+    # maximum flow; a 100 W operating point is still met inside the range.
+    model = AirSourceHeatPump_heating()
+    model.Q_r_int = 100.0
+    model.dT_a_int = 0.3
+    model.system_update()
+    assert 0.0 < model.dV_int < max(model.fan_int["flow rate"])
+    assert _air_heat_gain(model, "int") == pytest.approx(model.Q_r_int + model.E_fan_int, rel=1e-9)
+    # The lowest balancing flow is reported (least fan power).
+    capacity = c_a * rho_a * model.dT_a_int
+    for dV in [model.dV_int * k / 50 for k in range(1, 50)]:
+        assert capacity * dV < model.Q_r_int + Fan().get_power(model.fan_int, dV)
