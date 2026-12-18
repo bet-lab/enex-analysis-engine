@@ -159,20 +159,23 @@ def _integer_value(value, name):
     raise ValueError(f"{name} must be an integer, got {_shown(value)}")
 
 
-def _shown(value):
-    """``repr(value)`` for an error message, or a description when ``repr`` fails.
+def _shown(value, render=repr):
+    """``render(value)`` (``repr`` by default) for an error message, or a description when it fails.
 
-    The message must name the argument even then. The usual failure is an
-    integer beyond Python's limit for int-to-str conversion (4300 digits by
-    default), also inside a list or array; for an ``int`` its size in bits is
-    reported, and the limit is left as configured. Any other failure (an
-    object's own ``__repr__`` raising, a container holding such an integer)
-    gives the type and the exception's class. No conversion method of
-    ``value`` is called, and exceptions that are not ``Exception`` subclasses,
-    such as ``KeyboardInterrupt``, propagate.
+    The message must name the argument even then, so the result is always an
+    exact built-in ``str``: a ``str`` subclass returned by ``render`` or held in
+    a class's ``__name__`` is copied with ``str.__str__``, never formatted
+    through its own methods. The usual failure is an integer beyond Python's
+    limit for int-to-str conversion (4300 digits by default), also inside a
+    list, an array or a structured dtype's field title; for an ``int`` its
+    size in bits is reported, and the limit is left as configured. Any other
+    failure (an object's own ``__repr__`` raising, a container holding such an
+    integer) gives the type and the exception's class. No method of ``value``
+    other than ``render`` is called, and exceptions that are not ``Exception``
+    subclasses, such as ``KeyboardInterrupt``, propagate.
     """
     try:
-        return repr(value)
+        return str.__str__(render(value))
     except Exception as exc:
         failure = _type_name(type(exc))
     if issubclass(type(value), int):
@@ -182,16 +185,19 @@ def _shown(value):
             return f"an integer of {int.bit_length(value)} bits (too long to display)"
         except Exception:
             pass
-    return f"a {_type_name(type(value))} value that cannot be displayed (repr raised {failure})"
+    return f"a {_type_name(type(value))} value that cannot be displayed ({render.__name__} raised {failure})"
+
+
+# The getter of ``type.__name__``: the name a class was given, whatever its metaclass defines.
+_CLASS_NAME = type.__dict__["__name__"]
 
 
 def _type_name(kind):
-    """The name of the class ``kind``, or ``'object'`` if it has none that can be read."""
+    """The name of the class ``kind`` as an exact ``str``, or ``'object'`` if it cannot be read."""
     try:
-        name = kind.__name__
+        return str.__str__(_CLASS_NAME.__get__(kind))
     except Exception:
         return "object"
-    return name if isinstance(name, str) else "object"
 
 
 def _exact_float(name, item):
@@ -224,7 +230,7 @@ def _real_array(name, value):
     """
     if isinstance(value, np.ma.MaskedArray):
         if value.dtype.names is not None:  # a structured mask cannot be reduced to one flag per entry
-            raise ValueError(f"{name} must hold real numbers, got dtype {value.dtype}")
+            raise ValueError(f"{name} must hold real numbers, got dtype {_shown(value.dtype, str)}")
         if np.ma.is_masked(value):
             raise ValueError(f"{name} is a masked array with masked entries; a masked entry has no value to use")
         value = np.ma.getdata(value)  # no entry is masked: the data are the values
@@ -237,7 +243,7 @@ def _real_array(name, value):
     if kind == "O":
         return np.array([_exact_float(name, item) for item in value.flat], dtype=float).reshape(value.shape)
     if kind not in "iuf":
-        raise ValueError(f"{name} must hold real numbers, got dtype {value.dtype}")
+        raise ValueError(f"{name} must hold real numbers, got dtype {_shown(value.dtype, str)}")
     arr = value.astype(float)
     if kind in "iu":  # integers beyond 2⁵³ may round; check those in Python ints
         for i in np.flatnonzero(np.abs(arr) >= 2.0**53):
@@ -557,9 +563,11 @@ def _add_loop_advection_terms(a, b, c, d, in_idx, out_idx, G_loop, Q_loop):
     """
     n = len(b)
     if not G_loop > 0.0:
-        raise ValueError(f"loop heat-capacity flow G_loop must be positive, got {G_loop}")
+        raise ValueError(f"loop heat-capacity flow G_loop must be positive, got {_shown(G_loop)}")
     if in_idx == out_idx or not (0 <= in_idx < n and 0 <= out_idx < n):
-        raise ValueError(f"loop nodes must be distinct indices in range({n}); got in={in_idx}, out={out_idx}")
+        raise ValueError(
+            f"loop nodes must be distinct indices in range({n}); got in={_shown(in_idx)}, out={_shown(out_idx)}"
+        )
 
     # Return node: inflow G·(T_out + Q/G); outflow to the next node at its own T.
     b[in_idx] += G_loop

@@ -1206,6 +1206,28 @@ def test_an_int_subclass_whose_repr_fails_is_refused_by_name():
         make_tank(1, x_shell=_LoudInt(-1))
 
 
+def test_equal_loop_nodes_are_reported_by_their_validated_numbers():
+    """The message shows the 1-based node numbers after validation, not the caller's objects."""
+    with pytest.raises(ValueError, match=r"^loop nodes must be distinct; got outlet=1, inlet=1$"):
+        make_tank(2).update_tank_temp(
+            [340.0, 300.0], 60.0, 290.0, 0.0, 290.0, 280.0, None, None, _LoudInt(1), 1.0, 2e-4
+        )
+
+
+def test_a_temperature_profile_with_a_long_structured_field_title_is_refused_by_name():
+    """A structured ``T`` whose field title is beyond the digit limit is refused naming ``T``."""
+    limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    try:
+        T = np.zeros(1, dtype=[((10**5000, "x"), "f8")])
+        with pytest.raises(
+            ValueError, match=r"^T must hold real numbers, got dtype a \w+ value that cannot be displayed"
+        ):
+            make_tank(1).update_tank_temp(T, 600.0, 290.0, 0.0, 290.0, 290.0)
+    finally:
+        sys.set_int_max_str_digits(limit)
+
+
 # Each step sets all five cached fields; the refused step changes T0 and the flows.
 CACHE_CASES = {
     # One node at the storage underflow: both flows 0 and no node pairs.
@@ -1218,7 +1240,8 @@ CACHE_CASES = {
     "two-nodes-with-flows": (
         {},
         ([340.0, 300.0], 60.0, 290.0, 1e-4, 290.0, 280.0, None, None, 1, 2, 2e-4),
-        ([340.0, 300.0], 5e-324, 290.0, 0.0, 290.0, 290.0),
+        # The refused profile is reversed: conductances computed from it differ from the cached ones.
+        ([300.0, 340.0], 5e-324, 290.0, 0.0, 290.0, 290.0),
     ),
 }
 

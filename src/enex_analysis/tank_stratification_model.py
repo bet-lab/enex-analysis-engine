@@ -872,7 +872,7 @@ class StratifiedTankTDMA:
             if out_idx is None or in_idx is None:
                 raise ValueError("dV_loop > 0 requires both loop_outlet_node and loop_inlet_node")
             if out_idx == in_idx:
-                raise ValueError(f"loop nodes must be distinct; got outlet={loop_outlet_node}, inlet={loop_inlet_node}")
+                raise ValueError(f"loop nodes must be distinct; got outlet={out_idx + 1}, inlet={in_idx + 1}")
         elif Q_loop != 0.0:
             raise ValueError(f"Q_loop = {Q_loop} W needs a positive dV_loop to reach the tank")
 

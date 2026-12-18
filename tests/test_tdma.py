@@ -8,7 +8,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from enex_analysis.tdma import TDMA, solve_tridiagonal_with_entry
+from enex_analysis.tdma import TDMA, _add_loop_advection_terms, solve_tridiagonal_with_entry
 
 # The constants of the module docstring, recomputed here from u = 2^-53 alone.
 U = Fraction(1, 2**53)
@@ -828,6 +828,120 @@ def test_a_value_whose_repr_fails_is_refused_by_name(exc):
         in message
     )
     assert "integer" not in message
+
+
+class _Name(str):
+    """A ``str`` whose own formatting methods raise."""
+
+    def __format__(self, spec):
+        raise RuntimeError("format failed")
+
+    def __str__(self):
+        raise RuntimeError("str failed")
+
+
+class _NameRaises(type):
+    """A metaclass whose ``__name__`` cannot be read."""
+
+    @property
+    def __name__(cls):
+        raise RuntimeError("no name")
+
+
+class _OddError(Exception):
+    pass
+
+
+_OddError.__name__ = _Name("OddError")
+
+
+def _opaque(exc, name=None, metaclass=type):
+    """An instance of a new class whose ``repr`` raises ``exc``, optionally renamed or with a metaclass."""
+
+    def raise_exc(self):
+        raise exc
+
+    kind = metaclass("Opaque", (), {"__repr__": raise_exc})
+    if name is not None:
+        type.__dict__["__name__"].__set__(kind, name)
+    return kind()
+
+
+class _ShownAsName:
+    """``repr`` succeeds but returns a ``str`` subclass that cannot be formatted."""
+
+    def __repr__(self):
+        return _Name("<shown>")
+
+
+# Built inside the test: pytest's own report would format these objects and stop with an internal error.
+_UNDISPLAYABLE = {
+    "str-subclass-name": (
+        lambda: _opaque(ValueError("x"), name=_Name("Opaque")),
+        "a Opaque value that cannot be displayed (repr raised ValueError)",
+    ),
+    "str-subclass-exception-name": (
+        lambda: _opaque(_OddError("x")),
+        "a Opaque value that cannot be displayed (repr raised OddError)",
+    ),
+    "metaclass-name": (
+        lambda: _opaque(ValueError("x"), metaclass=_NameRaises),
+        "a Opaque value that cannot be displayed (repr raised ValueError)",
+    ),
+    "str-subclass-repr": (_ShownAsName, "<shown>"),
+}
+
+
+@pytest.mark.parametrize("case", _UNDISPLAYABLE)
+def test_a_message_never_formats_a_value_through_its_own_methods(case):
+    """Names and reprs are copied as exact strings: a ``str`` subclass or a metaclass cannot replace the error.
+
+    A leaked exception is reported by its class name only, outside the
+    ``except`` block, so that no report formats the objects.
+    """
+    make, shown = _UNDISPLAYABLE[case]
+    message = leaked = None
+    try:
+        TDMA([], [make()], [], [1.0])
+    except ValueError as exc:
+        message = str.__str__(exc.args[0])
+    except Exception as exc:
+        leaked = str.__str__(type.__dict__["__name__"].__get__(type(exc)))
+    if leaked is not None:
+        pytest.fail(f"the ValueError naming b was replaced by {leaked}", pytrace=False)
+    assert message is not None, "TDMA accepted a non-number"
+    assert f"argument b must hold real numbers, got {shown}" in message
+
+
+@pytest.mark.parametrize("masked", [False, True], ids=["plain", "masked"])
+def test_a_structured_dtype_with_a_long_field_title_is_refused_by_name(masked):
+    """NumPy shows a field title when printing the dtype: a title beyond the digit limit must not hide ``b``."""
+    limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    try:
+        b = np.zeros(1, dtype=[((10**5000, "x"), "f8")])
+        if masked:
+            b = np.ma.array(b, mask=True)
+        with pytest.raises(ValueError) as info:
+            TDMA([], b, [], [1.0])
+    finally:
+        sys.set_int_max_str_digits(limit)
+    message = str(info.value)
+    assert message.startswith("TDMA argument b must hold real numbers, got dtype a ")
+    assert message.endswith(" value that cannot be displayed (str raised ValueError)")
+
+
+def test_the_loop_helper_names_long_invalid_arguments():
+    """The private loop helper reports an out-of-range index and a negative flow by size, not by a conversion error."""
+    limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    try:
+        with pytest.raises(ValueError, match=r"got in=an integer of 16610 bits \(too long to display\), out=0$"):
+            _add_loop_advection_terms([], [1.0], [], [1.0], 10**5000, 0, 1.0, 0.0)
+        with pytest.raises(ValueError, match=r"G_loop must be positive, got an integer of 16610 bits"):
+            _add_loop_advection_terms([], [1.0], [], [1.0], 0, 0, -(10**5000), 0.0)
+    finally:
+        sys.set_int_max_str_digits(limit)
 
 
 def test_an_interrupt_while_formatting_a_message_propagates():
