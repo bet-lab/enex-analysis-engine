@@ -118,46 +118,385 @@ def test_a_derived_quantity_that_overflows_is_a_value_error_naming_the_inputs(in
     assert lengths == {len(heater.time)} == {0}
 
 
+_LARGEST_BELOW_MAX = 1.7976931348623155e308  # the float64 just below sys.float_info.max
+
+
+def _histories(heater):
+    return {name: getattr(heater, name) for name in vars(heater) if name.endswith("_list")} | {"time": heater.time}
+
+
+def _assert_complete_samples(heater, count):
+    """Every history holds ``count`` samples and every stored value is finite."""
+    histories = _histories(heater)
+    assert {len(values) for values in histories.values()} == {count}
+    assert all(math.isfinite(value) for values in histories.values() for value in values)
+
+
 @pytest.mark.parametrize(
-    ("inputs", "term", "product", "named"),
+    ("inputs", "named", "evaluation", "inputs_named"),
     [
         (
             {"dt": 1e-302},
-            "the storage term C*V/dt * T_hb",
-            "1.56e+306 W/K * 293.15 K = inf",
+            "the storage term C*V/dt * T_hb = 1.56e+306 W/K * 293.15 K = inf",
+            "294.15 K (the upper end of the surface bracket [287.15, 294.15] K)",
             ("c=500.0", "rho=7800.0", "H=0.8", "W=1.0", "D=0.005", "dt=1e-302"),
         ),
         (
             {"k": 1e303},
-            "the conduction term A*K_cond * T_hs",
-            "6.4e+305 W/K * 287.15 K = inf",
+            "the conduction term A*K_cond * T_hs = 6.4e+305 W/K * 294.15 K = inf",
+            "294.15 K (the upper end of the surface bracket [287.15, 294.15] K)",
             ("H=0.8", "W=1.0", "k=1e+303", "D=0.005"),
         ),
         (
             {"k": 1e230, "E_heater": 1e300},
-            "the conduction term A*K_cond * T_hs",
-            "6.4e+232 W/K * ",
+            "the conduction term A*K_cond * T_hs = 6.4e+232 W/K * ",
+            "(the upper end of the surface bracket widened to [287.15, ",
             ("H=0.8", "W=1.0", "k=1e+230", "D=0.005"),
         ),
+        (
+            # Both products are finite (9.1e307 W and 9.4e307 W); only their sum with E_heater overflows.
+            {"dt": 5e-302, "k": 5e302},
+            "the body balance E_heater + C*V/dt * T_hb + A*K_cond * T_hs = 1000.0 W + 9.146279999999998e+307 W + "
+            "9.412799999999999e+307 W = inf",
+            "294.15 K (the upper end of the surface bracket [287.15, 294.15] K)",
+            ("E_heater=1000.0", "dt=5e-302", "k=5e+302"),
+        ),
+        (
+            # The numerator is finite; dividing it by C*V/dt + A*K_cond = 6.7e-308 W/K is not.
+            {"c": 1e-310, "k": 1e-310, "dt": 1.0},
+            "the body temperature (E_heater + C*V/dt * T_hb + A*K_cond * T_hs) / (C*V/dt + A*K_cond) = 1000.0 W / "
+            "6.71199999999998e-308 W/K = inf",
+            "294.15 K (the upper end of the surface bracket [287.15, 294.15] K)",
+            ("c=1e-310", "k=1e-310", "dt=1.0"),
+        ),
+        (
+            # Python raises OverflowError for T_hs**2 above 1.3e154 K: the bracket widened that far because
+            # nothing but convection carries 1e300 W away.
+            {"epsilon_hs": 0.0, "E_heater": 1e300},
+            "the net radiation A*eps_hs*eps_rs*sigma * (T_mr - T_hs)*(T_mr + T_hs)*(T_mr**2 + T_hs**2) = 0.0 W/K4 * ",
+            "(the upper end of the surface bracket widened to [287.15, ",
+            ("epsilon_hs=0.0", "T_mr=15.0"),
+        ),
     ],
-    ids=["storage", "conduction", "conduction at a widened bracket"],
+    ids=["storage", "conduction", "conduction at a widened bracket", "body balance", "body temperature", "radiation"],
 )
-def test_a_term_whose_coefficient_times_a_temperature_overflows_is_named_before_the_root(inputs, term, product, named):
+def test_a_balance_term_that_is_not_finite_is_named_with_its_trial_temperature(inputs, named, evaluation, inputs_named):
     """Each coefficient is finite (``C*V/dt = 1.56e306`` W/K at ``dt = 1e-302`` s, ``A*K_cond = 6.4e305`` W/K at
-    ``k = 1e303`` W/mK) and passes the derived-quantity check, but its product with an absolute temperature is
-    not: Brent's method said only "The function value at x=1.2387504179959832e+79 is NaN".  The third case
-    overflows only after the surface bracket has been widened for 1e300 W."""
+    ``k = 1e303`` W/mK) and passes the derived-quantity check, but a term of the surface balance is not: Brent's method
+    said only "The function value at x=1.2387504179959832e+79 is NaN".  Every evaluation of the balance checks its
+    terms and names the first that is not finite, the step and the trial surface temperature."""
     heater = ElectricHeater()
     for name, value in inputs.items():
         setattr(heater, name, value)
-    with pytest.raises(ValueError, match=re.escape(f"{term} = {product}")) as raised:
+    with pytest.raises(ValueError, match=re.escape(named)) as raised:
         heater.system_update()
     message = str(raised.value)
-    assert "overflows float64 in step 1, from the initial state T_init = 20.0 °C = 293.15 K" in message
-    assert all(item in message for item in named), message
+    assert (
+        "is not a finite float64 in step 1, from the initial state T_init = 20.0 °C = 293.15 K, where the surface "
+        "balance was evaluated at the trial surface temperature " in message
+    )
+    assert evaluation in message
+    assert all(item in message for item in inputs_named), message
     assert "NaN" not in message
-    lengths = {len(getattr(heater, name)) for name in vars(heater) if name.endswith("_list")}
-    assert lengths == {len(heater.time)} == {0}
+    assert "beyond what float64 can represent" not in message
+    _assert_complete_samples(heater, 0)
+
+
+@pytest.mark.parametrize(
+    ("inputs", "named", "evaluation"),
+    [
+        (
+            # Width and power of 1e306: the convection heat 1.6e306 m2 * 4.8 W/m2K * 81 K overflows at the upper end;
+            # the old bracket check looked at the conduction heat only and Brent's method met NaN at 333.15 K.
+            {"W": 1e306, "k": 1e-5, "c": 1e-5, "T_init": 100.0, "T_mr": 100.0},
+            "the convection heat A*h * (T_hs - T_a_room) = 1.6000000000000002e+306 m2 * ",
+            "374.15 K (the upper end of the surface bracket [292.15, 374.15] K)",
+        ),
+        (
+            # The conduction heat was finite at both ends and overflowed by one rounding at 433.15 K inside.
+            {
+                "W": 1e305,
+                "k": 4.959079920828454e-19,
+                "c": 1e-40,
+                "T_init": 300.0,
+                "T_mr": 20.0,
+                "E_heater": _LARGEST_BELOW_MAX,
+            },
+            "the convection heat A*h * (T_hs - T_a_room) = 1.6e+305 m2 * ",
+            "574.15 K (the upper end of the surface bracket [292.15, 574.15] K)",
+        ),
+        (
+            # Solved in one step at 332aa2a with a +inf residual at the lower end; the conduction heat there is inf.
+            {
+                "W": 1.5186266610710023e304,
+                "k": 3.6340581255732835e-18,
+                "c": 1e-40,
+                "T_init": 300.0,
+                "T_mr": 20.0,
+                "T0": 20.0,
+                "E_heater": _LARGEST_BELOW_MAX,
+            },
+            "the conduction heat A*K_cond * (T_hb - T_hs) = 3.532017636721472e+289 W/K * (",
+            "292.15 K (the lower end of the surface bracket [292.15, 574.15] K, as Brent's method takes it)",
+        ),
+    ],
+    ids=["convection", "one rounding inside", "lower end"],
+)
+def test_a_bracket_end_whose_balance_is_not_finite_is_named_before_brent_sees_nan(inputs, named, evaluation):
+    """The old check covered the storage and conduction terms at the bracket ends only: Brent's method still met
+    ``The function value at x=333.15 is NaN`` (convection and net radiation inf) and, inside [292.15, 574.15] K, a
+    conduction heat that overflowed by one rounding.  A step is rejected at the first evaluation that is not finite,
+    whichever term and whichever evaluation it is."""
+    heater = ElectricHeater()
+    for name, value in inputs.items():
+        setattr(heater, name, value)
+    with pytest.raises(ValueError, match=re.escape(named)) as raised:
+        heater.system_update()
+    message = str(raised.value)
+    assert f"where the surface balance was evaluated at the trial surface temperature {evaluation}" in message
+    assert "NaN" not in message
+    _assert_complete_samples(heater, 0)
+
+
+def test_a_later_step_whose_balance_is_not_finite_keeps_the_complete_samples():
+    """The step-3 numerator overflows (the body warms past what ``C*V/dt * T_hb`` can hold at 3.9e-302 s); the
+    message names step 3 and its starting body temperature, and the two completed samples stay whole."""
+    heater = ElectricHeater()
+    heater.dt, heater.k, heater.E_heater = 3.9e-302, 1.5625e302, 8e306
+    with pytest.raises(ValueError) as raised:
+        heater.system_update()
+    message = str(raised.value)
+    assert message.startswith(
+        "ElectricHeater: the body balance E_heater + C*V/dt * T_hb + A*K_cond * T_hs = 8e+306 W + "
+    ), message
+    assert (
+        "is not a finite float64 in step 3, from the body at 333.15000000000015 K, where the surface balance was "
+        "evaluated at the trial surface temperature " in message
+    )
+    assert "NaN" not in message
+    _assert_complete_samples(heater, 2)
+    assert heater.T_hb == heater.T_hb_list[-1] == 333.15000000000015
+
+
+@pytest.mark.parametrize(
+    ("who", "T_hs", "expected"),
+    [
+        ("bracket", 294.15, "the upper end of the surface bracket [287.15, 294.15] K"),
+        ("widened", 308.15, "the upper end of the surface bracket widened to [287.15, 308.15] K"),
+        ("brent", 287.15, "the lower end of the surface bracket [287.15, 308.15] K, as Brent's method takes it"),
+        ("brent", 308.15, "the upper end of the surface bracket [287.15, 308.15] K, as Brent's method takes it"),
+        ("brent", 300.0, "a point of Brent's method inside the surface bracket [287.15, 308.15] K"),
+    ],
+)
+def test_the_message_says_which_evaluation_of_the_balance_failed(who, T_hs, expected):
+    """No input was found whose balance fails only inside the bracket: every term is monotone in ``T_hs`` except for
+    rounding, and both ends are evaluated first.  The label of such a point is checked here directly."""
+    from enex_analysis.components.electric_heater import _trial_point
+
+    upper = 294.15 if who == "bracket" else 308.15
+    assert _trial_point(T_hs, who, 287.15, upper) == expected
+
+
+def test_a_steady_test_whose_balance_is_not_finite_is_named_after_the_completed_step(monkeypatch):
+    """The coefficient at the surface just reached enters only the steady test of that step: a finite but huge one
+    (1.7e308 W/m2K, times the area 1.6 m2) made its convection heat inf and the test compared ``abs(-inf)``."""
+    import enex_analysis.components.electric_heater as module
+
+    calls = []
+
+    def correlation(t_s, t_air, height):
+        calls.append(t_s)
+        return 1.7e308 if len(calls) == 2 else 3.0
+
+    monkeypatch.setattr(module, "calc_h_vertical_plate", correlation)
+    heater = ElectricHeater()
+    with pytest.raises(
+        ValueError, match=re.escape("the convection heat A*h * (T_hs - T_a_room) = 1.6 m2 * 1.7e+308 W/m2K")
+    ) as raised:
+        heater.system_update()
+    assert "in the steady surface test after step 1, at the surface temperature " in str(raised.value)
+    _assert_complete_samples(heater, 1)
+
+
+# --- the stored sample and the run-level ratio ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("inputs", "named", "step", "kept"),
+    [
+        (
+            # C*V = 3.1e307 J/K times a 55.5 K change overflows before the division by dt = 1e307 s; the storage
+            # power is 346.42 W (the same inputs with c and dt scaled down by 1e301 store 346.4236114696898 W).
+            {"c": 1e304, "D": 1.0, "dt": 1e307},
+            "Q_st = C*V * (T_hb - T_hb_old) / dt = inf",
+            "in step 1, from the initial state T_init = 20.0 °C = 293.15 K (body 348.66660440219385 K",
+            0,
+        ),
+        (
+            # The gross radiation of a 2e306 m wide plate: 1.8e299 W/K4 times (293.26 K)**4 - (273.15 K)**4.
+            {"W": 2e306, "E_heater": 2e306, "T_mr": 20.0, "k": 1e-4, "c": 0.01, "dt": 3600.0},
+            "Q_rad_hs = A*eps_hs*eps_rs*sigma * (T_hs**4 - T0**4) = inf",
+            "in step 1, from the initial state T_init = 20.0 °C = 293.15 K (body 308.8628995396908 K",
+            0,
+        ),
+        (
+            # The surface warms over four steps until rad*T_hs**4 (rad = 2e298 W/K4) passes 1.8e308 W at 308.9 K.
+            {
+                "W": 2.18e305,
+                "T0": -270.0,
+                "T_mr": 34.0,
+                "T_a_room": 34.0,
+                "T_init": 34.0,
+                "E_heater": 6e306,
+                "c": 0.0437,
+                "D": 0.005,
+                "k": 1.06e-3,
+                "dt": 1.0,
+            },
+            "Q_rad_hs = A*eps_hs*eps_rs*sigma * (T_hs**4 - T0**4) = inf",
+            "in step 5, from the body at 340.7604048567331 K (body 343.65306066525596 K",
+            4,
+        ),
+    ],
+    ids=["storage power", "gross radiation", "gross radiation at step 5"],
+)
+def test_a_step_whose_stored_value_is_not_finite_is_rejected_and_not_stored(inputs, named, step, kept):
+    """These runs used to succeed with infinite rates in the history (``Q_st``, ``X_st`` and ``X_c_hb`` of the first
+    step; both gross radiations) and, for the wide plate, ``X_eff = nan``.  The step is rejected by name and leaves the
+    model as it was: no value of it is stored."""
+    heater = ElectricHeater()
+    for name, value in inputs.items():
+        setattr(heater, name, value)
+    with pytest.raises(ValueError, match=re.escape(named)) as raised:
+        heater.system_update()
+    message = str(raised.value)
+    assert f"is not a finite float64 {step}" in message
+    assert "so the step's sample is not stored" in message
+    _assert_complete_samples(heater, kept)
+    assert not hasattr(heater, "X_eff")
+    if kept:
+        assert heater.T_hs == heater.T_hs_list[-1] and heater.T_hb == heater.T_hb_list[-1]
+        assert heater.Q_rad_hs == heater.Q_rad_hs_list[-1]
+    else:
+        assert heater.T_hb == heater.T_hs == heater.T_init_K
+        assert not hasattr(heater, "Q_st")
+
+
+# Every value a step stores, in the order the step computes them.
+_FIELDS = [
+    "time",
+    "T_hb",
+    "T_hs",
+    "E_heater",
+    "Q_st",
+    "Q_cond",
+    "Q_conv",
+    "Q_rad_hs",
+    "Q_rad_rs",
+    "S_st",
+    "S_heater",
+    "S_cond",
+    "S_conv",
+    "S_rad_rs",
+    "S_rad_hs",
+    "S_g_hb",
+    "S_g_hs",
+    "X_st",
+    "X_heater",
+    "X_cond",
+    "X_conv",
+    "X_rad_rs",
+    "X_rad_hs",
+    "X_c_hb",
+    "X_c_hs",
+]
+
+
+def _last_sample(heater):
+    return {name: (heater.time if name == "time" else getattr(heater, f"{name}_list"))[-1] for name in _FIELDS}
+
+
+def test_every_stored_history_is_a_checked_sample_field():
+    """A history added later must be added to the checked sample as well."""
+    heater = ElectricHeater()
+    heater.dt = 3600.0
+    heater.system_update()
+    from enex_analysis.components.electric_heater import _SAMPLE_FORMULAS
+
+    histories = {name.removesuffix("_list") for name in vars(heater) if name.endswith("_list")} | {"time"}
+    assert histories == set(_FIELDS) == set(_SAMPLE_FORMULAS)
+    assert list(_SAMPLE_FORMULAS) == _FIELDS
+
+
+@pytest.mark.parametrize("field", _FIELDS)
+@pytest.mark.parametrize("value", [math.inf, -math.inf, math.nan])
+def test_each_stored_value_of_a_step_is_checked_by_name(field, value):
+    """Every value a step stores is checked before the sample is appended, and the message names it."""
+    from enex_analysis.components.electric_heater import _SAMPLE_FORMULAS
+
+    heater = ElectricHeater()
+    heater.dt = 3600.0
+    heater.system_update()
+    sample = _last_sample(heater) | {field: value}
+    lengths = {name: len(values) for name, values in _histories(heater).items()}
+    with pytest.raises(ValueError, match=re.escape(f"ElectricHeater: {field} = {_SAMPLE_FORMULAS[field]} = {value!r}")):
+        heater._require_finite_sample(sample, 7, 344.0)
+    assert {name: len(values) for name, values in _histories(heater).items()} == lengths
+
+
+_BALANCE_TERMS = [
+    "the storage term C*V/dt * T_hb",
+    "the conduction term A*K_cond * T_hs",
+    "the body balance E_heater + C*V/dt * T_hb + A*K_cond * T_hs",
+    "the body temperature (E_heater + C*V/dt * T_hb + A*K_cond * T_hs) / (C*V/dt + A*K_cond)",
+    "the conduction heat A*K_cond * (T_hb - T_hs)",
+    "the convection heat A*h * (T_hs - T_a_room)",
+    "the net radiation A*eps_hs*eps_rs*sigma * (T_mr - T_hs)*(T_mr + T_hs)*(T_mr**2 + T_hs**2)",
+    "the surface balance residual (conduction heat + net radiation - convection heat)",
+]
+
+
+@pytest.mark.parametrize(("position", "label"), list(enumerate(_BALANCE_TERMS)))
+def test_each_term_of_the_surface_balance_is_named_when_it_is_the_first_that_is_not_finite(position, label):
+    """The terms of a balance evaluation are reported in the order they are computed: the first non-finite one is
+    where float64 failed, and every later term only inherits it."""
+    heater = ElectricHeater()
+    heater.dt = 3600.0
+    heater.system_update()
+    terms = [1.0] * len(_BALANCE_TERMS)
+    terms[position:] = [math.inf] * (len(_BALANCE_TERMS) - position)
+    with pytest.raises(ValueError, match=re.escape(f"ElectricHeater: {label} = ")) as raised:
+        heater._surface_balance_failure(tuple(terms), 300.0, 1.0, 2.0, 299.0, 1e-7, 288.15, "in step 4, here")
+    assert str(raised.value).count("is not a finite float64 in step 4, here, for ") == 1
+
+
+def test_an_overflow_inside_the_net_radiation_is_named_as_that_term():
+    """Python float powers raise OverflowError where products give inf (``T_hs**2`` above 1.3e154 K)."""
+    heater = ElectricHeater()
+    heater.dt = 3600.0
+    heater.system_update()
+    error = OverflowError((34, "Result too large"))
+    terms = (1.0, 1.0, 1.0, 1.0, 1.0, 1.0, error, None)
+    with pytest.raises(ValueError, match=re.escape(f"{_BALANCE_TERMS[6]} = ")) as raised:
+        heater._surface_balance_failure(terms, 300.0, 1.0, 2.0, 299.0, 1e-7, 288.15, "in step 4, here")
+    assert "= OverflowError ((34, 'Result too large')) is not a finite float64 in step 4, here" in str(raised.value)
+
+
+def test_a_steady_run_whose_exergy_ratio_is_not_finite_is_not_a_success(monkeypatch):
+    """``X_eff`` divides the gross outward exergy by ``E_heater``.  No ordinary input was found where that alone
+    overflows (the stored ``X_c_hs`` overflows first with the same sum), so the tolerances are opened to stop after
+    one step of a 5e-324 W heater whose gross exergy is a few watts."""
+    import enex_analysis.components.electric_heater as module
+
+    monkeypatch.setattr(module, "_STORAGE_RTOL", math.inf)
+    monkeypatch.setattr(module, "_BODY_RTOL", math.inf)
+    heater = ElectricHeater()
+    heater.E_heater = 5e-324
+    with pytest.raises(ValueError, match=re.escape("X_eff = (X_rad_hs + X_conv) / X_heater = (")) as raised:
+        heater.system_update()
+    assert "W) / 5e-324 W = inf is not a finite float64 after the steady step 1" in str(raised.value)
+    assert not hasattr(heater, "X_eff")
+    _assert_complete_samples(heater, 1)
 
 
 # --- the convection correlation's range ------------------------------------------------

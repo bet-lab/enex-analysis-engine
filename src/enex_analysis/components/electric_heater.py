@@ -28,6 +28,47 @@ _MAX_STEPS = 10000
 # runs of the review grid (1.19e-9 of E_heater, 1 W with dt = 30 s).
 _BODY_RTOL = 1e-7
 
+# Every value a step stores in its sample, with how it is computed (for the message when one is not finite).
+_SAMPLE_FORMULAS = {
+    "time": "(k + 1) * dt",
+    "T_hb": "(E_heater + C*V/dt * T_hb_old + A*K_cond * T_hs) / (C*V/dt + A*K_cond)",
+    "T_hs": "the root of the surface balance",
+    "E_heater": "E_heater",
+    "Q_st": "C*V * (T_hb - T_hb_old) / dt",
+    "Q_cond": "A*K_cond * (T_hb - T_hs)",
+    "Q_conv": "A*h * (T_hs - T_a_room)",
+    "Q_rad_hs": "A*eps_hs*eps_rs*sigma * (T_hs**4 - T0**4)",
+    "Q_rad_rs": "A*eps_hs*eps_rs*sigma * (T_mr**4 - T0**4)",
+    "S_st": "C*V * ln(T_hb / T_hb_old) / dt",
+    "S_heater": "0",
+    "S_cond": "Q_cond / T_hb",
+    "S_conv": "Q_conv / T_hs",
+    "S_rad_rs": "4/3 * A*eps_hs*eps_rs*sigma * (T_mr**3 - T0**3)",
+    "S_rad_hs": "4/3 * A*eps_hs*eps_rs*sigma * (T_hs**3 - T0**3)",
+    "S_g_hb": "S_st + S_cond - S_heater",
+    "S_g_hs": "S_rad_hs + S_conv - S_cond - S_rad_rs",
+    "X_st": "Q_st - T0 * S_st",
+    "X_heater": "E_heater",
+    "X_cond": "Q_cond - T0 * S_cond",
+    "X_conv": "Q_conv - T0 * S_conv",
+    "X_rad_rs": "Q_rad_rs - T0 * S_rad_rs",
+    "X_rad_hs": "Q_rad_hs - T0 * S_rad_hs",
+    "X_c_hb": "-(X_st + X_cond - X_heater)",
+    "X_c_hs": "-(X_rad_hs + X_conv - X_cond - X_rad_rs)",
+}
+
+
+def _trial_point(T_hs, who, lower, upper):
+    """Which evaluation of a step's surface balance ``T_hs`` was, for messages."""
+    if who == "bracket":
+        return f"the upper end of the surface bracket [{lower!r}, {upper!r}] K"
+    if who == "widened":
+        return f"the upper end of the surface bracket widened to [{lower!r}, {upper!r}] K"
+    if T_hs in (lower, upper):
+        end = "lower" if T_hs == lower else "upper"
+        return f"the {end} end of the surface bracket [{lower!r}, {upper!r}] K, as Brent's method takes it"
+    return f"a point of Brent's method inside the surface bracket [{lower!r}, {upper!r}] K"
+
 
 @dataclass
 class ElectricHeater:
@@ -163,18 +204,35 @@ class ElectricHeater:
         only a NaN at its bracket point.  A finite input that still overflows
         float64 where Python raises (``T0 = 1e100`` °C to the fourth power,
         ``D = 5e-324`` dividing by zero) raises :class:`ValueError` listing the
-        inputs.  A coefficient can be finite while its product with a
-        temperature is not: before Brent's method runs, every step checks the
-        storage term ``C*V/dt * T_hb``, the conduction term ``A*K_cond * T_hs``,
-        their sum with ``E_heater`` and the conduction heat at the ends of its
-        surface bracket, and the first that is not finite raises
-        :class:`ValueError` naming that term, its factors and its inputs (``dt =
-        1e-302`` s: ``C*V/dt = 1.56e306`` W/K times 293.15 K; ``k = 1e303`` W/mK:
-        ``A*K_cond = 6.4e305`` W/K times 287.15 K; both used to end in Brent's
-        "function value ... is NaN").  A ``dt`` whose timestamp ``(k + 1) * dt`` overflows (``dt =
-        1e308`` returned ``time = inf``) raises it before step ``k`` runs.  A
-        sample, timestamp included, is appended to every history only when its
-        step is complete, so the histories always have equal lengths.
+        inputs.  A coefficient can be finite while a term of the balance is
+        not, so every evaluation of the surface balance, at the ends of the
+        surface bracket, while the bracket is widened and at every point of
+        Brent's method, checks its terms: the storage term ``C*V/dt * T_hb``,
+        the conduction term ``A*K_cond * T_hs``, their sum with ``E_heater``,
+        the body temperature, the conduction heat, the convection heat, the net
+        radiation and the residual.  The first that is not finite raises
+        :class:`ValueError` naming the step, the trial surface temperature and
+        which evaluation it was, the term, its factors and its inputs, so
+        Brent's method never receives a NaN (``dt = 1e-302`` s: ``C*V/dt =
+        1.56e306`` W/K times 293.15 K; ``k = 1e303`` W/mK: ``A*K_cond =
+        6.4e305`` W/K times 294.15 K; ``W = 1e306`` m with ``k = c = 1e-5`` and
+        100 °C: the convection heat at 333.15 K, a point inside the bracket;
+        all used to end in Brent's "function value ... is NaN").  The steady
+        surface balance after each step is checked the same way.  A ``dt``
+        whose timestamp ``(k + 1) * dt`` overflows (``dt = 1e308`` returned
+        ``time = inf``) raises it before step ``k`` runs.  Every value a step
+        stores (temperatures, energy, entropy and exergy rates, gross radiation
+        included) must be finite before its sample is appended; otherwise
+        :class:`ValueError` names the step and the value, and nothing of that
+        step is stored (``c = 1e304``, ``D = 1`` m, ``dt = 1e307`` s: ``C*V``
+        times the temperature change overflows before the division by ``dt``,
+        so ``Q_st`` is inf although the storage power is 346.42 W; ``W =
+        2e306`` m with ``E_heater = 2e306`` W: the gross radiation ``Q_rad_hs``
+        is inf).  Both used to return a success with infinite rates in the
+        history and, for the second, ``X_eff = nan``.  ``X_eff`` must be finite
+        as well before the march returns.  So a sample, timestamp included, is
+        appended to every history only when its step is complete, and the
+        histories always have equal lengths.
 
         Steady state is decided from powers.  The tolerances are fractions of
         ``E_heater``, so their scale does not depend on ``dt`` (the old ones
@@ -424,51 +482,105 @@ class ElectricHeater:
                     "the inputs are beyond what float64 can represent in the balance"
                 )
 
-    def _require_representable_step(self, a, b, T_hb_old, ends, step):
-        """Raise :class:`ValueError` naming the first term of step ``step + 1`` that overflows float64.
+    def _step_origin(self, step, T_hb_old):
+        """Where step ``step`` starts, for messages: the initial state for step 1, else the body temperature."""
+        if step == 1:
+            return f"in step 1, from the initial state T_init = {self.T_init!r} °C = {T_hb_old!r} K"
+        return f"in step {step}, from the body at {T_hb_old!r} K"
 
-        The body balance meets the storage coefficient ``a = C*V/dt`` with the body temperature
-        ``T_hb_old`` and the conduction coefficient ``b = A*K_cond`` with the surface temperature.  Each
-        coefficient can be finite while its product with an ordinary absolute temperature is not
-        (``dt = 1e-302`` s: ``C*V/dt = 1.56e306`` W/K; ``k = 1e303`` W/mK: ``A*K_cond = 6.4e305`` W/K), and
-        Brent's method then reported only a NaN at a bracket point.  The terms are linear in the surface
-        temperature, so checking them at the bracket ``ends`` covers every point Brent's method evaluates.
+    def _raise_first_non_finite(self, terms, where):
+        """Raise :class:`ValueError` for the first of ``terms`` that is not a finite float.
+
+        ``terms`` holds ``(label, factors, value, input names)`` in the order the balance computes them, so the
+        first non-finite one is where float64 failed; every later term only inherits it.  A value may be the
+        :class:`OverflowError` that Python float powers raise instead of returning inf.
         """
-        storage = ("c", "rho", "H", "W", "D", "dt")
-        conduction = ("H", "W", "k", "D")
-        if step == 0:
-            where = f"in step 1, from the initial state T_init = {self.T_init!r} °C = {T_hb_old!r} K"
-        else:
-            where = f"in step {step + 1}, from the body at {T_hb_old!r} K"
-        stored = a * T_hb_old
-        terms = [("the storage term C*V/dt * T_hb", f"{a!r} W/K * {T_hb_old!r} K", stored, storage)]
-        for T_hs in ends:
-            conducted = b * T_hs
-            numerator = self.E_heater + stored + conducted
-            T_hb = numerator / (a + b)
-            terms += [
-                ("the conduction term A*K_cond * T_hs", f"{b!r} W/K * {T_hs!r} K", conducted, conduction),
-                (
-                    "the body balance E_heater + C*V/dt * T_hb + A*K_cond * T_hs",
-                    f"{self.E_heater!r} W + {stored!r} W + {conducted!r} W",
-                    numerator,
-                    ("E_heater",) + storage + ("k",),
-                ),
-                (
-                    "the conduction heat A*K_cond * (T_hb - T_hs)",
-                    f"{b!r} W/K * ({T_hb!r} K - {T_hs!r} K)",
-                    b * (T_hb - T_hs),
-                    storage + ("k", "E_heater"),
-                ),
-            ]
-        for label, product, value, names in terms:
-            if not math.isfinite(value):
+        for label, factors, value, names in terms:
+            if isinstance(value, OverflowError) or not math.isfinite(value):
+                shown = f"OverflowError ({value})" if isinstance(value, OverflowError) else repr(value)
                 inputs = ", ".join(f"{name}={getattr(self, name)!r}" for name in names)
                 raise ValueError(
-                    f"ElectricHeater: {label} = {product} = {value!r} overflows float64 {where} (surface bracket "
-                    f"ends {', '.join(f'{end!r}' for end in ends)} K) for {inputs}; the inputs are beyond what "
-                    "float64 can represent in the balance"
+                    f"ElectricHeater: {label} = {factors} = {shown} is not a finite float64 {where}, for {inputs}"
                 )
+        raise AssertionError("a non-finite balance has a non-finite term")  # pragma: no cover
+
+    def _require_finite_sample(self, sample, step, T_hb_old):
+        """Raise :class:`ValueError` naming the first value of step ``step``'s ``sample`` that is not finite.
+
+        The step's balance can be finite while a stored value is not: ``Q_st`` multiplies ``C*V`` by the
+        temperature change before dividing by ``dt`` (``c = 1e304``, ``D = 1`` m, ``dt = 1e307`` s: inf, while the
+        storage power is 346.42 W), and the gross radiation ``Q_rad_hs`` grows with the area (``W = 2e306`` m).
+        """
+        for name, value in sample.items():
+            if not math.isfinite(value):
+                inputs = ", ".join(f"{item}={getattr(self, item)!r}" for item in self._SCALAR_INPUTS)
+                raise ValueError(
+                    f"ElectricHeater: {name} = {_SAMPLE_FORMULAS[name]} = {value!r} is not a finite float64 "
+                    f"{self._step_origin(step, T_hb_old)} (body {sample['T_hb']!r} K, surface {sample['T_hs']!r} K "
+                    f"at the end of the step), so the step's sample is not stored, for {inputs}"
+                )
+
+    def _surface_balance(self, T_hs, a, b, T_hb_old, net_radiation):
+        """Terms of a step's surface balance at trial surface ``T_hs`` and its residual [W].
+
+        Returns ``(stored, conducted, numerator, T_hb, q_cond, q_conv, q_net, residual)`` in the order they are
+        computed; the residual is ``q_cond + q_net - q_conv``, the body temperature ``T_hb = (E_heater + a*T_hb_old
+        + b*T_hs) / (a + b)`` with ``a = C*V/dt`` and ``b = A*K_cond``.  When a Python float power in the net
+        radiation raises :class:`OverflowError`, ``q_net`` is that error and the residual is ``None``.
+        """
+        stored = a * T_hb_old
+        conducted = b * T_hs
+        numerator = self.E_heater + stored + conducted
+        T_hb = numerator / (a + b)
+        q_cond = b * (T_hb - T_hs)
+        q_conv = self.A * self.h_cp * (T_hs - self.T_a_room_K)
+        try:
+            q_net = net_radiation(T_hs)
+        except OverflowError as error:
+            return stored, conducted, numerator, T_hb, q_cond, q_conv, error, None
+        return stored, conducted, numerator, T_hb, q_cond, q_conv, q_net, q_cond + q_net - q_conv
+
+    def _surface_balance_failure(self, terms, T_hs, a, b, T_hb_old, rad, T_mr, where):
+        """Raise :class:`ValueError` for the first term of ``_surface_balance`` that is not finite."""
+        stored, conducted, numerator, T_hb, q_cond, q_conv, q_net, residual = terms
+        storage = ("c", "rho", "H", "W", "D", "dt")
+        body = ("E_heater",) + storage + ("k",)
+        named = [
+            ("the storage term C*V/dt * T_hb", f"{a!r} W/K * {T_hb_old!r} K", stored, storage),
+            ("the conduction term A*K_cond * T_hs", f"{b!r} W/K * {T_hs!r} K", conducted, ("H", "W", "k", "D")),
+            (
+                "the body balance E_heater + C*V/dt * T_hb + A*K_cond * T_hs",
+                f"{self.E_heater!r} W + {stored!r} W + {conducted!r} W",
+                numerator,
+                body,
+            ),
+            (
+                "the body temperature (E_heater + C*V/dt * T_hb + A*K_cond * T_hs) / (C*V/dt + A*K_cond)",
+                f"{numerator!r} W / {a + b!r} W/K",
+                T_hb,
+                body,
+            ),
+            ("the conduction heat A*K_cond * (T_hb - T_hs)", f"{b!r} W/K * ({T_hb!r} K - {T_hs!r} K)", q_cond, body),
+            (
+                "the convection heat A*h * (T_hs - T_a_room)",
+                f"{self.A!r} m2 * {self.h_cp!r} W/m2K * ({T_hs!r} K - {self.T_a_room_K!r} K)",
+                q_conv,
+                ("H", "W", "T_a_room"),
+            ),
+            (
+                "the net radiation A*eps_hs*eps_rs*sigma * (T_mr - T_hs)*(T_mr + T_hs)*(T_mr**2 + T_hs**2)",
+                f"{rad!r} W/K4 * ({T_mr!r} K - {T_hs!r} K)*({T_mr!r} K + {T_hs!r} K)*({T_mr!r}**2 + {T_hs!r}**2) K2",
+                q_net,
+                ("H", "W", "epsilon_hs", "epsilon_rs", "T_mr"),
+            ),
+            (
+                "the surface balance residual (conduction heat + net radiation - convection heat)",
+                f"{q_cond!r} W + {q_net!r} W - {q_conv!r} W",
+                residual,
+                self._SCALAR_INPUTS,
+            ),
+        ]
+        self._raise_first_non_finite(named, where)
 
     def _march(self):
         """Derive the conductances and march the body and surface to steady state (see ``system_update``)."""
@@ -566,90 +678,137 @@ class ElectricHeater:
 
             self.h_cp = h_next
             T_hb_old = self.T_hb
+            step = index + 1
 
-            # T_hb = (E + a*T_hb_old + b*T_hs) / (a + b).
-            def body_temperature(T_hs, a=a, b=b, T_hb_old=T_hb_old):
-                return (self.E_heater + a * T_hb_old + b * T_hs) / (a + b)
+            def surface_residual(T_hs, evaluation, a=a, b=b, T_hb_old=T_hb_old, step=step):
+                """Surface balance residual at trial ``T_hs``; a term that is not finite is a named ValueError.
 
-            def surface_residual(T_hs, b=b, body_temperature=body_temperature):
-                q_cond = b * (body_temperature(T_hs) - T_hs)
-                q_conv = self.A * self.h_cp * (T_hs - self.T_a_room_K)
-                return q_cond + net_radiation(T_hs) - q_conv
+                ``evaluation`` is ``(who, lower, upper)``: ``who`` is "bracket" or "widened" for the upper end that
+                the bracket loop tests, "brent" for Brent's method.
+                """
+                terms = self._surface_balance(T_hs, a, b, T_hb_old, net_radiation)
+                residual = terms[-1]
+                # A non-finite term makes the residual non-finite (or None): float64 has no operation here that
+                # turns inf or NaN back into a finite number, so one test covers every term.
+                if residual is None or not math.isfinite(residual):
+                    where = (
+                        f"{self._step_origin(step, T_hb_old)}, where the surface balance was evaluated at the trial "
+                        f"surface temperature {T_hs!r} K ({_trial_point(T_hs, *evaluation)})"
+                    )
+                    self._surface_balance_failure(terms, T_hs, a, b, T_hb_old, rad, T_mr, where)
+                return residual
 
             # The residual decreases strictly with T_hs, so the root is unique.
             lower = min(T_hb_old, self.T_a_room_K, T_mr) - 1.0
             upper = max(T_hb_old, self.T_a_room_K, T_mr) + 1.0
-            self._require_representable_step(a, b, T_hb_old, (lower, upper), index)
-            while surface_residual(upper) > 0:
+            who = "bracket"
+            while surface_residual(upper, (who, lower, upper)) > 0:
                 upper += 2 * (upper - lower)
-                self._require_representable_step(a, b, T_hb_old, (upper,), index)
-            T_hs_new = brentq(surface_residual, lower, upper, xtol=1e-12, rtol=4 * np.finfo(float).eps)
-            self.T_hb_next, self.T_hs = body_temperature(T_hs_new), T_hs_new
-            self.T_hb_old = T_hb_old
-
-            # Temperature update
-            self.T_hb = self.T_hb_next
+                who = "widened"
+            T_hs_new = brentq(
+                lambda T_hs, ends=(lower, upper): surface_residual(T_hs, ("brent", *ends)),
+                lower,
+                upper,
+                xtol=1e-12,
+                rtol=4 * np.finfo(float).eps,
+            )
+            # The body temperature of the root: E_heater + a*T_hb_old + b*T_hs over a + b, as in the residual.
+            T_hb = self._surface_balance(T_hs_new, a, b, T_hb_old, net_radiation)[3]
+            T_hs = T_hs_new
 
             # Energy [W]
-            self.Q_st = self.C * self.V * (self.T_hb - self.T_hb_old) / self.dt
-            self.Q_cond = self.A * self.K_cond * (self.T_hb - self.T_hs)
-            self.Q_conv = self.A * self.h_cp * (self.T_hs - self.T_a_room_K)
-            self.Q_rad_hs = rad * (self.T_hs**4 - T0**4)
+            Q_st = self.C * self.V * (T_hb - T_hb_old) / self.dt
+            Q_cond = self.A * self.K_cond * (T_hb - T_hs)
+            Q_conv = self.A * self.h_cp * (T_hs - self.T_a_room_K)
+            Q_rad_hs = rad * (T_hs**4 - T0**4)
 
             # Entropy balance [W/K]
-            self.S_st = self.C * self.V * math.log(self.T_hb / self.T_hb_old) / self.dt
-            self.S_heater = 0.0  # electricity carries no entropy
-            self.S_cond = self.Q_cond / self.T_hb
-            self.S_conv = self.Q_conv / self.T_hs
-            self.S_rad_hs = 4 / 3 * rad * (self.T_hs**3 - T0**3)
-            self.S_g_hb = self.S_st + self.S_cond - self.S_heater
-            self.S_g_hs = self.S_rad_hs + self.S_conv - self.S_cond - self.S_rad_rs
+            S_st = self.C * self.V * math.log(T_hb / T_hb_old) / self.dt
+            S_heater = 0.0  # electricity carries no entropy
+            S_cond = Q_cond / T_hb
+            S_conv = Q_conv / T_hs
+            S_rad_hs = 4 / 3 * rad * (T_hs**3 - T0**3)
+            S_g_hb = S_st + S_cond - S_heater
+            S_g_hs = S_rad_hs + S_conv - S_cond - self.S_rad_rs
 
             # Exergy balance [W]: X = Q - T0 * S for every flow
-            self.X_st = self.Q_st - T0 * self.S_st
-            self.X_heater = self.E_heater
-            self.X_cond = self.Q_cond - T0 * self.S_cond
-            self.X_conv = self.Q_conv - T0 * self.S_conv
-            self.X_rad_rs = self.Q_rad_rs - T0 * self.S_rad_rs
-            self.X_rad_hs = self.Q_rad_hs - T0 * self.S_rad_hs
-            self.X_c_hb = -(self.X_st + self.X_cond - self.X_heater)
-            self.X_c_hs = -(self.X_rad_hs + self.X_conv - self.X_cond - self.X_rad_rs)
+            X_st = Q_st - T0 * S_st
+            X_heater = self.E_heater
+            X_cond = Q_cond - T0 * S_cond
+            X_conv = Q_conv - T0 * S_conv
+            X_rad_rs = self.Q_rad_rs - T0 * self.S_rad_rs
+            X_rad_hs = Q_rad_hs - T0 * S_rad_hs
+            X_c_hb = -(X_st + X_cond - X_heater)
+            X_c_hs = -(X_rad_hs + X_conv - X_cond - X_rad_rs)
 
-            # The completed sample, appended to every history at once.
-            self.time.append(timestamp)
-            self.T_hb_list.append(self.T_hb)
-            self.T_hs_list.append(self.T_hs)
-
-            self.E_heater_list.append(self.E_heater)
-            self.Q_st_list.append(self.Q_st)
-            self.Q_cond_list.append(self.Q_cond)
-            self.Q_conv_list.append(self.Q_conv)
-            self.Q_rad_hs_list.append(self.Q_rad_hs)
-            self.Q_rad_rs_list.append(self.Q_rad_rs)
-
-            self.S_st_list.append(self.S_st)
-            self.S_heater_list.append(self.S_heater)
-            self.S_cond_list.append(self.S_cond)
-            self.S_conv_list.append(self.S_conv)
-            self.S_rad_rs_list.append(self.S_rad_rs)
-            self.S_rad_hs_list.append(self.S_rad_hs)
-            self.S_g_hb_list.append(self.S_g_hb)
-            self.S_g_hs_list.append(self.S_g_hs)
-
-            self.X_st_list.append(self.X_st)
-            self.X_heater_list.append(self.X_heater)
-            self.X_cond_list.append(self.X_cond)
-            self.X_conv_list.append(self.X_conv)
-            self.X_rad_rs_list.append(self.X_rad_rs)
-            self.X_rad_hs_list.append(self.X_rad_hs)
-            self.X_c_hb_list.append(self.X_c_hb)
-            self.X_c_hs_list.append(self.X_c_hs)
+            # The completed sample: every value is checked before any history grows, and then appended to every
+            # history at once; a value that is not finite leaves the model as it was before the step.
+            sample = {
+                "time": timestamp,
+                "T_hb": T_hb,
+                "T_hs": T_hs,
+                "E_heater": self.E_heater,
+                "Q_st": Q_st,
+                "Q_cond": Q_cond,
+                "Q_conv": Q_conv,
+                "Q_rad_hs": Q_rad_hs,
+                "Q_rad_rs": self.Q_rad_rs,
+                "S_st": S_st,
+                "S_heater": S_heater,
+                "S_cond": S_cond,
+                "S_conv": S_conv,
+                "S_rad_rs": self.S_rad_rs,
+                "S_rad_hs": S_rad_hs,
+                "S_g_hb": S_g_hb,
+                "S_g_hs": S_g_hs,
+                "X_st": X_st,
+                "X_heater": X_heater,
+                "X_cond": X_cond,
+                "X_conv": X_conv,
+                "X_rad_rs": X_rad_rs,
+                "X_rad_hs": X_rad_hs,
+                "X_c_hb": X_c_hb,
+                "X_c_hs": X_c_hs,
+            }
+            self._require_finite_sample(sample, step, T_hb_old)
+            self.T_hb_old, self.T_hb_next, self.T_hb, self.T_hs = T_hb_old, T_hb, T_hb, T_hs
+            for name, value in sample.items():
+                if name != "time":
+                    setattr(self, name, value)
+                getattr(self, name if name == "time" else f"{name}_list").append(value)
 
             index += 1
             # The coefficient at the surface temperature just reached: the next step uses it, and the steady
             # surface balance is checked with it (criterion 3 of ``system_update``).
             h_next = self._convection_coefficient(self.T_hs, index)
-            steady_residual = self.E_heater + net_radiation(self.T_hs) - self.A * h_next * (self.T_hs - self.T_a_room_K)
+            q_net = net_radiation(self.T_hs)
+            q_conv = self.A * h_next * (self.T_hs - self.T_a_room_K)
+            steady_residual = self.E_heater + q_net - q_conv
+            if not math.isfinite(steady_residual):
+                self._raise_first_non_finite(
+                    [
+                        (
+                            "the net radiation A*eps_hs*eps_rs*sigma * (T_mr**4 - T_hs**4)",
+                            f"{rad!r} W/K4 with T_mr = {T_mr!r} K and T_hs = {self.T_hs!r} K",
+                            q_net,
+                            ("H", "W", "epsilon_hs", "epsilon_rs", "T_mr"),
+                        ),
+                        (
+                            "the convection heat A*h * (T_hs - T_a_room)",
+                            f"{self.A!r} m2 * {h_next!r} W/m2K * ({self.T_hs!r} K - {self.T_a_room_K!r} K)",
+                            q_conv,
+                            ("H", "W", "T_a_room"),
+                        ),
+                        (
+                            "the steady surface balance residual E_heater + net radiation - convection heat",
+                            f"{self.E_heater!r} W + {q_net!r} W - {q_conv!r} W",
+                            steady_residual,
+                            self._SCALAR_INPUTS,
+                        ),
+                    ],
+                    f"in the steady surface test after step {index}, at the surface temperature {self.T_hs!r} K "
+                    f"that step reached, with its convection coefficient {h_next!r} W/m2K",
+                )
             stores_little = abs(self.Q_st) <= _STORAGE_RTOL * self.E_heater
             body_residual = abs(self.E_heater - self.Q_st - self.Q_cond)
             body_closes = body_residual <= body_tolerance
@@ -662,7 +821,20 @@ class ElectricHeater:
 
         # Gross outward exergy per electrical watt (see the system_update docstring); it counts
         # re-emitted room radiation, so it can exceed 1.  Net: (X_rad_hs + X_conv - X_rad_rs) / X_heater.
-        self.X_eff = (self.X_rad_hs + self.X_conv) / self.X_heater
+        X_eff = (self.X_rad_hs + self.X_conv) / self.X_heater
+        if not math.isfinite(X_eff):
+            self._raise_first_non_finite(
+                [
+                    (
+                        "X_eff = (X_rad_hs + X_conv) / X_heater",
+                        f"({self.X_rad_hs!r} W + {self.X_conv!r} W) / {self.X_heater!r} W",
+                        X_eff,
+                        self._SCALAR_INPUTS,
+                    )
+                ],
+                f"after the steady step {index}; the run is not returned as a success",
+            )
+        self.X_eff = X_eff
         self.energy_balance = {}
         self.energy_balance["heater body"] = {
             "in": {
