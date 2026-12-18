@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import brentq
 
+from .._exponent_range import product_quotient
 from .._inputs import as_python_floats, require_finite
 from ..tmhp import calc_util as cu
 from ..tmhp.constants import sigma
@@ -104,17 +105,14 @@ def _conduction_share(b, power, total):
     power`` is at most ``power``.  Below the smallest normal float ``w`` keeps few or no digits (``k = epsilon_hs =
     1e-21`` with ``dt = 1e-301`` s rounded it to the smallest subnormal and put the first surface 0.0115 K high), and
     neither ``b*power`` nor ``power/total`` underflows or overflows only with the value (``power/total`` overflows
-    for ``power = 1e300`` W over ``total = 3e-10`` W/K), so the value is assembled from the mantissas and binary
-    exponents of the three numbers and scaled once.  Then ``b/total`` is below 2.3e-308 and the value below 4.2 W:
-    it cannot overflow, and :func:`math.ldexp` rounds it into the subnormal range only where it is that small.
+    for ``power = 1e300`` W over ``total = 3e-10`` W/K), so the value is taken from :func:`product_quotient`.  Then
+    ``b/total`` is below 2.3e-308 and the value below 4.2 W: it cannot overflow, and it is rounded into the subnormal
+    range only where it is that small.
     """
     w = b / total
     if w >= sys.float_info.min:
         return w * power
-    b_mantissa, b_exponent = math.frexp(b)
-    power_mantissa, power_exponent = math.frexp(power)
-    total_mantissa, total_exponent = math.frexp(total)
-    return math.ldexp(b_mantissa * power_mantissa / total_mantissa, b_exponent + power_exponent - total_exponent)
+    return product_quotient(b, power, total)
 
 
 def _trial_point(T_hs, who, lower, upper):
@@ -507,7 +505,9 @@ class ElectricHeater:
                 f"by C*V/dt * ulp(T_hb) = {shift:.3g} W)"
             )
         if body_residual > body_tolerance and shift > body_tolerance:
-            equal_step = a * self.dt * spacing / body_tolerance
+            # C*V * ulp(T_hb) / limit from mantissas and exponents: a*dt*ulp(T_hb) underflowed to 0 s for c = 1e-318,
+            # dt = 1e-320 s and E_heater = 1e-15 W, whose step is 1.77e-308 s.
+            equal_step = product_quotient(self.C * self.V, spacing, body_tolerance)
             where = (
                 f"equals the limit at dt = {equal_step:.3g} s at this spacing"
                 if math.isfinite(equal_step)

@@ -6,6 +6,7 @@ the destructions exceeded T0*Sgen by 495 W (body) and 34 W (surface). A second
 """
 
 import math
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -741,6 +742,28 @@ def test_a_step_that_equals_the_body_limit_beyond_float64_is_not_given_as_a_fini
     assert message.endswith("would equal the limit only at a dt beyond the float64 range")
     assert f"stored power {abs(heater.Q_st):.3g} W, beyond float64 as a fraction of E_heater (limit 1e-06)" in message
     assert "inf" not in message
+
+
+def test_a_step_that_equals_the_body_limit_below_the_smallest_normal_float_is_given(monkeypatch):
+    """At ``c = 1e-318`` J/kgK, ``dt = 1e-320`` s and ``E_heater = 1e-15`` W the body balance limit is 1e-22 W and the
+    storage sensitivity 1.77e-10 W, so the step at which they are equal, ``C*V * ulp(T_hb) / 1e-22`` = 1.77e-308 s, is
+    a positive float64.  Formed as ``C*V/dt * dt * ulp(T_hb)`` the product underflowed first and the message gave ``dt
+    = 0 s``, a step the input check rejects.  The step is now assembled from mantissas and exponents (50 steps are
+    enough to reach the message)."""
+    import enex_analysis.components.electric_heater as module
+
+    monkeypatch.setattr(module, "_MAX_STEPS", 50)
+    heater = ElectricHeater()
+    heater.c = 1e-318
+    heater.dt = 1e-320
+    heater.E_heater = 1e-15
+    with pytest.raises(RuntimeError) as raised:
+        heater.system_update()
+    message = str(raised.value)
+    exact = Fraction(heater.C * heater.V) * Fraction(math.ulp(heater.T_hb)) / Fraction(1e-7 * heater.E_heater)
+    assert float(exact) == pytest.approx(1.77351e-308, rel=1e-5, abs=0)
+    assert message.endswith(f"equals the limit at dt = {float(exact):.3g} s at this spacing")
+    assert "dt = 0 s" not in message
 
 
 def _assert_storage_sensitivity(message: str, heater: ElectricHeater) -> None:
