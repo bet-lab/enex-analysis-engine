@@ -345,9 +345,10 @@ def direct_peak_totals(dt: int, capacity: float) -> dict[str, float]:
 def test_direct_gas_boiler_capacity_limits_each_draw_not_the_step_average(dt, capacity):
     """Without storage, a long step cannot spread a peak over its quiet part.
 
-    The full draw (1e-4 m3/s from 15 to 60 °C at the combustor, ~10.5 kW) for
-    30 min, then 20 % for 30 min.  A 9 kW burner falls short during the peak
-    only; averaging the draw over a 2 h step first (~3.2 kW) would hide that.
+    The full draw (1e-4 m3/s of 45 °C service water; the combustor heats its
+    2/3 share from 15 to 60 °C, 12.558 kW) for 30 min, then 20 % for 30 min.
+    A 9 kW burner falls short during the peak only (6,404,400 J unmet);
+    averaging the draw over a 2 h step first (3.7674 kW) would hide that.
     Every energy, flow and exergy total equals the 30 min (grid-aligned)
     reference for any step.
     """
