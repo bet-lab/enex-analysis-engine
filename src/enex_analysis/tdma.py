@@ -299,7 +299,8 @@ def _check_system(lower, main, upper, rhs, entry):
                 f"row {i} of the matrix: the coefficients are too large, their absolute sum "
                 + ("overflows" if row_sum == math.inf else f"{row_sum!r} is above")
                 + f" the conservative limit {_BOUND_MAX!r} (largest float / (1+u)^5, rounded down, "
-                "which keeps every rounded term of the a priori bound Gamma representable)"
+                "which keeps the norm term (1+u)^2 ||M||inf of the a priori bound Gamma representable; "
+                "the terms with the right-hand side are checked separately)"
             )
         if not margin > 0.0:
             raise ValueError(
@@ -325,7 +326,8 @@ def _check_system(lower, main, upper, rhs, entry):
         if not term <= _BOUND_MAX:
             raise ValueError(
                 f"the right-hand side is too large for the smallest row margin: the a priori bound term "
-                f"{label} = {term!r} with D = ||d||inf = {big!r}{' (it overflows)' if term == math.inf else ''} "
+                f"{label} = {term!r} with D = ||d||inf = {big!r}"
+                f"{' (its floating evaluation overflows)' if term == math.inf else ''} "
                 f"is above the conservative limit {_BOUND_MAX!r} (largest float / (1+u)^5, rounded down)"
             )
 

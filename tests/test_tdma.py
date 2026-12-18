@@ -724,10 +724,14 @@ def test_condition_guard_does_not_claim_the_bound_reaches_one():
 
 
 def test_row_sum_guard_is_one_correctly_rounded_sum():
-    """B + 2t, t = 0.375 ulp(B), rounds to B + ulp(B) > limit; summed left to right it stays at B."""
+    """B + 2t, t = 0.375 ulp(B), rounds to B + ulp(B) > limit; added one term at a time it stays at B.
+
+    ``(b + t) + t`` is the naive sequential sum; the built-in ``sum`` of floats is
+    compensated from CPython 3.12 on and would agree with ``fsum`` there.
+    """
     b = BOUND_MAX
     t = 0.375 * math.ulp(b)
-    assert sum([b, t, t]) == b and math.fsum([b, t, t]) > b
+    assert (b + t) + t == b and math.fsum([b, t, t]) > b
     with pytest.raises(ValueError, match="row 1 .*too large"):
         TDMA([t, 0.0], [b, b, b], [0.0, t], [1.0, 1.0, 1.0])
 
