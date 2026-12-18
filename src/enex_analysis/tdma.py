@@ -24,17 +24,45 @@ for the lower diagonal ``a`` and the upper diagonal ``c`` of an N×N matrix
 Any other combination of lengths (including one compact and one padded array)
 raises ``ValueError``.
 
-Singularity test. A matrix is treated as singular when LAPACK meets an exact
-zero pivot or when its estimated reciprocal condition number in the 1-norm,
-``rcond = 1 / (‖A‖₁ ‖A⁻¹‖₁)``, is below ``N · eps`` (``eps`` = 2.2e-16 for
+Singularity test. Each equation is first divided by the power of two nearest
+above its largest coefficient (row equilibration). This is exact in binary
+arithmetic, does not change the solution, and makes the test independent of
+the units of each equation: ``1e-310 · I x = 1e-310 · 1`` solves to ``x = 1``.
+The equilibrated matrix ``A`` is treated as singular when LAPACK meets an exact
+zero pivot or when its reciprocal condition number in the ∞-norm,
+``rcond = 1 / (‖A‖∞ ‖A⁻¹‖∞)``, is below ``N · eps`` (``eps`` = 2.2e-16 for
 float64). Partially pivoted LU has a backward error of order ``N · eps``, so
 the relative forward error of the computed solution is bounded by roughly
 ``N · eps / rcond``; below the threshold that bound exceeds one and no digit
-of the solution is guaranteed. LAPACK's expert drivers (``xGESVX``,
-``xGTSVX``) flag the same condition with ``eps`` alone.
+of the solution is guaranteed.
+
+``‖A⁻¹‖∞`` is not computed exactly (that would cost O(N²)). The test uses the
+largest of three lower bounds, each of which can only make ``rcond`` larger
+than the truth, never smaller, so a matrix whose true ``rcond`` passes is not
+rejected:
+
+1. LAPACK's Hager–Higham estimate (``dgtcon``/``dgecon``). It is usually
+   within a small factor of ``‖A⁻¹‖∞`` but can miss it by many orders of
+   magnitude, e.g. on exactly singular matrices whose null vector is
+   orthogonal to the estimator's probe vectors.
+2. The smallest pivot. With ``A = P L U``, ``|L| ≤ 1`` and unit diagonal,
+   subtracting ``u_kk · P L e_k e_kᵀ`` (∞-norm ``|u_kk|``) makes ``A``
+   singular, so ``‖A⁻¹‖∞ ≥ 1 / min_k |u_kk|``. A pivot at rounding level
+   flags a singular matrix even when the right-hand side lies in its range.
+3. The solution itself: ``‖A⁻¹‖∞ ≥ ‖x‖∞ / ‖d‖∞`` for ``d ≠ 0``. A singular
+   system without a solution makes LU return ``‖x‖ ≈ ‖d‖ / eps``.
+
+Remaining limitation: all three are lower bounds. A matrix whose true
+``rcond`` is below ``N · eps`` is still accepted when the estimate falls
+short, every computed pivot stays above rounding level and ``d`` lies (to
+rounding) in the range of ``A`` — a consistent, nearly singular system. The
+returned ``x`` then satisfies ``A x ≈ d`` to a small backward error but is
+not unique, and its components along the near null space are not reliable.
 """
 
 import numbers
+from collections.abc import Callable
+from typing import NamedTuple
 
 import numpy as np
 from scipy.linalg import lapack
@@ -68,12 +96,36 @@ def _integer_value(value, name):
     raise ValueError(f"{name} must be an integer, got {value!r}")
 
 
-def _real_vector(name, value):
-    """Return ``value`` as a float array, refusing complex input."""
-    arr = np.asarray(value)
-    if np.iscomplexobj(arr):
-        raise ValueError(f"TDMA argument {name} is complex; only real coefficients are supported")
-    return np.asarray(arr, dtype=float)
+def _real_array(name, value):
+    """Return ``value`` as a float array, or raise ValueError unless it holds only real numbers.
+
+    Complex input is refused before any cast, in every form NumPy would
+    otherwise reduce to its real part (with at most a ``ComplexWarning``) or
+    reject with an unrelated error: complex dtypes, Python ``complex`` and
+    NumPy complex scalars, also inside object arrays and lists. Object-array
+    items must be ``numbers.Real``; strings and other non-numeric values are
+    refused as well. Finiteness and shape are left to the caller.
+    """
+    try:
+        arr = np.asarray(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a real number or an array of real numbers, got {value!r}") from None
+    kind = arr.dtype.kind
+    if kind == "c":
+        raise ValueError(f"{name} is complex; only real values are supported")
+    if kind == "O":
+        for item in arr.flat:
+            if isinstance(item, numbers.Complex) and not isinstance(item, numbers.Real):
+                raise ValueError(f"{name} is complex; only real values are supported")
+            if not isinstance(item, numbers.Real):
+                raise ValueError(f"{name} must hold real numbers, got {item!r}")
+    elif kind not in "biuf":
+        raise ValueError(f"{name} must hold real numbers, got dtype {arr.dtype}")
+    # Every complex form has been refused above, so this cast never drops an imaginary part.
+    try:
+        return np.array(arr, dtype=float)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{name} must hold real numbers, got {value!r}") from None
 
 
 def _normalize_tridiagonal(a, b, c, d):
@@ -98,11 +150,11 @@ def _normalize_tridiagonal(a, b, c, d):
     Raises
     ------
     ValueError
-        If any argument is complex or not one-dimensional, N < 1, ``d`` does
-        not have length N, the off-diagonal lengths match neither convention,
-        or any used coefficient is not finite.
+        If any argument is complex, non-numeric or not one-dimensional,
+        N < 1, ``d`` does not have length N, the off-diagonal lengths match
+        neither convention, or any used coefficient is not finite.
     """
-    arrays = [_real_vector(name, x) for name, x in zip("abcd", (a, b, c, d), strict=True)]
+    arrays = [_real_array(f"TDMA argument {name}", x) for name, x in zip("abcd", (a, b, c, d), strict=True)]
     for name, arr in zip("abcd", arrays, strict=True):
         if arr.ndim != 1:
             raise ValueError(f"TDMA argument {name} must be one-dimensional, got shape {arr.shape}")
@@ -128,97 +180,173 @@ def _normalize_tridiagonal(a, b, c, d):
     return lower.copy(), main.copy(), upper.copy(), rhs.copy()
 
 
+def _equilibrate_rows(lower, main, upper, rhs, entry=None):
+    """Scale every equation by a power of two so that its largest coefficient lies in [0.5, 1).
+
+    Parameters
+    ----------
+    lower, main, upper, rhs : np.ndarray
+        Compact tri-diagonal system (lengths N-1, N, N-1, N).
+    entry : tuple, optional
+        ``(row, col, value)`` of one extra coefficient; it counts towards the
+        size of its row and is scaled with it.
+
+    Returns
+    -------
+    tuple
+        ``(lower, main, upper, rhs, value)`` scaled; ``value`` is None when
+        ``entry`` is None. Scaling by powers of two is exact unless a
+        coefficient underflows, which only happens to coefficients far below
+        ``eps`` times the largest one of their row.
+
+    Raises
+    ------
+    numpy.linalg.LinAlgError
+        If an equation has no non-zero coefficient (the matrix is singular).
+    """
+    row_max = np.abs(main)
+    row_max[1:] = np.maximum(row_max[1:], np.abs(lower))
+    row_max[:-1] = np.maximum(row_max[:-1], np.abs(upper))
+    if entry is not None:
+        row_max[entry[0]] = max(row_max[entry[0]], abs(entry[2]))
+    zero_rows = np.flatnonzero(row_max == 0.0)
+    if zero_rows.size:
+        raise np.linalg.LinAlgError(f"matrix is singular: row {int(zero_rows[0])} has no non-zero coefficient")
+    shift = -np.frexp(row_max)[1]
+    value = None if entry is None else float(np.ldexp(float(entry[2]), int(shift[entry[0]])))
+    # A right-hand side entry overflows only when |d_i| / max_j |A_ij| exceeds the
+    # float range, i.e. when the solution does too; the solve then reports it.
+    with np.errstate(over="ignore"):
+        scaled_rhs = np.ldexp(rhs, shift)
+    return (
+        np.ldexp(lower, shift[1:]),
+        np.ldexp(main, shift),
+        np.ldexp(upper, shift[:-1]),
+        scaled_rhs,
+        value,
+    )
+
+
+class _Factorization(NamedTuple):
+    """An LU factorization with what the singularity test needs.
+
+    ``solve(rhs, transpose=False)`` returns ``A⁻¹ rhs`` (or ``A⁻ᵀ rhs``); it
+    is None when LAPACK met an exact zero pivot. ``anorm`` is ``‖A‖∞``.
+    ``inverse_norm`` is the larger of the LAPACK estimate of ``‖A⁻¹‖∞`` and
+    the pivot bound ``1 / min_k |u_kk|`` (module docstring); both are lower
+    bounds on ``‖A⁻¹‖∞``. It is ``inf`` when the factorization failed.
+    """
+
+    solve: Callable[..., np.ndarray] | None
+    anorm: float
+    inverse_norm: float
+
+
+def _inverse_norm_from(rcond_estimate, anorm, pivots):
+    """Combine the LAPACK rcond estimate and the pivot bound into a lower bound on ``‖A⁻¹‖∞``."""
+    smallest_pivot = float(np.abs(pivots).min())
+    if not (rcond_estimate > 0.0 and smallest_pivot > 0.0):
+        return np.inf
+    return max(1.0 / (rcond_estimate * anorm), 1.0 / smallest_pivot)
+
+
+def _dense_factor(matrix):
+    """LU-factor a dense matrix with LAPACK ``dgetrf`` and bound ``‖A⁻¹‖∞`` from below (``dgecon``, pivots)."""
+    anorm = float(np.abs(matrix).sum(axis=1).max())
+    lu, piv, info = lapack.dgetrf(matrix)
+    if info != 0 or not anorm > 0.0:
+        return _Factorization(None, anorm, np.inf)
+    rcond, info = lapack.dgecon(lu, anorm, norm="I")
+    if info != 0:
+        return _Factorization(None, anorm, np.inf)
+
+    def solve(rhs, transpose=False):
+        return lapack.dgetrs(lu, piv, rhs, trans=int(transpose))[0]
+
+    return _Factorization(solve, anorm, _inverse_norm_from(float(rcond), anorm, np.diag(lu)))
+
+
 def _tridiagonal_dense(lower, main, upper):
     """Assemble the compact tri-diagonal matrix as a dense N×N array."""
     return np.diag(main) + np.diag(lower, -1) + np.diag(upper, 1)
 
 
-def _dense_factor(matrix):
-    """LU-factor a dense matrix with LAPACK ``dgetrf`` and estimate its 1-norm rcond.
-
-    Returns
-    -------
-    tuple
-        ``(solve, rcond, anorm)``. ``solve(rhs, transpose=False)`` returns
-        ``A⁻¹ rhs`` (or ``A⁻ᵀ rhs``); it is None when ``dgetrf`` met an exact
-        zero pivot, and ``rcond`` is then 0. ``anorm`` is ``‖A‖₁``.
-    """
-    anorm = float(np.abs(matrix).sum(axis=0).max())
-    lu, piv, info = lapack.dgetrf(matrix)
-    if info != 0 or not anorm > 0.0:
-        return None, 0.0, anorm
-    rcond, info = lapack.dgecon(lu, anorm)
-    if info != 0:
-        return None, 0.0, anorm
-    return (lambda rhs, transpose=False: lapack.dgetrs(lu, piv, rhs, trans=int(transpose))[0]), float(rcond), anorm
-
-
 def _tridiagonal_factor(lower, main, upper):
-    """LU-factor a compact tri-diagonal matrix and estimate its 1-norm rcond.
+    """LU-factor a compact tri-diagonal matrix and bound ``‖A⁻¹‖∞`` from below.
 
-    Uses LAPACK ``dgttrf`` (partial pivoting, O(N)) and ``dgtcon``. SciPy's
-    ``dgttrf`` wrapper rejects N < 3 (its second super-diagonal workspace has
-    length N-2), so 1×1 and 2×2 matrices go through ``dgetrf``/``dgecon``.
-
-    Returns
-    -------
-    tuple
-        ``(solve, rcond, anorm)`` as ``_dense_factor``.
+    Uses LAPACK ``dgttrf`` (partial pivoting, O(N)) and ``dgtcon``; the
+    pivots are the diagonal ``d`` of the returned ``U``. SciPy's ``dgttrf``
+    wrapper rejects N < 3 (its second super-diagonal workspace has length
+    N-2), so 1×1 and 2×2 matrices go through ``dgetrf``/``dgecon``.
     """
     n = main.size
     if n < 3:
         return _dense_factor(_tridiagonal_dense(lower, main, upper))
-    # 1-norm: column j holds upper[j-1], main[j] and lower[j].
-    anorm = float((np.abs(main) + np.r_[0.0, np.abs(upper)] + np.r_[np.abs(lower), 0.0]).max())
+    # ∞-norm: row i holds lower[i-1], main[i] and upper[i].
+    anorm = float((np.abs(main) + np.r_[np.abs(upper), 0.0] + np.r_[0.0, np.abs(lower)]).max())
     dl, d, du, du2, ipiv, info = lapack.dgttrf(lower, main, upper)
     if info != 0 or not anorm > 0.0:
-        return None, 0.0, anorm
-    rcond, info = lapack.dgtcon(dl, d, du, du2, ipiv, anorm)
+        return _Factorization(None, anorm, np.inf)
+    rcond, info = lapack.dgtcon(dl, d, du, du2, ipiv, anorm, norm="I")
     if info != 0:
-        return None, 0.0, anorm
-    return (
-        (lambda rhs, transpose=False: lapack.dgttrs(dl, d, du, du2, ipiv, rhs, trans="T" if transpose else "N")[0]),
-        float(rcond),
-        anorm,
-    )
+        return _Factorization(None, anorm, np.inf)
+
+    def solve(rhs, transpose=False):
+        return lapack.dgttrs(dl, d, du, du2, ipiv, rhs, trans="T" if transpose else "N")[0]
+
+    return _Factorization(solve, anorm, _inverse_norm_from(float(rcond), anorm, d))
 
 
-def _checked_solve(solve, rcond, rhs, what):
-    """Apply a factorization, or raise LinAlgError if it is singular to working precision."""
+def _with_solution_bound(inverse_norm, x, rhs):
+    """Raise a lower bound on ``‖A⁻¹‖∞`` with ``‖x‖∞ / ‖d‖∞`` for ``A x = d``, ``d ≠ 0``."""
+    rhs_norm = float(np.abs(rhs).max())
+    if rhs_norm > 0.0:
+        return max(inverse_norm, float(np.abs(x).max()) / rhs_norm)
+    return inverse_norm
+
+
+def _checked_solve(factorization, rhs, what):
+    """Apply a factorization, or raise LinAlgError if the matrix is singular to working precision."""
     n = rhs.size
     threshold = _singular_threshold(n)
-    if solve is None or not rcond >= threshold:
-        raise np.linalg.LinAlgError(
-            f"{what} is singular to working precision (reciprocal condition number {rcond:.3g} < N·eps = {threshold:.3g})"
-        )
+    solve, anorm, inverse_norm = factorization
+    if solve is None or not 1.0 / (anorm * inverse_norm) >= threshold:
+        raise np.linalg.LinAlgError(f"{what} is singular to working precision")
     x = np.array(solve(rhs), dtype=float).reshape(n)
     if not np.all(np.isfinite(x)):
         raise np.linalg.LinAlgError(f"{what} solve produced non-finite values")
+    rcond = 1.0 / (anorm * _with_solution_bound(inverse_norm, x, rhs))
+    if not rcond >= threshold:
+        raise np.linalg.LinAlgError(
+            f"{what} is singular to working precision "
+            f"(reciprocal condition number ≤ {rcond:.3g} < N·eps = {threshold:.3g})"
+        )
     return x
 
 
 def _solve_compact(lower, main, upper, rhs):
-    """Solve a validated compact tri-diagonal system with pivoted LU.
+    """Solve a validated compact tri-diagonal system with equilibrated, pivoted LU.
 
     Raises
     ------
     numpy.linalg.LinAlgError
         If the matrix is singular to working precision.
     """
-    solve, rcond, _ = _tridiagonal_factor(lower, main, upper)
-    return _checked_solve(solve, rcond, rhs, "tri-diagonal matrix")
+    lower, main, upper, rhs, _ = _equilibrate_rows(lower, main, upper, rhs)
+    return _checked_solve(_tridiagonal_factor(lower, main, upper), rhs, "tri-diagonal matrix")
 
 
 def TDMA(a, b, c, d):
     """Solve a tri-diagonal linear system ``A x = d``.
 
-    The matrix is factored with LAPACK's partially pivoted tri-diagonal LU
-    (``dgttrf``) and solved with ``dgttrs``, both O(N). For the diagonally
-    dominant matrices of implicit heat-balance schemes the result equals the
-    Thomas algorithm to rounding; unlike Thomas it stays accurate when a
-    pivot is small or zero. A matrix that is singular to working precision
-    (estimated 1-norm reciprocal condition number below ``N · eps``, see the
-    module docstring) raises instead of returning a meaningless solution.
+    The rows are equilibrated by powers of two, the matrix is factored with
+    LAPACK's partially pivoted tri-diagonal LU (``dgttrf``) and solved with
+    ``dgttrs``, all O(N). For the diagonally dominant matrices of implicit
+    heat-balance schemes the result equals the Thomas algorithm to rounding;
+    unlike Thomas it stays accurate when a pivot is small or zero. A matrix
+    that is singular to working precision (reciprocal ∞-norm condition number
+    below ``N · eps`` by the bounds in the module docstring) raises instead of
+    returning a meaningless solution.
 
     Reference: https://doi.org/10.1016/j.ijheatmasstransfer.2017.09.057
     [Appendix B - Eq.(B7)]
@@ -245,11 +373,14 @@ def TDMA(a, b, c, d):
     Raises
     ------
     ValueError
-        If an argument is complex or not one-dimensional, the lengths match
-        neither convention, the conventions of ``a`` and ``c`` differ, ``d``
-        has the wrong length, or a coefficient is not finite.
+        If an argument is complex (also inside an object array), non-numeric
+        or not one-dimensional, the lengths match neither convention, the
+        conventions of ``a`` and ``c`` differ, ``d`` has the wrong length, or
+        a coefficient is not finite.
     numpy.linalg.LinAlgError
-        If the matrix is singular to working precision.
+        If the matrix is singular to working precision. The test rests on
+        lower bounds of ``‖A⁻¹‖``; see the module docstring for the
+        nearly singular, consistent systems it can still accept.
     """
     return _solve_compact(*_normalize_tridiagonal(a, b, c, d))
 
@@ -266,27 +397,30 @@ def _apply_with_entry(lower, main, upper, row, col, value, x):
 def _sherman_morrison(lower, main, upper, rhs, row, col, value):
     """Off-band update by Sherman–Morrison, or None when it cannot be trusted.
 
-    Returns None if the tri-diagonal part is singular to working precision,
-    the updated matrix ``A' = A + value · e_row e_colᵀ`` may be (see below),
-    or the result does not satisfy the updated equations to a normwise
-    backward error of ``_RESIDUAL_TOL_FACTOR · N · eps``::
+    Works on an equilibrated system. With ``A y = d``, ``A z = e_row``,
+    ``Aᵀ w = e_col`` and ``δ = 1 + value · z[col]``, the updated matrix
+    ``A' = A + value · e_row e_colᵀ`` has ``A'⁻¹ = A⁻¹ - (value / δ) z wᵀ`` and
+    ``x = y - (value · y[col] / δ) z``. Returns None, so that the caller
+    falls back to dense LU, when any of these fails:
 
-        ‖A' x - d‖∞ ≤ tol · (‖A'‖∞ ‖x‖∞ + ‖d‖∞)
+    - ``A`` passes the singularity test of the module docstring, with the
+      extra lower bounds ``‖A⁻¹‖∞ ≥ ‖y‖∞/‖d‖∞``, ``‖z‖∞`` (column ``row`` of
+      ``A⁻¹``) and ``‖w‖₁`` (row ``col`` of ``A⁻¹``);
+    - ``A'`` passes it with ``‖A'⁻¹‖∞`` taken as the largest of
+      ``‖A⁻¹‖∞ + |value| ‖z‖∞ ‖w‖₁ / |δ|`` (an upper bound if the estimate of
+      ``‖A⁻¹‖∞`` were exact) and the lower bounds ``‖z‖∞ / |δ|``,
+      ``‖w‖₁ / |δ|`` (``A'⁻¹ e_row = z / δ``, ``e_colᵀ A'⁻¹ = wᵀ / δ``) and
+      ``‖x‖∞ / ‖d‖∞``. Rounding leaves ``δ`` near ``eps`` instead of 0 when
+      ``A'`` is singular; these bounds then exceed ``1 / (N eps ‖A'‖∞)``;
+    - ``x`` satisfies the updated equations to a normwise backward error of
+      ``_RESIDUAL_TOL_FACTOR · N · eps``::
 
-    With ``A z = e_row``, ``Aᵀ w = e_col`` and ``δ = 1 + value · z[col]``,
-    ``A'⁻¹ = A⁻¹ - (value / δ) z wᵀ``, so
-
-        ‖A'⁻¹‖₁ ≤ ‖A⁻¹‖₁ + |value| ‖z‖₁ ‖w‖∞ / |δ|.
-
-    The reciprocal condition number of ``A'`` implied by this bound must
-    reach ``N · eps``. The residual test alone cannot catch a singular
-    ``A'``: rounding leaves ``δ`` at about ``eps`` instead of 0, ``x`` grows
-    to about ``1/eps`` and the residual stays small relative to ``‖x‖``.
+          ‖A' x - d‖∞ ≤ tol · (‖A'‖∞ ‖x‖∞ + ‖d‖∞)
     """
     n = main.size
     threshold = _singular_threshold(n)
-    solve, rcond, anorm = _tridiagonal_factor(lower, main, upper)
-    if solve is None or not rcond >= threshold:
+    solve, anorm, inverse_norm = _tridiagonal_factor(lower, main, upper)
+    if solve is None:
         return None
     unit_row = np.zeros(n)
     unit_row[row] = 1.0
@@ -295,25 +429,34 @@ def _sherman_morrison(lower, main, upper, rhs, row, col, value):
     y = np.asarray(solve(rhs), dtype=float).reshape(n)
     z = np.asarray(solve(unit_row), dtype=float).reshape(n)
     w = np.asarray(solve(unit_col, transpose=True), dtype=float).reshape(n)
+    if not (np.all(np.isfinite(y)) and np.all(np.isfinite(z)) and np.all(np.isfinite(w))):
+        return None
+    z_norm = float(np.abs(z).max())
+    w_norm = float(np.abs(w).sum())
+    inverse_norm = max(_with_solution_bound(inverse_norm, y, rhs), z_norm, w_norm)
+    if not 1.0 / (anorm * inverse_norm) >= threshold:
+        return None
     denom = 1.0 + value * z[col]
     if not np.isfinite(denom) or denom == 0.0:
-        return None
-    inverse_norm = 1.0 / (rcond * anorm) + abs(value) * np.abs(z).sum() * np.abs(w).max() / abs(denom)
-    col_sums = np.abs(main)
-    col_sums[1:] += np.abs(upper)
-    col_sums[:-1] += np.abs(lower)
-    col_sums[col] += abs(value)
-    if not 1.0 / (col_sums.max() * inverse_norm) >= threshold:
         return None
     x = y - (value * y[col] / denom) * z
     if not np.all(np.isfinite(x)):
         return None
+    updated_inverse_norm = max(
+        inverse_norm + abs(value) * z_norm * w_norm / abs(denom),
+        z_norm / abs(denom),
+        w_norm / abs(denom),
+    )
+    updated_inverse_norm = _with_solution_bound(updated_inverse_norm, x, rhs)
     row_sums = np.abs(main)
     row_sums[:-1] += np.abs(upper)
     row_sums[1:] += np.abs(lower)
     row_sums[row] += abs(value)
+    updated_anorm = float(row_sums.max())
+    if not 1.0 / (updated_anorm * updated_inverse_norm) >= threshold:
+        return None
     residual = _apply_with_entry(lower, main, upper, row, col, value, x) - rhs
-    scale = row_sums.max() * np.abs(x).max() + np.abs(rhs).max()
+    scale = updated_anorm * np.abs(x).max() + np.abs(rhs).max()
     if np.abs(residual).max() > _RESIDUAL_TOL_FACTOR * threshold * scale:
         return None
     return x
@@ -324,13 +467,18 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
 
     The extra coefficient may lie anywhere in the matrix. Inside the band it is
     folded into the diagonals and the system is solved by ``TDMA``. Outside
-    the band the Sherman–Morrison identity is used (two tri-diagonal solves,
-    O(N)) when the tri-diagonal part is well conditioned, a bound on the
-    condition number of the updated matrix passes the ``N · eps`` test and
-    the result satisfies the updated equations to a backward error of order ``N · eps``. Otherwise — e.g. a
-    nearly singular tri-diagonal part whose update is well conditioned — the
-    updated matrix is assembled densely and solved with LAPACK ``dgetrf`` /
-    ``dgetrs`` after the ``N · eps`` reciprocal-condition test of ``TDMA``.
+    the band the rows are equilibrated and the Sherman–Morrison identity is
+    used (three tri-diagonal solves for ``y``, ``z`` and ``w``, O(N)) when the
+    tri-diagonal part and the updated matrix both pass the singularity test
+    of the module docstring and the result satisfies the updated equations to
+    a backward error of order ``N · eps`` (see ``_sherman_morrison``).
+    Otherwise — e.g. a singular tri-diagonal part whose update is well
+    conditioned — the updated matrix is assembled densely and solved with
+    LAPACK ``dgetrf``/``dgetrs`` under the same singularity test. That
+    fallback costs O(N²) memory and O(N³) time; a cyclic permutation matrix
+    (``b = 0``, ``a = 1``, extra coefficient 1 at ``(0, N-1)``) always takes
+    it. The closed-loop matrices of ``StratifiedTankTDMA`` are diagonally
+    dominant and stay on the O(N) path.
 
     Parameters
     ----------
@@ -353,15 +501,17 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
         As ``TDMA``, or if ``row``/``col`` are not integers in range or
         ``value`` is complex or not finite.
     numpy.linalg.LinAlgError
-        If the updated matrix is singular to working precision.
+        If the updated matrix is singular to working precision (with the
+        limitation stated in the module docstring).
     """
     lower, main, upper, rhs = _normalize_tridiagonal(a, b, c, d)
     n = main.size
     row, col = _integer_value(row, "row"), _integer_value(col, "col")
     if not (0 <= row < n and 0 <= col < n):
         raise ValueError(f"extra coefficient position ({row}, {col}) lies outside a {n}x{n} matrix")
-    if np.iscomplexobj(value):
-        raise ValueError("extra coefficient value is complex; only real coefficients are supported")
+    value = _real_array("extra coefficient value", value)
+    if value.ndim != 0:
+        raise ValueError(f"extra coefficient value must be a scalar, got shape {value.shape}")
     value = float(value)
     if not np.isfinite(value):
         raise ValueError("extra coefficient value must be finite")
@@ -374,13 +524,13 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     if col == row + 1:
         upper[row] += value
         return _solve_compact(lower, main, upper, rhs)
+    lower, main, upper, rhs, value = _equilibrate_rows(lower, main, upper, rhs, (row, col, value))
     x = _sherman_morrison(lower, main, upper, rhs, row, col, value)
     if x is not None:
         return x
     matrix = _tridiagonal_dense(lower, main, upper)
     matrix[row, col] += value
-    solve, rcond, _ = _dense_factor(matrix)
-    return _checked_solve(solve, rcond, rhs, "tri-diagonal matrix with the extra coefficient")
+    return _checked_solve(_dense_factor(matrix), rhs, "tri-diagonal matrix with the extra coefficient")
 
 
 def _add_loop_advection_terms(a, b, c, d, in_idx, out_idx, G_loop, Q_loop):

@@ -1,10 +1,13 @@
 """Tri-diagonal solver contracts: compact and padded conventions, pivoting, extra entry."""
 
+import warnings
+
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
+from enex_analysis import tdma
 from enex_analysis.tdma import TDMA, solve_tridiagonal_with_entry
 
 
@@ -235,3 +238,196 @@ def test_fractional_position_is_rejected():
     """Row 1.9 used to be truncated to row 1."""
     with pytest.raises(ValueError, match="integer"):
         solve_tridiagonal_with_entry([1.0, 1.0], [4.0, 4.0, 4.0], [1.0, 1.0], [1.0, 2.0, 3.0], 0, 1.9, 1.0)
+
+
+# ---------------------------------------------------------------------------
+# Singularity test that does not rest on the LAPACK condition estimate alone
+# ---------------------------------------------------------------------------
+
+# Exactly singular integer matrices from the second PR review. Each has an integer
+# left null vector w (wᵀ M = 0) with wᵀ d ≠ 0 for d = e_0, so A x = d has no solution;
+# the old estimate-only test returned x[0] of -1.93e15, 3.31e15 and 4.25e14.
+REVIEW_SINGULAR = [
+    pytest.param([45, 77, 0], [10, -67, -22, 1], [45, 77, 0], None, [-9, 2, 7, 0], id="tdma"),
+    pytest.param([1, -12, 0], [1, 51, 14, 1], [2, -49, 0], (2, 0, 1), [-9, 2, 7, 0], id="dense-fallback"),
+    pytest.param(
+        [221, 285, 0, 0, 0, 0, 0],
+        [26, -259, -38, 1, 1, 1, 1, 1],
+        [221, 285, 0, 0, 0, 0, 0],
+        (3, 7, 1),
+        [-17, 2, 15, 0, 0, 0, 0, 0],
+        id="sherman-morrison",
+    ),
+]
+
+
+def _review_matrix(a, b, c, entry):
+    matrix = np.diag(np.asarray(b, dtype=np.int64)) + np.diag(a, -1) + np.diag(c, 1)
+    if entry is not None:
+        matrix[entry[0], entry[1]] += entry[2]
+    return matrix
+
+
+def _review_solve(a, b, c, d, entry):
+    if entry is None:
+        return TDMA(a, b, c, d)
+    return solve_tridiagonal_with_entry(a, b, c, d, *entry)
+
+
+@pytest.mark.parametrize(("a", "b", "c", "entry", "null"), REVIEW_SINGULAR)
+@pytest.mark.parametrize(
+    "perturb",
+    [None, (0, np.inf), (0, -np.inf), (1, np.inf), (1, -np.inf), (2, np.inf), (2, -np.inf)],
+    ids=["exact", "b0+ulp", "b0-ulp", "b1+ulp", "b1-ulp", "b2+ulp", "b2-ulp"],
+)
+def test_review_singular_matrices_and_their_one_ulp_neighbours_raise(a, b, c, entry, null, perturb):
+    """The review counterexamples and every 1-ULP change of their singular block raise LinAlgError."""
+    matrix = _review_matrix(a, b, c, entry)
+    d = np.r_[1.0, np.zeros(len(b) - 1)]
+    assert not np.any(np.asarray(null) @ matrix) and np.asarray(null) @ d != 0  # exact integer arithmetic
+    main = np.asarray(b, dtype=float)
+    if perturb is not None:
+        main[perturb[0]] = np.nextafter(main[perturb[0]], perturb[1])
+    with pytest.raises(np.linalg.LinAlgError):
+        _review_solve(a, main, c, d, entry)
+
+
+@pytest.mark.parametrize(("a", "b", "c", "entry", "null"), REVIEW_SINGULAR)
+def test_consistent_singular_system_raises(a, b, c, entry, null):
+    """With d in the range of A (d = A·1) the solution bound cannot help; the pivot bound must."""
+    d = _review_matrix(a, b, c, entry) @ np.ones(len(b))
+    with pytest.raises(np.linalg.LinAlgError):
+        _review_solve(a, b, c, d.astype(float), entry)
+
+
+@pytest.mark.parametrize(("a", "b", "c", "entry", "null"), REVIEW_SINGULAR)
+def test_pivot_and_solution_bounds_catch_singular_matrices_when_the_estimate_misses(monkeypatch, a, b, c, entry, null):
+    """Simulate a Hager–Higham miss: LAPACK claims rcond = 1, yet every case still raises."""
+    monkeypatch.setattr(tdma.lapack, "dgtcon", lambda *args, **kwargs: (1.0, 0))
+    monkeypatch.setattr(tdma.lapack, "dgecon", lambda *args, **kwargs: (1.0, 0))
+    matrix = _review_matrix(a, b, c, entry)
+    with pytest.raises(np.linalg.LinAlgError):
+        _review_solve(a, b, c, np.r_[1.0, np.zeros(len(b) - 1)], entry)
+    with pytest.raises(np.linalg.LinAlgError):  # consistent: only the pivot bound is left
+        _review_solve(a, b, c, (matrix @ np.ones(len(b))).astype(float), entry)
+
+
+@pytest.mark.parametrize(("a", "b", "c", "entry", "null"), REVIEW_SINGULAR)
+def test_solution_bound_alone_catches_inconsistent_singular_systems(monkeypatch, a, b, c, entry, null):
+    """With the estimate and the pivot bound both disabled, ‖x‖/‖d‖ still rejects A x = e_0."""
+    monkeypatch.setattr(tdma, "_inverse_norm_from", lambda rcond_estimate, anorm, pivots: 1.0)
+    with pytest.raises(np.linalg.LinAlgError):
+        _review_solve(a, b, c, np.r_[1.0, np.zeros(len(b) - 1)], entry)
+
+
+def test_pivot_bound_is_a_lower_bound_on_the_inverse_norm():
+    """‖A⁻¹‖∞ ≥ 1 / min |u_kk|; the estimate is combined with it by max()."""
+    assert tdma._inverse_norm_from(1.0, 1.0, np.array([1.0, 1e-20])) == pytest.approx(1e20)
+    assert tdma._inverse_norm_from(1e-3, 1.0, np.array([1.0, 0.5])) == pytest.approx(1e3)
+    assert tdma._inverse_norm_from(1.0, 1.0, np.array([1.0, 0.0])) == np.inf
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 6])
+def test_tiny_but_well_conditioned_system_is_solved(n):
+    """1e-310 · I x = 1e-310 · 1 has x = 1; scale alone is no reason to call a matrix singular."""
+    scale = 1e-310
+    np.testing.assert_array_equal(TDMA(np.zeros(n - 1), np.full(n, scale), np.zeros(n - 1), np.full(n, scale)), 1.0)
+    if n >= 3:
+        actual = solve_tridiagonal_with_entry(
+            np.zeros(n - 1), np.full(n, scale), np.zeros(n - 1), np.full(n, scale), 0, n - 1, scale
+        )
+        expected = np.ones(n)
+        expected[0] = 0.0  # row 0: x0 + x_{n-1} = 1 with x_{n-1} = 1
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-15)
+
+
+@settings(max_examples=40, derandomize=True, deadline=None)
+@given(
+    n=st.integers(min_value=3, max_value=20),
+    seed=st.integers(min_value=0, max_value=2**32 - 1),
+    data=st.data(),
+)
+def test_power_of_two_row_scaling_does_not_change_the_solution(n, seed, data):
+    """Rows multiplied by 2^k (|k| up to 900) give bit-identical results, also with an extra entry."""
+    rng = np.random.default_rng(seed)
+    lower, main, upper, rhs = (
+        rng.standard_normal(n - 1),
+        rng.standard_normal(n),
+        rng.standard_normal(n - 1),
+        rng.standard_normal(n),
+    )
+    main += 4.0 * np.sign(main)
+    shift = rng.integers(-900, 900, size=n)
+    scaled = (np.ldexp(lower, shift[1:]), np.ldexp(main, shift), np.ldexp(upper, shift[:-1]), np.ldexp(rhs, shift))
+    np.testing.assert_array_equal(TDMA(*scaled), TDMA(lower, main, upper, rhs))
+    row, col = data.draw(st.sampled_from([(r, k) for r in range(n) for k in range(n) if abs(r - k) >= 2]))
+    np.testing.assert_array_equal(
+        solve_tridiagonal_with_entry(*scaled, row, col, float(np.ldexp(0.5, shift[row]))),
+        solve_tridiagonal_with_entry(lower, main, upper, rhs, row, col, 0.5),
+    )
+
+
+@settings(max_examples=60, derandomize=True, deadline=None)
+@given(
+    n=st.integers(min_value=1, max_value=30),
+    seed=st.integers(min_value=0, max_value=2**32 - 1),
+    padded=st.booleans(),
+    data=st.data(),
+)
+def test_generic_well_conditioned_matrices_are_never_rejected(n, seed, padded, data):
+    """Indefinite, non-dominant matrices with cond∞ < 1e10 solve to the accuracy of a dense solve."""
+    rng = np.random.default_rng(seed)
+    lower, main, upper, rhs = (
+        rng.standard_normal(n - 1),
+        rng.standard_normal(n),
+        rng.standard_normal(n - 1),
+        rng.standard_normal(n),
+    )
+    matrix = np.diag(main) + np.diag(lower, -1) + np.diag(upper, 1)
+    entry = None
+    if n >= 3 and data.draw(st.booleans()):
+        row, col = data.draw(st.sampled_from([(r, k) for r in range(n) for k in range(n) if abs(r - k) >= 2]))
+        entry = (row, col, float(rng.standard_normal() * 5.0))
+        matrix[row, col] += entry[2]
+    kappa = np.linalg.cond(matrix, np.inf)
+    assume(kappa < 1e10)
+    a, c = (np.r_[7.0, lower], np.r_[upper, -7.0]) if padded else (lower, upper)
+    actual = TDMA(a, main, c, rhs) if entry is None else solve_tridiagonal_with_entry(a, main, c, rhs, *entry)
+    expected = np.linalg.solve(matrix, rhs)
+    np.testing.assert_allclose(
+        actual, expected, rtol=0, atol=100 * n * kappa * np.finfo(float).eps * np.abs(expected).max()
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(np.array([np.complex128(2 + 3j)], dtype=object), id="numpy-complex-in-object-array"),
+        pytest.param(np.array([2 + 3j], dtype=object), id="python-complex-in-object-array"),
+        pytest.param([2 + 0j], id="python-complex-list"),
+        pytest.param(np.array([np.complex64(2)]), id="complex64-zero-imaginary"),
+    ],
+)
+def test_complex_values_in_any_container_are_rejected(value):
+    """np.asarray(object array, dtype=float) used to keep 2.0 of 2+3j with only a ComplexWarning."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="complex"):
+            TDMA([], [1.0], [], value)
+        with pytest.raises(ValueError, match="complex"):
+            TDMA([], value, [], [1.0])
+
+
+@pytest.mark.parametrize("value", [np.complex128(1.0), complex(1.0, 0.0), np.array(1.0 + 0j)])
+def test_complex_extra_coefficient_scalar_is_rejected(value):
+    """A complex value with zero imaginary part is still refused, not truncated."""
+    with pytest.raises(ValueError, match="complex"):
+        solve_tridiagonal_with_entry([1.0, 1.0], [4.0, 4.0, 4.0], [1.0, 1.0], [1.0, 2.0, 3.0], 0, 2, value)
+
+
+def test_non_numeric_coefficients_are_rejected():
+    """Strings are not silently parsed as numbers."""
+    with pytest.raises(ValueError, match="real numbers"):
+        TDMA([], ["2"], [], [1.0])
+    with pytest.raises(ValueError, match="real numbers"):
+        TDMA([], np.array([2.0, "x"], dtype=object)[:1], [], np.array(["x"], dtype=object))
