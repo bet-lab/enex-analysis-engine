@@ -315,6 +315,14 @@ def test_pieces_without_their_start_state_are_rejected(dropped):
         model.postprocess_exergy(df.drop(columns=dropped))
 
 
+def test_steps_from_pieces_needs_the_step_column():
+    """Without step [-] the pieces cannot be grouped; the error names the column instead of a KeyError."""
+    model = ElectricBoiler(**BASE)
+    model.analyze_dynamic(*SPLIT_RUN)
+    with pytest.raises(ValueError, match=re.escape(repr("step [-]"))):
+        model.steps_from_pieces(model.pieces.drop(columns="step [-]"))
+
+
 def test_steady_snapshot_still_has_no_stored_exergy():
     """Only frames without any dynamic column are steady snapshots."""
     model = ElectricBoiler(**BASE)
