@@ -12,6 +12,8 @@ makeup modes and exergy conventions.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pandas as pd
 
@@ -20,6 +22,7 @@ from .dynamic_context import (
     StorageTankModel,
     _RunColumns,
     _tank_core_exergy,
+    real_number,
 )
 from .tmhp import calc_util as cu
 
@@ -132,8 +135,6 @@ class ElectricBoiler(StorageTankModel):
         subsystems: dict | None = None,
     ) -> None:
         """Store and validate the configuration (see class docstring)."""
-        if not (np.isfinite(heater_capacity) and heater_capacity >= 0):
-            raise ValueError(f"heater_capacity must be finite and >= 0, got {heater_capacity}")
         self.heater_capacity: float = heater_capacity
         self.V_tank_full: float = V_tank_full
         self.T_sup_w: float = T_sup_w_C
@@ -177,8 +178,9 @@ class ElectricBoiler(StorageTankModel):
         ValueError
             For an invalid ``heater_capacity``.
         """
-        if not (np.isfinite(self.heater_capacity) and self.heater_capacity >= 0):
-            raise ValueError(f"heater_capacity must be finite and >= 0, got {self.heater_capacity}")
+        power = real_number("heater_capacity", self.heater_capacity)
+        if not (math.isfinite(power) and power >= 0):
+            raise ValueError(f"heater_capacity must be finite and >= 0, got {power}")
 
     @staticmethod
     def _wall_capacity(M_empty: float, C_empty: float, c_wall: float | None) -> float:

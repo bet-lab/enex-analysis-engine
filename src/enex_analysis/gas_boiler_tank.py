@@ -38,6 +38,7 @@ from .dynamic_context import (
     _tank_core_exergy,
     is_solar_collector,
     make_solar_subsystem,
+    real_number,
 )
 from .tmhp import calc_util as cu
 from .tmhp.constants import ex_eff_NG
@@ -171,10 +172,6 @@ class GasBoilerTank(StorageTankModel):
         T_stc_w_max_C: float = STC_T_W_MAX_C,
     ):
         """Store and validate the configuration (see class docstring)."""
-        if not 0 < eta_comb <= 1:
-            raise ValueError(f"eta_comb must be in (0, 1], got {eta_comb}")
-        if not (math.isfinite(burner_capacity) and burner_capacity >= 0):
-            raise ValueError(f"burner_capacity must be finite and >= 0, got {burner_capacity}")
         self.eta_comb: float = eta_comb
         self.T_exh: float = T_exh
         self.burner_capacity: float = burner_capacity
@@ -287,10 +284,12 @@ class GasBoilerTank(StorageTankModel):
         """
         if self.stc_mode not in STC_MODES:
             raise ValueError(f"stc_mode must be one of {STC_MODES}, got {self.stc_mode!r}")
-        if not 0 < self.eta_comb <= 1:
-            raise ValueError(f"eta_comb must be in (0, 1], got {self.eta_comb}")
-        if not (math.isfinite(self.burner_capacity) and self.burner_capacity >= 0):
-            raise ValueError(f"burner_capacity must be finite and >= 0, got {self.burner_capacity}")
+        eta_comb = real_number("eta_comb", self.eta_comb)
+        if not 0 < eta_comb <= 1:
+            raise ValueError(f"eta_comb must be in (0, 1], got {eta_comb}")
+        burner = real_number("burner_capacity", self.burner_capacity)
+        if not (math.isfinite(burner) and burner >= 0):
+            raise ValueError(f"burner_capacity must be finite and >= 0, got {burner}")
 
     # =============================================================
     # Steady snapshot

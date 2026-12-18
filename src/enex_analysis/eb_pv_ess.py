@@ -22,7 +22,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .dynamic_context import DESTRUCTION_TOL_W, StepContext, TankStepState, _RunColumns
+from .dynamic_context import DESTRUCTION_TOL_W, StepContext, TankStepState, _RunColumns, real_number
 from .electric_boiler import ElectricBoiler
 from .tmhp import calc_util as cu
 from .tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
@@ -54,6 +54,8 @@ ESS_FRACTIONS: tuple[str, ...] = ("eta_ess_chg", "eta_ess_dis")
 """Battery charge and discharge efficiencies, each finite in (0, 1]."""
 ESS_POSITIVE: tuple[str, ...] = ("C_ess_max", "T_ess_K")
 """Battery capacity [J] and loss temperature [K], each finite and > 0."""
+ESS_SOC: tuple[str, ...] = ("SOC_min", "SOC_max", "SOC_init")
+"""Battery state-of-charge bounds and initial state, real numbers with ``0 <= SOC_min <= SOC_init <= SOC_max <= 1``."""
 
 
 def grid_tolerance(load: Any) -> Any:
@@ -192,34 +194,33 @@ class EB_PV_ESS(ElectricBoiler):
             raise TypeError(f"pv must be a PhotovoltaicSystem instance, got {type(self.pv)!r}")
         if not isinstance(self.ess, EnergyStorageSystem):
             raise TypeError(f"ess must be an EnergyStorageSystem instance, got {type(self.ess)!r}")
-        if not 0 < self.eta_inv <= 1:
-            raise ValueError(f"eta_inv must be in (0, 1], got {self.eta_inv}")
+        eta_inv = real_number("eta_inv", self.eta_inv)
+        if not 0 < eta_inv <= 1:
+            raise ValueError(f"eta_inv must be in (0, 1], got {eta_inv}")
         ess = self.ess
         for prefix, device, fractions, positive, finite in (
             ("pv", self.pv, PV_FRACTIONS, PV_POSITIVE, PV_FINITE),
             ("ess", ess, ESS_FRACTIONS, ESS_POSITIVE, ()),
         ):
             for name in fractions:
-                value = _number(getattr(device, name))
+                value = real_number(f"{prefix}.{name}", getattr(device, name))
                 if not (math.isfinite(value) and 0.0 < value <= 1.0):
                     raise ValueError(f"{prefix}.{name} must be finite and in (0, 1], got {value}")
             for name in positive:
-                value = _number(getattr(device, name))
+                value = real_number(f"{prefix}.{name}", getattr(device, name))
                 if not (math.isfinite(value) and value > 0.0):
                     raise ValueError(f"{prefix}.{name} must be finite and > 0, got {value}")
             for name in finite:
-                value = _number(getattr(device, name))
+                value = real_number(f"{prefix}.{name}", getattr(device, name))
                 if not math.isfinite(value):
                     raise ValueError(f"{prefix}.{name} must be finite, got {value}")
-        soc_min, soc_max = _number(ess.SOC_min), _number(ess.SOC_max)
+        soc_min, soc_max, soc_init = (real_number(f"ess.{n}", getattr(ess, n)) for n in ESS_SOC)
         if not 0.0 <= soc_min < soc_max <= 1.0:
             raise ValueError(
                 f"ess.SOC_min and ess.SOC_max must satisfy 0 <= SOC_min < SOC_max <= 1, got ({soc_min}, {soc_max})"
             )
-        if not ess.SOC_min <= ess.SOC_init <= ess.SOC_max:
-            raise ValueError(
-                f"ESS SOC_init ({ess.SOC_init}) must lie in [SOC_min, SOC_max] = [{ess.SOC_min}, {ess.SOC_max}]"
-            )
+        if not soc_min <= soc_init <= soc_max:
+            raise ValueError(f"ess.SOC_init ({soc_init}) must lie in [SOC_min, SOC_max] = [{soc_min}, {soc_max}]")
 
     def _temperatures_K(self) -> dict[str, float]:
         """Electric-boiler temperatures plus the inverter loss temperature [K]."""
@@ -377,11 +378,3 @@ class EB_PV_ESS(ElectricBoiler):
         df["cop_grid [-]"] = df["Q_tank_w_out [W]"] / grid
         df["ex_eff_sys [-]"] = (df["Xst_tank [W]"] + df["X_mix_w_out [W]"]) / x_tot
         return df
-
-
-def _number(value: Any) -> float:
-    """``float(value)``, NaN for a value that is not a number (so the range check names the field)."""
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return math.nan

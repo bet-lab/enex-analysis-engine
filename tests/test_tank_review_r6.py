@@ -5,7 +5,7 @@ at construction, at every run and snapshot, and for a device's inlet
 override; W2 with that input excluded the step balance increases in the end
 temperature (one root); W3 a cut-off step with the source off agrees with a
 fine-step reference within the one-step bound; W4 a declared destruction
-Series must hold real numbers.
+Series must hold real numbers; W5 ratings must be real numbers.
 """
 
 from __future__ import annotations
@@ -21,11 +21,12 @@ from test_tank_review_fixes import one_step
 from test_tank_solar_pv import BASE, pv_model
 
 from enex_analysis import dynamic_context as dc
+from enex_analysis.eb_pv_ess import EB_PV_ESS
 from enex_analysis.eb_stc_tank import EB_STC_tank
 from enex_analysis.electric_boiler import ElectricBoiler
 from enex_analysis.gas_boiler_tank import GasBoilerTank
 from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
-from enex_analysis.tmhp.subsystems import EnergyStorageSystem, SolarThermalCollector, UVLamp
+from enex_analysis.tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem, SolarThermalCollector, UVLamp
 
 HOUR = 3600
 FULL_DAY = [("00:00", "24:00", 1.0)]
@@ -326,3 +327,68 @@ def test_declared_destruction_series_must_be_real(value):
 def test_declared_destruction_real_dtypes_are_accepted(dtype):
     m = pv_model(subsystems={"meter": _Declares(lambda df: pd.Series(2, index=df.index, dtype=dtype))})
     assert one_step(m, T_init=45.0)["Xc_sub [W]"] == 2.0
+
+
+# ----------------------------------------------- W5 ratings are real numbers
+
+RATINGS = [
+    ("pv", "eta_ctrl", "0.9"),
+    ("pv", "A_pv", "5"),
+    ("pv", "eta_ctrl", True),
+    ("pv", "beta_pv", None),
+    ("pv", "h_o", complex(15.0, 0.0)),
+    ("ess", "eta_ess_dis", "0.95"),
+    ("ess", "C_ess_max", "10000000"),
+    ("ess", "SOC_min", "0.1"),
+    ("ess", "SOC_max", np.bool_(True)),
+    ("ess", "SOC_init", None),
+]
+
+
+@pytest.mark.parametrize("device, attr, value", RATINGS)
+@pytest.mark.parametrize("when", ["construction", "run"])
+def test_non_real_pv_and_battery_ratings_are_named(device, attr, value, when):
+    """String ratings passed construction and steady validation, then failed the dynamic run with an
+    unnamed TypeError; SOC_min='0.1' and SOC_init=None leaked comparison TypeErrors."""
+    pv, ess = PhotovoltaicSystem(), EnergyStorageSystem(SOC_init=0.5)
+    target = pv if device == "pv" else ess
+    match = rf"{device}\.{attr} must be a real number"
+    if when == "construction":
+        setattr(target, attr, value)
+        with pytest.raises(ValueError, match=match):
+            EB_PV_ESS(pv=pv, ess=ess, **BASE)
+        return
+    m = EB_PV_ESS(pv=pv, ess=ess, **BASE)
+    setattr(target, attr, value)
+    for call in (lambda: m.analyze_steady(45.0, 20.0, 1000.0), lambda: one_step(m, T_init=45.0)):
+        with pytest.raises(ValueError, match=match):
+            call()
+    assert m.pieces is None
+
+
+@pytest.mark.parametrize(
+    "make, attr, value",
+    [
+        (lambda: pv_model(), "eta_inv", "0.95"),
+        (lambda: pv_model(), "T_inv_K", "313.15"),
+        (lambda: _boiler(), "heater_capacity", "6000"),
+        (lambda: _boiler(), "heater_capacity", True),
+        (lambda: GasBoilerTank(), "eta_comb", "0.9"),
+        (lambda: GasBoilerTank(), "burner_capacity", None),
+    ],
+)
+def test_non_real_model_ratings_are_named(make, attr, value):
+    m = make()
+    setattr(m, attr, value)
+    with pytest.raises(ValueError, match=rf"{attr} must be a real number"):
+        m.analyze_steady(45.0, 20.0, 1000.0)
+    with pytest.raises(ValueError, match=rf"{attr} must be a real number"):
+        one_step(m, T_init=45.0)
+
+
+def test_numpy_ratings_are_accepted():
+    pv = PhotovoltaicSystem()
+    pv.A_pv, pv.eta_ctrl = np.float32(5.0), np.float64(0.9)
+    ess = EnergyStorageSystem(SOC_init=np.float64(0.5))
+    ess.C_ess_max = np.int64(10_000_000)
+    assert one_step(EB_PV_ESS(pv=pv, ess=ess, **BASE), T_init=45.0)["solver_converged [-]"]

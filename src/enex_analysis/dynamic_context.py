@@ -69,6 +69,7 @@ differences.
 from __future__ import annotations
 
 import math
+import numbers
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -2088,6 +2089,25 @@ def _schedule(values: Any, n: int, name: str, default: float | None = None) -> n
     return arr
 
 
+def real_number(name: str, value: Any) -> float:
+    """``float(value)`` for a real number, else a ``ValueError`` naming ``name``.
+
+    A rating is used in arithmetic long after it is validated, so its type is
+    checked before its range: a string such as ``'0.9'`` would pass a range
+    check after conversion and fail later with an unnamed ``TypeError``.
+
+    Raises
+    ------
+    ValueError
+        If ``value`` is not a real number (``bool``, ``str``, ``None``,
+        complex and other objects are rejected; ``int``, ``float`` and the
+        NumPy integer and floating types are accepted).
+    """
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{name} must be a real number, got {value!r} ({type(value).__name__})")
+    return float(value)
+
+
 def _require(condition: Any, message: str) -> None:
     """Raise ``ValueError(message)`` unless ``condition`` holds for every element."""
     if not np.all(condition):
@@ -2404,13 +2424,13 @@ class StorageTankModel:
         Raises
         ------
         ValueError
-            If a temperature is not finite or not above 0 K, the lower
+            If a temperature is not a real number, not finite or not above 0 K, the lower
             thermostat bound lies above the upper one, or the makeup inlet is
             colder than the valve bypass while the valve can mix
             (:func:`check_makeup_against_bypass`).
         """
         for name, T_K in self._temperatures_K().items():
-            T_K = float(T_K)
+            T_K = real_number(name, T_K)
             if not (math.isfinite(T_K) and T_K > 0):
                 raise ValueError(f"{name} must be finite and above 0 K (-273.15 °C), got {T_K} K")
         if not self.T_tank_w_lower_bound <= self.T_tank_w_upper_bound:
