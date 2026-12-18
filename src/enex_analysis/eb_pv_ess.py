@@ -17,13 +17,21 @@ denominator lies within that tolerance are NaN.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from functools import partial
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from .dynamic_context import DESTRUCTION_TOL_W, StepContext, TankStepState, _RunColumns, store_real_numbers
+from .dynamic_context import (
+    DESTRUCTION_TOL_W,
+    StepContext,
+    TankStepState,
+    _RunColumns,
+    finite_float,
+    store_real_numbers,
+)
 from .electric_boiler import ElectricBoiler
 from .tmhp import calc_util as cu
 from .tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
@@ -57,11 +65,56 @@ ESS_POSITIVE: tuple[str, ...] = ("C_ess_max", "T_ess_K")
 """Battery capacity [J] and loss temperature [K], each finite and > 0."""
 ESS_SOC: tuple[str, ...] = ("SOC_min", "SOC_max", "SOC_init")
 """Battery state-of-charge bounds and initial state, real numbers with ``0 <= SOC_min <= SOC_init <= SOC_max <= 1``."""
+PV_RESULT_KEYS: tuple[str, ...] = (
+    "I_sol_pv",
+    "T_pv_K",
+    "E_pv_out",
+    "E_ctrl_out",
+    "X_sol",
+    "X_pv_out",
+    "X_ctrl_out",
+    "X_c_pv",
+    "X_c_ctrl",
+    "X_l_pv",
+    "X_l_ctrl",
+)
+"""Terms read from the PV performance result, each a finite real number."""
+ESS_RESULT_KEYS: tuple[str, ...] = ("E_ess_chg", "E_ess_dis", "SOC_ess", "X_c_ess", "X_l_ess")
+"""Terms read from the battery charge or discharge result, each a finite real number."""
 
 
 def grid_tolerance(load: Any) -> Any:
     """Grid-import tolerance [W]: ``GRID_REL_TOL · max(load, 1 W)``."""
     return GRID_REL_TOL * np.maximum(load, 1.0)
+
+
+def _result_floats(device: str, result: Mapping[str, Any], keys: tuple[str, ...], where: str) -> dict[str, float]:
+    """The terms ``keys`` of a device result as Python floats, each checked as returned.
+
+    The type is checked before the conversion (:func:`finite_float`): a
+    NumPy ``float16`` output is read as its float (compared at its own
+    precision it would round the load it is compared with), and ``True``, a
+    complex number, a time span, NaN or infinity stops the run instead of
+    being published as a number.
+
+    Raises
+    ------
+    ValueError
+        If a term is missing or is not a finite real number; the message
+        names ``device``, the term and the piece (``where``).
+    """
+    out = {}
+    for key in keys:
+        if key not in result:
+            raise ValueError(f"{device} result lacks {key} {where}")
+        value = result[key]
+        number = finite_float(value)
+        if number is None:
+            raise ValueError(
+                f"{device} result {key} = {value!r} ({type(value).__name__}) is not a finite real number {where}"
+            )
+        out[key] = number
+    return out
 
 
 def _check_device(
@@ -284,21 +337,37 @@ class EB_PV_ESS(ElectricBoiler):
 
         Result: ``row`` with PV, battery and routing columns.  Effects: updates
         the battery state of charge (one charge or discharge call per piece,
-        over the piece width ``state.dt``).
+        over the piece width ``state.dt``).  The terms read from the PV
+        performance and from the charge or discharge result are checked as
+        returned and used as their Python floats (:func:`_result_floats`) by
+        the routing, the DC balance, the state-of-charge bounds and the row.
+
+        Raises
+        ------
+        ValueError
+            If a PV or battery result term is missing or not a finite real
+            number, or the ledger fails :meth:`_check_ledger`.
         """
         load = float(row["E_tot [W]"])
         dt = state.dt
         T0_K = ctx.T0_K
-        pv_r = self.pv.calc_performance(ctx.I_DN, ctx.I_dH, T0_K)
-        E_ctrl_out: float = pv_r["E_ctrl_out"]
+        where = f"in the piece starting at {ctx.current_time_s} s"
+        pv_r = _result_floats(
+            "PV performance", self.pv.calc_performance(ctx.I_DN, ctx.I_dH, T0_K), PV_RESULT_KEYS, where
+        )
+        E_ctrl_out = pv_r["E_ctrl_out"]
         E_dc_req: float = load / self.eta_inv
 
         if E_ctrl_out >= E_dc_req:
             E_dc_to_inv = E_dc_req
-            ess_r = self.ess.charge(E_ctrl_out - E_dc_req, dt, T0_K)
+            ess_r = _result_floats(
+                "battery charge", self.ess.charge(E_ctrl_out - E_dc_req, dt, T0_K), ESS_RESULT_KEYS, where
+            )
             E_dump = max(0.0, E_ctrl_out - E_dc_req - ess_r["E_ess_chg"])
         else:
-            ess_r = self.ess.discharge(E_dc_req - E_ctrl_out, dt, T0_K)
+            ess_r = _result_floats(
+                "battery discharge", self.ess.discharge(E_dc_req - E_ctrl_out, dt, T0_K), ESS_RESULT_KEYS, where
+            )
             E_dc_to_inv = E_ctrl_out + ess_r["E_ess_dis"]
             E_dump = 0.0
         E_inv_out = self.eta_inv * E_dc_to_inv
@@ -337,7 +406,7 @@ class EB_PV_ESS(ElectricBoiler):
                 "X_l_ctrl [W]": pv_r["X_l_ctrl"],
                 "E_ess_chg [W]": ess_r["E_ess_chg"],
                 "E_ess_dis [W]": ess_r["E_ess_dis"],
-                "SOC_ess [-]": float(ess_r["SOC_ess"]),
+                "SOC_ess [-]": ess_r["SOC_ess"],
                 "X_c_ess [W]": ess_r["X_c_ess"],
                 "X_l_ess [W]": ess_r["X_l_ess"],
                 "E_dc_to_inv [W]": E_dc_to_inv,
