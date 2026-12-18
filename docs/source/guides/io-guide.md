@@ -19,7 +19,7 @@ The `calc_util` module provides comprehensive unit conversion constants and func
 ### Temperature Conversions
 
 ```python
-from enex_analysis import C2K, K2C
+from enex_analysis.tmhp.calc_util import C2K, K2C
 
 # Celsius to Kelvin
 T_K = C2K(25)  # Returns 298.15
@@ -597,7 +597,7 @@ balance = {
 Use the `print_balance()` function to display balances:
 
 ```python
-from enex_analysis import print_balance
+from enex_analysis.enex_functions import print_balance
 
 # Print exergy balance with 2 decimal places
 print_balance(boiler.exergy_balance, decimal=2)

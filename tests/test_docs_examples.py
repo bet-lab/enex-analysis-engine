@@ -100,3 +100,24 @@ def _is_negated(text: str, name: str) -> bool:
     """
     lines = [line for line in text.splitlines() if name in line]
     return all("older" in line or "does not describe" in line for line in lines)
+
+
+IO_GUIDE = DOCS / "guides" / "io-guide.md"
+IMPORT_LINE = re.compile(r"^(?:from enex_analysis\S* import .+|import enex_analysis\S*)$", re.MULTILINE)
+
+
+def test_io_guide_imports_resolve():
+    """Every ``enex_analysis`` import written in the I/O guide's Python blocks names something that exists.
+
+    Before, the guide imported ``C2K``, ``K2C`` and ``print_balance`` from the
+    package root, which raises ``ImportError``.
+    """
+    lines = [line for block in md_blocks(IO_GUIDE) for line in IMPORT_LINE.findall(block)]
+    assert lines, "the I/O guide has no enex_analysis import to check"
+    failures = []
+    for line in lines:
+        try:
+            exec(compile(line, "<io-guide import>", "exec"), {})  # noqa: S102
+        except ImportError as exc:
+            failures.append(f"{line}: {exc}")
+    assert failures == []

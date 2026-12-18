@@ -654,6 +654,12 @@ $$h = \frac{\text{Nu}_L \cdot k_{air}}{L}$$
 
 #### `print_balance(balance, decimal=2)`
 
+모듈: `enex_analysis.enex_functions` (패키지 루트에서 내보내지 않는다).
+
+```python
+from enex_analysis.enex_functions import print_balance
+```
+
 에너지, 엔트로피, 또는 엑서지 밸런스를 출력합니다.
 
 **입력:**

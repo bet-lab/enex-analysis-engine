@@ -80,7 +80,7 @@ The library provides models for a wide range of energy conversion systems, organ
 
 ## API entry points
 
-The installed Python namespace is **`enex_analysis`**, while the distribution name is `enex-analysis-engine`. The package initializer exposes the embedded TMHP package; it does not re-export component classes or `print_balance`. `tmhp.X` and `enex_analysis.tmhp.X` are the same module object for every submodule, in either import order, so `isinstance` checks hold across the two paths.
+The installed Python namespace is **`enex_analysis`**, while the distribution name is `enex-analysis-engine`. The package initializer exposes the embedded TMHP package; it does not re-export component classes or `print_balance`. After `import enex_analysis`, `tmhp.X` and `enex_analysis.tmhp.X` are the same module object for every submodule, whichever of the two names a later import uses first, so `isinstance` checks hold across the two paths. The `tmhp` name is created by that initializer: in a fresh interpreter `import tmhp` alone finds no module (or, when a separate TMHP distribution is installed, finds that other package, which `enex_analysis` then leaves alone with a warning).
 
 - [ElectricBoiler implementation](src/enex_analysis/electric_boiler.py): `enex_analysis.electric_boiler.ElectricBoiler`. Construction requires explicit heater, tank, temperature and flow parameters. `analyze_steady(T_tank_w, T0, Q_heat_target, return_dict=True)` returns a dictionary, or a one-row DataFrame when `return_dict=False`; dynamic operation uses `analyze_dynamic`.
 - [Balance formatter](src/enex_analysis/enex_functions.py): `enex_analysis.enex_functions.print_balance(balance, decimal=2)` accepts a balance mapping. It is not a top-level export.
