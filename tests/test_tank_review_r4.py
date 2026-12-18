@@ -158,6 +158,38 @@ def test_failed_run_leaves_the_last_results(make, t_fail):
         assert model.ess.SOC_ess == soc
 
 
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: pv_model(ess=EnergyStorageSystem(SOC_init=0.55)),
+        lambda: GasBoilerTank(stc=_collector(), dV_mix_w_out_max=1e-4),
+    ],
+    ids=["pv", "gas"],
+)
+def test_failed_csv_write_leaves_the_last_results(make, tmp_path):
+    """Saving the CSV is part of the run: a write that fails publishes nothing."""
+    model = make()
+    first = model.analyze_dynamic(*SPLIT_RUN, **SUNNY)
+    pieces, dt, soc = model.pieces, model.dt, getattr(getattr(model, "ess", None), "SOC_ess", None)
+    with pytest.raises(OSError):
+        model.analyze_dynamic(
+            2 * HOUR,
+            1200,
+            30.0,
+            SPLIT_RUN[3],
+            [20.0] * 6,
+            I_DN_schedule=[800.0] * 6,
+            result_save_csv_path=str(tmp_path / "missing" / "out.csv"),
+        )
+    assert model.pieces is pieces and model.dt == dt == HOUR
+    if soc is not None:
+        assert model.ess.SOC_ess == soc
+    saved = tmp_path / "out.csv"
+    again = model.analyze_dynamic(*SPLIT_RUN, **SUNNY, result_save_csv_path=str(saved))
+    pd.testing.assert_frame_equal(again, first, check_exact=True)
+    assert saved.exists()
+
+
 def test_pieces_are_a_copy_of_the_run_state():
     """model.pieces is a diagnostic: editing it changes nothing the next run reports."""
     model = ElectricBoiler(**BASE)

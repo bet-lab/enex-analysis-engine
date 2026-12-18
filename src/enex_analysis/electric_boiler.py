@@ -344,8 +344,9 @@ class ElectricBoiler(StorageTankModel):
         Result: per-step DataFrame with core, subsystem and exergy columns; a
         step split at schedule breakpoints aggregates its pieces
         (``n_pieces [-]``, see :mod:`enex_analysis.dynamic_context`).
-        Effects: sets ``self.pieces``; optionally writes the CSV at
-        ``result_save_csv_path``.
+        Effects: optionally writes the CSV at ``result_save_csv_path``, then
+        sets the read-only diagnostic ``self.pieces``; a run that fails,
+        including a failed CSV write, changes neither.
 
         Raises
         ------
@@ -354,7 +355,7 @@ class ElectricBoiler(StorageTankModel):
         RuntimeError
             If a step cannot be solved within tolerance.
         """
-        df = self._run_dynamic(
+        return self._run_dynamic(
             simulation_period_sec,
             dt_s,
             T_tank_w_init_C,
@@ -364,10 +365,8 @@ class ElectricBoiler(StorageTankModel):
             I_dH_schedule=I_dH_schedule,
             T_sup_w_schedule=T_sup_w_schedule,
             tank_level_init=tank_level_init,
+            result_save_csv_path=result_save_csv_path,
         )
-        if result_save_csv_path:
-            df.to_csv(result_save_csv_path, index=False)
-        return df
 
 
 __all__ = ["ElectricBoiler"]

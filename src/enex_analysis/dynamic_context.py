@@ -2434,17 +2434,27 @@ class StorageTankModel:
             df.loc[split, list(fixed.columns)] = fixed
         return df
 
-    def _run_dynamic(self, simulation_period_sec: float, dt_s: float, *args: Any, **kwargs: Any) -> pd.DataFrame:
-        """Simulate, compute the pieces' exergy and aggregate them into step rows.
+    def _run_dynamic(
+        self,
+        simulation_period_sec: float,
+        dt_s: float,
+        *args: Any,
+        result_save_csv_path: str | None = None,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        """Simulate, compute the pieces' exergy, aggregate them into step rows and save them.
 
         The configuration is validated and the devices compiled from the
         public attributes first (:meth:`validate_configuration`); the column
         owners are declared from the configured devices (:meth:`_declare_columns`).
-        Effects: only after the whole run succeeded, sets ``pieces`` (a copy),
-        ``time``, ``dt`` and ``w_use_frac``; a run that raises leaves them and
-        the device state of :meth:`_save_run_state` as they were.
-        Raises as :meth:`validate_configuration` and :meth:`_simulate`, and
-        ``ValueError`` for a device that fails to supply a column it needs.
+        Effects: writes the step rows to ``result_save_csv_path`` when given,
+        as part of the run; only after the whole run succeeded (the CSV
+        included), sets ``pieces`` (a copy), ``time``, ``dt`` and
+        ``w_use_frac``; a run that raises (a failed CSV write too) leaves them
+        and the device state of :meth:`_save_run_state` as they were.
+        Raises as :meth:`validate_configuration` and :meth:`_simulate`,
+        ``ValueError`` for a device that fails to supply a column it needs,
+        and as :meth:`pandas.DataFrame.to_csv` for the CSV.
         """
         saved = self._save_run_state()
         try:
@@ -2454,6 +2464,8 @@ class StorageTankModel:
             raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
             pieces = self._ratio_columns(self._postprocess(raw, columns))
             steps = self._steps(pieces, float(dt_s), columns)
+            if result_save_csv_path:
+                steps.to_csv(result_save_csv_path, index=False)
         except BaseException:
             self._restore_run_state(saved)
             raise
