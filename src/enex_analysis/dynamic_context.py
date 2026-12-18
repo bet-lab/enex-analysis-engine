@@ -1076,11 +1076,15 @@ def aggregate_subsystem_exergy(
     reserved: frozenset[str] = frozenset(),
     result_owners: dict[str, str] | None = None,
     exergy_owners: dict[str, str] | None = None,
+    converted_owners: dict[str, str | None] | None = None,
 ) -> tuple[pd.Series, pd.Series, pd.Series]:
     """Merge subsystem exergy columns into ``df`` and sum their ledger contributions.
 
     ``result_owners`` maps each result column a subsystem reported from
-    ``assemble_results`` to that subsystem's name.
+    ``assemble_results`` to that subsystem's name; ``converted_owners`` maps
+    each exergy column the host derived from an electricity column
+    (:meth:`StorageTankModel._electricity_exergy`) to the owner of that
+    electricity column (``None`` for the host).
 
     Result: ``(X_tot_add, X_in_tank_add, X_out_tank_add)`` as Series [W].
     Effects: subsystem columns are written into ``df``; ``exergy_owners``
@@ -1092,11 +1096,15 @@ def aggregate_subsystem_exergy(
         If a subsystem without its own exergy model reports heat different from
         its electricity (the default in-tank electrical-load rule cannot apply),
         if a subsystem exergy column is one of the host's ``reserved`` columns
-        or a result column of any subsystem (``result_owners``), or if two
-        subsystems report the same exergy column (one would silently replace
-        the other).
+        or a result column of any subsystem (``result_owners``), if it is an
+        exergy column the host converted from the electricity of the host or
+        of another subsystem (``converted_owners``; the owner of the
+        electricity may report the same column, e.g. the collector's
+        ``X_stc_pump``), or if two subsystems report the same exergy column
+        (one would silently replace the other).
     """
     result_owners = result_owners or {}
+    converted_owners = converted_owners or {}
     zero = pd.Series(0.0, index=df.index)
     tot, xin, xout = zero.copy(), zero.copy(), zero.copy()
     written: dict[str, str] = {}
@@ -1123,6 +1131,14 @@ def aggregate_subsystem_exergy(
             raise ValueError(
                 f"subsystem {name!r} reports exergy columns {overwrite} that would overwrite the result column "
                 f"of subsystem {result_owners[overwrite[0]]!r}; give the exergy columns their own names"
+            )
+        foreign = sorted(c for c in ex.columns if c in converted_owners and converted_owners[c] != name)
+        if foreign:
+            owner = converted_owners[foreign[0]]
+            raise ValueError(
+                f"subsystem {name!r} reports exergy columns {foreign} that the host derives from the "
+                f"electricity of {'the host' if owner is None else f'subsystem {owner!r}'}; "
+                "give the exergy columns their own names"
             )
         clash = sorted(c for c in ex.columns if c in written)
         if clash:
@@ -1917,13 +1933,19 @@ class StorageTankModel:
         ------
         ValueError
             If a subsystem sets the rule of a host column, of a column another
-            subsystem reports (result or exergy column, as far as known from
-            the current run), or of a column another subsystem also sets.
+            subsystem reports (result or exergy column, or an exergy column the
+            host converted from another owner's electricity, as far as known
+            from the current run), or of a column another subsystem also sets.
         """
         rules = dict(CORE_AGGREGATION)
         rules.update(self._AGGREGATION)
-        host = self._host_columns() | set(rules)
-        reported = {**getattr(self, "_result_owners", {}), **getattr(self, "_exergy_owners", {})}
+        converted = getattr(self, "_converted_owners", {})
+        host = self._host_columns() | set(rules) | {c for c, owner in converted.items() if owner is None}
+        reported = {
+            **getattr(self, "_result_owners", {}),
+            **{c: owner for c, owner in converted.items() if owner is not None},
+            **getattr(self, "_exergy_owners", {}),
+        }
         setter: dict[str, str] = {}
         for name, sub in self._subsystems.items():
             sub_rules = getattr(sub, "aggregation", None) or {}
@@ -1943,6 +1965,37 @@ class StorageTankModel:
             rules.update(sub_rules)
         return rules
 
+    def _electricity_exergy(self, df: pd.DataFrame) -> pd.DataFrame:
+        """:func:`electricity_to_exergy` with ownership of the columns it creates.
+
+        Each ``X_x [W]`` derived from an electricity column ``E_x [W]`` belongs
+        to the owner of ``E_x`` (a subsystem from the run's result columns, or
+        the host).  Effects: converts in place and records the owners for
+        :meth:`_subsystem_exergy` and :meth:`_aggregation_rules`.
+
+        Raises
+        ------
+        ValueError
+            If a subsystem reported a result column that the conversion
+            would overwrite (e.g. ``X_uv [W]`` next to a UV lamp's ``E_uv [W]``).
+        """
+        result_owners = getattr(self, "_result_owners", {})
+        converted: dict[str, str | None] = {}
+        for col in ELECTRICITY_COLUMNS:
+            if col not in df.columns:
+                continue
+            target = "X_" + col[2:]
+            if target in result_owners:
+                source = result_owners.get(col)
+                raise ValueError(
+                    f"subsystem {result_owners[target]!r} reports the result column {target!r}, which the host "
+                    f"derives from {col!r} of {'the host' if source is None else f'subsystem {source!r}'}; "
+                    "give the column its own name"
+                )
+            converted[target] = result_owners.get(col)
+        self._converted_owners = converted
+        return electricity_to_exergy(df)
+
     def _subsystem_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> tuple[pd.Series, pd.Series, pd.Series]:
         """:func:`aggregate_subsystem_exergy` with the host's reserved columns and the run's column owners.
 
@@ -1956,6 +2009,7 @@ class StorageTankModel:
             self._host_columns(),
             getattr(self, "_result_owners", {}),
             self._exergy_owners,
+            getattr(self, "_converted_owners", {}),
         )
 
     # -- hooks --------------------------------------------------------------
@@ -2079,6 +2133,7 @@ class StorageTankModel:
         """
         self._result_owners: dict[str, str] = {}
         self._exergy_owners = {}
+        self._converted_owners: dict[str, str | None] = {}
         self._aggregation_rules()  # host-column and duplicate rules fail before the run
         raw = self._simulate(simulation_period_sec, dt_s, *args, **kwargs)
         pieces = self._ratio_columns(self._postprocess(raw))
@@ -2208,7 +2263,7 @@ class StorageTankModel:
             for k in range(len(bounds) - 1):
                 t_k = bounds[k]
                 dt_k = float(dt_s) if len(bounds) == 2 else bounds[k + 1] - bounds[k]
-                row, state, is_on = self._solve_piece(
+                row, state, is_on, refilling = self._solve_piece(
                     n,
                     t_k,
                     dt_k,
@@ -2227,7 +2282,7 @@ class StorageTankModel:
                     T_makeup_K=float(T_makeup[n]),
                 )
                 rows.append(row)
-                is_refilling = update_refill_state(policy, state.level_end, row.pop("_is_refilling"))
+                is_refilling = update_refill_state(policy, state.level_end, refilling)
                 # A source the thermostat cut off within the piece starts the
                 # next piece off; its end temperature is the bound only to round-off.
                 T, level, is_on_prev = state.T_end_K, state.level_end, is_on and not state.source_cut_off
@@ -2252,11 +2307,12 @@ class StorageTankModel:
         I_dH: float,
         T_sup_K: float,
         T_makeup_K: float,
-    ) -> tuple[dict, TankStepState, bool]:
+    ) -> tuple[dict, TankStepState, bool, bool]:
         """Solve one piece ``[t_s, t_s + dt_s)`` of step ``n`` without schedule changes.
 
-        Result: ``(row, state, is_on)``; ``row`` carries the refill hysteresis
-        after the start-of-piece check under the key ``_is_refilling``.
+        Result: ``(row, state, is_on, is_refilling)``; ``is_refilling`` is the
+        refill hysteresis after the start-of-piece check (run state, never a
+        result column).
 
         Raises
         ------
@@ -2328,8 +2384,7 @@ class StorageTankModel:
                 row.update(cols)
         self._result_owners.update(written)
         row = self._augment_results(row, ctx, state)
-        row["_is_refilling"] = is_refilling
-        return row, state, is_on
+        return row, state, is_on, is_refilling
 
     def _core_row(self, ctx: StepContext, state: TankStepState) -> dict:
         """Tank, valve, demand and solver columns of one accepted piece."""

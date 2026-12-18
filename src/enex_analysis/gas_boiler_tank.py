@@ -35,7 +35,6 @@ from .dynamic_context import (
     StepContext,
     StorageTankModel,
     adapt_subsystem,
-    electricity_to_exergy,
     is_solar_collector,
     make_solar_subsystem,
     register_subsystems,
@@ -383,7 +382,7 @@ class GasBoilerTank(StorageTankModel):
         df["X_exh [W]"] = df["Q_exh [W]"] * (1.0 - T0_K / cu.C2K(df["T_exh [°C]"]))
         df["X_comb_w [W]"] = df["Q_comb_w [W]"] * (1.0 - T0_K / T_tank_K)
         tank_core_exergy(df, self.C_tank_wall, self.V_tank_full)
-        electricity_to_exergy(df)
+        self._electricity_exergy(df)
         X_sub_tot, X_sub_in, X_sub_out = self._subsystem_exergy(df, T0_K)
 
         df["X_tot [W]"] = df["X_NG [W]"] + X_sub_tot

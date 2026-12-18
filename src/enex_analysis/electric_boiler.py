@@ -19,7 +19,6 @@ from .dynamic_context import (
     StepContext,
     StorageTankModel,
     adapt_subsystem,
-    electricity_to_exergy,
     register_subsystems,
     tank_core_exergy,
 )
@@ -274,7 +273,7 @@ class ElectricBoiler(StorageTankModel):
         df = df.copy()
         T0_K = cu.C2K(df["T0 [°C]"])
         tank_core_exergy(df, self.C_tank_wall, self.V_tank_full)
-        electricity_to_exergy(df)
+        self._electricity_exergy(df)
         X_sub_tot, X_sub_in, X_sub_out = self._subsystem_exergy(df, T0_K)
         df["X_tot [W]"] = df["E_heater [W]"] + X_sub_tot
         X_in_tank = df["E_heater [W]"] + df["X_tank_w_in [W]"] + X_sub_in

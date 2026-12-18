@@ -10,12 +10,14 @@ from __future__ import annotations
 import pytest
 from tank_checks import RHO_C
 from test_tank_review_fixes import one_step
-from test_tank_review_r2 import preheat_system_residual
+from test_tank_review_r2 import SPLIT_RUN, _Column, _Exergy, _Rule, preheat_system_residual
 from test_tank_solar_pv import BASE, assert_closed
 
 from enex_analysis.dynamic_context import SolarCollectorMainsPreheat, SubsystemExergy, flow_exergy
+from enex_analysis.eb_stc_preheat import EB_STC_preheat
+from enex_analysis.eb_stc_tank import EB_STC_tank
 from enex_analysis.electric_boiler import ElectricBoiler
-from enex_analysis.tmhp.subsystems import SolarThermalCollector
+from enex_analysis.tmhp.subsystems import SolarThermalCollector, UVLamp
 
 HOUR = 3600
 
@@ -83,3 +85,57 @@ def test_inlet_override_check_runs_per_piece():
     df = model.analyze_dynamic(HOUR, HOUR, 60.0, [("00:00", "01:00", 1.0)], [20.0], I_DN_schedule=[800.0])
     assert df["n_pieces [-]"].iloc[0] == 2
     assert_closed(df, model)
+
+
+# ------------------------------------- T2 ownership of converted electricity
+
+
+def _with_lamp(extra):
+    lamp = UVLamp(lamp_watts=100.0, exposure_sec=3600.0, period_sec=3600.0, num_switching=1)
+    return ElectricBoiler(**BASE, subsystems={"lamp": lamp, "extra": extra})
+
+
+@pytest.mark.parametrize(
+    "extra, match",
+    [
+        pytest.param(_Column("X_uv [W]"), "derives from 'E_uv", id="result"),
+        pytest.param(_Exergy("X_uv [W]", 2.0), "electricity of subsystem 'lamp'", id="exergy"),
+        pytest.param(_Rule("E_custom [W]", {"X_uv [W]": "sum"}), "belongs to subsystem 'lamp'", id="rule"),
+    ],
+)
+def test_lamp_exergy_converted_by_the_host_belongs_to_the_lamp(extra, match):
+    """X_uv derives from the lamp's E_uv: another device may not replace it (1→100 W, 100→2 W, 100→300 W)."""
+    with pytest.raises(ValueError, match=match):
+        _with_lamp(extra).analyze_dynamic(*SPLIT_RUN)
+
+
+def test_lamp_alone_reports_its_electricity_as_exergy():
+    df = _with_lamp(_Column("E_custom [W]")).analyze_dynamic(*SPLIT_RUN)
+    assert df["n_pieces [-]"].iloc[0] == 3
+    assert df["E_uv [W]"].iloc[0] == df["X_uv [W]"].iloc[0] == 100.0
+
+
+@pytest.mark.parametrize("column", ["X_heater [W]", "X_stc_pump [W]"])
+def test_converted_columns_of_the_host_and_of_the_collector_are_owned(column):
+    """X_heater belongs to the host; X_stc_pump to the collector, not to a third device."""
+    model = EB_STC_tank(
+        stc=SolarThermalCollector(preheat_start_hour=0.0), **BASE, subsystems={"x": _Exergy(column, 1.0)}
+    )
+    with pytest.raises(ValueError, match="reserved|electricity of subsystem 'stc'"):
+        one_step(model)
+
+
+@pytest.mark.parametrize("make", [lambda: EB_STC_tank, lambda: EB_STC_preheat])
+def test_collector_may_report_its_own_converted_pump_exergy(make):
+    """The built-in collector writes X_stc_pump next to the host's conversion of its E_stc_pump."""
+    model = make()(stc=SolarThermalCollector(preheat_start_hour=0.0), **BASE)
+    r = one_step(model, T_init=40.0)
+    assert r["E_stc_pump [W]"] > 0
+    assert r["X_stc_pump [W]"] == r["E_stc_pump [W]"]
+
+
+def test_subsystem_result_named_like_internal_refill_state_is_kept():
+    """The refill hysteresis is run state, not a row entry: a result '_is_refilling' survives."""
+    df = ElectricBoiler(**BASE, subsystems={"c": _Column("_is_refilling")}).analyze_dynamic(*SPLIT_RUN)
+    assert df["_is_refilling"].iloc[0] == 1.0
+    assert "_is_refilling" not in ElectricBoiler(**BASE).analyze_dynamic(*SPLIT_RUN).columns
