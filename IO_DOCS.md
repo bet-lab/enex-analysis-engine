@@ -90,29 +90,30 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 #### 생성자 (키워드 전용)
 
 - `heater_capacity` [W], `V_tank_full` [m³], `T_sup_w_C` (밸브 우회 상수 온도) [°C], `T_tank_w_lower_bound_C`·`T_tank_w_upper_bound_C` (온도조절기 하한·상한) [°C], `T_tank_w_in_C` (보충수 입구) [°C], `T_mix_w_out_C` (급탕 목표) [°C], `dV_mix_w_out_max` (사용 비율 1일 때 급탕 유량) [m³/s] — 필수.
-- `UA_tank` [W/K] (기본 0), `on_schedule` (`{"winter": [(시작_h, 끝_h), …]}`, 기본 하루 종일).
+- `UA_tank` [W/K] (기본 0), `on_schedule` (`{"winter": [(시작_h, 끝_h), …]}`, 기본 하루 종일). 운전 창이 스텝 중간에 열리거나 닫히면 그 스텝에는 창 안에 든 시간 비율만큼의 용량을 냅니다.
 - 벽 열용량: `C_tank_empty` [J/K] 는 수위에 비례하지 않는 벽 열용량입니다. `M_tank_empty` [kg] 는 `c_tank_wall` [J/(kg·K)] 와 함께 줄 때만 열용량(`M·c`)으로 더해지며, 물의 비열을 곱하지 않습니다. `c_tank_wall` 없이 `M_tank_empty` 만 주면 `ValueError` 입니다.
 - 보충 정책: `tank_always_full` (기본 `True`), `prevent_simultaneous_flow` (기본 **`False`**), `dV_tank_w_in_refill` [m³/s], `tank_level_lower_bound`·`tank_level_upper_bound` (기본 0.2·0.8), `tank_level_min` (기본 0.05). 지연 보충 모드(`prevent_simultaneous_flow=True` 또는 `tank_always_full=False`)에서는 양수 `dV_tank_w_in_refill` 이 없으면 생성 시 `ValueError` 입니다. `tank_always_full=False` 에서 `tank_level_lower_bound` 가 `tank_level_min` 보다 낮아도 `ValueError` 입니다(유출이 `tank_level_min` 에서 멈춰 보충이 시작되지 않으므로).
-- `subsystems` — `{이름: 서브시스템}` (예: TMHP `UVLamp`). 결합 계약은 아래 동적 절을 따릅니다.
+- `subsystems` — `{이름: 서브시스템}` (예: TMHP `UVLamp`). 결합 계약은 아래 동적 절을 따릅니다. 집열기와 UV 램프는 종류마다 하나만 받습니다. 같은 종류를 둘 주면 결과 열 이름이 겹쳐 서로 덮이므로 생성 시 `ValueError` 입니다.
 - `C_tank` 속성은 가득 찬 탱크의 총 열용량 `C_wall + ρ c V_full` [J/K] 입니다.
 
 #### `analyze_steady(T_tank_w, T0, Q_heat_target, return_dict=True)`
 
-정격 출력 스냅숏입니다. `Q_heat_target > 0` 이면 히터가 정격 `heater_capacity` 로 켜지고(출력 변조 없음), 탱크 수지는 풀지 않으며 손실은 0 으로 보고합니다.
+정격 출력 스냅숏입니다. `Q_heat_target > 0` 이면 히터가 정격 `heater_capacity` 로 켜지고(출력 변조 없음), 탱크 수지는 풀지 않으며 손실은 0 으로 보고합니다. `return_dict=False` 로 받은 한 행을 `postprocess_exergy` 에 넘길 수 있습니다. 시작 상태가 없으므로 `Xst_tank = 0` 입니다.
 
 #### `analyze_dynamic(simulation_period_sec, dt_s, T_tank_w_init_C, dhw_usage_schedule, T0_schedule, I_DN_schedule=None, I_dH_schedule=None, T_sup_w_schedule=None, tank_level_init=1.0, result_save_csv_path=None)`
 
 - `simulation_period_sec` 는 `dt_s` 로 나누어떨어져야 합니다(아니면 `ValueError`).
-- 모든 스케줄은 스텝마다 값 하나이며 길이가 맞지 않으면 `ValueError` 입니다.
+- 모든 스케줄은 스텝마다 유한한 값 하나이며, 길이가 맞지 않거나 NaN·무한대가 있으면 `ValueError` 입니다. 일사(`I_DN`·`I_dH`)는 0 이상, 사점·상수 온도는 0 K 초과여야 합니다.
 - `T_sup_w_schedule` [°C] 를 주면 그 스텝의 상수 온도가 밸브 우회수와 보충수 입구에 함께 쓰입니다(없으면 생성자의 `T_sup_w_C`·`T_tank_w_in_C`).
-- 히터는 스텝 시작 온도로 켜고 끄며, 스텝 안에서 상한에 닿으면 꺼집니다. 보고하는 `E_heater` 는 스텝 평균 전력입니다.
+- 히터는 스텝 시작 온도로 켜고 끄며, 스텝 안에서 상한에 닿으면 꺼집니다. 보고하는 `E_heater` 는 스텝 평균 전력입니다. 스텝 안에서 꺼진 히터는 다음 스텝을 꺼진 상태로 시작합니다. 온도조절기 경계 비교에는 1e-9 K 허용오차를 둡니다.
 - 엑서지 효율 `X_eff_sys = X_mix_w_out / X_tot` (정의는 바꾸지 않았습니다. `X_tot = E_heater + 서브시스템 구입 전력`).
 
 #### 하이브리드
 
-- `EB_STC_tank(stc=SolarThermalCollector, **kwargs)` — 집열기가 탱크 물을 순환(`tank_circuit`).
-- `EB_STC_preheat(stc=SolarThermalCollector, **kwargs)` — 집열기가 보충 상수를 예열(`mains_preheat`). 집열기 유량 `dV_stc` = 실제 보충 유량 `dV_tank_w_in`, `T_stc_w_in` = 상수, `T_stc_w_out` = 펌프 전, `T_stc_pump_w_out` = 펌프 후 = `T_tank_w_in`.
-- `EB_PV_ESS(pv=PhotovoltaicSystem, ess=None, eta_inv=0.95, T_inv_K=313.15, **kwargs)` — 전기 부하(`E_tot`)를 PV → 충전 제어기 → DC 버스 → 인버터, 배터리, 계통 순으로 공급합니다. `E_inv_out = η_inv · E_dc_to_inv` 이고 계통 전력 `E_grid_import` 는 인버터 출력에 포함되지 않습니다. 기본 배터리는 `SOC_min` 에서 시작하며, 주어진 배터리의 `SOC_init` 이 `[SOC_min, SOC_max]` 밖이면 `ValueError` 입니다. 실행마다 `SOC_init` 으로 되돌립니다. `Xc_sys_tot` 은 `Xc_tank`, `Xc_mix`, (`Xc_stc`), `X_c_pv`, `X_c_ctrl`, `X_c_ess`, `X_c_inv` 의 합입니다.
+- `EB_STC_tank(stc=SolarThermalCollector, T_stc_w_max_C=100.0, **kwargs)` — 집열기가 탱크 물을 순환(`tank_circuit`).
+- `EB_STC_preheat(stc=SolarThermalCollector, T_stc_w_max_C=100.0, **kwargs)` — 집열기가 보충 상수를 예열(`mains_preheat`). 집열기는 실제 보충 유량이 0 보다 클 때만 돌고, 그 밖에는 펌프 0 W 로 쉽니다. 보충 유량이 정격 유량 `dV_stc_w` 보다 작으면 펌프가 정격 유량으로 `stc_duty = dV_tank_w_in / dV_stc_w` 의 시간 비율만 돕니다(부분 운전). 이때 출구 온도는 정격 유량에서 구하고, 펌프 전력과 펌프 열은 이 비율을 곱합니다. 보충이 정격보다 크면 실제 유량으로 계속 돕니다. 평균 집열기 유량 `dV_stc` = `dV_tank_w_in` 이고, `T_stc_w_in` = 상수, `T_stc_w_out` = 펌프 전, `T_stc_pump_w_out` = 펌프 후 = `T_tank_w_in` 입니다. 운전 창이 스텝 일부만 덮으면 창 밖 보충수는 집열기를 우회하고, `T_tank_w_in` 은 두 흐름의 혼합 온도가 됩니다.
+- 두 집열기 모드 모두 `T_stc_w_max_C` [°C] 를 넘는 집열기 출구 온도가 나오면 `RuntimeError` 로 멈춥니다. 액체 물 모델이 설명하지 못하는 상태이기 때문입니다. 집열기 열 항목(`Q_sol_stc`, `Q_l_stc`, `E_stc_pump`, `dV_stc` 등)은 운전 비율 `stc_duty [-]` 를 곱한 스텝 평균값이고, 온도는 운전 중의 값입니다. 정격 유량 `dV_stc_w` 가 양수가 아니면 생성 시 `ValueError` 입니다.
+- `EB_PV_ESS(pv=PhotovoltaicSystem, ess=None, eta_inv=0.95, T_inv_K=313.15, **kwargs)` — 전기 부하(`E_tot`)를 PV → 충전 제어기 → DC 버스 → 인버터, 배터리, 계통 순으로 공급합니다. `E_inv_out = η_inv · E_dc_to_inv` 이고 계통 전력 `E_grid_import` 는 인버터 출력에 포함되지 않습니다. 기본 배터리는 `SOC_min` 에서 시작하며, 주어진 배터리의 `SOC_init` 이 `[SOC_min, SOC_max]` 밖이면 `ValueError` 입니다. 실행마다 `SOC_init` 으로 되돌립니다. `Xc_sys_tot` 은 `Xc_tank`, `Xc_mix`, (`Xc_stc`), `X_c_pv`, `X_c_ctrl`, `X_c_ess`, `X_c_inv` 의 합이고, 그중 하나라도 NaN 이면 NaN 입니다. PV·배터리가 부하를 덮고 남은 차이가 `1e-9 · max(부하, 1 W)` 이하이면 `/η·η` 반올림 오차로 보고 `E_grid_import = 0` 으로 둡니다. 분모가 이 허용오차 이하인 `cop_grid`·`ex_eff_sys` 는 NaN 입니다.
 
 ---
 
@@ -122,7 +123,8 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 
 #### 정적/동적 해석 메서드
 - `analyze_steady(T0, Q_heat_target, return_dict=True)`: `Q_heat_target` [W] 은 물에 전달하는 열입니다. 100 W 이하는 정지 상태입니다. 켜진 경우 연소실 유량을 목표 열에서 `dV = Q / (ρ c (T_set − T_sup))` 로, 급탕 유량을 밸브 비율에서 구하므로 에너지·엔트로피·엑서지 수지가 닫힙니다.
-- `analyze_dynamic(simulation_period_sec, dt_s, dhw_usage_schedule, T0_schedule, heater_capacity_const=None, heater_capacity_schedule=None, result_save_csv_path=None)`: `dhw_usage_schedule` 은 매일 반복됩니다. 용량 인자는 물에 전달하는 최대 열 [W] (연료 입력이 아님)이며 둘 중 하나만 줄 수 있습니다. 용량이 수요보다 작으면 출구·급탕 온도는 유지하고 급탕 유량을 줄이며, 부족분을 `dV_w_serv_unmet [m3/s]` 와 `Q_w_serv_unmet [W]` 로 보고합니다. `Q_w_serv_unmet` 은 목표 급탕 열 `ρ c dV_req (T_serv − T_sup)` 에서 실제로 공급한 열을 뺀 값이라, `T_comb_setpoint` 가 `T_serv_w` 보다 낮아 덜 데운 물도 부족 열로 셉니다. `T_comb_setpoint ≤ T_sup_w` 이면 생성 시 `ValueError` 입니다.
+- 생성자는 `0 < eta_comb ≤ 1`, 유한한 온도와 0 이상의 급탕 유량을 요구합니다(아니면 `ValueError`).
+- `analyze_dynamic(simulation_period_sec, dt_s, dhw_usage_schedule, T0_schedule, heater_capacity_const=None, heater_capacity_schedule=None, result_save_csv_path=None)`: `dhw_usage_schedule` 은 매일 반복되며 스텝마다 그 스텝 구간의 평균을 씁니다. 용량 인자는 물에 전달하는 최대 열 [W] (연료 입력이 아님)이며 둘 중 하나만 줄 수 있습니다. 준 용량은 유한하고 0 이상이어야 합니다(NaN·무한대는 `ValueError`). 둘 다 주지 않으면 용량 제한이 없습니다. `T0_schedule` 은 유한하고 0 K 초과여야 합니다. 용량이 수요보다 작으면 출구·급탕 온도는 유지하고 급탕 유량을 줄이며, 부족분을 `dV_w_serv_unmet [m3/s]` 와 `Q_w_serv_unmet [W]` 로 보고합니다. `Q_w_serv_unmet` 은 목표 급탕 열 `ρ c dV_req (T_serv − T_sup)` 에서 실제로 공급한 열을 뺀 값이라, `T_comb_setpoint` 가 `T_serv_w` 보다 낮아 덜 데운 물도 부족 열로 셉니다. `T_comb_setpoint ≤ T_sup_w` 이면 생성 시 `ValueError` 입니다.
 
 #### 주요 출력 속성 (결과 DataFrame 내)
 - **에너지 항목**: `E_NG` (가스 입력), `Q_exh` (배기 손실), `Q_w_comb_out`·`Q_w_sup` (연소실 출입 물의 에너지)
@@ -151,7 +153,7 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 
 ### `GasBoilerTank`
 
-`enex_analysis.gas_boiler_tank.GasBoilerTank` — 연소실 열 `Q_comb_w = η E_NG` (`burner_capacity` 는 물에 전달하는 열 [W])로 저탕조를 데우는 동적 모델입니다. `stc=`·`stc_mode=`·`stc_schedule=` 로 집열기를, `uv=` 로 UV 램프를 붙입니다. `C_tank_wall` [J/K] (기본 0), `tank_level_min` (기본 0.05) 을 받습니다. 보충 정책과 결과 열은 아래 동적 절과 같습니다. `analyze_dynamic(..., T0_schedule, tank_level_init=1.0, result_save_csv_path=None, *, I_DN_schedule=None, I_dH_schedule=None, T_sup_w_schedule=None)`.
+`enex_analysis.gas_boiler_tank.GasBoilerTank` — 연소실 열 `Q_comb_w = η E_NG` (`burner_capacity` 는 물에 전달하는 열 [W])로 저탕조를 데우는 동적 모델입니다. `stc=`·`stc_mode=`·`stc_schedule=` 로 집열기를, `uv=` 로 UV 램프를 붙입니다. `C_tank_wall` [J/K] (기본 0), `tank_level_min` (기본 0.05), `T_stc_w_max_C` (집열기 최대 수온, 기본 100 °C) 를 받습니다. 보충 정책과 결과 열은 아래 동적 절과 같습니다. `analyze_steady` 결과에는 `T_tank_w_in [°C]` (상수), `T_mix_w_out [°C]`, 유량 열(`dV_mix_w_out`, `dV_tank_w_out`, `dV_tank_w_in`, `dV_mix_sup_w_in`; 흐름이 없으므로 NaN)이 있습니다. `analyze_dynamic(..., T0_schedule, tank_level_init=1.0, result_save_csv_path=None, *, I_DN_schedule=None, I_dH_schedule=None, T_sup_w_schedule=None)`.
 
 엑서지 위상:
 - 연소실(열전달 경계): `Xc_comb = X_NG − X_exh − X_comb_w`, `X_NG = 0.93 E_NG`, `X_comb_w = Q_comb_w (1 − T0/T_tank)`. 상수는 연소실을 지나지 않으므로 탱크 입구에서 한 번만 셉니다.
@@ -454,7 +456,8 @@ $$P = \frac{\Delta P \cdot \dot{V}}{\eta}$$
 - 스텝마다 후진 오일러로 `C(L1) T1 − C(L0) T0 = dt [Q_source + Q_sub + ρ c (V̇_in T_in − V̇_out T1) − UA (T1 − T0_air)]`, `(L1 − L0) V_full = dt (V̇_in − V̇_out)` 를 풉니다(Brent 법).
 - 풀이 뒤 **스케일하지 않은** 에너지 잔차 [J] 와 질량 잔차 [m³], 수위 범위 `[tank_level_min, 1]` 를 검사하고, 벗어나면 `RuntimeError` 로 멈춥니다. 수위를 풀이 뒤에 잘라내지 않습니다. 결과에는 `r_energy_tank [J]`, `r_mass_tank [m3]`, `solver_converged [-]` 가 남습니다.
 - 한 행의 모든 유량·수위·입구 온도·밸브 상태는 같은 풀이 상태(스텝 끝 온도)에서 만듭니다. 같은 인스턴스로 다시 실행하면 같은 결과가 나옵니다.
-- `dhw_usage_schedule` 은 하루 안의 시각으로 해석되어 매일 반복됩니다.
+- `dhw_usage_schedule` 은 하루 안의 시각으로 해석되어 매일 반복됩니다. 끝 시각이 시작보다 이르면 자정을 넘는 창입니다(예: `("23:55", "00:05", f)`).
+- 시간 일정(급탕 사용 비율, UV 램프 점등, 히터·버너·집열기 운전 창)은 모두 `PeriodicSchedule` 하나로 평가합니다. 스텝 `[t, t+dt)` 에는 그 구간과 각 창이 겹치는 시간을 적분한 평균값을 씁니다. 그래서 급탕량과 램프 에너지가 `dt` 에 따라 달라지지 않습니다. 창 경계가 스텝 격자에 맞는 일정은 예전의 스텝 시작 순간값과 비트 단위로 같습니다.
 
 #### 보충 정책
 
@@ -470,11 +473,20 @@ $$P = \frac{\Delta P \cdot \dot{V}}{\eta}$$
 
 `step(ctx, ctrl, dt, T_tank_w_in_K)` 는 스텝마다 한 번, `assemble_results` 는 풀이 뒤 한 번, `calc_exergy` 는 후처리에서 한 번 호출됩니다. `step` 의 반환값:
 - `Q_contribution` — 탱크 물로 들어가는 열 [W] (수 또는 `f(T_tank_K, dV_tank_w_in)`), 에너지 수지에 한 번 들어갑니다.
-- `E_subsystem` — 구입 전력 [W], `E_tot`·`X_tot` 에 한 번 들어갑니다(탱크 에너지 수지에는 직접 들어가지 않음).
+- `E_subsystem` — 구입 전력 [W] (수 또는 `f(T_tank_K, dV_tank_w_in)`, 예: 보충 유량에 따라 운전 시간이 달라지는 예열 펌프). `E_tot`·`X_tot` 에 한 번 들어갑니다(탱크 에너지 수지에는 직접 들어가지 않음).
 - `T_tank_w_in_override_K` — 보충수 입구 온도(수 또는 함수, 예: 상수 예열).
-`calc_exergy` 가 없거나 `None` 을 돌려주는 서브시스템(예: `UVLamp`)은 탱크 안에서 소산되는 전기 부하로 봅니다(열 = 전력이어야 함). 결과 열: `Q_sub_tank [W]`, `E_sub [W]`, `Q_sub_<이름> [W]`, `E_sub_<이름> [W]`.
+`calc_exergy` 가 없거나 `None` 을 돌려주는 서브시스템(예: `UVLamp`)은 탱크 안에서 소산되는 전기 부하로 봅니다(열 = 전력이어야 함). TMHP `UVLamp` 는 `UVLampAdapter` 로 감싸 스텝 평균 전력을 씁니다. 결과 열: `Q_sub_tank [W]`, `E_sub [W]`, `Q_sub_<이름> [W]`, `E_sub_<이름> [W]`. 두 서브시스템이 같은 결과 열을 내면 실행 중 `ValueError` 입니다.
 
-집열기(`SolarThermalCollector`)는 `tank_circuit` 또는 `mains_preheat` 어댑터로 감쌉니다. 펌프는 운전 창 안에서 일사가 있고 집열기가 물을 데울 때(스텝 시작 상태로 판단)만 돕니다. 쉬는 집열기는 열·유량 0, 온도 NaN 으로 보고합니다.
+집열기(`SolarThermalCollector`)는 `tank_circuit` 또는 `mains_preheat` 어댑터로 감쌉니다. 펌프는 운전 창 안에서 일사가 있고 집열기가 물을 데울 때(스텝 시작 상태로 판단)만 돕니다. 운전 창이 스텝 일부만 덮으면 그 비율만큼 돕니다. `mains_preheat` 는 여기에 더해 실제 보충 유량이 있어야 하고, 정격보다 작은 보충에서는 부분 운전합니다(위 `EB_STC_preheat`). 쉬는 집열기는 열·유량 0, 온도 NaN 으로 보고합니다.
+
+#### 3방 혼합 밸브
+
+밸브는 온수 포트가 탱크, 냉수 포트가 상수인 온도조절식 혼합 밸브입니다. 온수 비율은 `(T_target − T_sup)/(T_tank − T_sup)` 를 [0, 1] 로 자른 값입니다. 탱크 물만으로도 목표에 못 미치면 온수 포트를 끝까지 열어 탱크 물만 내보냅니다. 이때 급탕 온도는 목표보다 낮고, 모자란 열은 `Q_mix_w_out_unmet` 으로 보고합니다. 그래서 상수가 목표 이상이고 탱크가 더 차가우면(예: 히터 정지, 탱크 20 °C, 상수·목표 40 °C) 탱크 물을 꺼내 탱크 온도로 공급합니다. 탱크가 목표보다 뜨겁고 상수가 이미 목표 온도면 상수만 공급하고 보충은 없습니다.
+
+#### 이전 호출 형식에서 옮기기
+
+- `determine_tank_refill_flow(dt, tank_level, dV_tank_w_out, V_tank_full, tank_always_full, prevent_simultaneous_flow, tank_level_lower_bound, tank_level_upper_bound, dV_tank_w_in_refill, is_refilling)` 는 `determine_tank_refill_flow(policy, level0, draw_requested, is_refilling) -> (MakeupPlan, is_refilling)` 로 바뀌었습니다. 보충 설정은 `RefillPolicy(tank_always_full, prevent_simultaneous_flow, dV_refill, level_lower, level_upper, level_min)` 로 한 번 만듭니다. 예전 반환값(보충 유량 또는 `None`)은 `plan.control_flow` 입니다. 그 스텝의 실제 보충 유량은 유출에 따라 달라지므로 `plan.inflow(dV_out, level0, V_full, dt)` 로 구합니다.
+- `tank_mass_energy_residual(x, ctx, ctrl, dt, …)` (`[r_energy/C, r_mass]` 를 돌려주던 `fsolve` 용 함수)는 `tank_mass_energy_residual(T_end_K, inputs: TankStepInputs, Q_source) -> TankStepState` 로 바뀌었습니다. 한 스텝을 풀려면 `solve_tank_step(inputs, Q_source, T_cutoff_K)` 를 씁니다. 수위는 질량 수지에서 바로 나오므로 미지수가 아닙니다. 예전 함수는 서브시스템 전력을 열로 두 번 더하고 열용량을 `C_tank · level` 로 비례시켰습니다. 그래서 같은 이름의 호환 래퍼는 두지 않았습니다(그 결과를 재현하면 고친 오류가 되살아납니다).
 
 #### 결과 열 (공통)
 

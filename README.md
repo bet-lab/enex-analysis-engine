@@ -115,8 +115,10 @@ The constructor uses heater power in W, tank volume in m³, the explicitly named
 
 - By default (`tank_always_full=True`, `prevent_simultaneous_flow=False`) makeup inflow equals withdrawal in the same step, so the tank stays full. With delayed makeup (`prevent_simultaneous_flow=True` or `tank_always_full=False`), a positive `dV_tank_w_in_refill` [m³/s] is required at construction; refill is `min(rate, missing volume / dt)`.
 - Withdrawal is limited to water above `tank_level_min` (default 0.05). Demand that cannot be served is reported in `dV_mix_w_out_unmet [m3/s]` and `Q_mix_w_out_unmet [W]`; the level is never clamped after the solve. A failed solve, or unscaled residuals above tolerance, raises `RuntimeError`.
-- The heater (or burner) is switched from the step-start temperature and cut off inside the step at the upper set point, so reported power is the step average.
-- `dhw_usage_schedule` repeats every day; `simulation_period_sec` must be divisible by `dt_s`.
+- The heater (or burner) is switched from the step-start temperature and cut off inside the step at the upper set point, so reported power is the step average; a source cut off within a step starts the next step off.
+- `dhw_usage_schedule` repeats every day (an entry ending before it starts runs over midnight); `simulation_period_sec` must be divisible by `dt_s`. Every time schedule (draws, UV lamp switching, heater, burner and collector operating windows) is averaged over each step `[t, t + dt)`, so draw volumes and lamp energy do not depend on `dt_s`; schedules aligned with the step grid give the same values as the step-start instant.
+- Schedules must be finite: irradiance ≥ 0 W/m², dead-state and mains temperatures above 0 K (`ValueError` otherwise).
+- A mains-preheat collector runs only while makeup flows; below its rated loop flow it runs at that flow for part of the step (`stc_duty`), so pump power and pump heat scale with the makeup. A collector outlet above `T_stc_w_max_C` (default 100 °C) raises `RuntimeError`.
 - Stored exergy is the exact inventory difference, `Xst_tank = [C(L1) b(T1) − C(L0) b(T_start)] / dt` with `b(T) = T − T0 − T0 ln(T/T0)` and `C(L) = C_wall + ρ c V_full L`, both inventories evaluated at the step's dead-state temperature.
 
 See the [I/O reference](IO_DOCS.md#동적-저장-탱크-모델) for the result columns and the subsystem coupling contract.
