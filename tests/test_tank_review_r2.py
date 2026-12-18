@@ -449,3 +449,28 @@ def test_flow_checker_rejects_missing_column():
 def test_flow_checker_keeps_nan():
     """The checker never reads a NaN flow as zero."""
     assert np.isnan(flow(pd.DataFrame({"f": [np.nan, 1.0]}), "f")[0])
+
+
+# ------------------------------- S9 period-edge breakpoints and split ratios
+
+
+@pytest.mark.parametrize("dt", [3600, 18000])
+def test_draw_starting_at_midnight_is_split_off_a_step_spanning_midnight(dt):
+    """A 00:00–01:00 draw on a 5 h grid: the step 20:00–01:00 is cut at the day edge, not lost."""
+    model = ElectricBoiler(**BASE)
+    n = 90000 // dt
+    df = model.analyze_dynamic(n * dt, dt, 55.0, [("00:00", "01:00", 0.5)], [20.0] * n)
+    assert totals(df)["draw_L"] == pytest.approx(2 * 3600 * 0.5 * 0.1, rel=1e-12)
+    if dt == 18000:
+        assert df["n_pieces [-]"].iloc[-1] == 2
+
+
+@pytest.mark.parametrize("make", [lambda: ElectricBoiler(**BASE), lambda: GasBoilerTank()], ids=["eb", "gas"])
+def test_split_rows_recompute_efficiency_from_their_averaged_columns(make):
+    """X_eff_sys of a split row is the ratio of its averaged rates, not the mean of piece ratios."""
+    model = make()
+    df = model.analyze_dynamic(4 * HOUR, HOUR, 45.0, [("00:20", "00:50", 1.0), ("02:10", "02:40", 0.7)], [20.0] * 4)
+    split = df[df["n_pieces [-]"] > 1]
+    assert len(split) == 2
+    num = "X_mix_w_out [W]" if isinstance(model, ElectricBoiler) else "X_comb_w [W]"
+    np.testing.assert_allclose(split["X_eff_sys [-]"], split[num] / split["X_tot [W]"], rtol=1e-12)
