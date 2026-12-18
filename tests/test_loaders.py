@@ -1777,8 +1777,9 @@ def test_one_row_pages_stop_at_the_first_repeated_time(loader, tmp_path, hours, 
         ("", r"cannot be read at row {row}\b"),
         ("1987-05-10 02:30", r"at row {row} \(1987-05-10 02:30:00\) \(0-based"),
         ("1987-10-11 02:00", r"at row {row} \(1987-10-11 02:00:00\) \(0-based"),
+        ("1912-01-01 00:00", r"at row {row} \(1912-01-01 00:00:00\) \(0-based"),
     ],
-    ids=["clock-only", "blank", "nonexistent-local-time", "ambiguous-local-time"],
+    ids=["clock-only", "blank", "nonexistent-local-time", "ambiguous-local-time", "nonexistent-at-the-1912-change"],
 )
 @pytest.mark.parametrize("readable_first", [False, True], ids=["first-page", "second-page"])
 def test_paging_stops_at_the_first_page_with_a_time_that_cannot_be_read(
@@ -2039,13 +2040,14 @@ def test_nier_paging_stops_at_a_row_whose_time_fields_form_no_scheme(nier_http, 
     [
         ("1961-08-09 23:00", "1961-08-10 01:00", "row 1 (1961-08-10T01:00:00+09:00)"),
         ("1954-03-20 23:00", "1954-03-21 01:00", "row 1 (1954-03-21T01:00:00+08:30)"),
+        ("1911-12-31 23:00", "1912-01-01 01:00", "row 1 (1912-01-01T01:00:00+09:00)"),
     ],
-    ids=["1961-08-10", "1954-03-21"],
+    ids=["1961-08-10", "1954-03-21", "1912-01-01"],
 )
 def test_kma_hour_across_a_30_minute_offset_change_is_refused_naming_the_row(kma_http, tmp_path, first, second, shown):
     """Two local on-the-hour readings across a 30-minute change of the Seoul offset are refused, not trimmed.
 
-    23:00 and 01:00 are 90 (1961) or 150 (1954) minutes apart as instants. The
+    23:00 and 01:00 are 90 (1961, 1912) or 150 (1954) minutes apart as instants. The
     hourly grid is counted from the earliest reading, so 01:00 is not on it.
     Before, the reindex dropped it: the answer was returned and cached (v8)
     with 23:00 and a NaN half an hour off the local hour, and the 01:00
