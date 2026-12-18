@@ -9,9 +9,11 @@ from ..tmhp import calc_util as cu
 from ..tmhp.constants import sigma
 from ..tmhp.heat_transfer import calc_h_vertical_plate
 
-# Time marching stops when the body temperature changes by less than this
-# fraction in a step and the body energy balance closes (see ``system_update``).
-_CONVERGENCE_TOL = 1e-8
+# Time marching stops when the power stored in the body is below this fraction of
+# the electric input and the body energy balance closes (see
+# ``system_update``).  A storage *rate* does not shrink with the time step, unlike
+# the temperature change per step.
+_STORAGE_RTOL = 1e-6
 _MAX_STEPS = 10000
 # Body energy residual allowed, in float64 machine epsilons times the size of the
 # terms it is formed from, ``E + a*T_hb_old + b*T_hs`` and ``(a + b)*T_hb`` [W].
@@ -93,13 +95,23 @@ class ElectricHeater:
         value (a non-real input raises :class:`TypeError`): with a NumPy
         ``float32`` ``E_heater`` the body temperature became float32 and the
         march stopped after 487 steps with a 1.6 W body energy error instead of
-        837 steps and 3e-9 W.  The march ends when the body temperature changes
-        by less than 1e-8 relative in a step **and** the body energy balance
-        ``E_heater = Q_st + Q_cond`` closes within ``1000 * eps`` times the size
-        of the terms it is formed from.  A march that does not meet both within
-        ``_MAX_STEPS`` steps raises :class:`RuntimeError`.
+        837 steps and 3e-9 W.
+
+        Steady state is decided from the power the body still stores, which
+        does not depend on ``dt``: the march ends when
+        ``|Q_st| <= _STORAGE_RTOL * E_heater`` (``_STORAGE_RTOL = 1e-6``) **and**
+        the body energy balance ``E_heater = Q_st + Q_cond`` closes within
+        ``_BODY_RESIDUAL_EPS = 1000`` float machine epsilons times the size of
+        the terms it is formed from.  The old test, a body temperature change
+        below 1e-8 relative per step, shrinks with ``dt``: at ``dt = 1e-5`` s the
+        march stopped after one step at 293.150001 K with 955 W of 1000 W still
+        stored (steady state 344.412 K).  A march that does not meet both within
+        ``_MAX_STEPS`` steps raises :class:`RuntimeError`; a time step too short
+        to reach steady state in that many steps raises it as well.
         """
         as_python_floats(self, self._SCALAR_INPUTS)
+        if not (math.isfinite(self.E_heater) and self.E_heater > 0):
+            raise ValueError(f"ElectricHeater.E_heater must be a positive finite power, got {self.E_heater} W")
         # Temperature [K]
         self.T0_K = cu.C2K(self.T0)
         self.T_mr_K = cu.C2K(self.T_mr)
@@ -239,23 +251,24 @@ class ElectricHeater:
             self.X_c_hs_list.append(self.X_c_hs)
 
             index += 1
-            T_hb_rel_change = abs(self.T_hb_next - self.T_hb_old) / max(abs(self.T_hb_next), 1e-8)
             body_residual = abs(self.E_heater - self.Q_st - self.Q_cond)
             term_size = abs(self.E_heater) + a * (self.T_hb + T_hb_old) + b * (self.T_hb + self.T_hs)
             body_closes = body_residual <= _BODY_RESIDUAL_EPS * np.finfo(float).eps * term_size
-            if T_hb_rel_change < _CONVERGENCE_TOL and body_closes:
+            storage_ratio = abs(self.Q_st) / self.E_heater
+            if storage_ratio <= _STORAGE_RTOL and body_closes:
                 break
 
             if index >= _MAX_STEPS:
-                if T_hb_rel_change < _CONVERGENCE_TOL:
+                if storage_ratio <= _STORAGE_RTOL:
                     raise RuntimeError(
-                        f"ElectricHeater: the body temperature stopped changing but the body energy balance "
+                        f"ElectricHeater: the stored power is negligible but the body energy balance "
                         f"does not close within {_MAX_STEPS} steps: |E_heater - Q_st - Q_cond| = "
                         f"{body_residual:.3g} W at E_heater = {self.E_heater} W"
                     )
                 raise RuntimeError(
                     f"ElectricHeater: did not reach steady state within {_MAX_STEPS} steps of dt = {self.dt} s "
-                    f"(last body temperature change {T_hb_rel_change:.3g} per step); use a longer time step"
+                    f"(still storing {storage_ratio:.3g} of E_heater, limit {_STORAGE_RTOL}); "
+                    f"use a longer time step"
                 )
 
         self.X_eff = (self.X_rad_hs + self.X_conv) / self.X_heater

@@ -174,7 +174,7 @@ def test_numpy_scalar_inputs_give_the_result_of_python_floats(kind):
     values = {"E_heater": 1000.0, "T0": 0.0, "T_init": 20.0, "T_mr": 15.0, "dt": 10.0, "k": 50.0}
     narrow = _heater(**{name: kind(value) for name, value in values.items()})
     reference = _heater(**{name: float(kind(value)) for name, value in values.items()})
-    assert len(narrow.time) == len(reference.time) > 800
+    assert len(narrow.time) == len(reference.time) > 900
     assert narrow.T_hb_list == reference.T_hb_list
     assert narrow.X_c_hs_list == reference.X_c_hs_list
     assert _scalars(narrow) == _scalars(reference)
@@ -193,7 +193,7 @@ def test_non_real_heater_input_raises_type_error(bad):
 
 def test_default_solution_is_converged_and_closes_the_body_energy_balance():
     heater = _heater()
-    assert 800 < len(heater.time) < 900
+    assert 900 < len(heater.time) < 1000
     assert _body_residual(heater) < 1e-6
 
 
@@ -207,10 +207,132 @@ def test_run_that_does_not_reach_steady_state_raises(monkeypatch):
 
 
 def test_converged_temperature_with_an_unclosed_body_energy_balance_is_not_accepted(monkeypatch):
-    """A temperature that stops changing is not enough: the body balance must close as well."""
+    """A stored power that has died away is not enough: the body balance must close as well."""
     import enex_analysis.components.electric_heater as module
 
     monkeypatch.setattr(module, "_BODY_RESIDUAL_EPS", -1.0)  # no residual is small enough
-    monkeypatch.setattr(module, "_MAX_STEPS", 900)  # the temperature has converged after 837 steps
+    monkeypatch.setattr(module, "_MAX_STEPS", 1000)  # the stored power is below the threshold after 950 steps
     with pytest.raises(RuntimeError, match=r"body energy balance"):
         _heater()
+
+
+# --- Steady state is decided from the storage rate, not from the step size -------------------
+
+
+def _steady_body_temperature(heater: ElectricHeater) -> float:
+    """Independent steady state [K]: surface balance by bisection, then the conduction drop.
+
+    At steady state ``E = A*(h*(T_s - T_air) + sigma*eps*eps*(T_s**4 - T_mr**4))`` and the body is
+    ``E/(A*K_cond)`` warmer than the surface.  The convection coefficient is the model's own
+    correlation; everything else is written out here.
+    """
+    from enex_analysis.tmhp.heat_transfer import calc_h_vertical_plate
+
+    area = 2 * heater.H * heater.W
+    k_cond = heater.k / (heater.D / 2)
+    air, wall = heater.T_a_room_K, heater.T_mr_K
+
+    def loss(t_s: float) -> float:
+        h = calc_h_vertical_plate(t_s, air, heater.H)
+        return area * (h * (t_s - air) + 5.67e-8 * heater.epsilon_hs * heater.epsilon_rs * (t_s**4 - wall**4))
+
+    low, high = 250.0, 600.0
+    for _ in range(200):
+        mid = 0.5 * (low + high)
+        low, high = (mid, high) if loss(mid) < heater.E_heater else (low, mid)
+    return 0.5 * (low + high) + heater.E_heater / (area * k_cond)
+
+
+@pytest.mark.parametrize("dt", [1e-5, 1e-4, 1e-3])
+def test_a_tiny_time_step_is_not_reported_as_steady_state(dt):
+    """At ``dt = 1e-5`` s the per-step relative change was 2e-9, below the old 1e-8 test, so the march
+    stopped after one step at 293.150001 K with 955 W of the 1000 W still stored (steady state 344.41 K).
+    The criterion now uses the storage rate, which does not shrink with the step.
+    """
+    heater = ElectricHeater()
+    heater.dt = dt
+    with pytest.raises(RuntimeError, match=r"steady state within"):
+        heater.system_update()
+
+
+def test_a_small_power_with_a_small_step_is_not_reported_as_steady_state():
+    """``E_heater = 80`` W, ``dt = 0.001`` s stopped after one step with 35.5 W (44 %) still stored."""
+    heater = ElectricHeater()
+    heater.dt = 0.001
+    heater.E_heater = 80
+    with pytest.raises(RuntimeError, match=r"steady state within"):
+        heater.system_update()
+
+
+@pytest.mark.parametrize("dt", [5.0, 10.0, 20.0, 50.0, 200.0])
+@pytest.mark.parametrize("power", [80.0, 1000.0])
+def test_returned_state_is_the_steady_state_for_any_step_size(dt, power):
+    """The march ends within ``_STORAGE_RTOL`` of the power stored and at the independent steady state."""
+    import enex_analysis.components.electric_heater as module
+
+    heater = _heater(dt=dt, E_heater=power)
+    assert abs(heater.Q_st) <= module._STORAGE_RTOL * heater.E_heater
+    assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-3)
+
+
+def test_default_steady_state_is_344_412_kelvin():
+    heater = _heater()
+    assert heater.T_hb == pytest.approx(344.412144, abs=2e-3)
+    assert abs(heater.Q_st) <= 1e-6 * heater.E_heater
+
+
+@pytest.mark.parametrize("power", [0.0, -50.0, float("nan"), float("inf")])
+def test_a_power_that_cannot_heat_is_rejected(power):
+    """With no power the exergy efficiency divides by zero (ZeroDivisionError after the march, which never
+    stores a ratio of 0 of nothing); a negative, NaN or infinite power has no steady state either."""
+    heater = ElectricHeater()
+    heater.E_heater = power
+    with pytest.raises(ValueError, match="E_heater"):
+        heater.system_update()
+
+
+def test_storage_threshold_is_what_ends_the_march(monkeypatch):
+    """A looser threshold ends the march sooner, a stricter one later: the threshold is in use."""
+    import enex_analysis.components.electric_heater as module
+
+    steps = {}
+    for rtol in (1e-4, 1e-6, 1e-8):
+        monkeypatch.setattr(module, "_STORAGE_RTOL", rtol)
+        steps[rtol] = len(_heater().time)
+    assert steps[1e-4] < steps[1e-6] < steps[1e-8]
+
+
+class _BiasedConduction(ElectricHeater):
+    """A heater whose recorded conduction heat is ``bias`` watts too high: the body ledger cannot close."""
+
+    bias = 0.0
+
+    @property
+    def Q_cond(self):
+        return self._q_cond
+
+    @Q_cond.setter
+    def Q_cond(self, value):
+        self._q_cond = value + self.bias
+
+
+@pytest.mark.parametrize("bias", [0.05, -0.05, 1.0])
+def test_a_body_balance_that_does_not_close_is_rejected(bias, monkeypatch):
+    """A ledger error of 50 mW (5e-5 of the power) is 10 000 times the 5 uW allowance of ``1000 eps`` times
+    the terms (2.3e7 W at the defaults) and must not be returned as steady state, whatever the storage rate."""
+    import enex_analysis.components.electric_heater as module
+
+    heater = _BiasedConduction()
+    heater.bias = bias
+    monkeypatch.setattr(module, "_MAX_STEPS", 1500)
+    with pytest.raises(RuntimeError, match=r"body energy balance"):
+        heater.system_update()
+
+
+@pytest.mark.parametrize("bias", [0.0, 1e-7, -1e-7])
+def test_a_rounding_sized_body_residual_is_accepted(bias):
+    """The allowance is not zero: 0.1 uW is a fiftieth of ``1000 eps`` times the terms (5 uW)."""
+    heater = _BiasedConduction()
+    heater.bias = bias
+    heater.system_update()
+    assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-3)
