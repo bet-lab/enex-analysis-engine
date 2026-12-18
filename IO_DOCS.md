@@ -251,7 +251,7 @@ $$S_{sol} = k_D \cdot I_{DN}^{0.9} + k_d \cdot I_{dH}^{0.9}$$
 입력 온도는 °C 로 두고, 실내외 출구·냉매 온도는 접근 온도차(`dT_*`)로 `system_update()` 를 부를 때마다 현재 입력에서 다시 계산합니다.
 켈빈 값은 `*_K` 속성(`T0_K`, `T_a_int_out_K` 등)에 따로 둡니다. 그래서 같은 인스턴스로 다시 불러도 결과가 같습니다.
 
-모든 스칼라 입력은 `system_update()` 시작 때 Python `float` 로 바뀝니다(NumPy `float16`·`float32`·`float64`·정수는 같은 값의 Python float 와 같은 결과를 내고, `bool`·`None`·문자열·복소수·배열은 `TypeError`). 냉매 온도차는 섭씨 냉매 온도의 차이므로 1e-15 K 도 온도차이고, 정확히 0 이면 `ValueError` 입니다. 변환 뒤 모든 스칼라 입력(`COP_ref` 제외, 그 값은 COP 검사가 거부합니다)은 유한해야 하며, NaN 이나 무한대는 `Off` 분기보다 먼저 속성 이름을 담은 `ValueError` 로 거부됩니다(`simulate_ashp_step` 은 이를 `Error` 행으로 돌려줍니다). 예전에는 무한대 외기온이 NaN 엑서지의 Off 행을, 무한대 부하가 전력 무한대·실내 유량 0 의 Cooling 행을 성공으로 돌려주었습니다.
+모든 스칼라 입력은 `system_update()` 시작 때 Python `float` 로 바뀝니다(NumPy `float16`·`float32`·`float64`·정수는 같은 값의 Python float 와 같은 결과를 내고, `bool`·`None`·문자열·복소수·배열은 `TypeError`). 냉매 온도차는 섭씨 냉매 온도의 차이므로 1e-15 K 도 온도차이고, 정확히 0 이면 `ValueError` 입니다. 변환 뒤 모든 스칼라 입력은 유한해야 하며, NaN 이나 무한대는 `Off` 분기보다 먼저 속성 이름을 담은 `ValueError` 로 거부됩니다(`simulate_ashp_step` 은 이를 `Error` 행으로 돌려줍니다). 예전에는 무한대 외기온이 NaN 엑서지의 Off 행을, 무한대 부하가 전력 무한대·실내 유량 0 의 Cooling 행을 성공으로 돌려주었습니다. `COP_ref` 만은 예외로, 히트펌프가 돌 때에만 COP 검사가 확인합니다: Off 는 COP 상관식을 계산하지 않으므로 `COP_ref` 를 쓰지도 검사하지도 않고, 운전 중 NaN·무한대 `COP_ref` 는 원인을 `COP_ref` 로 밝힌 `ValueError` 입니다. 정격 용량 `Q_r_max` 는 Off 를 포함해 양수여야 합니다(아니면 `ValueError`). 예전에는 음수 용량이 부분부하율 하한 0.2 로 잘려 오류 없이 냉방 COP 2.69·난방 COP 3.77 을 냈습니다.
 
 #### 입력 파라미터
 
@@ -387,12 +387,12 @@ COP 는 EnergyPlus WaterToAir EquationFit 상관식, 지중 응답은 pygfunctio
 **시간 파라미터:**
 - `dt` (float, 기본값: 10): 시간 간격 [s]
 
-스칼라 입력은 `system_update()` 시작 때 Python `float` 로 바뀝니다(실수가 아니면 `TypeError`). 정상상태는 몸체에 아직 저장되는 전력으로 판정합니다: `|Q_st| ≤ 1e-6 · E_heater` 이고 표면 온도가 한 스텝에 1e-6 K 이하로 변하며(열용량이 작은 얇은 판은 표면이 아직 움직여도 저장 전력이 작고, 스텝의 대류계수는 이전 표면온도로 계산되므로, 예전 판정은 `c = 50`, `D = 0.5` mm, 긴 `dt` 에서 3~4 스텝 만에 정상상태에서 0.35~1.7 mK 어긋난 채 끝났습니다) 몸체 에너지 수지 `E_heater = Q_st + Q_cond` 가 닫히면(`1000·eps` 곱하기 항 크기 이내) 계산을 마칩니다. 이 기준은 `dt` 에 의존하지 않습니다(예전의 스텝당 온도 변화율 1e-8 기준은 `dt = 1e-5` s 에서 1000 W 중 955 W 가 저장 중인데도 한 스텝 만에 끝났습니다). 10000 스텝 안에 둘을 만족하지 못하면 `RuntimeError` 입니다(너무 짧은 `dt` 포함). 기본값은 950 스텝에 344.412 K 입니다. `E_heater` 는 유한한 양수여야 하고, 아니면 `ValueError` 입니다.
+스칼라 입력은 `system_update()` 시작 때 Python `float` 로 바뀝니다(실수가 아니면 `TypeError`). 그 뒤 모든 스칼라 입력은 유한해야 하고, `E_heater` 와 `dt` 는 양수, `T0`·`T_mr`·`T_init`·`T_a_room` 은 절대영도보다 높아야 합니다(아니면 속성 이름을 담은 `ValueError`; 예전에는 `dt = inf` 가 NaN 시각의 이력을, `T0 = -280` °C 가 음수 엑서지 파괴를 돌려주었습니다). 정상상태는 몸체에 아직 저장되는 전력으로 판정하며, 다음 세 조건을 모두 만족하면 계산을 마칩니다: `|Q_st| ≤ 1e-6 · E_heater`, 표면 온도가 한 스텝에 1e-6 K 이하로 변함(열용량이 작은 얇은 판은 표면이 아직 움직여도 저장 전력이 작고, 스텝의 대류계수는 이전 표면온도로 계산되므로, 예전 판정은 `c = 50`, `D = 0.5` mm, 긴 `dt` 에서 3~4 스텝 만에 정상상태에서 0.35~1.7 mK 어긋난 채 끝났습니다), 몸체 에너지 수지 `|E_heater − Q_st − Q_cond| ≤ 1e-7 · E_heater`. 두 허용치는 전기 입력에 대한 비율이라 `dt` 가 줄어도 커지지 않습니다. 예전의 스텝당 온도 변화율 1e-8 기준은 `dt = 1e-5` s 에서 1000 W 중 955 W 가 저장 중인데도 한 스텝 만에 끝났고, 예전 수지 허용치(`1000·eps` 곱하기 항 크기)는 `C·V/dt` 에 비례해 `dt = 1e-13` s 에서 20.3 MW 가 되어, 몸체 온도가 움직이지 않은 채 955 W 가 빠진 상태를 2 스텝 만에 받아들였습니다. 정상상태에 이르는 스텝 수는 `dt` 에 따라 달라집니다: 10000 스텝 안에 세 조건을 만족하지 못하면 `RuntimeError` 이고(기본 히터는 `dt = 0.5` s 에서 이미 그렇습니다), float64 가 몸체 온도 변화를 수지 허용치만큼 나타내지 못할 만큼 짧은 `dt` 는 첫 스텝 전에 `ValueError` 입니다(몸체 온도의 float64 간격 하나에 `C·V/dt + A·K_cond` 를 곱한 값이 `1e-7 · E_heater` 를 넘는 경우로, 기본 히터는 `dt < 8.9e-6` s). 기본값은 950 스텝에 344.412 K 입니다.
 
 #### 출력 속성
 
 **시간 이력 (리스트):**
-- `time` (list): 시간 배열 [s]
+- `time` (list): 각 스텝이 끝나는 시각 `(k + 1) · dt` [s]. 이력의 `k` 번째 값은 그 시각의 상태와 그 스텝(후진 오일러)의 흐름이고, 초기 상태(`T_init`, 시각 0)는 이력에 없습니다.
 - `T_hb_list` (list): 히터 본체 온도 이력 [K]
 - `T_hs_list` (list): 히터 표면 온도 이력 [K]
 
@@ -458,8 +458,11 @@ COP 는 EnergyPlus WaterToAir EquationFit 상관식, 지중 응답은 pygfunctio
 **출력:**
 - `float`: 전력 [W]
 
-**수식:**
+**수식:** 압력·효율 데이터가 있는 팬(`fan1`, `fan2`)은 카탈로그 유량 범위 안에서 3차 최소제곱 곡선으로
 $$P = \frac{\Delta P \cdot \dot{V}}{\eta}$$
+입니다. 카탈로그 최소 유량 $\dot{V}_{min}$ 보다 작은 유량에서는 그 점을 지나는 2차 시스템 곡선 위에서 팬이 느려진다고 보고(팬 상사 법칙, 효율 일정)
+$$P = P(\dot{V}_{min}) \left(\frac{\dot{V}}{\dot{V}_{min}}\right)^3$$
+입니다. `fan3` 은 압력·효율 대신 전력 데이터가 있어 전력을 유량의 4차 최소제곱 곡선으로 맞추고, 0 유량 바로 위에서 곡선이 조금 음수가 되므로 0 W 로 자릅니다(카탈로그 최소 유량이 0 이라 상사 구간이 없습니다). 유량 0 은 0 W, 음수·NaN·카탈로그 최대보다 큰 유량은 `ValueError` 입니다. `dV_fan` 은 실수 스칼라여야 하며 `bool`·문자열·복소수·배열은 `TypeError` 입니다(예전에는 `True` 가 1 m³/s 로 읽혀 271.53 W 였습니다).
 
 ##### `show_graph()`
 유량 대비 압력 및 효율 그래프를 출력합니다.
@@ -496,7 +499,9 @@ $$P = \frac{\Delta P \cdot \dot{V}}{\eta}$$
 - `V_pmp` (float): 유량 [m³/s]
 - `dP_pmp` (float): 압력 차이 [Pa]
 
-두 입력은 먼저 Python `float` 로 바뀝니다(NumPy `float16` 등 실수는 같은 값의 Python float 와 같은 결과이고, `bool`·`None`·문자열·복소수는 `TypeError`). 예전에는 `np.float16(0.001)` 유량이 효율 다항식을 float16 으로 계산해 NaN 이 되어 `ValueError` 였습니다. 팬의 `get_efficiency`·`get_pressure` 도 같습니다.
+두 입력은 먼저 Python `float` 로 바뀝니다(NumPy `float16` 등 실수는 같은 값의 Python float 와 같은 결과이고, `bool`·`None`·문자열·복소수·배열은 `TypeError`). 예전에는 `np.float16(0.001)` 유량이 효율 다항식을 float16 으로 계산해 NaN 이 되어 `ValueError` 였습니다. 압력 상승은 유한한 0 이상이어야 하고, 유량 0 의 지름길보다 먼저 검사합니다(예전에는 `get_power(pump1, 0.001, inf)` 가 inf, 유량 0 에서는 inf·NaN 압력에도 0 W 였습니다). 압력 상승 0 은 0 W 입니다. 유량은 0 이거나 카탈로그 범위 안의 유한한 값이어야 합니다.
+
+스칼라와 배열을 모두 받는 `Pump.get_efficiency`, `Fan.get_efficiency`, `Fan.get_pressure` 는 한 규칙을 씁니다: 스칼라는 위와 같고, NumPy 배열은 float64 로 넓히기 전에 dtype 이 정수·실수인지 확인하며(`array([True])`·`array([0.001+2j])`·문자열 배열은 `TypeError`), 리스트·튜플은 원소마다 스칼라 규칙을 적용합니다. NaN·무한대 유량은 카탈로그 범위 밖으로 `ValueError` 입니다.
 
 **출력:**
 - `float`: 전력 [W]

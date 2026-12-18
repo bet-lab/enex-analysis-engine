@@ -343,7 +343,7 @@ A steady-state air-source heat pump in cooling mode (`enex_analysis.enex_engine`
 
 Temperature inputs stay in °C. The air-outlet and refrigerant temperatures are derived from the approach offsets (`dT_*`) on every `system_update()` call, and Kelvin values are stored separately in `*_K` attributes (`T0_K`, `T_a_int_out_K`, ...). Repeated calls on one instance therefore give the same result, and changing `T0` updates every derived temperature.
 
-Every scalar input is converted to a Python `float` when `system_update()` starts (NumPy `float16`, `float32`, `float64` and integers are accepted and give the result of the equal Python float; `bool`, `None`, strings, complex numbers and arrays raise `TypeError`). The refrigerant temperature lift is the difference of the Celsius refrigerant temperatures, so a lift of 1e-15 K is still a lift and a lift of exactly 0 raises `ValueError`. After the conversion every scalar input (except `COP_ref`, which the COP guard rejects) must be finite: NaN or infinity raises `ValueError` naming the attribute, before the Off branch (`simulate_ashp_step` returns it as an `Error` row). An infinite outdoor temperature used to return an Off row with NaN exergy, and an infinite load a Cooling row with infinite electricity and zero indoor flow, both as successes.
+Every scalar input is converted to a Python `float` when `system_update()` starts (NumPy `float16`, `float32`, `float64` and integers are accepted and give the result of the equal Python float; `bool`, `None`, strings, complex numbers and arrays raise `TypeError`). The refrigerant temperature lift is the difference of the Celsius refrigerant temperatures, so a lift of 1e-15 K is still a lift and a lift of exactly 0 raises `ValueError`. After the conversion every scalar input must be finite: NaN or infinity raises `ValueError` naming the attribute, before the Off branch (`simulate_ashp_step` returns it as an `Error` row). An infinite outdoor temperature used to return an Off row with NaN exergy, and an infinite load a Cooling row with infinite electricity and zero indoor flow, both as successes. The one exception is `COP_ref`, which the COP guard checks only when the unit runs: Off never evaluates the COP correlation, so it neither uses nor checks `COP_ref`, and in operation a NaN or infinite `COP_ref` raises a `ValueError` that names it. The rated capacity `Q_r_max` must be positive, Off included (`ValueError` otherwise); a negative capacity used to be clamped to the part-load floor of 0.2 without an error (cooling COP 2.69, heating COP 3.77).
 
 #### Input Parameters
 
@@ -462,12 +462,12 @@ A model for an electric heater with transient analysis.
 | `epsilon_rs` | float | - | 1 | Room surface emissivity |
 | `dt` | float | s | 10 | Time step |
 
-Scalar inputs are converted to Python `float` when `system_update()` starts (non-real values raise `TypeError`). Steady state is decided from the power the body still stores: the march ends when `|Q_st| <= 1e-6 * E_heater`, the surface temperature changes by at most 1e-6 K in the step (a light body stores little power while the surface still moves, and the convection coefficient of a step comes from the previous surface temperature: with `c = 50` J/kgK, `D = 0.5` mm and a long step the march used to stop after 3 or 4 steps 0.35 to 1.7 mK from the steady state) and the body energy balance `E_heater = Q_st + Q_cond` closes (within `1000 * eps` times the size of its terms). The criterion does not depend on `dt` (the old test, a body temperature change below 1e-8 relative per step, ended after one step at `dt = 1e-5` s with 955 W of 1000 W still stored). A march that does not meet both within 10000 steps, a time step too short included, raises `RuntimeError`. The default heater takes 950 steps to 344.412 K. `E_heater` must be a finite positive power, otherwise `ValueError`.
+Scalar inputs are converted to Python `float` when `system_update()` starts (non-real values raise `TypeError`). Every scalar input must then be finite, `E_heater` and `dt` positive, and `T0`, `T_mr`, `T_init` and `T_a_room` above absolute zero (`ValueError` naming the attribute; `dt = inf` used to return a history of NaN times and `T0 = -280` °C a negative exergy destruction). Steady state is decided from the power the body still stores; the march ends when all three criteria hold: `|Q_st| <= 1e-6 * E_heater`, the surface temperature changes by at most 1e-6 K in the step (a light body stores little power while the surface still moves, and the convection coefficient of a step comes from the previous surface temperature: with `c = 50` J/kgK, `D = 0.5` mm and a long step the march used to stop after 3 or 4 steps 0.35 to 1.7 mK from the steady state), and the body energy balance closes, `|E_heater - Q_st - Q_cond| <= 1e-7 * E_heater`. Both tolerances are fractions of the electric power and do not grow as `dt` shrinks: the old test, a body temperature change below 1e-8 relative per step, ended after one step at `dt = 1e-5` s with 955 W of 1000 W still stored, and the old balance allowance (`1000 * eps` times the size of the terms) grew with `C*V/dt` to 20.3 MW at `dt = 1e-13` s, where it accepted a frozen body with 955 W missing after 2 steps. The number of steps does depend on `dt`: a march that does not meet the three criteria within 10000 steps raises `RuntimeError` (the default heater already does at `dt = 0.5` s), and a `dt` so short that float64 cannot resolve the body temperature change to the balance tolerance raises `ValueError` before the first step (one float64 spacing of the body temperature times `C*V/dt + A*K_cond` above `1e-7 * E_heater`; `dt < 8.9e-6` s for the default heater). The default heater takes 950 steps to 344.412 K.
 
 #### Output Attributes
 
 **Time series lists** (after convergence):
-- `time`: Time array [s]
+- `time`: End time of each step, `(k + 1) * dt` [s]. Sample `k` of every history is the state at that time and the flows of the (backward Euler) step ending there; the initial state (`T_init`, time 0) is not a sample.
 - `T_hb_list`: Heater body temperature [K]
 - `T_hs_list`: Heater surface temperature [K]
 - `E_heater_list`: Electric power [W]
@@ -499,7 +499,7 @@ The `Fan` class has predefined fan data:
 
 - `get_efficiency(fan, dV_fan)`: Get efficiency at given flow rate
 - `get_pressure(fan, dV_fan)`: Get pressure at given flow rate
-- `get_power(fan, dV_fan)`: Get power consumption at given flow rate
+- `get_power(fan, dV_fan)`: Get power consumption at given flow rate. Fans with pressure and efficiency data (`fan1`, `fan2`) use `P = dP * dV / eta` from cubic fits inside the catalog range; below the smallest catalog flow `dV_min` the fan slows down on a quadratic system curve through that point (fan affinity laws, constant efficiency), `P = P(dV_min) * (dV / dV_min)**3`. `fan3` has power data instead and uses a quartic least-squares fit of power against flow, floored at 0 W (the fit dips slightly below zero just above zero flow; its smallest catalog flow is 0, so it has no affinity segment). Zero flow gives 0 W; a negative, NaN or above-catalog flow raises `ValueError`. `dV_fan` must be a real scalar (`bool`, strings, complex numbers and arrays raise `TypeError`; `True` used to give 271.53 W)
 - `monotone_breakpoints(fan, slope)`: Flows splitting `[0, catalog maximum]` into pieces on which `get_power(fan, dV) - slope * dV` is monotone (used to find the lowest air flow that balances a coil with its fan heat)
 - `show_graph()`: Display performance curves
 
@@ -518,14 +518,16 @@ The `Pump` class has predefined pump data:
 #### Methods
 
 - `get_efficiency(pump, dV_pmp)`: Get efficiency at given flow rate
-- `get_power(pump, V_pmp, dP_pmp)`: Get power consumption for given flow rate and pressure difference. Both operands are converted to Python `float` first: NumPy `float16`/`float32` values give the result of the equal Python float (`np.float16(0.001)` used to give a NaN efficiency and a `ValueError`), and `bool`, `None`, strings and complex numbers raise `TypeError`. `Fan.get_efficiency` and `Fan.get_pressure` behave the same.
+- `get_power(pump, V_pmp, dP_pmp)`: Get power consumption for given flow rate and pressure difference. Both operands are converted to Python `float` first: NumPy `float16`/`float32` values give the result of the equal Python float (`np.float16(0.001)` used to give a NaN efficiency and a `ValueError`), and `bool`, `None`, strings, complex numbers and arrays raise `TypeError`. The pressure rise must be finite and non-negative, checked before the zero-flow shortcut (`get_power(pump1, 0.001, inf)` used to return inf, and zero flow 0 W for an infinite or NaN pressure rise); a zero pressure rise gives 0 W. The flow must be 0 or a finite flow in the catalog range.
+
+`Pump.get_efficiency`, `Fan.get_efficiency` and `Fan.get_pressure` take a scalar or an array under one rule: a scalar as above; a NumPy array must have an integer or float dtype, checked before it is widened to float64 (`array([True])`, `array([0.001+2j])` and string arrays raise `TypeError`); a list or tuple is checked element by element. A NaN or infinite flow is outside the catalog range and raises `ValueError`.
 - `show_graph()`: Display performance curves
 
 ---
 
 ## Balance Dictionary Structure
 
-All component models generate three types of balance dictionaries: `energy_balance`, `entropy_balance`, and `exergy_balance`.
+Balance dictionaries exist only for these models: `ElectricHeater` sets `energy_balance`, `entropy_balance` and `exergy_balance` after `system_update()`; `AirSourceHeatPump_cooling` and `AirSourceHeatPump_heating` set only `exergy_balance` (internal unit, refrigerant loop, external unit, exhaust air mixing); the result dictionary of `GasBoiler.analyze_steady` carries all three as entries. The other models in this guide do not build them.
 
 ### Structure
 
