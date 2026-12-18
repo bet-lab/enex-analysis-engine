@@ -282,6 +282,19 @@ def test_ratio_of_a_split_row_is_never_an_average_of_piece_ratios():
     assert model.steps_from_pieces(model.pieces)["X_eff_sys [-]"].iloc[0] == df["X_eff_sys [-]"].iloc[0]
 
 
+@pytest.mark.parametrize("name", list(MODELS))
+def test_low_level_aggregation_leaves_split_ratios_undefined(name):
+    """Finite piece ratios are not averaged either: the split row's ratio is NaN until recomputed."""
+    model = MODELS[name]()
+    df = model.analyze_dynamic(2 * HOUR, HOUR, 45.0, DRAWS, [20.0, 20.0], I_DN_schedule=[600.0, 600.0])
+    ratios = [c for c in ["X_eff_sys [-]", "cop_grid [-]", "ex_eff_sys [-]"] if c in df.columns]
+    low = dc.aggregate_pieces(model.pieces, model._aggregation_rules(), float(HOUR))
+    assert np.isfinite(df[ratios[0]]).all()
+    for col in ratios:
+        assert low[col].isna().all()
+    pd.testing.assert_frame_equal(model.postprocess_exergy(low)[ratios], df[ratios])
+
+
 def test_steps_from_pieces_needs_a_step_width():
     with pytest.raises(ValueError, match="dt_s"):
         ElectricBoiler(**BASE).steps_from_pieces(pd.DataFrame({"step [-]": [0]}))
