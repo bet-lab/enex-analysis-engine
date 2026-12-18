@@ -88,6 +88,33 @@ def test_balance_dictionaries_close():
         assert supplied == pytest.approx(sum(ledger["out"].values()), rel=1e-6, abs=1e-6), name
 
 
+def test_the_first_step_uses_the_coefficient_of_the_initial_surface():
+    """The first step's coefficient is that of ``T_init``, between the surface and room air.  With the body at
+    80 C in a 20 C room it is not 0: evaluated at room air instead, the first step returned a 358.198 K surface and
+    no convection, against 348.770 K and 396.06 W, while the final state moved by only 1.2e-5 K."""
+    from scipy.optimize import brentq
+
+    from enex_analysis.tmhp.constants import sigma
+    from enex_analysis.tmhp.heat_transfer import calc_h_vertical_plate
+
+    heater = _heater(T_init=80.0, dt=600.0)
+    T_init, T_air, T_mr = 353.15, 293.15, 288.15
+    h0 = calc_h_vertical_plate(T_init, T_air, heater.H)
+    area = 2 * heater.H * heater.W
+    a = heater.c * heater.rho * heater.H * heater.W * heater.D / heater.dt
+    b = area * heater.k / (heater.D / 2)
+
+    def residual(T_s):
+        T_b = (heater.E_heater + a * T_init + b * T_s) / (a + b)
+        return b * (T_b - T_s) + area * sigma * (T_mr**4 - T_s**4) - area * h0 * (T_s - T_air)
+
+    first = brentq(residual, 250.0, 450.0, xtol=1e-12)
+    assert h0 > 0.0
+    assert heater.T_hs_list[0] == pytest.approx(first, abs=1e-9)
+    assert heater.Q_conv_list[0] == pytest.approx(area * h0 * (first - T_air), rel=1e-9)
+    assert heater.Q_conv_list[0] == pytest.approx(396.06014, rel=1e-6)
+
+
 def test_convection_coefficient_uses_room_air():
     """The convective sink is room air, not the dead-state temperature."""
     from enex_analysis.tmhp.heat_transfer import calc_h_vertical_plate
@@ -620,10 +647,11 @@ def test_a_step_whose_body_temperature_change_float64_cannot_resolve_is_not_repo
     heater.dt = 1e-13
     with pytest.raises(
         RuntimeError, match=r"body balance by .*a longer time step brings the sensitivity below the limit"
-    ):
+    ) as raised:
         heater.system_update()
     assert len(heater.time) == 10000
     assert heater.T_hb == heater.T_init_K
+    _assert_total_sensitivity_is_the_sum(str(raised.value), heater)
 
 
 def test_a_power_below_what_float64_resolves_in_the_body_balance_says_no_step_lowers_the_sensitivity(monkeypatch):
@@ -648,6 +676,15 @@ def test_a_power_below_what_float64_resolves_in_the_body_balance_says_no_step_lo
     storage = str(raised.value).split("C*V/dt * ulp(T_hb) = ")[1].split(" W")[0]
     capacity = heater.c * heater.rho * heater.H * heater.W * heater.D
     assert storage == f"{capacity / heater.dt * math.ulp(heater.T_hb):.3g}"
+    _assert_total_sensitivity_is_the_sum(str(raised.value), heater)
+
+
+def _assert_total_sensitivity_is_the_sum(message: str, heater: ElectricHeater) -> None:
+    """The reported total ``(C*V/dt + A*K_cond) * ulp(T_hb)`` against an independent sum, at displayed precision."""
+    total = message.split("(C*V/dt + A*K_cond) * ulp(T_hb) = ")[1].split(" W")[0]
+    capacity = heater.c * heater.rho * heater.H * heater.W * heater.D
+    conductance = 2 * heater.H * heater.W * heater.k / (heater.D / 2)
+    assert total == f"{(capacity / heater.dt + conductance) * math.ulp(heater.T_hb):.3g}"
 
 
 def _sensitivity_message(power: float, dt: float, **inputs: float) -> str:

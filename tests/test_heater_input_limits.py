@@ -7,6 +7,7 @@
 """
 
 import math
+import re
 
 import pytest
 
@@ -93,8 +94,13 @@ def test_a_dimension_too_small_for_its_conductance_is_a_value_error():
         ({"c": 1e308}, "C = c*rho", ("c=1e+308", "rho=7800.0")),
         ({"dt": 5e-324}, "C*V/dt", ("dt=5e-324", "c=500.0")),
         ({"c": 1e-200, "rho": 1e-200}, "C = c*rho", ("c=1e-200", "rho=1e-200")),
+        (
+            {"dt": 1.56e-304, "k": 1.5625e305},
+            "C*V/dt + A*K_cond = inf",
+            ("c=500.0", "rho=7800.0", "H=0.8", "W=1.0", "D=0.005", "dt=1.56e-304", "k=1.5625e+305"),
+        ),
     ],
-    ids=["k", "c", "dt", "c*rho underflow"],
+    ids=["k", "c", "dt", "c*rho underflow", "sum"],
 )
 def test_a_derived_quantity_that_overflows_is_a_value_error_naming_the_inputs(inputs, derived, named):
     """Float products and quotients overflow to inf without raising: Brent's method received NaN and said only
@@ -106,6 +112,48 @@ def test_a_derived_quantity_that_overflows_is_a_value_error_naming_the_inputs(in
         heater.system_update()
     message = str(raised.value)
     assert derived in message
+    assert all(item in message for item in named), message
+    assert "NaN" not in message
+    lengths = {len(getattr(heater, name)) for name in vars(heater) if name.endswith("_list")}
+    assert lengths == {len(heater.time)} == {0}
+
+
+@pytest.mark.parametrize(
+    ("inputs", "term", "product", "named"),
+    [
+        (
+            {"dt": 1e-302},
+            "the storage term C*V/dt * T_hb",
+            "1.56e+306 W/K * 293.15 K = inf",
+            ("c=500.0", "rho=7800.0", "H=0.8", "W=1.0", "D=0.005", "dt=1e-302"),
+        ),
+        (
+            {"k": 1e303},
+            "the conduction term A*K_cond * T_hs",
+            "6.4e+305 W/K * 287.15 K = inf",
+            ("H=0.8", "W=1.0", "k=1e+303", "D=0.005"),
+        ),
+        (
+            {"k": 1e230, "E_heater": 1e300},
+            "the conduction term A*K_cond * T_hs",
+            "6.4e+232 W/K * ",
+            ("H=0.8", "W=1.0", "k=1e+230", "D=0.005"),
+        ),
+    ],
+    ids=["storage", "conduction", "conduction at a widened bracket"],
+)
+def test_a_term_whose_coefficient_times_a_temperature_overflows_is_named_before_the_root(inputs, term, product, named):
+    """Each coefficient is finite (``C*V/dt = 1.56e306`` W/K at ``dt = 1e-302`` s, ``A*K_cond = 6.4e305`` W/K at
+    ``k = 1e303`` W/mK) and passes the derived-quantity check, but its product with an absolute temperature is
+    not: Brent's method said only "The function value at x=1.2387504179959832e+79 is NaN".  The third case
+    overflows only after the surface bracket has been widened for 1e300 W."""
+    heater = ElectricHeater()
+    for name, value in inputs.items():
+        setattr(heater, name, value)
+    with pytest.raises(ValueError, match=re.escape(f"{term} = {product}")) as raised:
+        heater.system_update()
+    message = str(raised.value)
+    assert "overflows float64 in step 1, from the initial state T_init = 20.0 °C = 293.15 K" in message
     assert all(item in message for item in named), message
     assert "NaN" not in message
     lengths = {len(getattr(heater, name)) for name in vars(heater) if name.endswith("_list")}
@@ -128,6 +176,7 @@ def test_a_step_that_leaves_the_correlation_range_is_a_value_error_naming_the_st
     with pytest.raises(ValueError, match=r"natural-convection correlation failed .* step 1 of dt = ") as raised:
         heater.system_update()
     assert "shorter dt" in str(raised.value)
+    assert "plate height H = 0.8 m" in str(raised.value)
     # The failing coefficient belongs to the next step: the completed first sample is kept whole.
     lengths = {len(getattr(heater, name)) for name in vars(heater) if name.endswith("_list")}
     assert lengths == {len(heater.time)} == {1}
@@ -142,21 +191,51 @@ def test_zero_emissivity_still_solves_with_a_lagged_coefficient_and_a_shorter_st
     assert heater.Q_conv == pytest.approx(heater.E_heater, rel=1e-5)
 
 
-def test_a_coefficient_that_is_not_finite_is_a_value_error_naming_the_step(monkeypatch):
-    """The correlation's value is checked as well as its exceptions: a NaN coefficient would reach Brent's method."""
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf, -1.0, -5e-324])
+def test_a_coefficient_that_is_not_finite_and_non_negative_is_a_value_error_naming_the_step(value, monkeypatch):
+    """The correlation's value is checked as well as its exceptions: a NaN coefficient would reach Brent's method,
+    and a finite negative one would make convection heat the surface from cooler air."""
     import enex_analysis.components.electric_heater as module
 
     calls = []
 
     def correlation(t_s, t_air, height):
         calls.append(t_s)
-        return math.nan if len(calls) == 3 else 3.0
+        return value if len(calls) == 3 else 3.0
 
     monkeypatch.setattr(module, "calc_h_vertical_plate", correlation)
     heater = ElectricHeater()
-    with pytest.raises(ValueError, match=r"correlation failed .* step 2 of dt = 10.0 s.*coefficient nan"):
+    with pytest.raises(
+        ValueError, match=rf"correlation failed .* step 2 of dt = 10.0 s.*coefficient {re.escape(repr(value))} W/m2K"
+    ):
         heater.system_update()
     assert len(heater.time) == 2
+
+
+@pytest.mark.parametrize(
+    ("inputs", "initial"),
+    [
+        ({"T_init": 1e6}, "T_init = 1000000.0 °C = 1000273.15 K, plate height H = 0.8 m"),
+        ({"H": 1e150}, "T_init = 20.0 °C = 293.15 K, plate height H = 1e+150 m"),
+    ],
+    ids=["T_init", "H"],
+)
+def test_a_correlation_failure_at_the_initial_state_is_not_reported_as_a_step(inputs, initial):
+    """The coefficient of ``T_init`` is evaluated before any step.  Its failure said only "T_init = 1000273.15 K"
+    (no step, no ``dt``, no ``H``; ``H = 1e150`` m showed ordinary temperatures only).  It must not read as a step
+    that carried the surface out of range, with the advice to shorten ``dt``."""
+    heater = ElectricHeater()
+    for name, value in inputs.items():
+        setattr(heater, name, value)
+    with pytest.raises(ValueError, match="natural-convection correlation failed at the initial state") as raised:
+        heater.system_update()
+    message = str(raised.value)
+    assert "(step 0, before any step of dt = 10.0 s)" in message
+    assert initial in message
+    assert "no time step is involved yet" in message
+    assert "shorter dt" not in message
+    assert "reached by step" not in message
+    assert heater.time == []
 
 
 def test_a_step_that_fails_midway_leaves_no_partial_sample(monkeypatch):

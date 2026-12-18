@@ -113,8 +113,13 @@ class ElectricHeater:
         1e6`` °C each is about 9e16 W with a 16 W float64 spacing, the march
         solved another balance (surface 344.137 K instead of 344.381 K) and the
         steady test cancelled to exactly 0 with 5.73 W missing.  Body storage uses the
-        exact finite-step entropy ``C*V*ln(T_new/T_old)/dt``.  Hence each
-        destruction equals ``T0 * S_gen`` and ``S_gen >= 0``.  The conduction
+        exact finite-step entropy ``C*V*ln(T_new/T_old)/dt``.  Hence, in exact
+        arithmetic, each destruction equals ``T0 * S_gen`` and ``S_gen >= 0``;
+        the reported values are differences of the gross terms and lose that
+        precision when ``T0`` is very large (at ``T0 = 1e7`` °C the smallest
+        surface ``S_gen`` of the default run is -0.015625 W/K and the smallest
+        destruction -131072 W, while the temperatures stay those of ``T0 =
+        0``).  The conduction
         layer between the body and the surface belongs to the surface control
         volume.
 
@@ -158,7 +163,15 @@ class ElectricHeater:
         only a NaN at its bracket point.  A finite input that still overflows
         float64 where Python raises (``T0 = 1e100`` °C to the fourth power,
         ``D = 5e-324`` dividing by zero) raises :class:`ValueError` listing the
-        inputs, and a ``dt`` whose timestamp ``(k + 1) * dt`` overflows (``dt =
+        inputs.  A coefficient can be finite while its product with a
+        temperature is not: before Brent's method runs, every step checks the
+        storage term ``C*V/dt * T_hb``, the conduction term ``A*K_cond * T_hs``,
+        their sum with ``E_heater`` and the conduction heat at the ends of its
+        surface bracket, and the first that is not finite raises
+        :class:`ValueError` naming that term, its factors and its inputs (``dt =
+        1e-302`` s: ``C*V/dt = 1.56e306`` W/K times 293.15 K; ``k = 1e303`` W/mK:
+        ``A*K_cond = 6.4e305`` W/K times 287.15 K; both used to end in Brent's
+        "function value ... is NaN").  A ``dt`` whose timestamp ``(k + 1) * dt`` overflows (``dt =
         1e308`` returned ``time = inf``) raises it before step ``k`` runs.  A
         sample, timestamp included, is appended to every history only when its
         step is complete, so the histories always have equal lengths.
@@ -254,24 +267,30 @@ class ElectricHeater:
         256.001 K has 1.52 times, but in a -40 °C room the run at 3600 s
         settles at 233.2 K with 0.76 times and solves.  The sensitivity is a
         diagnostic, not a verdict, and convergence near it holds step by step,
-        not over intervals of ``dt``: with the default body 3 mW (conduction
-        part 6 times its 3e-10 W tolerance) solved at ``dt`` = 3, 10, 30, 100
-        and 3600 s but not at 1, 3.5, 7, 777, 3500 or 1e5 s; 10 mW solved at
-        11 of the 12 steps tried from 3 s to 1e12 s, all but 1e8 s (which
-        solved, in 14 steps, while the balance subtracted gross radiation
-        terms: closure there is a matter of one rounding), and 1 mW at none of
-        the 11 tried from 1e-5 s to 1e12 s.
+        not over intervals of ``dt``.  Of the 16 steps tried from 1e-5 s to
+        1e12 s with the default body, 3 mW (conduction part 6 times its 3e-10 W
+        tolerance) solved at ``dt`` = 3, 10, 30, 100 and 3600 s only (not at 1,
+        3.5, 7, 777, 3500 or 1e5 s, nor at the others); 10 mW solved at the 11
+        of them from 3 s to 1e12 s except 1e8 s (which solved, in 14 steps,
+        while the balance subtracted gross radiation terms: closure there is a
+        matter of one rounding), and 1 mW at none of the 16.
 
         The convection coefficient comes from the TMHP vertical-plate
         correlation, whose air properties cover a limited temperature range.  A
         failure there, or a coefficient that is not finite and non-negative,
         raises :class:`ValueError` naming the step, the surface, air and body
-        temperatures and ``dt``: with ``epsilon_hs = 0`` the surface starts at
-        room air, the lagged coefficient of the first step is 0 and nothing
-        leaves the surface, so one step of 86400 s carried a light plate to
-        5.5e5 K and a complex Nusselt number escaped from TMHP as a
-        :class:`TypeError`.  A shorter ``dt`` keeps each step near the previous
-        surface temperature (the same plate solves at 3600 s).
+        temperatures, the plate height ``H`` and ``dt``.  At the initial state
+        the step is 0 and the message gives ``T_init`` in °C and K and says that
+        no time step is involved yet (``T_init = 1e6`` °C; ``H = 1e150`` m at
+        ordinary temperatures).  After a completed step it suggests a shorter
+        ``dt``: with ``epsilon_hs = 0`` the surface starts at room air, the
+        lagged coefficient of the first step is 0 and nothing leaves the
+        surface, so one step of 86400 s carried a light plate (``c = 50``
+        J/kgK, ``D = 0.5`` mm) to 5.5e5 K and a complex Nusselt number escaped
+        from TMHP as a :class:`TypeError`.  A shorter ``dt`` keeps each step
+        near the previous surface temperature (the same plate solves at 3600
+        s).  The default plate with ``epsilon_hs = 0`` reaches 5832 K after one
+        step of 86400 s and still solves, in 10 steps at 411.98 K.
         """
         as_python_floats(self, self._SCALAR_INPUTS)
         require_finite(self, self._SCALAR_INPUTS)
@@ -356,7 +375,9 @@ class ElectricHeater:
 
         ``step`` is the number of steps already taken (0: the coefficient of ``T_init``).  A
         failure inside the correlation, or a value that is not a finite non-negative coefficient,
-        is a :class:`ValueError` naming the step, the temperatures and ``dt``: a long step on a body
+        is a :class:`ValueError` naming the step, the temperatures, ``H`` and ``dt``; at step 0 it says
+        that the initial state failed and gives ``T_init`` in °C and K, after a step it suggests a
+        shorter ``dt``: a long step on a body
         that cannot lose heat can carry the surface out of the air property range (``epsilon_hs = 0``,
         ``dt = 86400`` s: a complex Nusselt number and a :class:`TypeError` from TMHP).
         """
@@ -368,10 +389,16 @@ class ElectricHeater:
         if failure is None:
             return h
         if step == 0:
-            where = f"at the initial surface temperature T_init = {T_hs!r} K"
-            advice = "the inputs are outside the range of the correlation"
+            where = (
+                f"at the initial state (step 0, before any step of dt = {self.dt!r} s), surface at T_init = "
+                f"{self.T_init!r} °C = {T_hs!r} K, plate height H = {self.H!r} m"
+            )
+            advice = "the initial inputs are outside the range of the correlation; no time step is involved yet"
         else:
-            where = f"at the surface temperature {T_hs!r} K reached by step {step} of dt = {self.dt!r} s"
+            where = (
+                f"at the surface temperature {T_hs!r} K reached by step {step} of dt = {self.dt!r} s, "
+                f"plate height H = {self.H!r} m"
+            )
             advice = (
                 "the step carried the surface outside the range of the correlation; a shorter dt keeps each "
                 "step closer to the previous surface temperature (if the steady surface temperature itself lies "
@@ -395,6 +422,52 @@ class ElectricHeater:
                 raise ValueError(
                     f"ElectricHeater: {label} = {value!r} is not a finite positive float64 for {inputs}; "
                     "the inputs are beyond what float64 can represent in the balance"
+                )
+
+    def _require_representable_step(self, a, b, T_hb_old, ends, step):
+        """Raise :class:`ValueError` naming the first term of step ``step + 1`` that overflows float64.
+
+        The body balance meets the storage coefficient ``a = C*V/dt`` with the body temperature
+        ``T_hb_old`` and the conduction coefficient ``b = A*K_cond`` with the surface temperature.  Each
+        coefficient can be finite while its product with an ordinary absolute temperature is not
+        (``dt = 1e-302`` s: ``C*V/dt = 1.56e306`` W/K; ``k = 1e303`` W/mK: ``A*K_cond = 6.4e305`` W/K), and
+        Brent's method then reported only a NaN at a bracket point.  The terms are linear in the surface
+        temperature, so checking them at the bracket ``ends`` covers every point Brent's method evaluates.
+        """
+        storage = ("c", "rho", "H", "W", "D", "dt")
+        conduction = ("H", "W", "k", "D")
+        if step == 0:
+            where = f"in step 1, from the initial state T_init = {self.T_init!r} °C = {T_hb_old!r} K"
+        else:
+            where = f"in step {step + 1}, from the body at {T_hb_old!r} K"
+        stored = a * T_hb_old
+        terms = [("the storage term C*V/dt * T_hb", f"{a!r} W/K * {T_hb_old!r} K", stored, storage)]
+        for T_hs in ends:
+            conducted = b * T_hs
+            numerator = self.E_heater + stored + conducted
+            T_hb = numerator / (a + b)
+            terms += [
+                ("the conduction term A*K_cond * T_hs", f"{b!r} W/K * {T_hs!r} K", conducted, conduction),
+                (
+                    "the body balance E_heater + C*V/dt * T_hb + A*K_cond * T_hs",
+                    f"{self.E_heater!r} W + {stored!r} W + {conducted!r} W",
+                    numerator,
+                    ("E_heater",) + storage + ("k",),
+                ),
+                (
+                    "the conduction heat A*K_cond * (T_hb - T_hs)",
+                    f"{b!r} W/K * ({T_hb!r} K - {T_hs!r} K)",
+                    b * (T_hb - T_hs),
+                    storage + ("k", "E_heater"),
+                ),
+            ]
+        for label, product, value, names in terms:
+            if not math.isfinite(value):
+                inputs = ", ".join(f"{name}={getattr(self, name)!r}" for name in names)
+                raise ValueError(
+                    f"ElectricHeater: {label} = {product} = {value!r} overflows float64 {where} (surface bracket "
+                    f"ends {', '.join(f'{end!r}' for end in ends)} K) for {inputs}; the inputs are beyond what "
+                    "float64 can represent in the balance"
                 )
 
     def _march(self):
@@ -506,8 +579,10 @@ class ElectricHeater:
             # The residual decreases strictly with T_hs, so the root is unique.
             lower = min(T_hb_old, self.T_a_room_K, T_mr) - 1.0
             upper = max(T_hb_old, self.T_a_room_K, T_mr) + 1.0
+            self._require_representable_step(a, b, T_hb_old, (lower, upper), index)
             while surface_residual(upper) > 0:
                 upper += 2 * (upper - lower)
+                self._require_representable_step(a, b, T_hb_old, (upper,), index)
             T_hs_new = brentq(surface_residual, lower, upper, xtol=1e-12, rtol=4 * np.finfo(float).eps)
             self.T_hb_next, self.T_hs = body_temperature(T_hs_new), T_hs_new
             self.T_hb_old = T_hb_old
