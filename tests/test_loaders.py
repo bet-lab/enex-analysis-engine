@@ -363,3 +363,30 @@ def test_nier_caches_from_earlier_key_schemes_are_ignored(nier_http, tmp_path):
     df = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01", max_gap_hours=3.5)
     assert http.calls
     assert df["Ts_C"].iloc[0] == pytest.approx(10.0)
+
+
+@pytest.mark.parametrize("tz", [None, "Asia/Seoul"])
+@pytest.mark.parametrize("unit", ["ns", "us", "ms", "s"])
+def test_gap_limit_does_not_depend_on_the_index_resolution(unit, tz):
+    """A 5 h gap is left open under a 3 h limit whatever the index unit (pandas 3 infers us or s)."""
+    from enex_analysis.external_api._quality import interpolate_limited
+
+    index = pd.date_range("2024-01-01", periods=6, freq="h", tz=tz).as_unit(unit)
+    series = pd.Series([0.0, np.nan, np.nan, np.nan, np.nan, 5.0], index=index)
+    values, filled = interpolate_limited(series, max_gap_hours=3.0)
+    assert int(filled.sum()) == 0
+    assert values.iloc[1:5].isna().all()
+    values, filled = interpolate_limited(series, max_gap_hours=5.0)
+    assert int(filled.sum()) == 4
+    np.testing.assert_allclose(values.to_numpy(), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+
+
+@pytest.mark.parametrize("unit", ["ns", "us", "ms", "s"])
+def test_gap_limit_compares_fractional_hours_exactly(unit):
+    """On a 30-minute grid a 3.5 h gap stays open under 3 h and a 2.5 h gap is bridged."""
+    from enex_analysis.external_api._quality import interpolate_limited
+
+    index = pd.date_range("2024-01-01", periods=14, freq="30min").as_unit(unit)
+    raw = [0.0] + [np.nan] * 6 + [7.0] + [np.nan] * 4 + [12.0, 13.0]
+    _values, filled = interpolate_limited(pd.Series(raw, index=index), max_gap_hours=3.0)
+    assert filled.tolist() == [False] * 8 + [True] * 4 + [False, False]

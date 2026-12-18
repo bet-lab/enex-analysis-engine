@@ -90,15 +90,19 @@ def interpolate_limited(series: pd.Series, max_gap_hours: float) -> tuple[pd.Ser
     if not missing.any() or missing.all():
         return values, filled
 
-    stamps = values.index.asi8.astype(float)
+    # Elapsed hours from the first stamp, computed through Timedelta arithmetic so
+    # the result does not depend on the index resolution (ns, us, ms or s):
+    # ``DatetimeIndex.asi8`` counts in the index's own unit, not always ns.
+    index = pd.DatetimeIndex(values.index)
+    stamps = np.asarray((index - index[0]) / pd.Timedelta(hours=1), dtype=float)
     observed_t = stamps[~missing]
     observed_v = values.to_numpy()[~missing]
     gap_t = stamps[missing]
     right = np.searchsorted(observed_t, gap_t)
     inside = (right > 0) & (right < len(observed_t))
-    span_ns = np.full(gap_t.shape, np.inf)
-    span_ns[inside] = observed_t[right[inside]] - observed_t[right[inside] - 1]
-    bridge = inside & (span_ns <= max_gap_hours * 3.6e12)
+    span_h = np.full(gap_t.shape, np.inf)
+    span_h[inside] = observed_t[right[inside]] - observed_t[right[inside] - 1]
+    bridge = inside & (span_h <= max_gap_hours)
 
     reconstructed = np.interp(gap_t, observed_t, observed_v)
     positions = np.flatnonzero(missing)[bridge]
