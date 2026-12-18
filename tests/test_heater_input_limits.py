@@ -436,6 +436,43 @@ def test_every_stored_history_is_a_checked_sample_field():
     assert list(_SAMPLE_FORMULAS) == _FIELDS
 
 
+def test_every_result_of_a_run_is_removed_by_the_next_run():
+    """A result added later must be cleared by a new run as well, or a failed run would keep it."""
+    from enex_analysis.components.electric_heater import _RUN_OUTPUTS
+
+    heater = ElectricHeater()
+    heater.system_update()
+    assert set(vars(heater)) - set(ElectricHeater._SCALAR_INPUTS) == set(_RUN_OUTPUTS)
+
+
+@pytest.mark.parametrize(
+    ("change", "kept"),
+    [
+        ({"c": 1e304, "D": 1.0, "dt": 1e307}, 0),  # fails in the march, at the sample of step 1
+        ({"k": -1.0}, None),  # fails before the march
+    ],
+    ids=["in the march", "before the march"],
+)
+def test_a_failed_run_keeps_nothing_of_an_earlier_successful_run(change, kept):
+    """A second run that fails used to keep the X_eff and the balances of the first beside its own histories."""
+    heater = ElectricHeater()
+    heater.system_update()
+    assert math.isfinite(heater.X_eff)
+    for name, value in change.items():
+        setattr(heater, name, value)
+    with pytest.raises(ValueError):
+        heater.system_update()
+    for name in ("X_eff", "energy_balance", "entropy_balance", "exergy_balance", "Q_st", "X_c_hs"):
+        assert not hasattr(heater, name), name
+    if kept is None:
+        assert not hasattr(heater, "time")
+        assert not hasattr(heater, "h_cp")
+    else:
+        _assert_complete_samples(heater, kept)
+        # The coefficient the failed step used is this run's: that of the initial surface, not the first run's last.
+        assert heater.h_cp == heater._convection_coefficient(heater.T_init_K, 0)
+
+
 @pytest.mark.parametrize("field", _FIELDS)
 @pytest.mark.parametrize("value", [math.inf, -math.inf, math.nan])
 def test_each_stored_value_of_a_step_is_checked_by_name(field, value):

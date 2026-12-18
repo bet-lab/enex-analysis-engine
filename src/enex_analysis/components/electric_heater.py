@@ -57,6 +57,28 @@ _SAMPLE_FORMULAS = {
     "X_c_hs": "-(X_rad_hs + X_conv - X_cond - X_rad_rs)",
 }
 
+# Everything a run of ``system_update`` sets on the heater.  A run removes it all first, so a run that fails keeps
+# only what it completed itself, never an ``X_eff``, a balance or a step value of an earlier run.
+_RUN_OUTPUTS = (
+    *(f"{name}_list" for name in _SAMPLE_FORMULAS if name != "time"),
+    *(name for name in _SAMPLE_FORMULAS if name != "E_heater"),
+    "T_hb_old",
+    "T_hb_next",
+    "h_cp",
+    "X_eff",
+    "energy_balance",
+    "entropy_balance",
+    "exergy_balance",
+    "T0_K",
+    "T_mr_K",
+    "T_a_room_K",
+    "T_init_K",
+    "C",
+    "A",
+    "V",
+    "K_cond",
+)
+
 
 def _trial_point(T_hs, who, lower, upper):
     """Which evaluation of a step's surface balance ``T_hs`` was, for messages."""
@@ -232,7 +254,11 @@ class ElectricHeater:
         history and, for the second, ``X_eff = nan``.  ``X_eff`` must be finite
         as well before the march returns.  So a sample, timestamp included, is
         appended to every history only when its step is complete, and the
-        histories always have equal lengths.
+        histories always have equal lengths.  A run first removes every result
+        of an earlier run (histories, step values, ``X_eff``, the balances and
+        derived quantities), so a run that fails holds only what it completed
+        itself: no ``X_eff`` and no balance (a failed second run used to keep
+        the ``X_eff`` of the first beside its own empty histories).
 
         Steady state is decided from powers.  The tolerances are fractions of
         ``E_heater``, so their scale does not depend on ``dt`` (the old ones
@@ -350,6 +376,8 @@ class ElectricHeater:
         s).  The default plate with ``epsilon_hs = 0`` reaches 5832 K after one
         step of 86400 s and still solves, in 10 steps at 411.98 K.
         """
+        for name in _RUN_OUTPUTS:
+            self.__dict__.pop(name, None)
         as_python_floats(self, self._SCALAR_INPUTS)
         require_finite(self, self._SCALAR_INPUTS)
         if not self.E_heater > 0:
