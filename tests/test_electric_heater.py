@@ -558,24 +558,40 @@ def test_a_step_whose_body_temperature_change_float64_cannot_resolve_is_not_repo
     from the body balance at every step; the march runs to the step limit and says so."""
     heater = ElectricHeater()
     heater.dt = 1e-13
-    with pytest.raises(RuntimeError, match=r"cannot resolve the body energy balance.*longer time step reduces"):
+    with pytest.raises(
+        RuntimeError, match=r"body balance by .*a longer time step brings the sensitivity below the limit"
+    ):
         heater.system_update()
     assert len(heater.time) == 10000
     assert heater.T_hb == heater.T_init_K
 
 
-def test_a_power_below_what_float64_resolves_in_the_body_balance_says_a_longer_step_will_not_help(monkeypatch):
+def test_a_power_below_what_float64_resolves_in_the_body_balance_says_no_step_lowers_the_sensitivity(monkeypatch):
     """At 1 mW the body tolerance is 1e-10 W, and the conduction term alone moves by
-    ``A*K_cond*ulp(T_hb) = 1.8e-9`` W per float64 spacing of the body temperature, whatever the step."""
+    ``A*K_cond*ulp(T_hb) = 1.8e-9`` W per float64 spacing of the body temperature, whatever the step.  The message
+    says so without promising an outcome: at 3 mW, where that term is 6 times the tolerance, some steps solve."""
     import enex_analysis.components.electric_heater as module
 
     monkeypatch.setattr(module, "_MAX_STEPS", 500)
     heater = ElectricHeater()
     heater.E_heater = 0.001
     heater.dt = 3600.0
-    with pytest.raises(RuntimeError, match=r"cannot resolve the body energy balance.*will not help"):
+    with pytest.raises(RuntimeError, match=r"alone exceeds the limit, so no time step brings the sensitivity below it"):
         heater.system_update()
     assert len(heater.time) == 500
+
+
+def test_the_float64_sensitivity_message_does_not_rule_out_a_step_that_solves():
+    """At 3 mW the conduction part ``A*K_cond*ulp(T_hb) = 1.8e-9`` W is 6 times the 3e-10 W body tolerance, yet the
+    balance closes by rounding at 10 s.  The message at 1 s said "a longer time step will not help"; it now states
+    the sensitivity and leaves the outcome to rounding."""
+    heater = ElectricHeater()
+    heater.E_heater = 0.003
+    heater.dt = 1.0
+    with pytest.raises(RuntimeError, match=r"depends on rounding") as raised:
+        heater.system_update()
+    assert "will not help" not in str(raised.value)
+    assert len(_heater(E_heater=0.003, dt=10.0).time) == 2807
 
 
 @pytest.mark.parametrize(("dt", "steps"), [(10.0, 950), (1.0, 9439)])

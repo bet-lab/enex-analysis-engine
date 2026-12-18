@@ -198,10 +198,13 @@ class ElectricHeater:
         293.15 K), whose body balance misses 955 W at every step.  When one
         float64 spacing of the body temperature moves the body balance,
         ``(C*V/dt + A*K_cond) * ulp(T_hb)``, by more than its tolerance and the
-        balance does not close, the message says so and whether a longer step
-        reduces that shift: the conduction part ``A*K_cond * ulp(T_hb)`` does not
-        depend on ``dt`` (1.8e-9 W at 290 K for the default body, more than the
-        1e-10 W tolerance of a 1 mW heater, while 10 mW solves).
+        balance does not close, the message gives that sensitivity and its
+        conduction part ``A*K_cond * ulp(T_hb)``, which does not depend on
+        ``dt`` (1.8e-9 W at 290 K for the default body).  The sensitivity is a
+        diagnostic, not a verdict: with the default body 10 mW solves at every
+        step from 3 s up, 3 mW (conduction part 6 times its 3e-10 W tolerance)
+        solves at 3 to 3600 s but not at 1 s or 1e5 s, and 1 mW at none of
+        1e-5 to 1e12 s.
         """
         as_python_floats(self, self._SCALAR_INPUTS)
         require_finite(self, self._SCALAR_INPUTS)
@@ -246,24 +249,24 @@ class ElectricHeater:
         )
         # Sensitivity of the body balance to one float64 spacing of the body temperature (a diagnostic, not a
         # bound on every rounding error): C*V/dt from the storage term, A*K_cond from the conduction term.
+        # Above the limit the balance may still close by rounding (3 mW closes at dt = 3 to 3600 s although
+        # A*K_cond*ulp is 6 times the limit), so the message states the sensitivity and claims no outcome.
         spacing = math.ulp(self.T_hb)
         shift, floor = (a + b) * spacing, b * spacing
         if body_residual > body_tolerance and shift > body_tolerance:
-            if floor < body_tolerance:
-                advice = (
-                    f"the conduction part A*K_cond * ulp(T_hb) = {floor:.3g} W does not depend on dt and is below "
-                    f"the limit, so a longer time step reduces the shift"
-                )
-            else:
-                advice = (
-                    f"the conduction part A*K_cond * ulp(T_hb) = {floor:.3g} W alone exceeds the limit whatever dt, "
-                    f"so a longer time step will not help"
-                )
-            return (
-                f"{head}{residuals}; float64 cannot resolve the body energy balance at E_heater = {self.E_heater} W "
-                f"and this step: one float64 spacing of the body temperature ({spacing:.3g} K at {self.T_hb:.6g} K) "
-                f"shifts it by (C*V/dt + A*K_cond) * ulp(T_hb) = {shift:.3g} W; {advice}"
+            message = (
+                f"{head}{residuals}; one float64 spacing of the body temperature ({spacing:.3g} K at "
+                f"{self.T_hb:.6g} K) moves the body balance by (C*V/dt + A*K_cond) * ulp(T_hb) = {shift:.3g} W, "
+                f"above its limit; of that, A*K_cond * ulp(T_hb) = {floor:.3g} W does not depend on dt"
             )
+            if floor < body_tolerance:
+                message += ", so a longer time step brings the sensitivity below the limit"
+            else:
+                message += (
+                    " and alone exceeds the limit, so no time step brings the sensitivity below it and whether the "
+                    "body balance closes depends on rounding"
+                )
+            return message
         if storage_ratio <= _STORAGE_RTOL and abs(steady_residual) <= steady_tolerance:
             return (
                 f"{head}the stored power and the steady surface balance residual are negligible but the body "
