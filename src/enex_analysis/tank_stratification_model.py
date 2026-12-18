@@ -477,9 +477,11 @@ class StratifiedTankTDMA:
             integer or out of range (also when its flow is zero); loop nodes
             are missing or equal while ``dV_loop > 0``; or ``Q_loop`` is
             non-zero without loop flow. These inputs would otherwise drop,
-            move or corrupt a source or sink silently.
-        numpy.linalg.LinAlgError
-            If the linear system is singular (not expected for C, UA ≥ 0).
+            move or corrupt a source or sink silently. Also raised by the
+            solver (``enex_analysis.tdma``) when its error bound reaches 1 or
+            its a priori solution bound overflows. Every row margin is
+            ``C·V/dt + UA > 0``, so this needs an extreme ``dt``, e.g.
+            ``dt = 1e300`` with ``UA = 0``.
 
         Notes
         -----
