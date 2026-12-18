@@ -1,6 +1,7 @@
 """Construction, conductance and energy-balance contracts for StratifiedTankTDMA."""
 
 import math
+import sys
 import warnings
 from fractions import Fraction
 
@@ -115,7 +116,6 @@ INVALID_GEOMETRY = [
     pytest.param("h_o", 0.0, "h_o must be at least 1e-10", id="zero-h_o"),
     pytest.param("r0", 1e-200, "a_in = 0.0", id="radius-area-underflows"),
     pytest.param("r0", 1e200, "no finite wall conductance", id="radius-area-overflows"),
-    pytest.param("H", 1e-320, "ua_side = 0.0", id="subnormal-height"),
 ]
 
 
@@ -758,3 +758,204 @@ def test_first_failed_step_sets_no_cache():
         tank.update_tank_temp(np.full(5, 320.0), 60.0, T_MAINS, 1e-4, T_AMB, T_AMB, None, None, 1, 1, 1e-4, 0.0)
     for name in ("G_use", "G_loop", "k_eff", "K_eff", "T0"):
         assert not hasattr(tank, name), name
+
+
+# ---------------------------------------------------------------------------
+# Fourth review: layer count types, lost wall resistances, the tall-tank
+# correlation, and volumes checked against the fixture geometry
+# ---------------------------------------------------------------------------
+
+NON_INTEGER_LAYER_COUNTS = [
+    pytest.param(True, id="bool"),
+    pytest.param(np.True_, id="numpy-bool"),
+    pytest.param(np.timedelta64(3, "ns"), id="timedelta-ns"),
+    pytest.param(np.timedelta64(3, "D"), id="timedelta-days"),
+    pytest.param(np.timedelta64("NaT"), id="timedelta-NaT"),
+    pytest.param(np.datetime64(3, "D"), id="datetime"),
+]
+
+
+@pytest.mark.parametrize("n", NON_INTEGER_LAYER_COUNTS)
+def test_booleans_durations_and_dates_are_not_layer_counts(n):
+    """np.timedelta64(3, 'ns') is a NumPy integer and used to build three layers; 3 days leaked TypeError."""
+    geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
+    with pytest.raises(ValueError, match="N must be an integer number of layers"):
+        calc_node_UA_arr(N=n, **geometry)
+    with pytest.raises(ValueError, match="N must be an integer number of layers"):
+        make_tank(n)
+
+
+def reference_node_ua(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
+    """(side, cap) [W/K] from exact rationals: no product, sum or radius is rounded.
+
+    π is the float ``math.pi``; each logarithm ln(1 + x/r) is ``math.log1p`` of the
+    correctly rounded ratio, so a thickness far below the radius keeps its resistance.
+    """
+    pi = Fraction(math.pi)
+    r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o = map(Fraction, (r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o))
+    r1 = r0 + x_shell
+    r2 = r1 + x_ins
+    dz = Fraction(H) / N
+
+    def ln_ratio(x, r):
+        return Fraction(math.log1p(float(x / r)))
+
+    r_side = (
+        1 / (h_w * 2 * pi * r0 * dz)
+        + ln_ratio(x_shell, r0) / (2 * pi * k_shell * dz)
+        + ln_ratio(x_ins, r1) / (2 * pi * k_ins * dz)
+        + 1 / (h_o * 2 * pi * r2 * dz)
+    )
+    a_in, a_out = pi * r0**2, pi * r2**2
+    r_cap = 1 / (h_w * a_in) + x_shell / (k_shell * a_in) + x_ins / (k_ins * a_out) + 1 / (h_o * a_out)
+    return float(1 / r_side), float(1 / r_cap)
+
+
+LOST_RESISTANCE_GEOMETRIES = [
+    # k_shell · π r0² overflows: the shell resistance of each end disc used to vanish (UA 1.8x).
+    pytest.param(
+        {"H": 1.0, "N": 3, "r0": 1e100, "x_shell": 1e100, "x_ins": 0.0, "k_shell": 1e110, "k_ins": 1.0}
+        | {"h_w": 1e10, "h_o": 1e10},
+        id="end-cap-product-overflows",
+    ),
+    # r0 + x_shell rounds back to r0: the whole side shell used to vanish (side UA 501x).
+    pytest.param(
+        {"H": 3.0, "N": 3, "r0": 1.0, "x_shell": 1e-16, "x_ins": 0.0, "k_shell": 1e-10, "k_ins": 1.0}
+        | {"h_w": 1e9, "h_o": 1e9},
+        id="thin-shell-vanishes-in-radius",
+    ),
+    # r0 + x_shell rounds up by one ulp: the shell resistance used to be 1.67x too large.
+    pytest.param(
+        {"H": 3.0, "N": 3, "r0": 1.0, "x_shell": 0.6 * 2.0**-52, "x_ins": 0.0, "k_shell": 1e-10, "k_ins": 1.0}
+        | {"h_w": 1e9, "h_o": 1e9},
+        id="thin-shell-rounds-up",
+    ),
+    # The same for the insulation over the shell.
+    pytest.param(
+        {"H": 3.0, "N": 3, "r0": 1.0, "x_shell": 0.0, "x_ins": 1e-16, "k_shell": 1.0, "k_ins": 1e-10}
+        | {"h_w": 1e9, "h_o": 1e9},
+        id="thin-insulation-vanishes-in-radius",
+    ),
+]
+
+
+@pytest.mark.parametrize("geometry", LOST_RESISTANCE_GEOMETRIES)
+def test_wall_conductance_keeps_every_resistance(geometry):
+    """All true resistances are normal doubles; none may be dropped by an intermediate rounding."""
+    side, cap = reference_node_ua(**geometry)
+    ua = calc_node_UA_arr(**geometry)
+    np.testing.assert_allclose(ua[1], side, rtol=1e-14)
+    np.testing.assert_allclose(ua[0], side + cap, rtol=1e-14)
+    tank = StratifiedTankTDMA(**geometry, C_d_mix=0.1)
+    np.testing.assert_array_equal(tank.UA, ua)
+
+
+def test_thin_shell_witness_values():
+    """Hand values of the review: 6.270644019e6 W/K side (not 3.14e9) and 1.39626e210 W/K per end disc."""
+    thin = {"H": 3.0, "N": 3, "r0": 1.0, "x_shell": 1e-16, "x_ins": 0.0, "k_shell": 1e-10, "k_ins": 1.0}
+    expected_side = 2 * math.pi / (2e-9 + math.log1p(1e-16) / 1e-10)
+    np.testing.assert_allclose(calc_node_UA_arr(**thin, h_w=1e9, h_o=1e9)[1], expected_side, rtol=1e-14)
+    huge = {"H": 1.0, "N": 3, "r0": 1e100, "x_shell": 1e100, "x_ins": 0.0, "k_shell": 1e110, "k_ins": 1.0}
+    ua = calc_node_UA_arr(**huge, h_w=1e10, h_o=1e10)
+    np.testing.assert_allclose(ua[0] - ua[1], math.pi * 1e200 / (1e-10 + 1e-10 + 0.25e-10), rtol=1e-14)
+
+
+def test_ordinary_geometry_agrees_with_the_pinned_tmhp_side_wall():
+    """The side wall is the TMHP formula; for ordinary dimensions both evaluations agree to rounding."""
+    from enex_analysis.tmhp.heat_transfer import calc_UA_tank_arr
+
+    g = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
+    r1, r2, dz = g["r0"] + g["x_shell"], g["r0"] + g["x_shell"] + g["x_ins"], g["H"] / 4
+    tmhp = calc_UA_tank_arr(
+        [2 * g["r0"], 2 * r1], [2 * r1, 2 * r2], [dz, dz], [g["k_shell"], g["k_ins"]], g["h_w"], g["h_o"]
+    )
+    np.testing.assert_allclose(calc_node_UA_arr(N=4, **g)[1:3], tmhp, rtol=1e-14)
+
+
+def test_subnormal_height_gives_a_correctly_rounded_conductance():
+    """H = 1e-320: the side conductance is a subnormal, not 0; the constructor then rejects K = inf."""
+    geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
+    side, cap = reference_node_ua(N=3, **{**geometry, "H": 1e-320})
+    ua = calc_node_UA_arr(N=3, **{**geometry, "H": 1e-320})
+    assert 0.0 < side < 2.0**-1022 and ua[1] == side and ua[0] == side + cap
+    with pytest.raises(ValueError, match="K = inf"):
+        make_tank(3, H=1e-320)
+
+
+def test_uniform_tall_tank_needs_no_correlation():
+    """H = 1e104, N = 2: dh³ overflows, but a uniform profile has ΔT = 0 and k_eff = k_w exactly."""
+    tank = make_tank(2, H=1e104)
+    assert tank.effective_conductivity(320.0, 320.0) == k_w
+    T_next = tank.update_tank_temp([320.0, 320.0], 60.0, 295.0, 0.0, 320.0, 280.0)
+    np.testing.assert_allclose(T_next, [320.0, 320.0], rtol=1e-15)
+    np.testing.assert_array_equal(tank.k_eff, [k_w])
+
+
+def test_unrepresentable_rayleigh_number_raises_value_error_naming_the_inputs():
+    """Ra = g β ΔT dh³ / (ν α) ≈ 3e322 for ΔT = 10 K and dh = 5e103 m: no float holds it."""
+    tank = make_tank(2, H=1e104)
+    with pytest.raises(ValueError, match=r"T_upper = 320\.0.*T_lower = 330\.0.*dh = 5e\+103"):
+        tank.effective_conductivity(320.0, 330.0)
+    with pytest.raises(ValueError, match="Rayleigh"):
+        tank.update_tank_temp([320.0, 330.0], 60.0, 295.0, 0.0, 320.0, 280.0)
+    assert not hasattr(tank, "k_eff")
+
+
+def test_rayleigh_number_is_evaluated_when_only_dh_cubed_overflows():
+    """dh = 1e103 m: dh³ overflows, Ra ≈ 1e306 does not; k_eff follows the turbulent branch."""
+    from enex_analysis.tmhp.constants import beta, g, mu_w
+
+    tank = make_tank(2, H=2e103)
+    upper, lower = 320.0, math.nextafter(320.0, math.inf)
+    nu, alpha = Fraction(mu_w) / Fraction(rho_w), Fraction(k_w) / (Fraction(rho_w) * Fraction(c_w))
+    ra = Fraction(g) * Fraction(beta) * (Fraction(lower) - Fraction(upper)) * Fraction(tank.dh) ** 3 / (nu * alpha)
+    assert float(ra) > 1e300
+    np.testing.assert_allclose(tank.effective_conductivity(upper, lower), k_w * 0.1 * float(ra) ** 0.33, rtol=1e-13)
+
+
+def test_overflowing_conduction_coefficient_raises_value_error_naming_the_pair():
+    """k_eff is finite, but k_eff · A / dh is not: rejected before the solver sees an infinite coefficient."""
+    tank = make_tank(2, r0=1e105, x_shell=0.0, x_ins=0.0)
+    with pytest.raises(ValueError, match="K_eff.*nodes 1 and 2"):
+        tank.update_tank_temp([300.0, 1e290], 60.0, 295.0, 0.0, 300.0, 280.0)
+
+
+def test_layer_volume_and_reference_conductance_follow_the_fixture_geometry():
+    """V = π r0² H / N per node, N V = π r0² H in all, K = k_w π r0² / (H / N)."""
+    n = 5
+    tank = make_tank(n)
+    area, dz = math.pi * GEOMETRY["r0"] ** 2, GEOMETRY["H"] / n
+    assert math.isclose(tank.A, area, rel_tol=1e-15)
+    assert math.isclose(tank.dh, dz, rel_tol=1e-15)
+    assert math.isclose(tank.V, area * dz, rel_tol=1e-14)
+    assert math.isclose(n * tank.V, area * GEOMETRY["H"], rel_tol=1e-14)
+    assert math.isclose(tank.K, k_w * area / dz, rel_tol=1e-14)
+    assert math.isclose(tank.C, c_w * rho_w, rel_tol=0.0)
+
+
+def test_heater_step_stores_its_power_in_the_physical_volume():
+    """Adiabatic five-layer tank, 1000 W for 60 s: ρ c π r0² (H/N) Σ ΔT / dt = 1000 W.
+
+    The capacity is taken from the fixture, not from the tank, so a wrong layer
+    volume (A · H instead of A · H / N stores 200 W) cannot cancel out.
+    """
+    n, dt, power = 5, 60.0, 1000.0
+    tank = make_tank(n)
+    tank.UA = np.zeros(n)
+    T = np.full(n, 300.0)
+    T_next = tank.update_tank_temp(T, dt, 300.0, 0.0, 300.0, 300.0, 1, power)
+    capacity = c_w * rho_w * math.pi * GEOMETRY["r0"] ** 2 * GEOMETRY["H"] / n
+    assert math.isclose(capacity * math.fsum(T_next - T) / dt, power, rel_tol=1e-9)
+
+
+def test_rounded_tank_matrix_can_lose_dominance_or_fail_the_growth_check():
+    """Exactly assembled the matrix is dominant; the floating one need not be (update_tank_temp docstring)."""
+    tank = make_tank(2)
+    tank.UA = np.zeros(2)
+    with pytest.raises(ValueError, match="row 0 of the matrix is not strictly diagonally dominant"):
+        tank.update_tank_temp([320.0, 320.0], 60.0, 295.0, 1e16, 290.0, 280.0)
+    single = make_tank(1)
+    single.UA = np.zeros(1)
+    assert 1e305 < single.C * single.V / 1e-300 < sys.float_info.max
+    with pytest.raises(ValueError, match="right-hand side is too large"):
+        single.update_tank_temp([320.0], 1e-300, 295.0, 0.0, 290.0, 280.0)

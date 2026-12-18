@@ -8,22 +8,22 @@ and natural convection driven by buoyancy forces.
 
 import math
 import numbers
+from fractions import Fraction
 
 import numpy as np
 
 from .tdma import _add_loop_advection_terms, _integer_value, _real_array, solve_tridiagonal_with_entry
 from .tmhp.constants import beta, c_w, g, k_w, mu_w, rho_w
-from .tmhp.heat_transfer import calc_UA_tank_arr
 
 
 def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     """Node-to-ambient conductance of a vertically layered cylindrical tank.
 
     Every node receives the radial conductance of its own side-wall segment of
-    height ``H / N`` (inner film, steel shell, insulation and outer film in
-    series, from ``tmhp.heat_transfer.calc_UA_tank_arr``). The top node
-    (index 0) and the bottom node (index N-1) each add one flat end disc in
-    parallel; with ``N == 1`` the single node receives both discs.
+    height ``H / N``: inner film, steel shell, insulation and outer film in
+    series, the formula of ``tmhp.heat_transfer.calc_UA_tank_arr``. The top
+    node (index 0) and the bottom node (index N-1) each add one flat end disc
+    in parallel; with ``N == 1`` the single node receives both discs.
 
     An end disc is a plane wall in series: inner film and shell over the inner
     disc area ``π r0²``; insulation and outer film over the outer disc area
@@ -31,7 +31,13 @@ def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
 
     Every input is converted to a Python float first (exactly; ``bool``,
     complex, non-finite and non-representable values are refused), so the
-    arithmetic does not depend on the input type.
+    arithmetic does not depend on the input type. The side and end
+    conductances are then each evaluated in exact rational arithmetic and
+    rounded once (π is ``math.pi``; a logarithm ``ln(1 + x/r)`` is accurate to a
+    few ulps, also when ``x`` is far below ``r``). No resistance can vanish
+    because a product overflows or a radius ``r + x`` rounds back to ``r``,
+    which the pinned TMHP helper allows (it forms ``r + x`` before the
+    logarithm and multiplies film coefficients by areas before dividing).
 
     Parameters
     ----------
@@ -47,9 +53,9 @@ def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
         Shell and insulation conductivity [W/(m·K)], ≥ 1e-10.
     h_w, h_o : float
         Water-side and ambient-side film coefficients [W/(m²·K)], ≥ 1e-10.
-        1e-10 is the floor the pinned TMHP side-wall calculation applies to
-        conductivities and films; smaller values are refused so that the side
-        wall and the end discs use the same coefficients.
+        1e-10 is the floor the pinned TMHP side-wall helper applies to
+        conductivities and films; smaller values are refused rather than
+        silently replaced, so the model keeps the helper's domain.
 
     Returns
     -------
@@ -60,10 +66,12 @@ def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     Raises
     ------
     ValueError
-        If ``N`` is not a positive integer, an input is not a real number
+        If ``N`` is not a positive integer (``bool``, NumPy booleans, durations
+        and dates are not integers here), an input is not a real number
         exactly representable in float64 or out of range, or a derived area,
         layer height or conductance is not finite and positive (e.g. a radius
-        so small that ``π r0²`` underflows).
+        so small that ``π r0²`` underflows, or a conductance beyond the largest
+        float).
     """
     N, H, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o = _tank_inputs(
         H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o
@@ -77,17 +85,8 @@ def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
         _require_positive(
             dz=dz, a_in=a_in, a_out=a_out, a_side_in=math.pi * 2.0 * r0 * dz, a_side_out=math.pi * 2.0 * r2 * dz
         )
-        ua_side = calc_UA_tank_arr(
-            [2.0 * r0, 2.0 * r1],
-            [2.0 * r1, 2.0 * r2],
-            [dz, dz],
-            [k_shell, k_ins],
-            h_w,
-            h_o,
-        )
-        r_cap = 1.0 / (h_w * a_in) + x_shell / (k_shell * a_in) + x_ins / (k_ins * a_out) + 1.0 / (h_o * a_out)
-        ua_cap = 1.0 / r_cap
-    except ArithmeticError as exc:  # ZeroDivisionError, or OverflowError from a float power
+        ua_side, ua_cap = _wall_conductances(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o)
+    except ArithmeticError as exc:  # OverflowError from a float power or from rounding a conductance
         raise ValueError(f"the tank dimensions give no finite wall conductance ({type(exc).__name__})") from None
     _require_positive(ua_side=ua_side, ua_cap=ua_cap)
     _require_positive(UA=ua_side + ua_cap + (ua_cap if N == 1 else 0.0))  # the largest node, in Python floats
@@ -96,6 +95,49 @@ def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     ua[0] += ua_cap
     ua[-1] += ua_cap
     return ua
+
+
+def _wall_conductances(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
+    """Return the per-node side and the end-disc conductance [W/K], each rounded once.
+
+    With ``r1 = r0 + x_shell``, ``r2 = r1 + x_ins`` and ``dz = H / N`` exact::
+
+        side = 2π dz / (1/(h_w r0) + ln(r1/r0)/k_shell + ln(r2/r1)/k_ins + 1/(h_o r2))
+        cap  = π / ((1/h_w + x_shell/k_shell)/r0² + (x_ins/k_ins + 1/h_o)/r2²)
+
+    are the series resistances of ``calc_node_UA_arr`` with the common factors
+    taken out. Everything but π and the logarithms is exact; ``float`` rounds
+    the result once and raises ``OverflowError`` beyond the largest float.
+    """
+    pi = Fraction(math.pi)
+    r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o = map(Fraction, (r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o))
+    r1 = r0 + x_shell
+    r2 = r1 + x_ins
+    dz = Fraction(H) / N
+    side = (
+        2
+        * pi
+        * dz
+        / (1 / (h_w * r0) + _log1p_ratio(x_shell, r0) / k_shell + _log1p_ratio(x_ins, r1) / k_ins + 1 / (h_o * r2))
+    )
+    cap = pi / ((1 / h_w + x_shell / k_shell) / r0**2 + (x_ins / k_ins + 1 / h_o) / r2**2)
+    return float(side), float(cap)
+
+
+def _log1p_ratio(x, r):
+    """Return ``ln(1 + x/r)`` for exact ``x ≥ 0`` and ``r > 0`` as a Fraction, within a few ulps.
+
+    Below 2⁻⁶⁰ the ratio itself is returned (``ln(1 + q) = q(1 - q/2 + …)``);
+    above 2¹⁰⁰⁰, ``ln q`` from the integer numerator and denominator
+    (``ln(1 + q) - ln q < 1/q``); in between ``math.log1p`` of the correctly
+    rounded ratio, whose condition number is at most 1.
+    """
+    q = x / r
+    if q < Fraction(1, 2**60):
+        return q
+    if q > 2**1000:
+        return Fraction(math.log(q.numerator) - math.log(q.denominator))
+    return Fraction(math.log1p(float(q)))
 
 
 def _finite_real(name, value):
@@ -146,14 +188,23 @@ def _node_index(value, name, N):
 
 
 def _validate_layer_count(N):
-    """Return ``N`` as an int, or raise ValueError unless it is an integer ≥ 1."""
-    if isinstance(N, bool) or not isinstance(N, numbers.Integral) or N < 1:
+    """Return ``N`` as an int, or raise ValueError unless it is an integer ≥ 1.
+
+    Only Python and NumPy integers count. ``bool`` and ``np.bool_``, and NumPy
+    durations and dates (``timedelta64`` is a NumPy integer: ``np.timedelta64(3,
+    'ns')`` would build three layers) are refused before any comparison or
+    ``int()``; so are integer-valued floats.
+    """
+    if isinstance(N, bool | np.bool_ | np.timedelta64 | np.datetime64) or not isinstance(N, numbers.Integral):
         raise ValueError(f"N must be an integer number of layers >= 1, got {N!r}")
-    return int(N)
+    N = int(N)
+    if N < 1:
+        raise ValueError(f"N must be an integer number of layers >= 1, got {N!r}")
+    return N
 
 
 # ``tmhp.heat_transfer.calc_UA_tank_arr`` replaces conductivities and film
-# coefficients below this value by it; the end discs here use the values as given.
+# coefficients below this value by it; this model refuses them instead.
 _TMHP_FLOOR = 1e-10
 
 
@@ -163,9 +214,9 @@ def _tank_inputs(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     Each must be a real number that float64 represents exactly (``_finite_real``),
     not a ``bool``: ``H`` and ``r0`` positive, ``x_shell`` and ``x_ins``
     non-negative, ``k_shell``, ``k_ins``, ``h_w`` and ``h_o`` at least 1e-10, the
-    floor that the pinned TMHP side-wall calculation applies, so that side wall
-    and end discs use the same values. Arithmetic then runs in Python floats,
-    whatever the input type (a float16 dimension no longer overflows).
+    floor that the pinned TMHP side-wall helper applies (values below it are
+    refused, not replaced). Arithmetic then runs in Python floats or exact
+    rationals, whatever the input type (a float16 dimension no longer overflows).
     """
     values = [_validate_layer_count(N)]
     for name, value, low in (
@@ -434,11 +485,18 @@ class StratifiedTankTDMA:
         Bejan, *Convection Heat Transfer*, 4th ed.
         """
         k_molecular = self.k_molecular  # Molecular conductivity [W/m·K]
-        dT = T_lower - T_upper  # Temperature difference [K]
+        dT = float(T_lower) - float(T_upper)  # Temperature difference [K], in Python floats
+        if dT == 0:
+            return k_molecular  # Ra = 0: conduction only, whatever the node height
         L_char = self.dh  # Characteristic length = node height [m]
 
         # Rayleigh number: ratio of buoyancy to viscous forces
-        Ra = abs(self.g * self.beta * dT * L_char**3) / (self.nu * self.alpha)
+        try:
+            Ra = abs(self.g * self.beta * dT * L_char**3) / (self.nu * self.alpha)
+        except OverflowError:
+            Ra = math.inf
+        if not math.isfinite(Ra):  # an intermediate overflowed: evaluate Ra exactly, round once
+            Ra = self._exact_rayleigh(T_upper, T_lower)
 
         # Stable stratification (upper warmer, dT < 0) — convection suppressed
         if dT < 0:
@@ -457,6 +515,19 @@ class StratifiedTankTDMA:
         k_eff = k_molecular * Nu
 
         return k_eff
+
+    def _exact_rayleigh(self, T_upper, T_lower):
+        """Return ``Ra`` from exact rationals rounded once, or raise ValueError if no float holds it."""
+        g_, beta_, nu, alpha, dh = (Fraction(float(v)) for v in (self.g, self.beta, self.nu, self.alpha, self.dh))
+        dT = Fraction(float(T_lower)) - Fraction(float(T_upper))
+        try:
+            return float(abs(g_ * beta_ * dT) * dh**3 / (nu * alpha))
+        except OverflowError:
+            raise ValueError(
+                f"the Rayleigh number Ra = g beta |dT| dh^3 / (nu alpha) of the stratification correlation "
+                f"exceeds the largest float for T_upper = {float(T_upper)!r} K, T_lower = {float(T_lower)!r} K "
+                f"and node height dh = {float(self.dh)!r} m"
+            ) from None
 
     # ═══ Time-stepping ═════════════════════════════════════════════════════
 
@@ -547,16 +618,23 @@ class StratifiedTankTDMA:
             move or corrupt a source or sink silently. Also raised by the
             solver (``enex_analysis.tdma``) when the assembled matrix fails
             its checks: strict row dominance with margins of at least 2⁻¹⁰²²,
-            an error bound below 1, no overflow. In exact arithmetic the row
+            the conservative cutoffs for the error bound and for overflow.
+            Also raised when the stratification correlation or a conduction
+            coefficient ``K_eff`` exceeds the largest float (the message names
+            the temperatures and the node height). In exact arithmetic the row
             margin of node i is ``C·V/dt + UA_i``, plus ``G_use`` for the bottom
-            node (mains water enters at the known ``T_in``), so it is at least
-            ``C·V/dt + UA_i > 0``. The solver checks the assembled (rounded)
-            coefficients exactly, and that positive margin is lost to rounding
-            against the conduction and flow terms only for an extreme ``dt``
-            with coupled nodes: a 1 m tank of radius 0.2 m with ``N ≥ 2``,
-            ``UA = 0``, no flow and ``dt = 1e200`` raises (row 0 is not
-            dominant), whereas a single node has no coupling and is solved at
-            any ``dt`` that keeps ``C·V/dt ≥ 2⁻¹⁰²²``.
+            node (mains water enters at the known ``T_in``), so the exactly
+            assembled matrix is strictly dominant. The floating coefficients
+            are rounded sums, and the solver checks them exactly: the margin
+            ``C·V/dt`` can be lost to the rounding of a much larger conduction
+            or flow term. A 1 m tank of radius 0.2 m with ``N ≥ 2``, ``UA = 0``
+            and no flow loses row 0 at ``dt = 1e200``; with a draw of
+            ``dV_use = 1e16`` m³/s it loses it already at ``dt = 60``. The
+            other checks can fail too: a single adiabatic node at 320 K and
+            ``dt = 1e-300`` has a normal ``C·V/dt ≈ 5.26e305`` and a finite
+            right-hand side, but its a priori solution bound exceeds the
+            overflow cutoff. A single node without flow keeps its margin at
+            any large ``dt`` that keeps ``C·V/dt ≥ 2⁻¹⁰²²``.
 
         Notes
         -----
@@ -600,7 +678,15 @@ class StratifiedTankTDMA:
 
         # ---- Effective conduction coefficient between adjacent nodes [W/K] ---------
         k_eff = np.array([self.effective_conductivity(T[i], T[i + 1]) for i in range(N - 1)], dtype=float)
-        K_eff = k_eff * self.A / self.dh
+        with np.errstate(over="ignore"):
+            K_eff = k_eff * self.A / self.dh
+        overflowed = np.flatnonzero(~np.isfinite(K_eff))
+        if overflowed.size:
+            i = int(overflowed[0])
+            raise ValueError(
+                f"the conduction coefficient K_eff = k_eff A / dh between nodes {i + 1} and {i + 2} exceeds the "
+                f"largest float: k_eff = {k_eff[i]!r} W/(m K), A = {self.A!r} m^2, dh = {self.dh!r} m"
+            )
 
         # ---- Heater source ---------------------------------------------------------
         S = np.zeros(N)
