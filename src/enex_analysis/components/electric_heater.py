@@ -216,10 +216,10 @@ class ElectricHeater:
         Brent's method never receives a NaN (``dt = 1e-302`` s: ``C*V/dt =
         1.56e306`` W/K times 293.15 K; ``k = 1e303`` W/mK: ``A*K_cond =
         6.4e305`` W/K times 294.15 K; ``W = 1e306`` m with ``k = c = 1e-5`` and
-        100 °C: the convection heat at 333.15 K, a point inside the bracket;
-        all used to end in Brent's "function value ... is NaN").  The steady
-        surface balance after each step is checked the same way.  A ``dt``
-        whose timestamp ``(k + 1) * dt`` overflows (``dt = 1e308`` returned
+        100 °C: the convection heat at 374.15 K, the upper end of the bracket,
+        where Brent's method used to stop at 333.15 K with "function value ...
+        is NaN").  The steady surface balance after each step is checked the
+        same way.  A ``dt`` whose timestamp ``(k + 1) * dt`` overflows (``dt = 1e308`` returned
         ``time = inf``) raises it before step ``k`` runs.  Every value a step
         stores (temperatures, energy, entropy and exergy rates, gross radiation
         included) must be finite before its sample is appended; otherwise
