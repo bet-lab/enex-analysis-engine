@@ -8,12 +8,17 @@ and natural convection driven by buoyancy forces.
 
 import math
 import numbers
+import sys
+from decimal import Decimal, localcontext
 from fractions import Fraction
 
 import numpy as np
 
 from .tdma import _add_loop_advection_terms, _integer_value, _real_array, solve_tridiagonal_with_entry
 from .tmhp.constants import beta, c_w, g, k_w, mu_w, rho_w
+
+_TINY = sys.float_info.min  # 2⁻¹⁰²², the smallest normal float
+_HUGE = sys.float_info.max
 
 
 def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
@@ -60,31 +65,30 @@ def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
         Per-node UA [W/K], shape (N,). Its sum is the whole-tank UA (side over
         the full height plus both end discs).
 
+    No rounded area, radius or layer height enters the result, so none is
+    checked here: a radius whose ``π r0²`` is subnormal (``r0 = 1.5e-162``)
+    still has an exactly evaluated, positive wall conductance.
+    ``StratifiedTankTDMA`` adds its own domain checks on the rounded
+    cross-section, layer height, volume and heat capacity.
+
     Raises
     ------
     ValueError
         If ``N`` is not a positive integer (``bool``, NumPy booleans, durations
         and dates are not integers here), an input is not a real number
-        exactly representable in float64 or out of range, or a derived area,
-        layer height or conductance is not finite and positive (e.g. a radius
-        so small that ``π r0²`` underflows, or a conductance beyond the largest
-        float).
+        exactly representable in float64 or out of range, or the side or
+        end-disc conductance, or the conductance of an end node, rounds to
+        zero or exceeds the largest float (e.g. ``r0 = 1e-200`` with ordinary
+        films gives an end-disc conductance of about 1e-397 W/K, which rounds
+        to 0; ``r0 = 1e200`` one beyond the largest float).
     """
     N, H, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o = _tank_inputs(
         H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o
     )
     try:
-        dz = H / N
-        r1 = r0 + x_shell
-        r2 = r1 + x_ins
-        a_in = math.pi * r0**2
-        a_out = math.pi * r2**2
-        _require_positive(
-            dz=dz, a_in=a_in, a_out=a_out, a_side_in=math.pi * 2.0 * r0 * dz, a_side_out=math.pi * 2.0 * r2 * dz
-        )
         ua_side, ua_cap = _wall_conductances(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o)
-    except ArithmeticError as exc:  # OverflowError from a float power or from rounding a conductance
-        raise ValueError(f"the tank dimensions give no finite wall conductance ({type(exc).__name__})") from None
+    except OverflowError:  # rounding an exact conductance beyond the largest float
+        raise ValueError("the tank dimensions give no finite wall conductance (OverflowError)") from None
     _require_positive(ua_side=ua_side, ua_cap=ua_cap)
     _require_positive(UA=ua_side + ua_cap + (ua_cap if N == 1 else 0.0))  # the largest node, in Python floats
 
@@ -234,6 +238,36 @@ def _require_positive(**quantities):
     for name, value in quantities.items():
         if not (math.isfinite(value) and value > 0.0):
             raise ValueError(f"the tank dimensions give {name} = {value!r}; it must be finite and positive")
+
+
+def _approximately(q):
+    """Format the non-negative Fraction ``q`` to six digits, also beyond the float range."""
+    if q == 0:
+        return "0"
+    with localcontext() as ctx:
+        ctx.prec = 6
+        return f"{Decimal(q.numerator) / Decimal(q.denominator):.5e}"
+
+
+def _require_tank_quantity(name, unit, value, exact, *, normal=True):
+    """Raise ValueError unless ``value`` is a positive normal float (with ``normal``) or finite and positive.
+
+    ``exact`` is called only on failure; its Fraction is the unrounded quantity
+    the message reports, so a value that rounds to 0 or overflows is not
+    reported as 0.0 or inf alone.
+    """
+    ok = (_TINY <= value <= _HUGE) if normal else (0.0 < value <= _HUGE)
+    if ok:
+        return
+    rule = (
+        f"the model needs a positive normal float, between {_TINY!r} and {_HUGE!r}"
+        if normal
+        else "it must be finite and positive"
+    )
+    raise ValueError(
+        f"the tank dimensions give {name} = {value!r} {unit} (exact value about {_approximately(exact())} {unit}); "
+        + rule
+    )
 
 
 class StratifiedTankTDMA:
@@ -394,12 +428,26 @@ class StratifiedTankTDMA:
         from ``calc_node_UA_arr``; it may be replaced afterwards by any
         non-negative array of shape (N,) (e.g. zeros for an adiabatic tank).
 
+        Supported domain: the rounded cross-section ``A``, layer height
+        ``dh``, layer volume ``V`` and node heat capacity ``C·V``, which the
+        energy balance uses, must each be a positive *normal* float (at least
+        2⁻¹⁰²² ≈ 2.2e-308 and finite). A subnormal one carries too few
+        significant bits: with ``H = r0 = 1e-108`` and ``N = 1`` the volume
+        ``π r0² H ≈ 3.1e-324`` m³ rounds to 5e-324, and a heater step would store
+        only 64 % of its power. ``A`` is ``π D²/4`` in floats, or the exact
+        ``π r0²`` rounded once where that is not a normal float (``D²``
+        overflows for ``r0 = 7e153`` although ``π r0² ≈ 1.54e308`` does not);
+        ``dh``, ``V = A·dh`` and ``C·V`` are single roundings of normal
+        operands, so none of the four underflows or overflows unless its
+        complete value does. The message reports the exact value as well as
+        its float. The reference conductance ``K`` is not used by the balance
+        and must only be finite and positive.
+
         Raises
         ------
         ValueError
-            As ``calc_node_UA_arr``, or if the cross-section, layer volume,
-            node heat capacity ``C·V`` or reference conductance ``K`` is not
-            finite and positive.
+            As ``calc_node_UA_arr``, or if ``A``, ``dh``, ``V`` or ``C·V`` is
+            not a positive normal float, or ``K`` is not finite and positive.
         """
         N, H, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o = _tank_inputs(
             H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o
@@ -408,15 +456,25 @@ class StratifiedTankTDMA:
         self.H = H
         self.D = 2 * r0
         self.N = N
+        area = Fraction(math.pi) * Fraction(r0) ** 2  # exact π r0², π = math.pi
         try:
             self.A = np.pi * (self.D**2) / 4.0
         except OverflowError:
             self.A = math.inf
+        if not _TINY <= self.A <= _HUGE:  # D² overflowed or A is not normal: round the exact π r0² once
+            try:
+                self.A = float(area)
+            except OverflowError:
+                self.A = math.inf
         self.dh = H / N
         self.V = self.A * self.dh
         self.K = k_w * self.A / self.dh
         self.C = c_w * rho_w
-        _require_positive(A=self.A, dh=self.dh, V=self.V, capacity=self.C * self.V, K=self.K)
+        _require_tank_quantity("A", "m^2", self.A, lambda: area)
+        _require_tank_quantity("dh", "m", self.dh, lambda: Fraction(H) / N)
+        _require_tank_quantity("V", "m^3", self.V, lambda: area * Fraction(H) / N)
+        _require_tank_quantity("capacity", "J/K", self.C * self.V, lambda: Fraction(self.C) * area * Fraction(H) / N)
+        _require_tank_quantity("K", "W/K", self.K, lambda: Fraction(k_w) * area * N / Fraction(H), normal=False)
         self.C_d_mix = C_d_mix
 
         # Water transport properties (for effective conductivity calculation)

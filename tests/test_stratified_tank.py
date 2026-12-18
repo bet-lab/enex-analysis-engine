@@ -113,7 +113,7 @@ INVALID_GEOMETRY = [
     pytest.param("k_ins", -0.03, "k_ins must be a positive", id="negative-k_ins"),
     pytest.param("h_w", -1e-11, "h_w must be a positive", id="negative-h_w"),
     pytest.param("h_o", 0.0, "h_o must be a positive", id="zero-h_o"),
-    pytest.param("r0", 1e-200, "a_in = 0.0", id="radius-area-underflows"),
+    pytest.param("r0", 1e-200, "ua_cap = 0.0", id="radius-end-disc-conductance-underflows"),
     pytest.param("r0", 1e200, "no finite wall conductance", id="radius-area-overflows"),
 ]
 
@@ -143,7 +143,15 @@ def test_end_node_conductance_that_overflows_is_rejected():
         make_tank(1, **huge)
 
 
-@pytest.mark.parametrize(("r0", "match"), [(1e151, "capacity = inf"), (7e153, "A = inf")])
+@pytest.mark.parametrize(
+    ("r0", "match"),
+    [
+        (1e151, "capacity = inf"),
+        # (2 r0)² overflows, π r0² ≈ 1.54e308 does not: A is finite, the capacity is not.
+        (7e153, r"capacity = inf J/K \(exact value about 2\.14795e\+314"),
+        (8e153, r"A = inf m\^2 \(exact value about 2\.01062e\+308"),
+    ],
+)
 def test_constructor_rejects_a_tank_whose_capacity_overflows(r0, match):
     """calc_node_UA_arr accepts these radii; the cross-section or the node heat capacity overflows."""
     geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
@@ -852,6 +860,12 @@ LOST_RESISTANCE_GEOMETRIES = [
         | {"h_w": 1e300, "h_o": 1e300},
         id="shell-ratio-above-2^1000",
     ),
+    # x_shell / r0 = 1e309 is beyond the largest float; its logarithm (713) is not, and dominates.
+    pytest.param(
+        {"H": 1.0, "N": 3, "r0": 1e-153, "x_shell": 1e156, "x_ins": 0.0, "k_shell": 1e148, "k_ins": 1.0}
+        | {"h_w": 1e300, "h_o": 1e300},
+        id="shell-ratio-beyond-the-largest-float",
+    ),
     # x_shell / r0 = 5e-424 rounds to 0 as a float; its resistance q / k_shell = 1e-100 equals the film's.
     pytest.param(
         {"H": 3.0, "N": 3, "r0": 1e100, "x_shell": 5e-324, "x_ins": 0.0, "k_shell": 5e-324, "k_ins": 1.0}
@@ -907,12 +921,12 @@ def test_ordinary_geometry_agrees_with_the_pinned_tmhp_side_wall():
 
 
 def test_subnormal_height_gives_a_correctly_rounded_conductance():
-    """H = 1e-320: the side conductance is a subnormal, not 0; the constructor then rejects K = inf."""
+    """H = 1e-320: the side conductance is a subnormal, not 0; the constructor rejects the subnormal dh."""
     geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
     side, cap = reference_node_ua(N=3, **{**geometry, "H": 1e-320})
     ua = calc_node_UA_arr(N=3, **{**geometry, "H": 1e-320})
     assert 0.0 < side < 2.0**-1022 and ua[1] == side and ua[0] == side + cap
-    with pytest.raises(ValueError, match="K = inf"):
+    with pytest.raises(ValueError, match=r"dh = 3\.335e-321 m \(exact value about 3\.33330e-321 m\)"):
         make_tank(3, H=1e-320)
 
 
@@ -1017,3 +1031,42 @@ def test_conductance_that_rounds_to_zero_is_refused_even_if_the_node_sum_is_posi
     geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
     with pytest.raises(ValueError, match=match):
         calc_node_UA_arr(N=3, **{**geometry, **overrides})
+
+
+# ---------------------------------------------------------------------------
+# Supported domain: normal cross-section, layer height, volume and capacity
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        # π r0² H ≈ 3.1e-324 m³ rounds to 5e-324; a heater step formerly stored 64 % of its power.
+        pytest.param({"H": 1e-108, "r0": 1e-108}, r"V = 5e-324 m\^3 \(exact value about 3\.14159e-324", id="volume"),
+        # π r0² ≈ 7.1e-324 m²; r0² alone rounded to 0 and was reported as a_in = 0.0.
+        pytest.param({"r0": 1.5e-162}, r"A = 5e-324 m\^2 \(exact value about 7\.06858e-324", id="cross-section"),
+        pytest.param({"H": 5e-324}, r"dh = 5e-324 m \(exact value about 4\.94066e-324", id="layer-height"),
+    ],
+)
+def test_subnormal_derived_geometry_is_outside_the_supported_domain(overrides, match):
+    """The wall conductances are exact and positive; the tank refuses a subnormal A, dh or V, giving its exact value."""
+    geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
+    assert np.all(calc_node_UA_arr(N=1, **{**geometry, **overrides}) > 0.0)
+    with pytest.raises(ValueError, match=match):
+        make_tank(1, **overrides)
+
+
+def test_smallest_scale_tank_stores_its_heater_power():
+    """H = r0 = 1e-102 m: V = π r0² H ≈ 3.1e-306 m³ is normal and the stored power matches the heater.
+
+    The heat capacity ρ c π r0² H is computed here in exact rationals, not from the tank's V.
+    """
+    H = r0 = 1e-102
+    tank = make_tank(1, H=H, r0=r0)
+    tank.UA = np.zeros(1)
+    dt, power = 1e-300, 10.0
+    T_next = tank.update_tank_temp([300.0], dt, 300.0, 0.0, 300.0, 300.0, 1, power)
+    capacity = Fraction(rho_w) * Fraction(c_w) * Fraction(math.pi) * Fraction(r0) ** 2 * Fraction(H)
+    stored = capacity * (Fraction(T_next[0]) - 300) / Fraction(dt)
+    assert 0.5 < T_next[0] - 300.0 < 1.0
+    assert math.isclose(float(stored), power, rel_tol=1e-12)
