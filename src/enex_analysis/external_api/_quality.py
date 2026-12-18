@@ -77,8 +77,9 @@ def normalize_day(value, label: str) -> str:
         stamp = pd.NaT
     if pd.isna(stamp):
         raise ValueError(f"{label} {value!r} is not a date")
-    day = stamp.strftime("%Y-%m-%d")
-    if not FIRST_DAY <= day <= LAST_DAY:
+    parts = (stamp.year, stamp.month, stamp.day)
+    day = f"{stamp.year:04d}-{stamp.month:02d}-{stamp.day:02d}"
+    if not _FIRST_DAY_PARTS <= parts <= _LAST_DAY_PARTS:
         raise ValueError(
             f"{label} {day} is outside the supported days {FIRST_DAY} to {LAST_DAY}: measurement times must lie in "
             f"the supported window, {WINDOW_TEXT}; nothing is requested."
@@ -155,7 +156,11 @@ WINDOW_TEXT = (
     "from 1908-04-01 00:02:08 Asia/Seoul (+08:30, 1908-03-31T15:32:08Z) inclusive "
     "to 2100-01-01 00:00 Asia/Seoul (+09:00, 2099-12-31T15:00:00Z) exclusive"
 )
-# The local days the window touches, as ISO text (compared as text: same fixed-width form).
+# The local days the window touches, as (year, month, day) and as ISO text. Days are compared as
+# integers: ``strftime("%Y")`` does not pad years below 1000 on every platform (glibc gives
+# ``200``), and ``"200-01-01"`` sorts between the two texts.
+_FIRST_DAY_PARTS = (1908, 4, 1)
+_LAST_DAY_PARTS = (2099, 12, 31)
 FIRST_DAY = "1908-04-01"
 LAST_DAY = "2099-12-31"
 
