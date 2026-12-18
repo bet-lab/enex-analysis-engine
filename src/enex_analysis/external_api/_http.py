@@ -117,8 +117,9 @@ def check_result_code(service: str, code: Any, secrets: Iterable[str]) -> None:
     The message is ``"<service> API error <code>: <text>"`` with ``text`` taken
     from :data:`RESULT_CODES`, never from the response. A code outside the table
     is shown (as ``unrecognised result code``) only when it is a short plain
-    token (``[0-9A-Za-z_-]{1,8}``) that is not, ignoring case, a substring of
-    any form of the secrets (so no piece of a key is ever shown); otherwise only the fact that it was unrecognised is reported. A
+    token (``[0-9A-Za-z_-]{1,8}``) that, ignoring case, neither is a substring
+    of any form of the secrets nor contains one (so neither a piece of a key
+    nor a whole short key is ever shown); otherwise only the fact that it was unrecognised is reported. A
     missing code is ``no result code``.
 
     Raises
@@ -133,11 +134,13 @@ def check_result_code(service: str, code: Any, secrets: Iterable[str]) -> None:
     text = str(code) if isinstance(code, (str, int)) and not isinstance(code, bool) else ""
     if text in RESULT_CODES:
         raise ServiceResponseError(f"{service} API error {text}: {RESULT_CODES[text]}")
-    # A short code could be a piece of the key echoed back: show it only if it
-    # occurs, ignoring case, in no spelling of any secret.
+    # A code could be a piece of the key echoed back, or (keys have no minimum
+    # length) hold a whole short key: show it only if, ignoring case, it is
+    # contained in no spelling of any secret and contains none.
     lowered = text.lower()
-    in_secret = any(lowered in form.lower() for secret in secrets for form in secret_forms(secret))
-    if _SHOWABLE_CODE.fullmatch(text) and not in_secret:
+    forms = [form.lower() for secret in secrets for form in secret_forms(secret)]
+    overlaps = any(lowered in form or form in lowered for form in forms)
+    if _SHOWABLE_CODE.fullmatch(text) and not overlaps:
         raise ServiceResponseError(f"{service} API error {text}: unrecognised result code")
     raise ServiceResponseError(f"{service} API error: unrecognised result code")
 

@@ -308,6 +308,26 @@ def test_overlapping_requests_mask_every_key(caplog):
     assert http_mod._FILTER not in logger.filters
 
 
+@pytest.mark.parametrize(
+    "make_code",
+    [
+        lambda k: "X" + k,
+        lambda k: k + "-",
+        lambda k: "x" + k.upper(),
+        lambda k: k,
+        lambda k: k[:3],
+    ],
+    ids=["key-inside-code", "key-at-start", "key-other-case", "code-is-key", "code-is-key-piece"],
+)
+def test_short_key_is_never_shown_inside_or_as_a_piece_of_the_code(make_code):
+    """No key length limit exists, so a short key may fit in a showable code; containment is checked both ways."""
+    key = secrets.token_hex(3)  # 6 hex characters: a whole key fits in an 8-character code
+    with pytest.raises(ServiceResponseError) as caught:
+        http_mod.check_result_code("KMA", make_code(key), [key])
+    assert key.lower() not in str(caught.value).lower()
+    assert str(caught.value) == "KMA API error: unrecognised result code"
+
+
 def test_request_still_running_stays_masked_after_another_one_finishes(caplog):
     """When one of two overlapping requests ends, the filter stays until the last one ends.
 
