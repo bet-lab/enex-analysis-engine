@@ -1,6 +1,7 @@
 """Tri-diagonal solver contracts: conventions, validation, strict dominance and the derived error bound."""
 
 import math
+import sys
 import warnings
 from fractions import Fraction
 
@@ -12,15 +13,25 @@ from enex_analysis.tdma import TDMA, solve_tridiagonal_with_entry
 # The constants of the module docstring, recomputed here from u = 2^-53 alone.
 U = Fraction(1, 2**53)
 MU2 = Fraction(1, 2**1074)  # 2^-1074, twice the subnormal rounding error
+TINY = 2.0**-1022  # smallest normal float: the least accepted row margin
+MAX = Fraction(sys.float_info.max)
 
 
 def gamma(k):
     return k * U / (1 - k * U)
 
 
+def round_down(q):
+    x = float(q)
+    return x if Fraction(x) <= q else math.nextafter(x, 0.0)
+
+
 ETA = 2 * (1 + U) ** 2 * gamma(4)
 FINAL = U + (1 + U) * gamma(3)
 KAPPA_LIMIT = (1 - FINAL) / (6 * ETA)  # E = (3ηκ + f) / (1 - 3ηκ) reaches 1 here
+# The solver compares rounded quantities with these limits (module docstring, "Checks").
+KAPPA_MAX = round_down(KAPPA_LIMIT / (1 + U) ** 3)
+BOUND_MAX = round_down(MAX / (1 + U) ** 5)
 
 
 def dense(lower, main, upper, entry=None):
@@ -103,6 +114,37 @@ def solve(lower, main, upper, rhs, pos):
     return solve_tridiagonal_with_entry(lower, main, upper, rhs, *pos)
 
 
+def check_guarantee(lower, main, upper, rhs, pos):
+    """Call the solver and check the module docstring's statement against exact arithmetic.
+
+    Accepted: conditions (a)–(c) hold for the exact matrix, the result is finite and
+    ‖x̂ - x‖∞ ≤ E ‖x‖∞ + 2⁻¹⁰⁷⁴ (1/δ + 4κ + 2). Rejected: some condition fails, or the
+    system lies within the rounding allowance of a limit. Returns True if accepted.
+    """
+    m = dense(lower, main, upper, pos)
+    sums = [sum(abs(v) for v in row) for row in m]
+    margins = [2 * abs(row[i]) - s for i, (row, s) in enumerate(zip(m, sums, strict=True))]
+    norm, delta, big = max(sums), min(margins), max(abs(Fraction(v)) for v in rhs)
+    kappa = norm / delta if delta > 0 else math.inf
+    dominant = delta >= TINY
+    terms = max(2 * (1 + kappa) * big, 3 * big / delta, norm) if dominant else math.inf
+    try:
+        computed = solve(lower, main, upper, rhs, pos)
+    except ValueError:
+        clearly_acceptable = dominant and kappa * (1 + U) ** 3 < KAPPA_MAX and terms * (1 + U) ** 5 <= BOUND_MAX
+        assert not clearly_acceptable
+        return False
+    assert dominant and kappa < KAPPA_LIMIT
+    assert max(2 * (1 + kappa) * big, 3 * big / delta, (1 + U) ** 2 * norm) <= MAX
+    assert all(math.isfinite(v) for v in computed)
+    t = 3 * ETA * kappa
+    e = (t + FINAL) / (1 - t)
+    x = exact_solve(m, rhs)
+    error = max(abs(Fraction(float(c)) - v) for c, v in zip(computed, x, strict=True))
+    assert error <= e * max(abs(v) for v in x) + MU2 * (1 / delta + 4 * kappa + 2)
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Conventions and input validation
 # ---------------------------------------------------------------------------
@@ -117,6 +159,8 @@ def test_padded_diagonals_match_compact_and_ignore_the_unused_slots(seed):
     main, rhs = np.full(n, 6.0), rng.uniform(-10.0, 10.0, n)
     padded = TDMA(np.r_[123.0, lower], main, np.r_[upper, -456.0], rhs)
     np.testing.assert_array_equal(padded, TDMA(lower, main, upper, rhs))
+    for pad in (np.nan, np.inf, -np.inf):  # unused slots are ignored, whatever they hold
+        np.testing.assert_array_equal(TDMA(np.r_[pad, lower], main, np.r_[upper, pad], rhs), padded)
     np.testing.assert_allclose(padded, np.linalg.solve(np.diag(main) + np.diag(lower, -1) + np.diag(upper, 1), rhs))
 
 
@@ -223,11 +267,64 @@ def test_integer_valued_positions_are_accepted(row, col):
     )
 
 
-@pytest.mark.parametrize(("row", "col"), [(0, 1.9), (True, 2), (0, 3), (-1, 1)])
+@pytest.mark.parametrize(
+    ("row", "col"),
+    [
+        (0, 1.9),
+        (True, 2),
+        (0, 3),
+        (-1, 1),
+        (Fraction(3, 2), 2),
+        (np.timedelta64(1, "ns"), 2),
+        (np.timedelta64(1, "D"), 2),
+        (0, np.datetime64(2, "D")),
+        (0, np.inf),
+        (0, "2"),
+    ],
+)
 def test_bad_positions_are_rejected(row, col):
-    """Row 1.9 used to be truncated to row 1; bools and out-of-range positions are refused."""
+    """Row 1.9 used to be truncated to row 1; a NumPy duration counted as an integer.
+
+    Integrality is tested in the value's own type, so Fraction(3, 2) is a ValueError
+    rather than a TypeError from np.isfinite; bools and out-of-range positions are refused.
+    """
     with pytest.raises(ValueError, match="integer|outside"):
         solve_tridiagonal_with_entry([1.0, 1.0], [4.0, 4.0, 4.0], [1.0, 1.0], [1.0, 2.0, 3.0], row, col, 1.0)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(([], [2**53 + 3], [], [3.0], 0, 0, -(2.0**53)), id="scalar-cancellation"),
+        pytest.param(([0.0], [2**53 + 3, 4.0], [3.0], [3.0, 4.0], 0, 0, -(2.0**53)), id="non-dominant-after-rounding"),
+        pytest.param(([], np.array([2**53 + 1], dtype=np.int64), [], [1.0], 0, 0, 0.0), id="int64"),
+        pytest.param(([], np.array([2**64 - 1], dtype=np.uint64), [], [1.0], 0, 0, 0.0), id="uint64"),
+        pytest.param(([], [1.0], [], [Fraction(1, 3)], 0, 0, 0.0), id="fraction-rhs"),
+        pytest.param(([], [10**400], [], [1.0], 0, 0, 0.0), id="int-beyond-float"),
+        pytest.param(([], [4.0], [], [1.0], 0, 0, 2**53 + 1), id="entry-value"),
+        pytest.param(([], [4.0], [], [1.0], 0, 0, np.int64(2**53 + 1)), id="numpy-int-entry-value"),
+    ],
+)
+def test_values_that_float64_would_round_are_rejected(args):
+    """2**53 + 3 became 2**53 + 4 before the cancellation: x = 0.75 instead of 1 (κ = 1).
+
+    Every input must convert to float64 exactly; the check runs on the original
+    values, before NumPy picks a common dtype for a list.
+    """
+    with pytest.raises(ValueError, match="cannot represent exactly"):
+        solve_tridiagonal_with_entry(*args)
+
+
+def test_exact_conversions_are_accepted():
+    """float16/32 upcasts, large exact integers and exact fractions solve unchanged."""
+    expected = TDMA([1.0], [4.0, 4.0], [1.0], [5.0, 5.0])
+    for b in (np.array([4, 4], dtype=np.float16), np.array([4, 4], dtype=np.float32), [4, np.int64(4)]):
+        np.testing.assert_array_equal(TDMA([1.0], b, [1.0], [5.0, 5.0]), expected)
+    np.testing.assert_array_equal(TDMA([], [2**60], [], [2**61]), [2.0])
+    np.testing.assert_array_equal(TDMA([], [Fraction(1, 2)], [], [Fraction(3, 4)]), [1.5])
+    if np.finfo(np.longdouble).nmant > 52:  # an extended long double that rounds to float64
+        with pytest.raises(ValueError, match="cannot represent exactly"):
+            TDMA([], [np.nextafter(np.longdouble(4), np.longdouble(5))], [], [1.0])
 
 
 def test_inputs_are_not_modified():
@@ -253,7 +350,7 @@ def test_solution_is_within_the_derived_forward_error_bound(seed, decades, entry
     n = int(rng.integers(1, 13))
     lower, main, upper, rhs, pos = random_dominant(rng, n, decades, entry)
     m = dense(lower, main, upper, pos)
-    _, _, _, bound = bound_terms(m)
+    _, _, kappa, bound = bound_terms(m)
     if bound >= 1:
         with pytest.raises(ValueError, match="no digit"):
             solve(lower, main, upper, rhs, pos)
@@ -262,6 +359,49 @@ def test_solution_is_within_the_derived_forward_error_bound(seed, decades, entry
     computed = solve(lower, main, upper, rhs, pos)
     error = max(abs(Fraction(float(c)) - e) for c, e in zip(computed, x, strict=True))
     assert error <= bound * max(abs(e) for e in x)
+    assert check_guarantee(lower, main, upper, rhs, pos) == (kappa * (1 + U) ** 3 < KAPPA_MAX)
+
+
+@pytest.mark.parametrize(
+    ("scale", "rhs_unit"),
+    [
+        (1.0, 1.0),
+        (2.0**-1020, 2.0**-1074),  # subnormal results and intermediates, margins ≥ 2^-1020
+        (2.0**-1022, 2.0**-1074),  # margins from exactly 2^-1022 upwards
+        (2.0**-1023, 2.0**-1074),  # some margins below 2^-1022: rejected
+        (2.0**-1000, 1e-300),
+        (1e298, 2.0**-1074),
+    ],
+)
+def test_statement_holds_for_small_integer_systems_down_to_the_subnormal_range(scale, rhs_unit):
+    """Integer multiples of ``scale``, N = 1–7, entries on and off the band, every sign.
+
+    Each call is checked against the module docstring with ``check_guarantee``,
+    including the absolute term for subnormal results and the rejection of
+    margins below 2^-1022.
+    """
+    rng = np.random.default_rng(int(abs(math.log2(scale))) + 7)
+    accepted = 0
+    for case in range(250):
+        n = int(rng.integers(1, 8))
+        lower = [float(k) * scale for k in rng.integers(-13, 14, n - 1)]
+        upper = [float(k) * scale for k in rng.integers(-13, 14, n - 1)]
+        rhs = [float(k) * rhs_unit for k in rng.integers(-32, 33, n)]
+        pos = None
+        if case % 3 and n > 1:
+            row = int(rng.integers(n))
+            far = [j for j in range(n) if abs(j - row) > 1]
+            col = int(rng.choice(far)) if case % 3 == 2 and far else min(n - 1, max(0, row + int(rng.integers(-1, 2))))
+            pos = (row, col, float(rng.integers(-6, 7)) * scale)
+        m = dense(lower, [0.0] * n, upper, pos)
+        main = [
+            float(rng.choice([-1, 1]))
+            * (sum(abs(m[i][j]) for j in range(n)) / Fraction(scale) + int(rng.integers(0, 4)))
+            for i in range(n)
+        ]
+        main = [float(v) * scale for v in main]
+        accepted += check_guarantee(lower, main, upper, rhs, pos)
+    assert accepted > (0 if scale < TINY else 50)
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -269,7 +409,7 @@ def test_subnormal_intermediates_stay_within_the_documented_absolute_term(seed):
     """Coefficients near 1e-300 and d near 1e-315 put products in the subnormal range.
 
     The error then exceeds the normal-range bound E ‖x‖∞ and is covered by the
-    absolute term 2^-1074 (1 + (1 + 3‖M‖∞)(1 + 4X)/δ) of the module docstring.
+    absolute term 2^-1074 (1/δ + 4κ + 2) of the module docstring.
     """
     rng = np.random.default_rng(seed)
     n = 8
@@ -278,14 +418,12 @@ def test_subnormal_intermediates_stay_within_the_documented_absolute_term(seed):
     pos = (0, n - 1, -1e-300)
     rhs = rng.uniform(-1.0, 1.0, n) * 1e-315
     m = dense(lower, main, upper, pos)
-    norm, delta, kappa, relative = bound_terms(m)
+    _, _, _, relative = bound_terms(m)
     computed = solve_tridiagonal_with_entry(lower, main, upper, rhs, *pos)
     x = exact_solve(m, rhs)
     error = max(abs(Fraction(float(c)) - e) for c, e in zip(computed, x, strict=True))
-    big_x = (max(abs(Fraction(float(c))) for c in computed) + MU2) / (1 - FINAL)
-    bound = (3 * ETA * kappa + FINAL) * big_x + MU2 * (1 + (1 + 3 * norm) * (1 + 4 * big_x) / delta)
     assert error > relative * max(abs(e) for e in x)  # outside the normal-range bound
-    assert error <= bound
+    assert check_guarantee(lower, main, upper, rhs, pos)
 
 
 # ---------------------------------------------------------------------------
@@ -316,11 +454,72 @@ def test_entry_that_breaks_dominance_of_a_dominant_band_is_rejected():
         solve_tridiagonal_with_entry(*args, 1, 1, -2.0)  # folded into the diagonal: 2 = 1 + 1
 
 
+@pytest.mark.parametrize(
+    ("args", "match"),
+    [
+        # Diagonal slot: exact margins [2^-54, 0]; folding 1 + 2^-54 = 1 first named row 0.
+        pytest.param(([1.0], [1.0, 1.0], [1.0], [1.0, 1.0], 0, 0, 2.0**-54), "row 1 of the matrix is not", id="diag"),
+        # Upper slot: |1 - 2^-55| leaves margin 2^-55 > 0; folded it read 0. κ is huge instead.
+        pytest.param(([0.0], [1.0, 1.0], [1.0], [1.0, 1.0], 0, 1, -(2.0**-55)), "no digit", id="upper"),
+        pytest.param(([1.0], [1.0, 1.0], [0.0], [1.0, 1.0], 1, 0, -(2.0**-55)), "no digit", id="lower"),
+        # Diagonal slot: |1 - 2^-53 + 3·2^-55| = 1 - 2^-55 < |L| + |U| = 1 - 2^-56; folded it read 1.
+        pytest.param(
+            ([7 * 2.0**-56, 0.0], [1.0, 1.0 - 2.0**-53, 1.0], [0.0, 1.0 - 2.0**-53], [1.0] * 3, 1, 1, 3 * 2.0**-55),
+            "row 1 of the matrix is not",
+            id="diag-rounds-up",
+        ),
+        # Exact κ = 1.88139932213910e14 > κ*, E = 1.0052: was accepted after folding.
+        pytest.param(
+            ([0.0], [1.0, 1.0], [1.0 - 96 * 2.0**-53], [1.0, 1.0], 0, 0, -(2.0**-55)), "no digit", id="above-limit"
+        ),
+        # Exact margin 2^-54 with rows summed one coefficient at a time it rounded to 0.
+        pytest.param(
+            ([0.5, 0.0], [1.0, 1.0, 1.0], [0.0, math.nextafter(0.5, 0.0)], [1.0] * 3, 0, 0, 0.0), "no digit", id="fsum"
+        ),
+    ],
+)
+def test_dominance_is_decided_on_the_exact_matrix_with_the_entry(args, match):
+    """The entry's cell enters as two exact signed pieces, so rounding cannot move the decision."""
+    with pytest.raises(ValueError, match=match):
+        solve_tridiagonal_with_entry(*args)
+
+
+def test_exact_matrix_just_below_the_limit_is_accepted():
+    """E = 0.9999999999999918 exactly: rejected when the entry was folded before the check."""
+    args = ([0.0], [1.0, 1.0], [1.0 - 95 * 2.0**-53], [1.0, 1.0], 0, 0, 2.0**-53)
+    assert bound_terms(dense(*args[:3], args[4:]))[-1] < 1
+    assert check_guarantee(*args[:4], args[4:])
+
+
+def test_signed_pieces_cannot_overflow_inside_fsum():
+    """|(-1.5e308) + 1.4e308| = 1e307: summed in another order the pieces overflow."""
+    args = ([0.0], [1e308, 1e308], [-1.5e308], [1.0, 1.0], 0, 1, 1.4e308)
+    assert check_guarantee(*args[:4], args[4:])
+
+
 def test_overflowing_row_sum_is_rejected():
     with pytest.raises(ValueError, match="row 1 .*too large"):
         TDMA([1e308], [4.0, 1.7e308], [1.0], [1.0, 1.0])
     with pytest.raises(ValueError, match="row 0 .*too large"):
         solve_tridiagonal_with_entry([1.0], [1.7e308, 4.0], [1.0], [1.0, 1.0], 0, 0, 1.7e308)
+
+
+def test_row_sum_limit_neighbours():
+    """A row sum up to max/(1+u)^5 is solved, the next float is too large ((1+u)²‖M‖∞ in Γ)."""
+    assert check_guarantee([], [BOUND_MAX], [], [1.0], None)
+    with pytest.raises(ValueError, match="row 0 .*too large"):
+        TDMA([], [math.nextafter(BOUND_MAX, math.inf)], [], [1.0])
+    assert (1 + U) ** 2 * Fraction(BOUND_MAX) <= MAX
+
+
+def test_margin_limit_neighbours():
+    """Margins from 2^-1022 (the smallest normal float) are solved; below, rejected by row."""
+    np.testing.assert_array_equal(TDMA([], [TINY], [], [TINY]), [1.0])
+    np.testing.assert_array_equal(TDMA([0.0], [3 * TINY, -TINY], [0.0], [3 * TINY, TINY]), [1.0, -1.0])
+    with pytest.raises(ValueError, match="row 1 of the matrix has margin .* below 2\\^-1022"):
+        TDMA([0.0], [3 * TINY, math.nextafter(TINY, 0.0)], [0.0], [1.0, TINY])
+    with pytest.raises(ValueError, match="row 0 of the matrix has margin"):
+        TDMA([0.0], [2.0**-1021, 2.0**-1021], [3 * 2.0**-1023], [1.0, 1.0])  # normal data, margin 2^-1023
 
 
 @pytest.mark.parametrize("factor", [0.5, 0.9, 0.95, 1.05, 1.1, 2.0])
@@ -338,28 +537,47 @@ def test_relative_error_bound_rejects_exactly_when_it_reaches_one(factor):
             TDMA([0.0], [1.0, 1.0], [upper], [1.0, 1.0])
 
 
-def test_a_priori_solution_bound_rejects_exactly_where_it_overflows():
-    """For b = 1, N = 1: bound = 2(1+u)^3 · max(2D, 2D) must stay finite."""
-    limit = Fraction(np.finfo(float).max) / (4 * (1 + U) ** 3)
-    below = math.nextafter(float(limit), 0.0)
-    while Fraction(below) * 4 * (1 + U) ** 3 > Fraction(np.finfo(float).max):
-        below = math.nextafter(below, 0.0)
-    np.testing.assert_array_equal(TDMA([], [1.0], [], [below]), [below])
-    above = 1.01 * below
-    with pytest.raises(ValueError, match="overflows"):
-        TDMA([], [1.0], [], [above])
-    with pytest.raises(ValueError, match="overflows"):
+def test_condition_limit_neighbours():
+    """diag(1, k) has κ = k exactly. Accepted iff k < κ*/(1+u)³, rounded down; never at or above κ*.
+
+    The rounded comparison can reject the few floats in [κ*/(1+u)³, κ*); with u
+    rounding 1 + u to 1 it used to accept κ* + 0.0104.
+    """
+    assert KAPPA_MAX < KAPPA_LIMIT < Fraction(math.nextafter(KAPPA_MAX, math.inf)) * (1 + U) ** 3
+    below = math.nextafter(KAPPA_MAX, 0.0)
+    assert check_guarantee([0.0], [1.0, below], [0.0], [1.0, 1.0], None)
+    first_above = math.nextafter(float(KAPPA_LIMIT), math.inf)
+    for k in (KAPPA_MAX, math.nextafter(KAPPA_MAX, math.inf), float(KAPPA_LIMIT), first_above):
+        with pytest.raises(ValueError, match="no digit"):
+            TDMA([0.0], [1.0, k], [0.0], [1.0, 1.0])
+
+
+def test_solution_bound_limit_neighbours():
+    """b = 1, N = 1: Γ = 4D, compared as fl(4D) ≤ max/(1+u)⁵; b = 2^-10 makes 3D/δ the term."""
+    limit = BOUND_MAX / 4.0
+    np.testing.assert_array_equal(TDMA([], [1.0], [], [limit]), [limit])
+    for d in (math.nextafter(limit, math.inf), np.finfo(float).max / 4):
+        with pytest.raises(ValueError, match="right-hand side is too large"):
+            TDMA([], [1.0], [], [d])
+    b = 2.0**-10
+    d = round_down(Fraction(BOUND_MAX) / 3 * Fraction(b))
+    while 3.0 * (d / b) > BOUND_MAX:
+        d = math.nextafter(d, 0.0)
+    assert check_guarantee([], [b], [], [d], None)
+    with pytest.raises(ValueError, match="right-hand side is too large"):
+        TDMA([], [b], [], [math.nextafter(d, math.inf)])
+    with pytest.raises(ValueError, match="right-hand side is too large"):
         TDMA([], [0.5], [], [1e308])  # the solution itself would be 2e308
-    with pytest.raises(ValueError, match="overflows"):
-        TDMA([], [1e-310], [], [1e-1])  # subnormal margin: x = 1e309
 
 
-def test_off_band_solve_includes_the_norm_in_the_overflow_bound():
-    """The z solve's intermediates are bounded by ‖M‖∞ itself."""
+def test_large_coefficients_need_no_room_for_a_correction():
+    """Row sums near max are fine for the pivots and for z: no norm multiple in Γ."""
     args = ([1e307, 1e307], [1.5e308, 1.5e308, 1.5e308], [1e307, 1e307], [1.0, 1.0, 1.0])
-    TDMA(*args)
-    with pytest.raises(ValueError, match="overflows"):
-        solve_tridiagonal_with_entry(*args, 2, 0, 1e307)
+    assert check_guarantee(*args, None)
+    assert check_guarantee(*args, (2, 0, 1e307))
+    big = ([0.0, 0.0], [1e308] * 3, [0.0, 0.0], [0.0, 1.0, 0.0])
+    np.testing.assert_array_equal(solve_tridiagonal_with_entry(*big, 0, 2, 0.0), TDMA(*big))
+    assert check_guarantee(*big, (0, 2, 1e-300))
 
 
 # ---------------------------------------------------------------------------

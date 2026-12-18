@@ -9,144 +9,195 @@ Off-diagonal conventions. ``a`` (lower) and ``c`` (upper) of an N×N matrix with
 main diagonal ``b`` are either compact, ``len(a) == len(c) == N - 1`` with
 ``A[i + 1, i] = a[i]`` and ``A[i, i + 1] = c[i]``, or padded,
 ``len(a) == len(c) == N`` with ``A[i, i - 1] = a[i]`` and ``A[i, i + 1] = c[i]``
-(``a[0]`` and ``c[N - 1]`` are ignored). Anything else raises ``ValueError``.
+(``a[0]`` and ``c[N - 1]`` are ignored, whatever they hold). Anything else raises
+``ValueError``.
 
-Contract. Let ``M`` be the matrix solved (the band, plus ``value`` at
-``(row, col)``) and ``δ_i = |M_ii| - Σ_{j≠i} |M_ij|`` its row margins. ``M`` must
-be strictly row diagonally dominant, ``δ = min_i δ_i > 0``; otherwise
-``ValueError`` names the first offending row. Margins and row sums are summed
-exactly (``math.fsum``, correctly rounded), so the test is decided exactly.
-Write ``u = eps/2 = 2⁻⁵³``, ``γ_k = k u / (1 - k u)``, ``κ = ‖M‖∞ / δ``, ``L`` the
-lower and ``U`` the upper diagonal of the band ``A``, ``D = ‖d‖∞``.
+Inputs. Every coefficient must be real and convert to binary64 exactly: complex
+values, strings, and integers, long doubles or fractions that binary64 would
+round raise ``ValueError`` naming the argument; float16/32/64 and integers up to
+2⁵³ convert exactly. Below, all data are binary64. Positions must be integers.
 
-1. Pivots. Thomas computes ``c'_i = U_i / β_i``, ``β_0 = A_00``,
-   ``β_i = A_ii - L_{i-1} c'_{i-1}``. Induction: if ``|c'_{i-1}| ≤ 1`` then
-   ``|β_i| ≥ |A_ii| - |L_{i-1}| = δ_i(A) + |U_i|``, so ``|β_i| ≥ δ_i(A) > 0`` and
-   ``|c'_i| = |U_i| / |β_i| < 1``. ``A`` is dominant whenever ``M`` is: dropping
-   the extra entry raises row ``row``'s margin by ``|value|``.
-2. Varah's bound. If ``|x_k| = ‖x‖∞`` then ``|(Mx)_k| ≥ δ_k ‖x‖∞``, so
-   ``‖M⁻¹‖∞ ≤ 1/δ`` and ``‖x‖∞ ≤ D/δ``. Intermediates: the forward values are
-   ``d'_i = x_i + c'_i x_{i+1}``, so ``|d'_i| ≤ 2‖x‖∞``, and since
-   ``2|L_{i-1}| ≤ |A_ii| + |L_{i-1}|`` the forward step ``d_i - L_{i-1} d'_{i-1}``
-   stays below ``D + ‖A‖∞ D/δ ≤ (1 + κ) D``.
-3. Sherman–Morrison, for an entry off the band. ``A y = d``, ``A z = value·e_row``,
-   ``x = y - s z`` with ``s = y_col / (1 + z_col)``; ``s = x_col`` because
-   ``A x = d - value·x_col·e_row``. Varah applied to ``A z = value·e_row`` at the
-   largest ``|z_k|`` forces ``k = row``, so ``‖z‖∞ ≤ |value| / (δ_row + |value|) < 1``:
-   ``1 + z_col > 0`` always, and ``1/(1 + z_col) = 1 - value·(M⁻¹)_{col,row}``
-   gives ``|1/(1 + z_col)| ≤ 1 + |value|/δ``. No fallback is needed.
-4. Rounding (``fl(a∘b) = (a∘b)(1+ε)``, ``|ε| ≤ u``). The computed factors satisfy
-   ``L̂Û = A + ΔF`` with ``|ΔF| ≤ γ_1 |L̂||Û|``, and one forward and back
-   substitution add ``γ_2`` and ``γ_1``; so a computed solve ``ĝ`` of ``A g = h``
-   satisfies ``(A + ΔA) ĝ = h`` with ``|ΔA| ≤ γ_4 |L̂||Û|``. By 1 (which survives
-   rounding while ``δ_i > 3u Σ_j |A_ij|``, implied by the acceptance below) each row of
-   ``|L̂||Û|`` sums to at most ``(1+u)²(|A_ii| + 3|L_{i-1}| + |U_i|) ≤ 2(1+u)² Σ_j |A_ij|``,
-   so ``‖ΔA‖∞ ≤ η ‖A‖∞`` with ``η = 2(1+u)² γ_4 ≈ 4 eps``. No factor N appears:
-   each row is touched by a fixed number of operations.
-   For Sherman–Morrison let ``x̃ = ŷ - ŝ ẑ`` in exact arithmetic on the computed
-   ``ŷ = (A + ΔA₁)⁻¹ d`` and ``ẑ = (A + ΔA₂)⁻¹ value·e_row``. Since ``x̃_col = ŝ``,
-   ``(M + ΔA₁) x̃ = d - ŝ (ΔA₁ - ΔA₂) ẑ``, hence ``‖x̃ - x‖∞ ≤ 3ηκ ‖x̃‖∞``; the
-   final ``s`` and ``y - s z`` roundings add ``f ‖x̃‖∞`` with ``f = u + (1+u)γ_3``.
-   A plain Thomas solve, and a folded in-band entry (one more rounding of one
-   coefficient), stay below the same bound. Altogether::
+Contract. ``M`` is the band ``A`` plus ``value`` at ``(row, col)``,
+``δ_i = |M_ii| - Σ_{j≠i} |M_ij|`` its row margins, ``δ = min_i δ_i``,
+``κ = ‖M‖∞ / δ`` and ``D = ‖d‖∞``. With ``u = 2⁻⁵³``, ``γ_k = ku / (1 - ku)``,
+``η = 2(1+u)²γ_4``, ``f = u + (1+u)γ_3`` and ``E = (3ηκ + f) / (1 - 3ηκ)``, a
+system is solved only if
 
-       ‖x̂ - x‖∞ ≤ E ‖x‖∞,   E = (3ηκ + f) / (1 - 3ηκ)  ≈ (12κ + 2) eps.
+(a) every ``δ_i > 0`` (strict row dominance) and ``δ ≥ 2⁻¹⁰²²`` (the smallest
+    normal number);
+(b) ``E < 1``, i.e. ``κ < κ* = (1 - f) / (6η) ≈ 1.876e14``;
+(c) ``Γ = max(2(1+κ)D, 3D/δ, (1+u)²‖M‖∞)`` does not exceed the largest float;
 
-Rejections, all derived:
+otherwise ``ValueError`` names the first failing row or the failing bound. For
+every system solved the result ``x̂`` is finite and, with ``x`` the exact solution::
 
-- not strictly dominant, or a row sum that overflows ("too large");
-- ``E ≥ 1``, i.e. ``κ ≥ (1 - f) / (6η) ≈ 1.9e14``: no digit of the solution would
-  be guaranteed. ``1/δ`` bounds ``‖M⁻¹‖∞`` from above, so this can reject a
-  dominant matrix whose true conditioning is better; that is the accepted price;
-- the a priori bound on the intermediates, ``2(1+u)³ · max((1+κ) D, 2D/δ)`` (with
-  ``‖M‖∞`` for the ``z`` solve), overflows. By 2 and 3 the exact intermediates
-  stay below the max; ``E < 1`` lets computed ones exceed them by at most ``2(1+u)³``.
+    ‖x̂ - x‖∞ ≤ E ‖x‖∞ + 2⁻¹⁰⁷⁴ (1/δ + 4κ + 2).
 
-Underflow. No scaling is applied. A product or quotient that lands in the
-subnormal range carries an absolute error up to ``μ = 2⁻¹⁰⁷⁵`` (half the
-subnormal spacing 2⁻¹⁰⁷⁴; sums are then exact). Carried through the same steps,
-each solve gets an extra residual of at most ``μ (1 + 3‖A‖∞)(1 + ‖ĝ‖∞)`` per row
-and the update ``2μ``, which adds to the bound above::
+The absolute term, below 2⁻⁵¹, accounts for subnormal results and intermediates.
+``1/δ`` bounds ``‖M⁻¹‖∞`` from above, so (b) can reject a dominant matrix whose
+true conditioning is better; that is the accepted price.
 
-    ‖x̂ - x‖∞ ≤ (3ηκ + f) X + 2⁻¹⁰⁷⁴ (1 + (1 + 3‖M‖∞)(1 + 4X) / δ),
-    X = (‖x̂‖∞ + 2⁻¹⁰⁷⁴) / (1 - f),
+Checks. (a) is exact: every margin and row sum is one ``math.fsum`` (correctly
+rounded) of exact signed pieces. The entry's cell contributes its band
+coefficient and ``value``, each times the sign of their exact sum, so the sign
+of every margin, the first failing row and the comparison with 2⁻¹⁰²² (below
+which a margin is computed exactly) are exact. (b) and (c) use the rounded norm
+``N̂``, margin ``δ̂`` and ``κ̂ = fl(N̂/δ̂)``, so ``κ ≤ κ̂(1+u)³`` and every term of
+``Γ`` is at most ``(1+u)⁵`` times its float evaluation (or tiny, if that
+underflows). The solver therefore
+requires ``κ̂ < κ*/(1+u)³`` and each float term ``≤ max/(1+u)⁵``, both limits
+rounded down from exact fractions at import: a few values just below a limit
+are rejected, none above it.
 
-where 2⁻¹⁰⁷⁴ = 2μ absorbs the ``(1 + O(u))`` factors: near the subnormal range
-the error is absolute, of order ``2⁻¹⁰⁷⁴ (1/δ + 3κ)(1 + 4‖x‖∞)``.
+Proof. Thomas factors a band ``B``: ``A``, or for an entry inside the band ``A``
+with ``fl(A_rc + value)`` in its cell, one rounding, ``|B_rc - M_rc| ≤ u|M_rc|``.
+``L``, ``U`` are its lower and upper diagonals, ``Σ_i`` its absolute row sums. A
+normal result satisfies ``fl(a∘b) = (a∘b)(1+ε)``, ``|ε| ≤ u``; a subnormal
+product or quotient has an absolute error ``≤ μ = 2⁻¹⁰⁷⁵`` instead and a
+subnormal sum is exact. (a) gives ``μ ≤ uδ`` and (b) gives ``δ > 6η‖M‖∞``, so
+``uκ < 1/48`` and ``δ_i(B) ≥ (47/48)δ``.
+
+1. Pivots. ``β_0 = B_00``, ``c'_i = fl(U_i/β_i)``,
+   ``β_i = fl(B_ii - fl(L_{i-1} c'_{i-1}))``. If ``|c'_{i-1}| ≤ 1``, monotone
+   rounding gives ``|fl(L_{i-1} c'_{i-1})| ≤ |L_{i-1}|``, so the exact difference
+   exceeds ``|U_i|`` in magnitude. It is a non-zero multiple of 2⁻¹⁰⁷⁴, hence
+   ``β_i ≠ 0``, ``|β_i| ≥ |U_i|``, ``|c'_i| ≤ 1`` and
+   ``|β_i| ≤ (1+u)(|B_ii| + |L_{i-1}|)``.
+2. One solve. Forward and back substitution of ``h`` return ``ĝ`` with
+   ``(B + ΔB) ĝ = h - r``, ``|r_i| ≤ ρ = μ(1 + 4‖M‖∞) < 2uδ`` and
+   ``Σ_j |ΔB_ij| + ρ ≤ η Σ_i``. The factors satisfy ``|L̂Û - B| ≤ γ_1|L̂||Û|``
+   plus ``μ`` (diagonal) and ``μ|β_i|`` (upper) where a product or quotient
+   underflows; the substitutions perturb ``L̂`` by ``γ_2`` on the diagonal and ``u``
+   below it and ``Û`` by ``γ_1``, in all ``γ_4|L̂||Û|``, and their underflowing
+   products and quotients make ``r``. By 1 a row of ``|L̂||Û|`` sums to at most
+   ``(1+u)Σ_i + 2|L_{i-1}| + μ|β_i| ≤ 2(1+u)Σ_i - δ_i(B) + μ|β_i|``, so
+   ``Σ_j |ΔB_ij| ≤ 2(1+u)γ_4 Σ_i - γ_4 δ_i(B) + μ + 2μ|β_i|``. The second ``(1+u)``
+   of ``η`` covers ``2μ|β_i|``, and ``γ_4 δ_i(B) > 3.9uδ`` exceeds ``μ + ρ``. No
+   factor N appears.
+3. Varah. If ``G`` has row margins ``m_i > 0`` and ``|w_k| = ‖w‖∞``, then
+   ``|(Gw)_k| ≥ m_k ‖w‖∞``. Hence ``‖M⁻¹‖∞ ≤ 1/δ`` and ``‖x‖∞ ≤ D/δ``.
+4. Plain solve (no entry, or one inside the band). ``(M + ΔM) x̂ = d - r`` with
+   rows of ``|ΔM| ≤ |B - M| + |ΔB|`` summing to ``≤ (η + u(1+η))‖M‖∞ ≤ 3η‖M‖∞``,
+   so by 3 ``‖x̂ - x‖∞ ≤ 3ηκ‖x̂‖∞ + ρ/δ``.
+5. Sherman–Morrison (entry off the band, ``B = A``). 2 gives ``ŷ`` for ``h = d`` and
+   ``ẑ`` for ``h = value·e_row``. At the largest ``|ẑ_k|`` row ``k`` of
+   ``A + ΔA₂`` keeps a margin ``> |value|·[k = row] + ρ`` (``δ_row(A) = δ_row(M) +
+   |value|``), so by 3 ``‖ẑ‖∞ < 1`` and ``1 + ẑ_col > 0``. Let ``s* = ŷ_col / (1 +
+   ẑ_col)`` and ``x̃ = ŷ - s*ẑ`` in exact arithmetic; then ``x̃_col = s*`` and
+   ``(M + ΔA₁ - r₂e_colᵀ) x̃ = d - r₁ - s*(ΔA₁ - ΔA₂) ẑ``, where by 2 the rows of
+   ``|ΔA₁| + |r₂e_colᵀ|`` sum to ``≤ η‖M‖∞``. With ``|s*| ≤ ‖x̃‖∞``,
+   ``‖x̃ - x‖∞ ≤ 3ηκ‖x̃‖∞ + ρ/δ``. Rounding ``ŝ = fl(ŷ_col / fl(1 + ẑ_col))`` and
+   ``x̂ = fl(ŷ - fl(ŝẑ))`` moves each component by ``≤ f‖x̃‖∞ + 3μ``.
+6. Bound. In both cases ``‖x̂ - x‖∞ ≤ (3ηκ + f)‖x̃‖∞ + ρ/δ + 3μ`` (``x̃ = x̂`` for a
+   plain solve) and ``‖x̃‖∞ ≤ (‖x‖∞ + ρ/δ) / (1 - 3ηκ)``; so
+   ``‖x̂ - x‖∞ ≤ E‖x‖∞ + (1 + E)ρ/δ + 3μ``, and ``E < 1`` gives the stated bound.
+7. Overflow. With ``m = 1 - (η + u(1+η))κ > 4/5``, every row of ``B + ΔB`` keeps a
+   margin ``≥ mδ``. By induction over each pass, the values computed so far,
+   completed in exact arithmetic, solve a system of the form 2 (its leading rows
+   for a forward prefix, all rows for a back suffix), so by 3 they are
+   ``≤ (5/4)(D/δ + 2u)`` for ``ŷ`` and ``≤ 1`` for ``ẑ`` (as in 5); forward values
+   are at most twice that. Using ``2|L_{i-1}| ≤ Σ_i ≤ (1+u)‖M‖∞``, forward
+   differences are ``≤ D + (5/4)(1+u)²(κD + 2u‖M‖∞) + μ`` (``y``) and
+   ``≤ (1+u)‖M‖∞ + μ`` (``z``), pivot differences ``≤ (1+u)‖M‖∞``, and the
+   Sherman–Morrison values ``≤ (1+γ_3)·2(D/δ + 2u) + 3μ``, with ``1 + ẑ_col ≤ 2``.
+   Each is at most ``max(Γ, 2)``, so (c) rules out overflow.
 """
 
 import math
 import numbers
+import sys
+from fractions import Fraction
 
 import numpy as np
 
 __all__ = ["TDMA", "solve_tridiagonal_with_entry"]
 
-_U = 2.0**-53  # unit roundoff of float64 (eps / 2)
+
+def _round_down(q):
+    """Return the largest float not above the positive fraction ``q``."""
+    x = float(q)
+    return x if Fraction(x) <= q else math.nextafter(x, 0.0)
 
 
-def _gamma(k):
-    return k * _U / (1.0 - k * _U)
-
-
-_ETA = 2.0 * (1.0 + _U) ** 2 * _gamma(4)  # backward error of one Thomas solve, per ‖A‖∞
-_FINAL = _U + (1.0 + _U) * _gamma(3)  # rounding of s = y_col / (1 + z_col) and y - s z
-_GROWTH = 2.0 * (1.0 + _U) ** 3  # computed intermediates over their exact bound when E < 1
-
-
-def _relative_error_bound(kappa):
-    """Return ``E = (3ηκ + f) / (1 - 3ηκ)``, or ``inf`` once ``E ≥ 1`` (see the module docstring)."""
-    t = 3.0 * _ETA * kappa
-    bound = (t + _FINAL) / (1.0 - t) if t < 1.0 else math.inf
-    return bound if bound < 1.0 else math.inf
+# Constants of the module docstring, exact, then rounded in the safe direction.
+_U = Fraction(1, 2**53)
+_GAMMA_3, _GAMMA_4 = (k * _U / (1 - k * _U) for k in (3, 4))
+_ETA = 2 * (1 + _U) ** 2 * _GAMMA_4
+_FINAL = _U + (1 + _U) * _GAMMA_3
+_KAPPA_LIMIT = (1 - _FINAL) / (6 * _ETA)  # κ*: E < 1 iff κ < κ*
+_KAPPA_MAX = _round_down(_KAPPA_LIMIT / (1 + _U) ** 3)  # accept iff fl(N̂/δ̂) < this
+_BOUND_MAX = _round_down(Fraction(sys.float_info.max) / (1 + _U) ** 5)  # each float term of Γ
+_TINY = sys.float_info.min  # 2⁻¹⁰²², the smallest normal float
 
 
 def _integer_value(value, name):
     """Return ``value`` as an int if it is an integer or an integer-valued real.
 
-    Python and NumPy integers and integer-valued floats (``5.0``) are
-    accepted; ``bool``, fractional, non-finite and non-numeric values raise
-    ``ValueError`` instead of being truncated.
+    Python and NumPy integers and integer-valued reals (``5.0``) are accepted;
+    integrality is tested in the value's own type, so ``Fraction(3, 2)`` is
+    refused. ``bool``, NumPy times and durations (``timedelta64`` is a NumPy
+    integer), fractional, non-finite and non-numeric values raise ``ValueError``.
     """
-    if isinstance(value, bool | np.bool_):
-        raise ValueError(f"{name} must be an integer, got {value!r}")
-    if isinstance(value, numbers.Integral):
-        return int(value)
-    if isinstance(value, numbers.Real) and np.isfinite(value) and float(value).is_integer():
-        return int(value)
+    if not isinstance(value, bool | np.bool_ | np.timedelta64 | np.datetime64):
+        if isinstance(value, numbers.Integral):
+            return int(value)
+        if isinstance(value, numbers.Real):
+            try:
+                number = int(value)
+            except (OverflowError, ValueError):
+                number = None
+            if number is not None and value == number:
+                return number
     raise ValueError(f"{name} must be an integer, got {value!r}")
 
 
-def _real_array(name, value):
-    """Return ``value`` as a float array, or raise ValueError unless it holds only real numbers.
-
-    Complex input is refused before any cast, in every form NumPy would
-    otherwise reduce to its real part (with at most a ``ComplexWarning``) or
-    reject with an unrelated error: complex dtypes, Python ``complex`` and
-    NumPy complex scalars, also inside object arrays and lists. Object-array
-    items must be ``numbers.Real``; strings and other non-numeric values are
-    refused as well. Finiteness and shape are left to the caller.
-    """
+def _exact_float(name, item):
+    """Return the real number ``item`` as a float, or raise ValueError unless that is exact."""
+    if isinstance(item, numbers.Complex) and not isinstance(item, numbers.Real):
+        raise ValueError(f"{name} is complex; only real values are supported")
+    if not isinstance(item, numbers.Real) or isinstance(item, np.timedelta64):
+        raise ValueError(f"{name} must hold real numbers, got {item!r}")
+    if isinstance(item, numbers.Integral):
+        item = int(item)  # compare as a Python int: NumPy would compare in float64
     try:
-        arr = np.asarray(value)
-    except (TypeError, ValueError):
-        raise ValueError(f"{name} must be a real number or an array of real numbers, got {value!r}") from None
-    kind = arr.dtype.kind
+        x = float(item)
+    except OverflowError:
+        x = math.inf
+    if x != item and not math.isnan(x):
+        raise ValueError(f"{name} holds {item!r}, which float64 cannot represent exactly")
+    return x
+
+
+def _real_array(name, value):
+    """Return ``value`` as a new float64 array, or raise ValueError unless it converts exactly.
+
+    Complex input is refused in every form (complex dtypes, Python and NumPy
+    complex scalars, also inside lists and object arrays), as are strings and
+    other non-numbers. A value that float64 would round (an integer beyond 2⁵³
+    without an exact float, a long double, a fraction such as 1/3) is refused
+    before any NumPy dtype inference can drop its bits. Finiteness and shape are
+    left to the caller.
+    """
+    if not isinstance(value, np.ndarray):
+        try:
+            value = np.asarray(value, dtype=object)  # keeps Python ints and other objects as they are
+        except (TypeError, ValueError):
+            raise ValueError(f"{name} must be a real number or an array of real numbers, got {value!r}") from None
+    kind = value.dtype.kind
     if kind == "c":
         raise ValueError(f"{name} is complex; only real values are supported")
     if kind == "O":
-        for item in arr.flat:
-            if isinstance(item, numbers.Complex) and not isinstance(item, numbers.Real):
-                raise ValueError(f"{name} is complex; only real values are supported")
-            if not isinstance(item, numbers.Real):
-                raise ValueError(f"{name} must hold real numbers, got {item!r}")
-    elif kind not in "biuf":
-        raise ValueError(f"{name} must hold real numbers, got dtype {arr.dtype}")
-    # Every complex form has been refused above, so this cast never drops an imaginary part.
-    try:
-        return np.array(arr, dtype=float)
-    except (TypeError, ValueError, OverflowError):
-        raise ValueError(f"{name} must hold real numbers, got {value!r}") from None
+        return np.array([_exact_float(name, item) for item in value.flat], dtype=float).reshape(value.shape)
+    if kind not in "biuf":
+        raise ValueError(f"{name} must hold real numbers, got dtype {value.dtype}")
+    arr = value.astype(float)
+    if kind in "iu":  # integers beyond 2⁵³ may round; check those in Python ints
+        for i in np.flatnonzero(np.abs(arr) >= 2.0**53):
+            if int(value.flat[i]) != int(arr.flat[i]):
+                raise ValueError(f"{name} holds {value.flat[i]!r}, which float64 cannot represent exactly")
+    elif value.dtype.itemsize > 8 and not np.array_equal(arr.astype(value.dtype), value, equal_nan=True):
+        raise ValueError(f"{name} holds long doubles that float64 cannot represent exactly")
+    return arr
 
 
 def _normalize_tridiagonal(a, b, c, d):
@@ -171,9 +222,10 @@ def _normalize_tridiagonal(a, b, c, d):
     Raises
     ------
     ValueError
-        If any argument is complex, non-numeric or not one-dimensional,
-        N < 1, ``d`` does not have length N, the off-diagonal lengths match
-        neither convention, or any used coefficient is not finite.
+        If any argument is complex, non-numeric, not exactly representable in
+        float64 or not one-dimensional, N < 1, ``d`` does not have length N,
+        the off-diagonal lengths match neither convention, or any used
+        coefficient is not finite.
     """
     arrays = [_real_array(f"TDMA argument {name}", x) for name, x in zip("abcd", (a, b, c, d), strict=True)]
     for name, arr in zip("abcd", arrays, strict=True):
@@ -198,48 +250,64 @@ def _normalize_tridiagonal(a, b, c, d):
     for name, arr in (("a", lower), ("b", main), ("c", upper), ("d", rhs)):
         if not np.all(np.isfinite(arr)):
             raise ValueError(f"TDMA argument {name} contains non-finite coefficients")
-    return lower.copy(), main.copy(), upper.copy(), rhs.copy()
+    return lower, main, upper, rhs
 
 
 def _check_system(lower, main, upper, rhs, entry):
-    """Raise ValueError for each rejection of the module docstring.
+    """Raise ValueError for each rejection (a)–(c) of the module docstring.
 
-    ``entry`` is ``None`` or an off-band ``(row, col, value)``.
+    ``entry`` is ``None`` or ``(row, col, value)`` with ``value != 0``, inside or
+    outside the band; dominance is decided on the exact matrix including it.
     """
     n = len(main)
     norm, delta = 0.0, math.inf
     for i in range(n):
-        off = [abs(lower[i - 1])] if i > 0 else []
-        if i < n - 1:
-            off.append(abs(upper[i]))
-        if entry is not None and i == entry[0]:
-            off.append(abs(entry[2]))
+        plus = [abs(main[i])]
+        minus = ([abs(lower[i - 1])] if i else []) + ([abs(upper[i])] if i < n - 1 else [])
+        pair, side = [], 1.0
         try:
-            row_sum = math.fsum([abs(main[i]), *off])
-            margin = math.fsum([abs(main[i]), *(-t for t in off)])
+            if entry is not None and entry[0] == i:
+                row, col, value = entry
+                if abs(col - row) > 1:
+                    minus.append(abs(value))
+                else:  # |band + value| = pair[0] + pair[1] exactly; summed first, fsum cannot overflow early
+                    band = main[i] if col == row else lower[col] if col < row else upper[row]
+                    sign = -1.0 if math.fsum([band, value]) < 0.0 else 1.0
+                    pair = [sign * band, sign * value]
+                    if col == row:
+                        plus = []
+                    else:
+                        minus, side = (minus[1:] if col < row else minus[:-1]), -1.0
+            row_sum = math.fsum(pair + plus + minus)
+            margin = math.fsum([side * p for p in pair] + plus + [-t for t in minus])
         except OverflowError:
             row_sum = math.inf
-        if not math.isfinite(row_sum):
+        if not row_sum <= _BOUND_MAX:
             raise ValueError(f"row {i} of the matrix: the coefficients are too large, their absolute sum overflows")
         if not margin > 0.0:
             raise ValueError(
                 f"row {i} of the matrix is not strictly diagonally dominant: "
                 f"|M[{i},{i}]| - sum of |off-diagonal| = {margin:.6g}"
             )
+        if margin < _TINY:
+            raise ValueError(
+                f"row {i} of the matrix has margin {margin:.6g} below 2^-1022, the smallest normal "
+                "float: subnormal arithmetic would void the error bound"
+            )
         norm, delta = max(norm, row_sum), min(delta, margin)
     kappa = norm / delta
-    if _relative_error_bound(kappa) == math.inf:
+    if not kappa < _KAPPA_MAX:
         raise ValueError(
-            f"||M||inf / min margin = {kappa:.3g} reaches the limit (1 - f) / (6 eta) = "
-            f"{(1.0 - _FINAL) / (6.0 * _ETA):.3g}: the error bound reaches 1, so no digit "
-            "of the solution would be guaranteed"
+            f"||M||inf / min margin = {kappa:.6g} reaches the limit (1 - f) / (6 eta) = "
+            f"{float(_KAPPA_LIMIT):.6g}: the error bound reaches 1, so no digit of the "
+            "solution would be guaranteed"
         )
     big = max(abs(x) for x in rhs)
-    bound = _GROWTH * max((1.0 + kappa) * big, 2.0 * big / delta, norm if entry is not None else 0.0)
-    if not math.isfinite(bound):
+    if not (2.0 * (1.0 + kappa) * big <= _BOUND_MAX and 3.0 * (big / delta) <= _BOUND_MAX):
         raise ValueError(
-            f"the a priori bound on the solution and its intermediates ({bound:.3g}) "
-            "overflows: ||d||inf is too large for the smallest row margin"
+            f"the a priori bound on the solution and its intermediates, max(2(1+kappa)D, 3D/delta) "
+            f"with D = ||d||inf = {big:.3g}, overflows: the right-hand side is too large for "
+            "the smallest row margin"
         )
 
 
@@ -264,9 +332,18 @@ def _substitute(lower, beta, cp, rhs):
 
 
 def _solve(lower, main, upper, rhs, entry=None):
-    """Solve the validated compact system, with an optional off-band ``(row, col, value)``."""
+    """Check and solve a compact system, with an optional ``(row, col, value)``, ``value != 0``."""
     lower, main, upper, rhs = (v.tolist() for v in (lower, main, upper, rhs))
     _check_system(lower, main, upper, rhs, entry)
+    if entry is not None and abs(entry[0] - entry[1]) <= 1:  # inside the band: fold, one rounding
+        row, col, value = entry
+        if col == row:
+            main[row] += value
+        elif col < row:
+            lower[col] += value
+        else:
+            upper[row] += value
+        entry = None
     beta, cp = _factor(lower, main, upper)
     y = _substitute(lower, beta, cp, rhs)
     if entry is not None:
@@ -284,9 +361,10 @@ def TDMA(a, b, c, d):
 
     Thomas algorithm (Gaussian elimination without pivoting, O(N)). Narrowed
     contract: ``main`` inverted any nonsingular matrix densely; this solver
-    accepts only strictly row diagonally dominant matrices, for which every
-    pivot is provably non-zero and the error bound of the module docstring
-    holds, and raises ``ValueError`` for everything else.
+    accepts only strictly row diagonally dominant matrices that pass the
+    checks (a)–(c) of the module docstring, for which every pivot is provably
+    non-zero and the error bound there holds, and raises ``ValueError`` for
+    everything else.
 
     Reference: https://doi.org/10.1016/j.ijheatmasstransfer.2017.09.057
     [Appendix B - Eq.(B7)]
@@ -307,18 +385,19 @@ def TDMA(a, b, c, d):
     Returns
     -------
     np.ndarray
-        Solution, shape (N,), with ``‖x̂ - x‖∞ ≤ E ‖x‖∞`` away from underflow
+        Solution, shape (N,), with ``‖x̂ - x‖∞ ≤ E ‖x‖∞ + 2⁻¹⁰⁷⁴ (1/δ + 4κ + 2)``
         (module docstring). The inputs are not modified.
 
     Raises
     ------
     ValueError
-        If an argument is complex (also inside an object array), non-numeric
-        or not one-dimensional, the lengths match neither convention or each
-        other, a coefficient is not finite; if a row is not strictly
-        diagonally dominant (the message names it) or its absolute sum
-        overflows; if ``‖A‖∞ / min margin`` is so large that the error bound
-        reaches 1; or if the a priori bound on the solution overflows.
+        If an argument is complex (also inside an object array), non-numeric,
+        not exactly representable in float64 or not one-dimensional, the
+        lengths match neither convention or each other, a used coefficient is
+        not finite; if a row is not strictly diagonally dominant, has a margin
+        below 2⁻¹⁰²² or an absolute sum that overflows (the message names the
+        first such row); if ``‖A‖∞ / min margin`` is so large that the error
+        bound reaches 1; or if the a priori bound on the solution overflows.
     """
     return _solve(*_normalize_tridiagonal(a, b, c, d))
 
@@ -326,13 +405,13 @@ def TDMA(a, b, c, d):
 def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     """Solve ``(A + value · e_row e_colᵀ) x = d`` for tri-diagonal ``A``.
 
-    Inside the band the extra coefficient is folded into the diagonals and the
-    system is solved by ``TDMA``. Outside it, two Thomas solves with one
-    factorization give ``y = A⁻¹ d`` and ``z = A⁻¹ value·e_row`` and
-    ``x = y - z · y[col] / (1 + z[col])`` (Sherman–Morrison, O(N)). The whole
-    matrix, entry included, must be strictly row diagonally dominant; then
-    ``1 + z[col] > 0`` and the bound of the module docstring holds. The
-    closed-loop matrices of ``StratifiedTankTDMA`` are.
+    Dominance and the other checks are decided on the exact matrix with the
+    entry. Inside the band the entry is then folded into its diagonal (one
+    rounding) and the system is solved by Thomas. Outside it, two Thomas solves
+    with one factorization give ``y = A⁻¹ d`` and ``z = A⁻¹ value·e_row`` and
+    ``x = y - z · y[col] / (1 + z[col])`` (Sherman–Morrison, O(N)), with
+    ``1 + z[col] > 0`` guaranteed. ``value == 0`` is the plain ``TDMA`` solve.
+    The closed-loop matrices of ``StratifiedTankTDMA`` pass the checks.
 
     Parameters
     ----------
@@ -340,20 +419,24 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
         Tri-diagonal system in either convention accepted by ``TDMA``.
     row, col : int
         0-based position of the extra coefficient, ``0 <= row, col < N``.
-        Integer-valued floats are accepted; fractional values are not.
+        Python and NumPy integers and integer-valued reals are accepted;
+        fractional values, ``bool`` and NumPy durations are not.
     value : float
-        Finite real value added to ``A[row, col]``.
+        Finite real value added to ``A[row, col]``, exactly representable in
+        float64.
 
     Returns
     -------
     np.ndarray
-        Solution vector, shape (N,). The inputs are not modified.
+        Solution vector, shape (N,), within the bound of the module docstring.
+        The inputs are not modified.
 
     Raises
     ------
     ValueError
         As ``TDMA`` for the matrix with the entry, or if ``row``/``col`` are not
-        integers in range or ``value`` is complex, not a scalar or not finite.
+        integers in range or ``value`` is complex, not a scalar, not finite or
+        not exactly representable in float64.
     """
     lower, main, upper, rhs = _normalize_tridiagonal(a, b, c, d)
     n = main.size
@@ -364,17 +447,9 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     if value.ndim != 0:
         raise ValueError(f"extra coefficient value must be a scalar, got shape {value.shape}")
     value = float(value)
-    if not np.isfinite(value):
+    if not math.isfinite(value):
         raise ValueError("extra coefficient value must be finite")
-    if row == col:
-        main[row] = float(main[row]) + value  # Python float: an overflow becomes inf, caught as too large
-    elif col == row - 1:
-        lower[col] = float(lower[col]) + value
-    elif col == row + 1:
-        upper[row] = float(upper[row]) + value
-    else:
-        return _solve(lower, main, upper, rhs, (row, col, value))
-    return _solve(lower, main, upper, rhs)
+    return _solve(lower, main, upper, rhs, None if value == 0.0 else (row, col, value))
 
 
 def _add_loop_advection_terms(a, b, c, d, in_idx, out_idx, G_loop, Q_loop):
