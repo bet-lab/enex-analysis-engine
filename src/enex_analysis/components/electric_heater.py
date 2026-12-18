@@ -98,6 +98,14 @@ class ElectricHeater:
         layer between the body and the surface belongs to the surface control
         volume.
 
+        The history lists hold one sample per implicit (backward Euler) step:
+        ``time[k] = (k + 1) * dt`` is the end of step ``k``, ``T_hb_list[k]``
+        and ``T_hs_list[k]`` are the temperatures at that time, and every flow
+        in the ``*_list`` histories (``Q_st``, ``Q_cond``, ``S_g_hb``, ...) is
+        the one of the step ending there.  The initial state ``T_init`` at time
+        0 is not a sample.  ``time[0]`` used to be 0 while ``T_hb_list[0]`` was
+        already the state after the first step (293.759 K from 293.15 K).
+
         Every scalar input is first replaced by the Python ``float`` of equal
         value (a non-real input raises :class:`TypeError`): with a NumPy
         ``float32`` ``E_heater`` the body temperature became float32 and the
@@ -224,7 +232,8 @@ class ElectricHeater:
                     f"more than {_BODY_RTOL} * E_heater = {body_tolerance:.3g} W; use a longer time step"
                 )
 
-            self.time.append(index * self.dt)
+            # Sample k is the state at the end of implicit step k, (k + 1) * dt; T_init is the state at 0.
+            self.time.append((index + 1) * self.dt)
 
             # Heat transfer coefficient between surface and room air [W/m²K]
             self.h_cp = calc_h_vertical_plate(self.T_hs, self.T_a_room_K, self.H)

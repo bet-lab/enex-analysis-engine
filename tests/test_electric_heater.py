@@ -485,3 +485,19 @@ def test_a_non_finite_heater_input_is_rejected_naming_it(name):
     setattr(heater, name, math.nan)
     with pytest.raises(ValueError, match=rf"ElectricHeater\.{name} must be finite"):
         heater.system_update()
+
+
+# --- History timestamps are the ends of the implicit steps ----------------------------------
+
+
+@pytest.mark.parametrize("dt", [10.0, 30.0])
+def test_history_samples_are_labelled_with_the_end_of_their_step(dt):
+    """``time[0] = 0`` was paired with the state after the first implicit step (293.759 K; the initial state
+    is 293.15 K).  Sample ``k`` is the state at the end of step ``k``, ``(k + 1) * dt``."""
+    heater = _heater(dt=dt)
+    assert heater.time == [(k + 1) * dt for k in range(len(heater.time))]
+    assert heater.T_hb_list[0] != heater.T_init_K
+    # The storage of the steps up to time[k] adds up to the energy change from T_init to T_hb_list[k].
+    for k in (0, len(heater.time) // 2, len(heater.time) - 1):
+        stored = sum(heater.Q_st_list[: k + 1]) * dt
+        assert stored == pytest.approx(heater.C * heater.V * (heater.T_hb_list[k] - heater.T_init_K), rel=1e-9)
