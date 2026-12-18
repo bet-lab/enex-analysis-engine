@@ -22,8 +22,8 @@ _MAX_STEPS = 10000
 # Body energy residual ``|E_heater - Q_st - Q_cond|`` allowed at steady state, as a
 # fraction of the electric power: a physical scale that does not grow as ``dt``
 # shrinks.  Ten times below ``_STORAGE_RTOL``, so a ledger error cannot pass for the
-# power still stored; about 100 times the largest rounding residual of the ordinary
-# runs (1.1e-9 of E_heater at 10 W with a 0.5 mm plate).
+# power still stored; about 80 times the largest rounding residual of the 68 ordinary
+# runs of the review grid (1.19e-9 of E_heater, 1 W with dt = 30 s).
 _BODY_RTOL = 1e-7
 
 
