@@ -107,11 +107,23 @@ class Page(NamedTuple):
     number: int | None = None
 
 
+class Collected(NamedTuple):
+    """The rows :func:`collect_pages` received, and whether it stopped before the announced total was checked.
+
+    ``stopped_early`` is ``True`` when paging ended at a page holding a
+    repeated or unreadable measurement time: the rows are then not a complete
+    answer, and a caller must never return or cache a frame built from them.
+    """
+
+    items: list[dict]
+    stopped_early: bool = False
+
+
 def collect_pages(
     service: str,
     fetch_page: Callable[[int], Page],
     instants: Callable[[list[dict]], Sequence[Hashable | None]] | None = None,
-) -> list[dict]:
+) -> Collected:
     """Request pages ``1, 2, ...`` until the announced total is reached, and return all rows.
 
     ``fetch_page(n)`` returns the rows of page ``n``, the total count that page
@@ -136,10 +148,12 @@ def collect_pages(
     read). At the first page holding a time already received, on an earlier
     page or earlier on the same page, or a time that cannot be read, no
     further page is requested and the rows so far are returned without the
-    total check. The frame builder reads the same rows to the same instants,
-    so it is certain to refuse that answer, naming the repeated time or the
-    unreadable row with its 0-based positions; the caller must therefore
-    always pass the rows to it. An unreadable time ends the paging because
+    total check, with ``stopped_early=True`` (:class:`Collected`). The frame
+    builder reads the same rows to the same instants, so it is certain to
+    refuse that answer, naming the repeated time, or the unreadable or
+    non-existent local time, with its 0-based row positions; the caller must
+    therefore always pass the rows to it, and must refuse the answer itself
+    if the builder unexpectedly accepts it. An unreadable time ends the paging because
     it cannot be compared: a page of such rows served again would otherwise
     keep the paging going up to the announced total.
     """
@@ -162,7 +176,7 @@ def collect_pages(
             for instant in instants(items):
                 if instant is None or instant in received:
                     # An unreadable or repeated time: the frame builder refuses the answer, so stop here.
-                    return collected
+                    return Collected(collected, stopped_early=True)
                 received.add(instant)
         if len(collected) >= announced:
             break
@@ -172,4 +186,19 @@ def collect_pages(
             f"{service} response is incomplete: the rows received do not match the total count the service "
             "announced; nothing is returned or cached"
         )
-    return collected
+    return Collected(collected)
+
+
+def refuse_if_stopped_early(collected: Collected, service: str) -> None:
+    """Raise ``ServiceResponseError`` when paging stopped at a repeated or unreadable time.
+
+    Called after the frame builder, which refuses such an answer with a
+    message naming the rows; this is the second line, for a builder that
+    accepted it anyway, so a frame built from a partial answer is never
+    returned or cached.
+    """
+    if collected.stopped_early:
+        raise ServiceResponseError(
+            f"{service} paging stopped at a repeated or unreadable measurement time before the announced total "
+            "was checked; the answer is incomplete, so nothing is returned or cached"
+        )

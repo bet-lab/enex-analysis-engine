@@ -1458,9 +1458,10 @@ def test_same_instant_written_with_an_offset_is_a_repeat(kma_http, tmp_path):
 def test_a_b_a_pages_are_refused_by_the_repeated_time_rule():
     """Three one-row pages A, B, A (unnumbered) reach the announced total; the repeated time refuses them."""
     pages = [kma_page([kma_item(h, h + 1.0, 0)], total=3) for h in (0, 1, 0)]
-    items = collect_pages("KMA", lambda n: Page(pages[n - 1]["response"]["body"]["items"]["item"], 3, None))
+    collected = collect_pages("KMA", lambda n: Page(pages[n - 1]["response"]["body"]["items"]["item"], 3, None))
+    assert not collected.stopped_early
     with pytest.raises(ValueError, match="repeat"):
-        kma_loader.build_kma_frame(items)
+        kma_loader.build_kma_frame(collected.items)
 
 
 # ------------------------------------------------------------- atomic cache files
@@ -1800,8 +1801,13 @@ def test_paging_stops_at_the_first_page_with_a_time_that_cannot_be_read(
     assert list(tmp_path.iterdir()) == []
 
 
-def test_nier_paging_stops_at_a_row_whose_time_fields_form_no_scheme(nier_http, tmp_path):
-    """A NIER row without the hour of its date (no time scheme of its own) ends the paging; the answer is refused."""
+def test_nier_paging_stops_at_a_date_only_row(nier_http, tmp_path):
+    """A NIER row holding only ``msrDate`` (a date without a clock) ends the paging; the answer is refused.
+
+    The row forms the single-field scheme ``msrDate``, whose date alone cannot
+    be read; the frame builder then names the missing hour field of the
+    answer's two-field scheme.
+    """
     first = nier_page([{"msrDate": "2024-01-01", "msrTime": "0", "M38": "7"}], total=9_999_999)
     hourless = [nier_page([{"msrDate": "2024-01-01", "M38": "7"}], total=9_999_999) for _ in range(12)]
     http = nier_http([first, *hourless], strict=True)
@@ -2003,6 +2009,28 @@ def test_paging_compares_instants_not_wall_clock_times_at_a_daylight_saving_chan
     assert set(expected).issubset(set(df.index))
 
 
+def test_nier_paging_stops_at_a_row_whose_time_fields_form_no_scheme(nier_http, tmp_path):
+    """A row with ``msrTime`` alone forms no time scheme: paging stops there and the answer is refused naming it.
+
+    Row 0 has ``msrDate`` and ``msrTime``, row 1 only ``msrTime``; the total
+    is 100 and a third, empty page is available. The paging check gives the
+    row without a scheme no instant, so the second page is the last request,
+    and the frame builder says that ``msrDate`` is absent from row 1. A check
+    that skipped such rows would ask for the third page and end with an
+    incomplete-answer error instead.
+    """
+    pages = [
+        nier_page([{"msrDate": "2024-01-01", "msrTime": "0", "M38": "1"}], total=100),
+        nier_page([{"msrTime": 1, "M38": "2"}], total=100),
+        nier_page([], total=100),
+    ]
+    http = nier_http(pages, strict=True)
+    with pytest.raises(ValueError, match=r"measurement-time field 'msrDate' is absent from row 1 \(0-based"):
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert len(http.calls) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
 # ------------------------------------------- 30-minute changes of the Seoul offset
 
 
@@ -2173,6 +2201,61 @@ def test_fill_weights_stay_within_a_few_ulp_of_the_exact_value_on_ordinary_gaps(
         for step in range(1, span):
             exact = Fraction(left) * Fraction(span - step, span) + Fraction(right) * Fraction(step, span)
             assert abs(filled.iloc[step] - float(exact)) <= 2 * math.ulp(max(abs(left), abs(right)))
+
+
+# --------------------------------------------------- sub-microsecond paging keys
+
+
+def test_nanosecond_apart_times_on_separate_pages_are_all_requested_and_kept(nier_http):
+    """0, 1 and 2 ns after 2024-01-01 00:00 on three one-row pages (2, null, 8; total 3): 3 requests, [2, 5, 8].
+
+    A paging key rounded to whole microseconds would take the second page
+    for a repeat of the first, and a key of ``None`` for a time with a
+    sub-microsecond part for an unreadable one; either would stop after two
+    requests with only [2, NaN].
+    """
+    stamps = [f"2024-01-01 00:00:00.00000000{i}" for i in range(3)]
+    pages = [nier_page([{"msrDate": t, "M38": v}], total=3) for t, v in zip(stamps, ["2", None, "8"], strict=True)]
+    http = nier_http(pages, strict=True)
+    fresh = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    cached = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert len(http.calls) == 3
+    assert fresh["Ts_C"].tolist() == [2.0, 5.0, 8.0]
+    assert_same_frame(cached, fresh)
+
+
+def test_collect_pages_reports_when_it_stopped_early():
+    """A repeated time stops the paging with ``stopped_early``; reaching the announced total does not."""
+    pages = [[{"t": 0}], [{"t": 1}], [{"t": 0}], [{"t": 2}]]
+
+    def keys(rows):
+        return [row["t"] for row in rows]
+
+    stopped = collect_pages("KMA", lambda n: Page(pages[n - 1], 4, None), instants=keys)
+    assert stopped.stopped_early and [row["t"] for row in stopped.items] == [0, 1, 0]
+    complete = collect_pages("KMA", lambda n: Page(pages[n - 1], 2, None), instants=keys)
+    assert not complete.stopped_early and [row["t"] for row in complete.items] == [0, 1]
+
+
+def test_answer_whose_paging_stopped_early_is_refused_even_if_the_frame_builds(service, tmp_path, monkeypatch):
+    """If the paging check stops early but the frame builder accepts the rows, the loader still refuses the answer.
+
+    The paging keys are replaced so that every row looks like a repeat: the
+    paging stops after two of three distinct one-row pages, and the two rows
+    build a valid frame. The loader raises ``ServiceResponseError`` and
+    writes nothing, instead of returning and caching the partial answer.
+    """
+    name, load, page, install = service
+    if name == "kma":
+        monkeypatch.setattr(kma_loader, "instant_keys", lambda instants: [0] * len(instants))
+    else:
+        monkeypatch.setattr(nier_loader, "_page_instants", lambda rows: [0] * len(rows))
+    stamps = ["2024-01-01 00:00", "2024-01-01 01:00", "2024-01-01 02:00"]
+    http = install([page(time_rows(name, [stamp]), total=3) for stamp in stamps], strict=True)
+    with pytest.raises(ServiceResponseError, match="paging stopped at a repeated or unreadable"):
+        load("2024-01-01", "2024-01-01")
+    assert len(http.calls) == 2
+    assert list(tmp_path.iterdir()) == []
 
 
 # ------------------------------------------------------------ cache written in UTC

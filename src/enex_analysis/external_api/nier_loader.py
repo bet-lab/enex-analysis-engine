@@ -34,7 +34,17 @@ from ._quality import (
     warn_if_mostly_missing,
     write_cache_atomically,
 )
-from ._response import Page, collect_pages, envelope, member, page_number, rows, total_count
+from ._response import (
+    Collected,
+    Page,
+    collect_pages,
+    envelope,
+    member,
+    page_number,
+    refuse_if_stopped_early,
+    rows,
+    total_count,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -91,11 +101,12 @@ def get_nier_api_key(api_key: str | None = None) -> str:
     return resolve_api_key(api_key, "NIER_API_KEY", "NIER")
 
 
-def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key: str) -> list[dict]:
+def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key: str) -> Collected:
     """Download every page of water-quality rows for the period.
 
     Preconditions: ``api_key`` is a non-empty service key.
-    Result: the raw row dictionaries in the order served.
+    Result: the raw row dictionaries in the order served, and whether paging
+    stopped early at a repeated or unreadable time (:class:`~._response.Collected`).
     Effects: one HTTP GET per page, each with ``REQUEST_TIMEOUT_S``.
     Failures: ``ServiceConnectionError`` (a ``ConnectionError``) on a transport
     failure or a non-200 status; ``ServiceResponseError`` (a ``ValueError``) on
@@ -141,10 +152,10 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
             page_number("NIER", root.get("pageNo")),
         )
 
-    all_items = collect_pages("NIER", fetch_page, instants=_page_instants)
-    if not all_items:
+    collected = collect_pages("NIER", fetch_page, instants=_page_instants)
+    if not collected.items:
         raise ValueError(f"No NIER data found for {start_date} to {end_date}.")
-    return all_items
+    return collected
 
 
 def _schemes_text() -> str:
@@ -405,7 +416,8 @@ def get_nier_water_temp(
     requests. On a cache hit no key is needed and nothing is requested. The
     file is written to a temporary name and renamed when complete, so an
     interrupted write leaves no cache behind. Nothing is written when the
-    answer is refused.
+    answer is refused, nor when paging stopped at a repeated or unreadable
+    time (even if the frame builder accepted the rows).
     A cache file whose ``Ts_C`` is entirely NaN is treated as a miss: it is
     deleted (with a log warning) and the data are fetched again.
 
@@ -434,8 +446,11 @@ def get_nier_water_temp(
             return cached
 
     key = get_nier_api_key(api_key)
-    items = _fetch_nier_items(start_day, end_day, station_code, key)
-    frame = build_nier_frame(items, station_code=station_code, max_gap_hours=max_gap_hours, days=(start_day, end_day))
+    collected = _fetch_nier_items(start_day, end_day, station_code, key)
+    frame = build_nier_frame(
+        collected.items, station_code=station_code, max_gap_hours=max_gap_hours, days=(start_day, end_day)
+    )
+    refuse_if_stopped_early(collected, "NIER")
     frame.index.name = "datetime"
     write_cache_atomically(frame, cache_path)
     return frame

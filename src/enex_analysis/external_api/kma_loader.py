@@ -35,7 +35,17 @@ from ._quality import (
     warn_if_mostly_missing,
     write_cache_atomically,
 )
-from ._response import Page, collect_pages, envelope, member, page_number, rows, total_count
+from ._response import (
+    Collected,
+    Page,
+    collect_pages,
+    envelope,
+    member,
+    page_number,
+    refuse_if_stopped_early,
+    rows,
+    total_count,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -77,11 +87,12 @@ def get_kma_api_key(api_key: str | None = None) -> str:
     return resolve_api_key(api_key, "KMA_API_KEY", "KMA")
 
 
-def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) -> list[dict]:
+def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) -> Collected:
     """Download every page of hourly ASOS rows for the period.
 
     Preconditions: ``api_key`` is a non-empty service key.
-    Result: the raw row dictionaries in the order served.
+    Result: the raw row dictionaries in the order served, and whether paging
+    stopped early at a repeated or unreadable time (:class:`~._response.Collected`).
     Effects: one HTTP GET per page, each with ``REQUEST_TIMEOUT_S``.
     Failures: ``ServiceConnectionError`` (a ``ConnectionError``) on a transport
     failure or a non-200 status; ``ServiceResponseError`` (a ``ValueError``) on
@@ -134,12 +145,12 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
             rows("KMA", items), total_count("KMA", body.get("totalCount")), page_number("KMA", body.get("pageNo"))
         )
 
-    all_items = collect_pages(
+    collected = collect_pages(
         "KMA", fetch_page, instants=lambda rows: instant_keys(measurement_instants(_times(rows), TIMEZONE))
     )
-    if not all_items:
+    if not collected.items:
         raise ValueError(f"No KMA data found for {start_date} to {end_date}.")
-    return all_items
+    return collected
 
 
 def _times(items: list[dict]) -> pd.Series:
@@ -338,7 +349,8 @@ def get_kma_weather_data(
     reused) and may issue HTTP requests. On a cache hit no key is needed and nothing is requested.
     The file is written to a temporary name and renamed when complete, so an
     interrupted write leaves no cache behind. Nothing is written when the
-    answer is refused.
+    answer is refused, nor when paging stopped at a repeated or unreadable
+    time (even if the frame builder accepted the rows).
 
     Raises
     ------
@@ -363,10 +375,11 @@ def get_kma_weather_data(
         return read_cached_frame(cache_path, TIMEZONE, _FLAG_COLUMNS)
 
     key = get_kma_api_key(api_key)
-    items = _fetch_kma_items(start_day, end_day, stn_id, key)
+    collected = _fetch_kma_items(start_day, end_day, stn_id, key)
     frame = build_kma_frame(
-        items, max_gap_hours=max_gap_hours, latitude=latitude, longitude=longitude, days=(start_day, end_day)
+        collected.items, max_gap_hours=max_gap_hours, latitude=latitude, longitude=longitude, days=(start_day, end_day)
     )
+    refuse_if_stopped_early(collected, "KMA")
     frame.index.name = "datetime"
     write_cache_atomically(frame, cache_path)
     return frame

@@ -172,23 +172,38 @@ repeated within that page), compared after the times are read as above, so
 ``2024-01-01T00:00+09:00`` and ``2023-12-31T15:00:00Z``, or the NIER hours
 ``"0"``, ``"00"`` and ``"0 "`` of one date, stop it; a page served again costs one
 request whatever total count the service announces. Paging also stops at the
-first page holding a time that cannot be read (incomplete, blank, or a local
-time that does not exist), since the whole answer is refused for it.
+first page holding a time that cannot be read (incomplete, blank, outside the
+nanosecond range, or a local time that does not exist), since the whole answer
+is refused for it.
 
 A row whose measurement time is missing, incomplete or cannot be read, a NIER
 row whose date or hour field is blank (each is checked before they are joined,
-so a blank hour is never read as midnight), a row outside the requested days
-(the message also gives the local date of each such row),
+so a blank hour is never read as midnight), a row outside the requested days,
 or a KMA time that is not on the hour, raises ``ValueError`` naming the row
-position instead of being dropped (an off-hour KMA time is shown with all its
-fractional seconds, for example ``01:00:00.500``); a KMA answer in which none
-of the rows has a ``tm`` time field raises ``ValueError`` saying so. Nothing is
-cached when a loader raises. A cache file is written under a temporary name in
-the cache directory and renamed when complete, so a write that fails part-way
-(a full disk) leaves no cache file behind and the next call fetches again.
-Cache files carry the format version in their name (``v8`` for KMA, ``v10`` for
-NIER); files of earlier versions are never read, because they may hold
-answers the current checks refuse. They are read back with their times parsed
-as ISO 8601 entry by entry, so fractional seconds survive the round trip.
+position instead of being dropped. A message lists at most five rows and counts
+the rest (``..., row 4 (2023-12-31) and 1 more``); a row outside the requested
+days is shown with its local date, and an off-hour KMA time with all its
+fractional seconds, for example ``01:00:00.500``. A time also cannot be read
+when it lies outside the nanosecond range of pandas (1677-09-21 to 2262-04-11)
+either in UTC or as an Asia/Seoul wall-clock time; this is checked with exact
+integer arithmetic before pandas converts it, so no date is wrapped to the
+other end of the range. A local time that does not exist or is ambiguous at the
+1987–1988 daylight-saving changes (``1987-05-10 02:30``, ``1987-10-11 02:00``)
+raises ``ValueError`` naming the row position with that local time. KMA hours
+are placed on an hourly grid counted from the earliest row; a KMA time on the
+local hour that is not a whole number of hours after it (Seoul's offset moved
+by 30 minutes on 1954-03-21 and 1961-08-10) would fall off that grid, so it
+raises ``ValueError`` naming the row and its local time. A KMA answer in which
+none of the rows has a ``tm`` time field raises ``ValueError`` saying so.
+Nothing is cached when a loader raises, and nothing is returned or cached when
+paging stopped at a repeated or unreadable time, even if the rows received so
+far would otherwise build a frame. A cache file is written under a temporary
+name in the cache directory and renamed when complete, so a write that fails
+part-way (a full disk) leaves no cache file behind and the next call fetches
+again. Cache files carry the format version in their name (``v9`` for KMA,
+``v11`` for NIER); files of earlier versions are never read, because they may
+hold answers the current checks refuse. They are written with UTC times and read
+back with their times parsed as ISO 8601 entry by entry and converted to
+Asia/Seoul, so fractional seconds survive the round trip.
 
 See the :doc:`../guides/user-guide` for the models and their results.
