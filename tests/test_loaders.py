@@ -287,3 +287,31 @@ def test_limited_interpolation_helper_respects_the_span_of_the_gap():
     assert values.iloc[1] == pytest.approx(1.0)
     assert filled.tolist() == [False, True, False, False, False, False]
     assert values.iloc[3:].isna().all()
+
+
+def test_kma_cache_is_keyed_by_the_gap_limit_and_location(kma_http):
+    """Changing ``max_gap_hours`` or the station position must not reuse another option set's frame."""
+    items = [kma_item(0, 0.0, None)] + [kma_item(h, None, None) for h in range(1, 5)] + [kma_item(5, 5.0, None)]
+    http = kma_http([kma_page(items)])
+    strict = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01", max_gap_hours=3)
+    assert not strict["T0_filled"].any()
+    loose = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01", max_gap_hours=6)
+    assert loose["T0_filled"].iloc[1:5].all()
+    located = kma_loader.get_kma_weather_data(
+        "2024-01-01", "2024-01-01", max_gap_hours=6, latitude=37.57, longitude=126.97
+    )
+    assert located["ghi_night_assumed"].any()
+    assert len(http.calls) == 3
+    kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01", max_gap_hours=6)
+    assert len(http.calls) == 3
+
+
+def test_nier_cache_is_keyed_by_the_gap_limit(nier_http):
+    """A different ``max_gap_hours`` refetches instead of returning the earlier interpolation result."""
+    items = [nier_item(0, 10.0)] + [nier_item(h, None) for h in range(1, 5)] + [nier_item(5, 15.0)]
+    http = nier_http([nier_page(items)])
+    strict = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01", max_gap_hours=3)
+    assert not strict["Ts_filled"].any()
+    loose = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01", max_gap_hours=6)
+    assert loose["Ts_filled"].iloc[1:5].all()
+    assert len(http.calls) == 2

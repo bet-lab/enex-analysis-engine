@@ -191,8 +191,9 @@ def get_nier_water_temp(
 
     Effects
     -------
-    Reads or writes ``CACHE_DIR`` (versioned file name; caches written by the
-    older filling algorithm are not reused) and may issue HTTP requests.
+    Reads or writes ``CACHE_DIR`` (the file name carries the format version and
+    ``max_gap_hours``, so a call with another limit never reuses another call's
+    frame; caches from the older filling algorithm are not reused) and may issue HTTP requests.
 
     Raises
     ------
@@ -202,7 +203,7 @@ def get_nier_water_temp(
         On service or data failure, or when no reading is valid.
     """
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = CACHE_DIR / f"nier_{CACHE_VERSION}_{station_code}_{start_date}_{end_date}.csv"
+    cache_path = CACHE_DIR / f"nier_{CACHE_VERSION}_{station_code}_{start_date}_{end_date}_gap{max_gap_hours:g}.csv"
 
     if cache_path.exists():
         logger.info("Loading NIER water data from cache: %s", cache_path)

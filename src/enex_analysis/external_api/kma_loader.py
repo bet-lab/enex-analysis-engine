@@ -224,8 +224,9 @@ def get_kma_weather_data(
 
     Effects
     -------
-    Reads or writes ``CACHE_DIR`` (versioned file name; caches written by the
-    older filling algorithm are not reused) and may issue HTTP requests.
+    Reads or writes ``CACHE_DIR`` (the file name carries the format version,
+    ``max_gap_hours`` and the position, so a call with other options never
+    reuses another call's frame; caches from the older filling algorithm are not reused) and may issue HTTP requests.
 
     Raises
     ------
@@ -235,7 +236,8 @@ def get_kma_weather_data(
         On service or data failure.
     """
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = CACHE_DIR / f"kma_{CACHE_VERSION}_{stn_id}_{start_date}_{end_date}.csv"
+    position = "nopos" if latitude is None or longitude is None else f"pos{latitude:.4f}_{longitude:.4f}"
+    cache_path = CACHE_DIR / f"kma_{CACHE_VERSION}_{stn_id}_{start_date}_{end_date}_gap{max_gap_hours:g}_{position}.csv"
 
     if cache_path.exists():
         logger.info("Loading KMA weather data from cache: %s", cache_path)
