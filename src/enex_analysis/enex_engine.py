@@ -389,19 +389,30 @@ def _air_exergy(dV, T, T0, T0_K, stream, hp):
     A stream with no flow carries no exergy: ``dV == 0`` (Off) returns 0 before
     the logarithm, which is undefined where ``x`` rounds to -1 (room air with
     ``T0 = 1e20`` °C raised "math domain error" in Off).  A flowing stream whose
-    ``x`` is not finite or rounds to -1 or below (``T0 = 1e20`` °C with a running
-    unit: ``x`` of 20 °C air is exactly -1 in float64) raises :class:`ValueError`
-    naming the ``stream`` of ``hp`` and its temperatures; the exergy is not
-    computed in another form.
+    ``x`` is not finite, or whose ``x`` rounds to -1 or below, raises
+    :class:`ValueError` naming the ``stream`` of ``hp`` and its temperatures;
+    the exergy is not computed in another form.  The second is a loss of
+    precision in this form, not an undefined exergy: ``x = T_K/T0_K - 1``
+    keeps no digit of a ratio below half the float64 spacing at 1, so
+    ``log1p(x)`` meets ``x = -1`` (``T0 = 1e20`` °C with a running unit: 20 °C
+    air has ``T_K/T0_K = 2.9315e-18``, whose logarithm -40.37 is finite).
     """
     if dV == 0:
         return 0.0
     x = (T - T0) / T0_K
-    if not (math.isfinite(x) and x > -1.0):
+    if not math.isfinite(x):
         raise ValueError(
             f"{type(hp).__name__}: the exergy of the {stream} air at T={T} °C relative to the dead state "
-            f"T0={T0} °C (T0_K={T0_K} K) is not representable in float64: (T - T0)/T0_K rounds to {x}, where "
-            f"ln(T_K/T0_K) is undefined (flow {dV} m3/s, Q_r_int={hp.Q_r_int} W)"
+            f"T0={T0} °C (T0_K={T0_K} K) cannot be computed: x = (T - T0)/T0_K = {x} is not finite "
+            f"(flow {dV} m3/s, Q_r_int={hp.Q_r_int} W)"
+        )
+    if not x > -1.0:
+        raise ValueError(
+            f"{type(hp).__name__}: the exergy of the {stream} air at T={T} °C relative to the dead state "
+            f"T0={T0} °C (T0_K={T0_K} K) cannot be computed as c_a*rho_a*dV*T0_K*(x - log1p(x)): "
+            f"x = (T - T0)/T0_K = T_K/T0_K - 1 rounds to {x} in float64, which loses the ratio "
+            f"T_K/T0_K = {cu.C2K(T) / T0_K:.6g} (precision lost in the T_K/T0_K - 1 form), and log1p(x) is "
+            f"undefined at x <= -1 (flow {dV} m3/s, Q_r_int={hp.Q_r_int} W)"
         )
     return c_a * rho_a * dV * T0_K * (x - math.log1p(x))
 

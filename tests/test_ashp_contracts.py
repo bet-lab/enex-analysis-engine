@@ -739,12 +739,20 @@ def test_a_derived_temperature_that_overflows_is_rejected_naming_it(cls, params,
 
 def test_air_exergy_whose_temperature_ratio_rounds_to_zero_is_a_named_error():
     """At ``T0 = 1e20`` C a running unit carries room air (20 C) whose ``(T - T0)/T0_K`` is exactly -1 in float64;
-    ``log1p(-1)`` raised the bare "math domain error"."""
+    ``log1p(-1)`` raised the bare "math domain error".  The exergy itself is finite (``T_K/T0_K = 2.9315e-18``, whose
+    logarithm is -40.37): what fails is ``log1p(x)`` after ``x = T_K/T0_K - 1`` has lost the ratio, and the message
+    says so instead of calling the exergy unrepresentable or ``ln(T_K/T0_K)`` undefined."""
     model = _model(AirSourceHeatPump_cooling, {"T0": 1e20, "COP_ref": 0.01, "Q_r_int": 1e-18})
     with pytest.raises(ValueError, match=r"exergy of the indoor-unit inlet air at T=20\.0 °C .*T0=1e\+20 °C") as raised:
         model.system_update()
-    assert "math domain error" not in str(raised.value)
-    assert "Q_r_int=1e-18 W" in str(raised.value)
+    message = str(raised.value)
+    assert "math domain error" not in message
+    assert "Q_r_int=1e-18 W" in message
+    assert "x = (T - T0)/T0_K = T_K/T0_K - 1 rounds to -1.0 in float64" in message
+    assert "loses the ratio T_K/T0_K = 2.9315e-18 (precision lost in the T_K/T0_K - 1 form)" in message
+    assert "log1p(x) is undefined at x <= -1" in message
+    assert "not representable" not in message
+    assert "ln(T_K/T0_K) is undefined" not in message
 
 
 def test_a_tiny_load_carries_the_air_exergy_of_its_tiny_flow():
