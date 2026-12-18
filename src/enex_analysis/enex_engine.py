@@ -159,6 +159,21 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
     factor 16 keeps a 30-fold margin, and the tolerance stays near 1e-12 W at
     a few hundred watts, far below any physical meaning.
 
+    Contract: the returned flow is the lowest flow at which the balance holds
+    within ``tol(dV)``.  Near a tangency this can be a breakpoint at which the
+    exact fitted polynomial has no root, by at most that residual.  The fan
+    coefficients come from ``curve_fit`` and differ by about 1e-9 between
+    platforms, so whether an exact root exists at a tangency is not a stable
+    property, and residuals of 1e-13 W have no physical meaning.  An exact
+    (Sturm chain) count of the fitted catalog roots, for loads 32 ulp above the
+    exact maximum of the affinity segment, which is 4.5e-13 W (fan1, 0.2557 K),
+    4.5e-13 W (fan2, 0.3129 K) and 9.0e-13 W (fan2, 0.467 K) short of the
+    balance, finds no root in the whole catalog range for fan2, 0.3129 K, and
+    a first root only at 1.4788 m3/s (fan1) and 1.9871 m3/s (fan2, 0.467 K).
+    The solver returns the breakpoints 0.3434, 0.3909 and 0.4775 m3/s.  A miss
+    of 1e-9 of the terms is rejected.
+    No high-precision root certification is attempted.
+
     A coil heat of exactly 0 (for example the outdoor coil at heating
     ``COP = 1``) balances at ``dV = 0`` with no fan power.
     """
