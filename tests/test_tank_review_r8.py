@@ -683,6 +683,13 @@ def test_a_one_column_frame_schedule_is_read_by_its_values(make):
     assert np.asarray(make(), dtype=float).tolist() == [5.0, 6.0]
 
 
+@pytest.mark.parametrize("values", [{20.0: 5.0}, pd.Series([5.0]).to_dict()], ids=["float-key", "index-key"])
+def test_a_mapping_schedule_is_rejected(values):
+    """Iterating a mapping yields its keys, which are not a schedule."""
+    with pytest.raises(ValueError, match=r"T0_schedule must be a sequence or array of numbers, not a mapping"):
+        dc.real_array("T0_schedule", values)
+
+
 def test_a_battery_given_integer_bounds_publishes_a_float_state():
     """With SOC_min = SOC_init = 0 (ints, kept as given on the device) the state column was int64."""
     m = pv_model(ess=EnergyStorageSystem(SOC_min=0, SOC_init=0, SOC_max=1))
