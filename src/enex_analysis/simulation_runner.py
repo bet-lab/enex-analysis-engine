@@ -19,9 +19,11 @@ def _step(value):
     """``value`` as a non-negative Python ``int``: a Python int or a NumPy integer scalar.
 
     The step was only unboxed, so ``(nan, 0, 20)`` gave ``Hour: nan``, ``array([2])`` gave
-    ``Hour: array([3])`` and ``True`` gave hour 2.
+    ``Hour: array([3])`` and ``True`` gave hour 2.  ``bool`` and ``np.timedelta64`` (a NumPy
+    integer subclass) are not steps.
     """
-    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+    # np.timedelta64 is a subclass of np.signedinteger: timedelta64(2, "ns") gave hour 3.
+    if isinstance(value, (bool, np.bool_, np.timedelta64)) or not isinstance(value, (int, np.integer)):
         raise TypeError(
             f"simulate_ashp_step: step must be an integer (a Python int or a NumPy integer scalar), "
             f"got {type(value).__name__} {value!r}"

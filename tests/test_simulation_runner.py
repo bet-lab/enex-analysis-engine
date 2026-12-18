@@ -169,9 +169,14 @@ def test_a_numpy_non_finite_operating_point_returns_an_error_row(kind):
 # --- The step index is a non-negative integer -------------------------------------------------
 
 
-@pytest.mark.parametrize("bad", [math.nan, 2.0, True, np.True_, np.array([2]), np.array(2), "2", None], ids=repr)
+@pytest.mark.parametrize(
+    "bad",
+    [math.nan, 2.0, True, np.True_, np.array([2]), np.array(2), "2", None, np.timedelta64(2, "ns")],
+    ids=repr,
+)
 def test_a_step_that_is_not_an_integer_is_rejected(bad):
-    """``(nan, 0, 20)`` gave ``Hour: nan``, ``array([2])`` gave ``Hour: array([3])`` and ``True`` gave hour 2."""
+    """``(nan, 0, 20)`` gave ``Hour: nan``, ``array([2])`` gave ``Hour: array([3])`` and ``True`` gave hour 2.
+    ``np.timedelta64`` is a NumPy signed integer subclass and gave hour 3 for ``timedelta64(2, "ns")``."""
     with pytest.raises(TypeError, match="step"):
         simulate_ashp_step((bad, 0.0, 20.0))
 
