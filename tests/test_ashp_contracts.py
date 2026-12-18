@@ -704,3 +704,61 @@ def test_the_runner_returns_an_off_row_at_a_large_finite_temperature(outdoor):
     assert "Error" not in row
     assert row["E_tot"] == 0.0
     assert row["X_in_tot"] == row["X_out_tot"] == 0.0
+
+
+# --- Finite inputs whose derived values float64 cannot represent ---------------------------------
+
+
+@pytest.mark.parametrize("load", [0.0, 6000.0], ids=["off", "on"])
+@pytest.mark.parametrize(
+    ("cls", "params", "derived"),
+    [
+        (AirSourceHeatPump_cooling, {"T0": 1e308, "dT_a_ext": 9e307, "dT_r_ext": 1e308}, "T_a_ext_out = inf"),
+        (AirSourceHeatPump_cooling, {"T0": 1e308, "dT_r_ext": 1e308}, "T_r_ext = inf"),
+        (AirSourceHeatPump_heating, {"T_a_room": 1e308, "dT_a_int": 9e307, "dT_r_int": 1e308}, "T_a_int_out = inf"),
+        (AirSourceHeatPump_heating, {"T_a_room": 1e308, "dT_r_int": 1e308}, "T_r_int = inf"),
+    ],
+)
+def test_a_derived_temperature_that_overflows_is_rejected_naming_it(cls, params, derived, load):
+    """Cooling Off with ``T0 = 1e308`` C, ``dT_a_ext = 9e307`` K and ``dT_r_ext = 1e308`` K returned an Off row whose
+    outdoor outlet and refrigerant temperatures and their Kelvin values were infinite: the lowest-temperature check
+    cannot see a positive overflow."""
+    model = _model(cls, {**params, "Q_r_int": load})
+    with pytest.raises(ValueError, match=rf"derived temperature {derived} °C .* is not finite for ") as raised:
+        model.system_update()
+    named = derived.split(" = ")[0]
+    for item in {
+        "T_a_int_out": ("T_a_room", "dT_a_int"),
+        "T_r_int": ("T_a_room", "dT_r_int"),
+        "T_a_ext_out": ("T0", "dT_a_ext"),
+        "T_r_ext": ("T0", "dT_r_ext"),
+    }[named]:
+        assert f"{item}={getattr(model, item)}" in str(raised.value)
+    assert not hasattr(model, "X_c")
+
+
+def test_air_exergy_whose_temperature_ratio_rounds_to_zero_is_a_named_error():
+    """At ``T0 = 1e20`` C a running unit carries room air (20 C) whose ``(T - T0)/T0_K`` is exactly -1 in float64;
+    ``log1p(-1)`` raised the bare "math domain error"."""
+    model = _model(AirSourceHeatPump_cooling, {"T0": 1e20, "COP_ref": 0.01, "Q_r_int": 1e-18})
+    with pytest.raises(ValueError, match=r"exergy of the indoor-unit inlet air at T=20\.0 °C .*T0=1e\+20 °C") as raised:
+        model.system_update()
+    assert "math domain error" not in str(raised.value)
+    assert "Q_r_int=1e-18 W" in str(raised.value)
+
+
+def test_a_tiny_load_carries_the_air_exergy_of_its_tiny_flow():
+    """At 1e-9 W of heating the indoor flow is 8.1e-14 m3/s.  It is small, not zero: the outlet air exergy and
+    ``X_eff`` follow from it, checked against 60-digit Decimal values (a zero-flow cutoff at 1e-12 m3/s returned
+    an outlet exergy of 0 instead of 1.536e-10 W and ``X_eff`` 0 instead of 0.3156)."""
+    model = _model(AirSourceHeatPump_heating, {"Q_r_int": 1e-9})
+    model.system_update()
+    assert 0.0 < model.dV_int < 1e-12
+    inlet = _decimal_air_exergy_destruction(model.dV_int, model.T_a_int_in - model.T0, model.T0)
+    outlet = _decimal_air_exergy_destruction(model.dV_int, model.T_a_int_out - model.T0, model.T0)
+    assert model.X_a_int_in == pytest.approx(inlet, rel=1e-12)
+    assert model.X_a_int_out == pytest.approx(outlet, rel=1e-12)
+    assert model.X_a_int_out == pytest.approx(1.5359569187970352e-10, rel=1e-6)
+    supplied = model.E_fan_int + model.E_cmp + model.E_fan_ext
+    assert model.X_eff == pytest.approx((outlet - inlet) / supplied, rel=1e-9)
+    assert model.X_eff == pytest.approx(0.31559131343629737, rel=1e-6)

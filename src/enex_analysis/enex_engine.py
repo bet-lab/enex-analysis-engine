@@ -46,8 +46,31 @@ def _check_offsets(hp):
         )
 
 
+# Derived temperatures [°C] and the inputs each one is computed from.
+_DERIVED_TEMPERATURES = {
+    "T_a_int_out": ("T_a_room", "dT_a_int"),
+    "T_r_int": ("T_a_room", "dT_r_int"),
+    "T_a_ext_out": ("T0", "dT_a_ext"),
+    "T_r_ext": ("T0", "dT_r_ext"),
+}
+
+
 def _set_kelvin(hp):
-    """Set the Kelvin twins (``*_K``) of all air-source temperatures [°C]."""
+    """Set the Kelvin twins (``*_K``) of all air-source temperatures [°C].
+
+    A derived temperature or its Kelvin value that is not finite raises :class:`ValueError` naming it and its
+    inputs, Off included: finite inputs can still overflow when added (``T0 = 1e308`` °C with ``dT_r_ext = 1e308``
+    K gave an infinite outdoor refrigerant temperature, which the lowest-temperature check cannot see).
+    """
+    for name, inputs in _DERIVED_TEMPERATURES.items():
+        celsius = getattr(hp, name)
+        kelvin = cu.C2K(celsius)
+        if not (math.isfinite(celsius) and math.isfinite(kelvin)):
+            given = ", ".join(f"{item}={getattr(hp, item)}" for item in inputs)
+            raise ValueError(
+                f"{type(hp).__name__}: the derived temperature {name} = {celsius} °C ({name}_K = {kelvin} K) "
+                f"is not finite for {given}; the inputs are beyond what float64 can represent"
+            )
     hp.T0_K = cu.C2K(hp.T0)
     hp.T_a_room_K = cu.C2K(hp.T_a_room)
     hp.T_a_int_in_K = cu.C2K(hp.T_a_int_in)
@@ -322,10 +345,14 @@ def _start_update(hp):
     3.77 at -20000 W), and zero divided by zero.  This check is separate from
     the clamp, which still applies to loads above the rated capacity.
 
-    ``Q_r_int == 0`` is Off: the heat pump is not evaluated and every power,
-    flow, ratio and exergy term is exactly 0 (never NaN), also at a large
-    finite ``T0`` such as 1e20 °C, where the air exergy logarithm of a
-    flowing stream is undefined (see :func:`_air_exergy`).
+    ``Q_r_int == 0`` is Off: the heat pump is not evaluated and every operating
+    output (power, flow, ``COP``, ``COP_sys``, ``X_eff`` and every exergy term) is
+    exactly 0 (never NaN), also at a large finite ``T0`` such as 1e20 °C, where
+    the air exergy logarithm of a flowing stream is undefined (see
+    :func:`_air_exergy`).  The inputs, ``COP_ref`` included (Off does not use
+    it, so an assigned NaN stays NaN), and the derived temperatures keep their
+    values.  A derived temperature that is not finite is rejected before the
+    Off branch (:func:`_set_kelvin`).
     """
     as_python_floats(hp, hp._SCALAR_INPUTS)
     # COP_ref is not a physical operating point and Off never evaluates the correlation: it is checked by the
@@ -347,7 +374,7 @@ def _start_update(hp):
     return hp.hp_is_on
 
 
-def _air_exergy(dV, T, T0, T0_K):
+def _air_exergy(dV, T, T0, T0_K, stream, hp):
     """Flow exergy rate [W] of an air stream at ``T`` [°C] relative to the dead state ``T0`` [°C].
 
     ``c_a*rho_a*dV*((T - T0) - T0_K*ln(T_K/T0_K))`` written with
@@ -361,11 +388,21 @@ def _air_exergy(dV, T, T0, T0_K):
 
     A stream with no flow carries no exergy: ``dV == 0`` (Off) returns 0 before
     the logarithm, which is undefined where ``x`` rounds to -1 (room air with
-    ``T0 = 1e20`` °C raised "math domain error" in Off).
+    ``T0 = 1e20`` °C raised "math domain error" in Off).  A flowing stream whose
+    ``x`` is not finite or rounds to -1 or below (``T0 = 1e20`` °C with a running
+    unit: ``x`` of 20 °C air is exactly -1 in float64) raises :class:`ValueError`
+    naming the ``stream`` of ``hp`` and its temperatures; the exergy is not
+    computed in another form.
     """
     if dV == 0:
         return 0.0
     x = (T - T0) / T0_K
+    if not (math.isfinite(x) and x > -1.0):
+        raise ValueError(
+            f"{type(hp).__name__}: the exergy of the {stream} air at T={T} °C relative to the dead state "
+            f"T0={T0} °C (T0_K={T0_K} K) is not representable in float64: (T - T0)/T0_K rounds to {x}, where "
+            f"ln(T_K/T0_K) is undefined (flow {dV} m3/s, Q_r_int={hp.Q_r_int} W)"
+        )
     return c_a * rho_a * dV * T0_K * (x - math.log1p(x))
 
 
@@ -378,10 +415,10 @@ def _air_exergy_and_balance(hp):
     of the outdoor exhaust air with the environment.  Their destructions add
     up to ``X_c = X_in - X_out``.  ``X_eff = X_out / X_in`` is unchanged.
     """
-    hp.X_a_int_in = _air_exergy(hp.dV_int, hp.T_a_int_in, hp.T0, hp.T0_K)
-    hp.X_a_int_out = _air_exergy(hp.dV_int, hp.T_a_int_out, hp.T0, hp.T0_K)
-    hp.X_a_ext_in = _air_exergy(hp.dV_ext, hp.T_a_ext_in, hp.T0, hp.T0_K)
-    hp.X_a_ext_out = _air_exergy(hp.dV_ext, hp.T_a_ext_out, hp.T0, hp.T0_K)
+    hp.X_a_int_in = _air_exergy(hp.dV_int, hp.T_a_int_in, hp.T0, hp.T0_K, "indoor-unit inlet", hp)
+    hp.X_a_int_out = _air_exergy(hp.dV_int, hp.T_a_int_out, hp.T0, hp.T0_K, "indoor-unit outlet", hp)
+    hp.X_a_ext_in = _air_exergy(hp.dV_ext, hp.T_a_ext_in, hp.T0, hp.T0_K, "outdoor-unit inlet", hp)
+    hp.X_a_ext_out = _air_exergy(hp.dV_ext, hp.T_a_ext_out, hp.T0, hp.T0_K, "outdoor-unit outlet", hp)
 
     # Internal unit
     hp.X_in_int = hp.E_fan_int + hp.X_r_int
