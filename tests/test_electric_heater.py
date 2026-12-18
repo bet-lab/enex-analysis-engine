@@ -7,6 +7,7 @@ the destructions exceeded T0*Sgen by 495 W (body) and 34 W (surface). A second
 
 import math
 
+import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -153,3 +154,63 @@ def test_conduction_entropy_leaves_the_body_at_the_body_temperature(inputs):
     # The conduction layer's generation sits in the surface CV and is positive.
     final_layer = heater.Q_cond_list[-1] * (1 / heater.T_hs_list[-1] - 1 / heater.T_hb_list[-1])
     assert final_layer > 0
+
+
+# --- NumPy inputs and the convergence guard -------------------------------------------------
+
+
+def _body_residual(heater: ElectricHeater) -> float:
+    """Largest first-law error of the body, ``|E - Q_st - Q_cond|``, over all steps [W]."""
+    pairs = zip(heater.Q_st_list, heater.Q_cond_list, strict=True)
+    return float(max(abs(heater.E_heater - q_st - q_cond) for q_st, q_cond in pairs))
+
+
+@pytest.mark.parametrize("kind", [np.float32, np.float64, np.int64, np.float16], ids=lambda kind: kind.__name__)
+def test_numpy_scalar_inputs_give_the_result_of_python_floats(kind):
+    """A float32 ``E_heater`` made the body temperature float32 (Python floats are weak in NumPy 2):
+    487 steps and a 1.59 W body energy error at the defaults instead of 837 steps and 2.7e-9 W.
+    The inputs are converted to Python ``float``, so equal values give identical solutions.
+    """
+    values = {"E_heater": 1000.0, "T0": 0.0, "T_init": 20.0, "T_mr": 15.0, "dt": 10.0, "k": 50.0}
+    narrow = _heater(**{name: kind(value) for name, value in values.items()})
+    reference = _heater(**{name: float(kind(value)) for name, value in values.items()})
+    assert len(narrow.time) == len(reference.time) > 800
+    assert narrow.T_hb_list == reference.T_hb_list
+    assert narrow.X_c_hs_list == reference.X_c_hs_list
+    assert _scalars(narrow) == _scalars(reference)
+    assert _body_residual(narrow) < 1e-6
+    for name in values:
+        assert type(getattr(narrow, name)) is float, name
+
+
+@pytest.mark.parametrize("bad", ["1000", None, True, 1j])
+def test_non_real_heater_input_raises_type_error(bad):
+    heater = ElectricHeater()
+    heater.E_heater = bad
+    with pytest.raises(TypeError, match="E_heater"):
+        heater.system_update()
+
+
+def test_default_solution_is_converged_and_closes_the_body_energy_balance():
+    heater = _heater()
+    assert 800 < len(heater.time) < 900
+    assert _body_residual(heater) < 1e-6
+
+
+def test_run_that_does_not_reach_steady_state_raises(monkeypatch):
+    """The step cap used to print "time step is too short" and return a half-solved transient."""
+    import enex_analysis.components.electric_heater as module
+
+    monkeypatch.setattr(module, "_MAX_STEPS", 50)
+    with pytest.raises(RuntimeError, match=r"steady state within 50 steps"):
+        _heater()
+
+
+def test_converged_temperature_with_an_unclosed_body_energy_balance_is_not_accepted(monkeypatch):
+    """A temperature that stops changing is not enough: the body balance must close as well."""
+    import enex_analysis.components.electric_heater as module
+
+    monkeypatch.setattr(module, "_BODY_RESIDUAL_EPS", -1.0)  # no residual is small enough
+    monkeypatch.setattr(module, "_MAX_STEPS", 900)  # the temperature has converged after 837 steps
+    with pytest.raises(RuntimeError, match=r"body energy balance"):
+        _heater()

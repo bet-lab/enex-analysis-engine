@@ -4,13 +4,40 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import brentq
 
+from .._inputs import as_python_floats
 from ..tmhp import calc_util as cu
 from ..tmhp.constants import sigma
 from ..tmhp.heat_transfer import calc_h_vertical_plate
 
+# Time marching stops when the body temperature changes by less than this
+# fraction in a step and the body energy balance closes (see ``system_update``).
+_CONVERGENCE_TOL = 1e-8
+_MAX_STEPS = 10000
+# Body energy residual allowed, in float64 machine epsilons times the size of the
+# terms it is formed from, ``E + a*T_hb_old + b*T_hs`` and ``(a + b)*T_hb`` [W].
+_BODY_RESIDUAL_EPS = 1000
+
 
 @dataclass
 class ElectricHeater:
+    # Scalar inputs that ``system_update`` converts to Python ``float``.
+    _SCALAR_INPUTS = (
+        "c",
+        "rho",
+        "k",
+        "D",
+        "H",
+        "W",
+        "E_heater",
+        "T0",
+        "T_mr",
+        "T_init",
+        "T_a_room",
+        "epsilon_hs",
+        "epsilon_rs",
+        "dt",
+    )
+
     def __post_init__(self):
 
         # hb: heater body
@@ -61,7 +88,18 @@ class ElectricHeater:
         destruction equals ``T0 * S_gen`` and ``S_gen >= 0``.  The conduction
         layer between the body and the surface belongs to the surface control
         volume.
+
+        Every scalar input is first replaced by the Python ``float`` of equal
+        value (a non-real input raises :class:`TypeError`): with a NumPy
+        ``float32`` ``E_heater`` the body temperature became float32 and the
+        march stopped after 487 steps with a 1.6 W body energy error instead of
+        837 steps and 3e-9 W.  The march ends when the body temperature changes
+        by less than 1e-8 relative in a step **and** the body energy balance
+        ``E_heater = Q_st + Q_cond`` closes within ``1000 * eps`` times the size
+        of the terms it is formed from.  A march that does not meet both within
+        ``_MAX_STEPS`` steps raises :class:`RuntimeError`.
         """
+        as_python_floats(self, self._SCALAR_INPUTS)
         # Temperature [K]
         self.T0_K = cu.C2K(self.T0)
         self.T_mr_K = cu.C2K(self.T_mr)
@@ -115,7 +153,6 @@ class ElectricHeater:
         self.S_rad_rs = 4 / 3 * rad * (self.T_mr_K**3 - T0**3)
 
         index = 0
-        tolerance = 1e-8
         while True:
             self.time.append(index * self.dt)
 
@@ -203,12 +240,23 @@ class ElectricHeater:
 
             index += 1
             T_hb_rel_change = abs(self.T_hb_next - self.T_hb_old) / max(abs(self.T_hb_next), 1e-8)
-            if T_hb_rel_change < tolerance:
+            body_residual = abs(self.E_heater - self.Q_st - self.Q_cond)
+            term_size = abs(self.E_heater) + a * (self.T_hb + T_hb_old) + b * (self.T_hb + self.T_hs)
+            body_closes = body_residual <= _BODY_RESIDUAL_EPS * np.finfo(float).eps * term_size
+            if T_hb_rel_change < _CONVERGENCE_TOL and body_closes:
                 break
 
-            if index > 10000:
-                print("time step is too short")
-                break
+            if index >= _MAX_STEPS:
+                if T_hb_rel_change < _CONVERGENCE_TOL:
+                    raise RuntimeError(
+                        f"ElectricHeater: the body temperature stopped changing but the body energy balance "
+                        f"does not close within {_MAX_STEPS} steps: |E_heater - Q_st - Q_cond| = "
+                        f"{body_residual:.3g} W at E_heater = {self.E_heater} W"
+                    )
+                raise RuntimeError(
+                    f"ElectricHeater: did not reach steady state within {_MAX_STEPS} steps of dt = {self.dt} s "
+                    f"(last body temperature change {T_hb_rel_change:.3g} per step); use a longer time step"
+                )
 
         self.X_eff = (self.X_rad_hs + self.X_conv) / self.X_heater
         self.energy_balance = {}
