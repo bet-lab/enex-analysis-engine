@@ -19,9 +19,12 @@ _STORAGE_RTOL = 1e-6
 # convection coefficient of a step comes from the previous surface temperature.
 _SURFACE_ATOL = 1e-6
 _MAX_STEPS = 10000
-# Body energy residual allowed, in float64 machine epsilons times the size of the
-# terms it is formed from, ``E + a*T_hb_old + b*T_hs`` and ``(a + b)*T_hb`` [W].
-_BODY_RESIDUAL_EPS = 1000
+# Body energy residual ``|E_heater - Q_st - Q_cond|`` allowed at steady state, as a
+# fraction of the electric power: a physical scale that does not grow as ``dt``
+# shrinks.  Ten times below ``_STORAGE_RTOL``, so a ledger error cannot pass for the
+# power still stored; about 100 times the largest rounding residual of the ordinary
+# runs (1.1e-9 of E_heater at 10 W with a 0.5 mm plate).
+_BODY_RTOL = 1e-7
 
 
 @dataclass
@@ -115,13 +118,25 @@ class ElectricHeater:
         ``c = 50`` J/kgK, ``D = 0.5`` mm and a long step the march used to stop after
         3 or 4 steps 0.35 to 1.7 mK from the steady state) **and**
         the body energy balance ``E_heater = Q_st + Q_cond`` closes within
-        ``_BODY_RESIDUAL_EPS = 1000`` float machine epsilons times the size of
-        the terms it is formed from.  The old test, a body temperature change
-        below 1e-8 relative per step, shrinks with ``dt``: at ``dt = 1e-5`` s the
-        march stopped after one step at 293.150001 K with 955 W of 1000 W still
-        stored (steady state 344.412 K).  A march that does not meet all three within
-        ``_MAX_STEPS`` steps raises :class:`RuntimeError`; a time step too short
-        to reach steady state in that many steps raises it as well.
+        ``_BODY_RTOL * E_heater`` (``_BODY_RTOL = 1e-7``), a fraction of the
+        electric power.  The old allowance, 1000 float machine epsilons times
+        the terms of the balance, grew as ``C*V/dt`` times the body temperature
+        (20.3 MW at ``dt = 1e-13`` s) and accepted a frozen body with 955 W
+        missing.  The old test, a body temperature change below 1e-8 relative
+        per step, shrinks with ``dt``: at ``dt = 1e-5`` s the march stopped after
+        one step at 293.150001 K with 955 W of 1000 W still stored (steady state
+        344.412 K).  A march that does not meet all three within ``_MAX_STEPS``
+        steps raises :class:`RuntimeError`; a time step too short to reach steady
+        state in that many steps raises it as well.
+
+        A step is rejected with :class:`ValueError` before it is taken when
+        float64 cannot resolve the body temperature well enough to verify the
+        balance: rounding the new body temperature to a float64 next to the old
+        one shifts the balance by up to ``(C*V/dt + A*K_cond) * spacing`` (half a
+        spacing in the sum and half in the division of the update), and this
+        must not exceed ``_BODY_RTOL * E_heater``.  For the default heater at
+        293.15 K that requires ``dt >= 8.9e-6`` s, i.e. a full-power body
+        temperature change ``E_heater*dt/(C*V)`` of at least 1e7 spacings.
         """
         as_python_floats(self, self._SCALAR_INPUTS)
         require_finite(self, self._SCALAR_INPUTS)
@@ -152,6 +167,11 @@ class ElectricHeater:
         # Conductance [W/m²K]
         self.K_cond = self.k / (self.D / 2)
         rad = self.A * self.epsilon_hs * self.epsilon_rs * sigma  # radiative exchange factor [W/K⁴]
+
+        # Body balance per step, linear in T_hb: a*(T_hb - T_hb_old) + b*(T_hb - T_hs) = E_heater.
+        a = self.C * self.V / self.dt  # storage conductance [W/K]
+        b = self.A * self.K_cond  # body-to-surface conductance [W/K]
+        body_tolerance = _BODY_RTOL * self.E_heater
 
         # Iterative calculation
         self.time = []
@@ -189,6 +209,21 @@ class ElectricHeater:
 
         index = 0
         while True:
+            # The new body temperature is a float64 next to the current one.  Rounding it (in the sum and the
+            # division below, half a spacing each) shifts the body balance by up to (a + b) * spacing.
+            # Above the tolerance the balance cannot be verified: at dt = 1e-13 s the full-power change
+            # E*dt/(C*V) = 6.4e-15 K was below the 5.7e-14 K spacing at 293.15 K, the body never moved,
+            # and the march stopped after 2 steps with 955 W of the 1000 W missing from the balance.
+            spacing = math.ulp(self.T_hb)
+            if (a + b) * spacing > body_tolerance:
+                raise ValueError(
+                    f"ElectricHeater: time step dt = {self.dt} s is too short for float64 to resolve the body "
+                    f"temperature: the full-power change E_heater*dt/(C*V) = {self.E_heater / a:.3g} K per step, "
+                    f"and one float64 spacing of the body temperature ({spacing:.3g} K at {self.T_hb:.6g} K) "
+                    f"shifts the body energy balance by (C*V/dt + A*K_cond) * spacing = {(a + b) * spacing:.3g} W, "
+                    f"more than {_BODY_RTOL} * E_heater = {body_tolerance:.3g} W; use a longer time step"
+                )
+
             self.time.append(index * self.dt)
 
             # Heat transfer coefficient between surface and room air [W/m²K]
@@ -196,10 +231,7 @@ class ElectricHeater:
             T_hb_old = self.T_hb
             T_hs_old = self.T_hs
 
-            # Body balance is linear in T_hb: T_hb = (E + a*T_hb_old + b*T_hs) / (a + b).
-            a = self.C * self.V / self.dt
-            b = self.A * self.K_cond
-
+            # T_hb = (E + a*T_hb_old + b*T_hs) / (a + b).
             def body_temperature(T_hs, a=a, b=b, T_hb_old=T_hb_old):
                 return (self.E_heater + a * T_hb_old + b * T_hs) / (a + b)
 
@@ -276,8 +308,7 @@ class ElectricHeater:
 
             index += 1
             body_residual = abs(self.E_heater - self.Q_st - self.Q_cond)
-            term_size = abs(self.E_heater) + a * (self.T_hb + T_hb_old) + b * (self.T_hb + self.T_hs)
-            body_closes = body_residual <= _BODY_RESIDUAL_EPS * np.finfo(float).eps * term_size
+            body_closes = body_residual <= body_tolerance
             storage_ratio = abs(self.Q_st) / self.E_heater
             surface_change = abs(self.T_hs - T_hs_old)
             if storage_ratio <= _STORAGE_RTOL and surface_change <= _SURFACE_ATOL and body_closes:
@@ -288,7 +319,7 @@ class ElectricHeater:
                     raise RuntimeError(
                         f"ElectricHeater: the stored power is negligible but the body energy balance "
                         f"does not close within {_MAX_STEPS} steps: |E_heater - Q_st - Q_cond| = "
-                        f"{body_residual:.3g} W at E_heater = {self.E_heater} W"
+                        f"{body_residual:.3g} W, above {_BODY_RTOL} * E_heater = {body_tolerance:.3g} W"
                     )
                 raise RuntimeError(
                     f"ElectricHeater: did not reach steady state within {_MAX_STEPS} steps of dt = {self.dt} s "

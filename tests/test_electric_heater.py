@@ -210,10 +210,11 @@ def test_converged_temperature_with_an_unclosed_body_energy_balance_is_not_accep
     """A stored power that has died away is not enough: the body balance must close as well."""
     import enex_analysis.components.electric_heater as module
 
-    monkeypatch.setattr(module, "_BODY_RESIDUAL_EPS", -1.0)  # no residual is small enough
     monkeypatch.setattr(module, "_MAX_STEPS", 1000)  # the stored power is below the threshold after 950 steps
-    with pytest.raises(RuntimeError, match=r"body energy balance"):
-        _heater()
+    heater = _BiasedConduction()
+    heater.bias = 0.01  # 100 times the 0.1 mW allowance of the default heater
+    with pytest.raises(RuntimeError, match=r"stored power is negligible but the body energy balance"):
+        heater.system_update()
 
 
 # --- Steady state is decided from the storage rate, not from the step size -------------------
@@ -318,8 +319,8 @@ class _BiasedConduction(ElectricHeater):
 
 @pytest.mark.parametrize("bias", [0.05, -0.05, 1.0])
 def test_a_body_balance_that_does_not_close_is_rejected(bias, monkeypatch):
-    """A ledger error of 50 mW (5e-5 of the power) is 10 000 times the 5 uW allowance of ``1000 eps`` times
-    the terms (2.3e7 W at the defaults) and must not be returned as steady state, whatever the storage rate."""
+    """A ledger error of 50 mW (5e-5 of the power) is 500 times the 0.1 mW allowance of ``_BODY_RTOL`` times
+    the power and must not be returned as steady state, whatever the storage rate."""
     import enex_analysis.components.electric_heater as module
 
     heater = _BiasedConduction()
@@ -331,7 +332,7 @@ def test_a_body_balance_that_does_not_close_is_rejected(bias, monkeypatch):
 
 @pytest.mark.parametrize("bias", [0.0, 1e-7, -1e-7])
 def test_a_rounding_sized_body_residual_is_accepted(bias):
-    """The allowance is not zero: 0.1 uW is a fiftieth of ``1000 eps`` times the terms (5 uW)."""
+    """The allowance is not zero: 0.1 uW is a thousandth of ``_BODY_RTOL`` times the power (0.1 mW)."""
     heater = _BiasedConduction()
     heater.bias = bias
     heater.system_update()
@@ -414,6 +415,46 @@ def test_surface_threshold_is_what_ends_the_march(monkeypatch):
         monkeypatch.setattr(module, "_SURFACE_ATOL", atol)
         steps[atol] = len(_heater(E_heater=564.8, dt=8576.0, T_init=51.7, c=50.0, D=0.0005).time)
     assert steps[1e-2] < steps[1e-6] < steps[1e-10]
+
+
+# --- A body temperature too coarse for the step is rejected, not frozen ----------------------
+
+
+@pytest.mark.parametrize("dt", [1e-13, 1e-12, 1e-8])
+def test_a_step_whose_body_temperature_change_float64_cannot_resolve_is_rejected(dt):
+    """At ``dt = 1e-13`` s the full-power body temperature change ``E*dt/(C*V)`` is 6.4e-15 K, below the 5.7e-14 K
+    spacing of float64 at 293.15 K.  The body temperature never moved, ``Q_st`` was 0, and the march returned
+    after 2 steps at 293.15 K (steady state 344.412 K) with 955 W missing from the body energy balance.
+    """
+    heater = ElectricHeater()
+    heater.dt = dt
+    with pytest.raises(ValueError, match=r"time step dt = .* too short"):
+        heater.system_update()
+
+
+@pytest.mark.parametrize("power", [1.0, 1000.0])
+def test_body_balance_tolerance_is_a_fraction_of_the_electric_power(power):
+    """The allowance used to be ``1000 eps`` times ``C*V/dt * T``: 20.3 MW at ``dt = 1e-13`` s.  It is now
+    ``_BODY_RTOL * E_heater``, whatever the step: a ledger error of 3 times that is rejected, 0.3 times accepted."""
+    import enex_analysis.components.electric_heater as module
+
+    heater = _BiasedConduction()
+    heater.E_heater = power
+    heater.dt = 30.0
+    heater.bias = 3 * module._BODY_RTOL * power
+    with pytest.raises(RuntimeError, match=r"body energy balance"):
+        heater.system_update()
+    heater.bias = 0.3 * module._BODY_RTOL * power
+    heater.system_update()
+    assert abs(heater.E_heater - heater.Q_st - heater.Q_cond) <= module._BODY_RTOL * power
+
+
+@pytest.mark.parametrize(("dt", "steps"), [(10.0, 950), (1.0, 9439)])
+def test_ordinary_steps_still_reach_the_default_steady_state(dt, steps):
+    heater = _heater(dt=dt)
+    assert len(heater.time) == pytest.approx(steps, abs=5)
+    assert heater.T_hb == pytest.approx(344.4121, abs=1e-4)
+    assert _body_residual(heater) <= 1e-7 * heater.E_heater
 
 
 # --- Invalid physical inputs ----------------------------------------------------------------
