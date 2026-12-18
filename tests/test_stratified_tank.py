@@ -1,6 +1,7 @@
 """Construction, conductance and energy-balance contracts for StratifiedTankTDMA."""
 
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -418,3 +419,137 @@ def test_zero_heater_capacity_without_node_is_allowed():
     T = np.full(5, 320.0)
     base = tank.update_tank_temp(T, 60.0, T_MAINS, 0.0, T_AMB, T_AMB)
     np.testing.assert_array_equal(tank.update_tank_temp(T, 60.0, T_MAINS, 0.0, T_AMB, T_AMB, None, 0.0), base)
+
+
+# ---------------------------------------------------------------------------
+# Complex, NaN and unused-but-given inputs; instance state after a failed step
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "T",
+    [
+        pytest.param(np.full(5, 315 + 3j), id="complex-array"),
+        pytest.param(np.full(5, complex(315, np.nan)), id="nan-imaginary"),
+        pytest.param([315 + 3j] * 5, id="python-complex-list"),
+        pytest.param(np.array([np.complex128(315 + 3j)] * 5, dtype=object), id="numpy-complex-object-array"),
+        pytest.param(np.full(5, 315 + 0j), id="zero-imaginary"),
+    ],
+)
+def test_complex_profile_is_rejected(T):
+    """The imaginary part used to be dropped (with a ComplexWarning) and a normal profile returned."""
+    tank = make_tank(5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="complex"):
+            tank.update_tank_temp(T, 60.0, T_MAINS, 0.0, T_AMB, T_AMB)
+
+
+@pytest.mark.parametrize(
+    ("position", "value", "match"),
+    [
+        (1, np.complex128(60.0), "dt"),
+        (2, 288.0 + 1j, "T_in"),
+        (3, np.array(0.0 + 0j), "dV_use"),
+        (4, np.complex64(293.0), "T_amb"),
+        (5, np.nan, "T0"),
+        (5, np.inf, "T0"),
+        (5, 293.0 + 0j, "T0"),
+    ],
+)
+def test_complex_or_non_finite_scalars_are_rejected(position, value, match):
+    """Every scalar, T0 included, goes through the same real-number validator."""
+    tank = make_tank(5)
+    args = [np.full(5, 320.0), 60.0, T_MAINS, 0.0, T_AMB, T_AMB]
+    args[position] = value
+    with pytest.raises(ValueError, match=match):
+        tank.update_tank_temp(*args)
+
+
+@pytest.mark.parametrize(
+    "UA",
+    [np.full(5, 1.0 + 1j), np.r_[1.0, np.nan, 1.0, 1.0, 1.0], np.r_[1.0, -1.0, 1.0, 1.0, 1.0], np.ones(4)],
+    ids=["complex", "nan", "negative", "wrong-shape"],
+)
+def test_invalid_wall_conductance_is_rejected(UA):
+    """A replaced self.UA is validated like the other array input."""
+    tank = make_tank(5)
+    tank.UA = UA
+    with pytest.raises(ValueError, match="UA"):
+        tank.update_tank_temp(np.full(5, 320.0), 60.0, T_MAINS, 0.0, T_AMB, T_AMB)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        pytest.param({"loop_outlet_node": 0, "loop_inlet_node": 5}, "loop_outlet_node", id="outlet-0"),
+        pytest.param({"loop_outlet_node": 1, "loop_inlet_node": 5.9}, "loop_inlet_node", id="fractional-inlet"),
+        pytest.param({"loop_outlet_node": 9, "loop_inlet_node": 1}, "loop_outlet_node", id="outlet-out-of-range"),
+        pytest.param({"loop_outlet_node": True}, "loop_outlet_node", id="bool-outlet"),
+        pytest.param({"loop_inlet_node": "2"}, "loop_inlet_node", id="string-inlet"),
+    ],
+)
+def test_loop_nodes_are_validated_even_without_loop_flow(kwargs, match):
+    """Given node numbers are checked although dV_loop = 0 makes them unused."""
+    tank = make_tank(5)
+    with pytest.raises(ValueError, match=match):
+        tank.update_tank_temp(np.full(5, 320.0), 60.0, T_MAINS, 0.0, T_AMB, T_AMB, **kwargs)
+
+
+def test_valid_loop_nodes_without_flow_change_nothing():
+    """In-range loop nodes with zero flow leave the step identical to no loop."""
+    tank = make_tank(5)
+    T = np.linspace(330.0, 300.0, 5)
+    base = tank.update_tank_temp(T, 60.0, T_MAINS, 0.0, T_AMB, T_AMB)
+    with_nodes = tank.update_tank_temp(T, 60.0, T_MAINS, 0.0, T_AMB, T_AMB, loop_outlet_node=1, loop_inlet_node=5)
+    np.testing.assert_array_equal(with_nodes, base)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        pytest.param({"loop_outlet_node": 2, "loop_inlet_node": 2, "dV_loop": 2e-4}, id="equal-loop-nodes"),
+        pytest.param({"loop_outlet_node": 2, "loop_inlet_node": 7, "dV_loop": 2e-4}, id="inlet-out-of-range"),
+        pytest.param({"T0": np.nan}, id="nan-T0"),
+        pytest.param({"T": np.full(5, 315 + 3j)}, id="complex-profile"),
+        pytest.param({"heater_capacity": 500.0, "heater_node": None}, id="heater-without-node"),
+        # Adiabatic, no flow, dt = 1e300: the matrix tends to the singular conduction
+        # Laplacian, so the step fails inside the solve, after every input check.
+        pytest.param({"dt": 1e300, "dV_use": 0.0, "UA": np.zeros(5)}, id="singular-solve"),
+    ],
+)
+def test_failed_step_leaves_cached_state_unchanged(bad):
+    """G_use, G_loop, k_eff, K_eff and T0 change only when a step succeeds."""
+    tank = make_tank(5)
+    good = {"T": np.linspace(340.0, 300.0, 5), "T0": 280.0}
+    tank.update_tank_temp(good["T"], 60.0, T_MAINS, 1e-4, T_AMB, good["T0"], 1, 0.0, 1, 5, 1e-4, 0.0)
+    before = {name: np.copy(getattr(tank, name)) for name in ("G_use", "G_loop", "k_eff", "K_eff", "T0")}
+    args = {**good, "heater_node": 1, "heater_capacity": 0.0, "dt": 30.0, "dV_use": 3e-4, **bad}
+    if "UA" in args:
+        tank.UA = args["UA"]
+    with pytest.raises((ValueError, np.linalg.LinAlgError)):
+        tank.update_tank_temp(
+            args["T"],
+            args["dt"],
+            T_MAINS,
+            args["dV_use"],
+            T_AMB,
+            args["T0"],
+            args["heater_node"],
+            args["heater_capacity"],
+            args.get("loop_outlet_node"),
+            args.get("loop_inlet_node"),
+            args.get("dV_loop", 0.0),
+            0.0,
+        )
+    for name, value in before.items():
+        np.testing.assert_array_equal(getattr(tank, name), value, err_msg=name)
+
+
+def test_first_failed_step_sets_no_cache():
+    """A tank whose first step fails has no cached flow terms at all."""
+    tank = make_tank(5)
+    with pytest.raises(ValueError):
+        tank.update_tank_temp(np.full(5, 320.0), 60.0, T_MAINS, 1e-4, T_AMB, T_AMB, None, None, 1, 1, 1e-4, 0.0)
+    for name in ("G_use", "G_loop", "k_eff", "K_eff", "T0"):
+        assert not hasattr(tank, name), name
