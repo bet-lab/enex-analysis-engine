@@ -180,3 +180,14 @@ def test_a_step_that_is_not_an_integer_is_rejected(bad):
 def test_a_negative_step_is_rejected(bad):
     with pytest.raises(ValueError, match="step"):
         simulate_ashp_step((bad, 0.0, 20.0))
+
+
+# --- A non-finite load is reported as the caller gave it ------------------------------------
+
+
+@pytest.mark.parametrize(("load", "shown"), [(-math.inf, "-inf"), (math.inf, "inf"), (math.nan, "nan")])
+def test_a_non_finite_load_error_names_the_signed_request(load, shown):
+    """``q_load = -inf`` was reported as ``Q_r_int ... got inf``: the magnitude, not the caller's value."""
+    row = simulate_ashp_step((0, load, 20.0))
+    assert f"q_load must be finite, got {shown}" in row["Error"]
+    assert row["E_tot"] == 0

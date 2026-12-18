@@ -1,3 +1,4 @@
+import math
 import numbers
 
 import numpy as np
@@ -67,7 +68,8 @@ def simulate_ashp_step(args):
     (``abs(q_load) < 100`` W) does not evaluate the heat pump; every power,
     exergy and ratio in the row is 0.  A failing operating point (for example
     a COP outside its physical range) returns an error row with ``Error`` and
-    ``E_tot = 0``.
+    ``E_tot = 0``; a NaN or infinite ``q_load`` returns one whose ``Error``
+    names the caller's signed value (``q_load must be finite, got -inf W``).
     """
     step, q_load, t0_val = args
     # NumPy scalars (np.float32, np.int64, ...) are not Python floats; normalise
@@ -89,6 +91,15 @@ def simulate_ashp_step(args):
         mode = "Heating"
         model = AirSourceHeatPump_heating()
         model.Q_r_int = abs(q_load)  # the heating model takes a positive magnitude
+
+    if not math.isfinite(q_load):
+        # The model only sees the magnitude: report the caller's signed request (-inf was reported as inf).
+        return {
+            "Hour": step + 1,
+            "Mode": mode,
+            "Error": f"simulate_ashp_step: q_load must be finite, got {q_load!r} W",
+            "E_tot": 0,
+        }
 
     model.T0 = t0_val
 
