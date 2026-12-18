@@ -4,7 +4,9 @@ Data files are configured explicitly:
 
 * ``ENEX_DATA_DIR`` (or the module variable ``DATA_DIR``) holds the one-day,
   one-minute DHW and outdoor-temperature profiles used by the ``Mild``,
-  ``Summer`` and ``Winter`` season profiles.
+  ``Summer`` and ``Winter`` season profiles. Each is looked up under its
+  ``.csv`` name or that name plus ``.gz``, ``.bz2``, ``.xz`` or ``.zip``;
+  exactly one of those forms must exist.
 * ``ENEX_ANNUAL_DATA_PATH`` (or ``ANNUAL_DATA_PATH``) is the annual result table
   served by ``/annual-data`` and ``/cycle-diagram``. ``/annual-data`` requires a
   finite, strictly increasing ``time_h`` [h] column and a finite, numeric (not
@@ -12,7 +14,9 @@ Data files are configured explicitly:
 
 Every table (profiles and annual) must be unambiguous: each record has exactly
 as many fields as the header (empty trailing fields count), no column name
-repeats, and no column is taken as an index. Files may be plain or compressed
+repeats, no column is taken as an index, and no C0 control character other
+than tab, CR and LF appears; lines holding only spaces and tabs outside quotes
+are skipped. Files may be plain or compressed
 as ``.gz``, ``.bz2``, ``.xz`` or a single-file ``.zip``; tar and zstd are
 refused.
 
@@ -144,10 +148,10 @@ def _not_found(path: Path) -> ProfileDataError:
     return ProfileDataError(404, f"Profile file not found: {path.name}.")
 
 
-def _require_file(path: Path) -> Path:
-    """Return ``path``, or raise ``ProfileDataError``: 404 if it is not a file, 422 if it cannot be examined.
+def _is_file(path: Path) -> bool:
+    """Return whether ``path`` is a file, or raise ``ProfileDataError`` (422) if it cannot be examined.
 
-    Messages name only the base name; the server's directory is not disclosed.
+    The message names only the base name; the server's directory is not disclosed.
     """
     failure: str | None = None
     exists = False
@@ -157,9 +161,41 @@ def _require_file(path: Path) -> Path:
         failure = type(exc).__name__
     if failure is not None:
         raise ProfileDataError(422, f"{path.name} cannot be accessed ({failure}).")
-    if not exists:
+    return exists
+
+
+def _require_file(path: Path) -> Path:
+    """Return ``path``, or raise ``ProfileDataError``: 404 if it is not a file, 422 if it cannot be examined.
+
+    Messages name only the base name; the server's directory is not disclosed.
+    """
+    if not _is_file(path):
         raise _not_found(path)
     return path
+
+
+# Stored forms a season profile is looked up in: the plain file, or the same
+# name with one of the compression suffixes the table reader supports.
+PROFILE_SUFFIXES = ("", ".gz", ".bz2", ".xz", ".zip")
+
+
+def _profile_file(data_dir: Path, name: str) -> Path:
+    """Return the one stored form of the profile ``name`` in ``data_dir``.
+
+    ``name`` and ``name`` plus each suffix of :data:`PROFILE_SUFFIXES` are
+    looked up. Raises ``ProfileDataError``: 404 naming ``name`` when none
+    exists, 422 naming every form found when more than one exists (which
+    one is meant is not guessed), 422 when a form cannot be examined.
+    """
+    present = [data_dir / (name + suffix) for suffix in PROFILE_SUFFIXES if _is_file(data_dir / (name + suffix))]
+    if not present:
+        raise _not_found(data_dir / name)
+    if len(present) > 1:
+        raise ProfileDataError(
+            422,
+            f"{name} is present in more than one form ({', '.join(path.name for path in present)}); keep exactly one.",
+        )
+    return present[0]
 
 
 # Compressions decided by the file name, as pandas would infer them, and read
@@ -449,8 +485,9 @@ def load_season_data(season: str, tN: int, dt_s: int):
     Raises
     ------
     ProfileDataError
-        If the data directory is unconfigured (503), a file is absent (404), or
-        a file cannot be read as an unambiguous CSV table (a record whose
+        If the data directory is unconfigured (503), a file is absent in every
+        stored form of :data:`PROFILE_SUFFIXES` (404), present in more than
+        one form (422), or a file cannot be read as an unambiguous CSV table (a record whose
         field count differs from the header's, a repeated column name, an
         unsupported compression), is shorter than one day, lacks a
         temperature column or has several that the rule of
@@ -460,13 +497,15 @@ def load_season_data(season: str, tN: int, dt_s: int):
     """
     data_dir = _data_dir()
 
-    df_dhw = _read_table(_require_file(data_dir / DHW_FILE))
+    dhw_path = _profile_file(data_dir, DHW_FILE)
+    df_dhw = _read_table(dhw_path)
     dhw_column = df_dhw["Jan"] if "Jan" in df_dhw.columns else df_dhw.iloc[:, 0]
-    dhw_lph = _one_day(dhw_column, DHW_FILE)  # L/h
+    dhw_lph = _one_day(dhw_column, dhw_path.name)  # L/h
     dhw_m3s_1day = dhw_lph / 3600.0 / 1000.0
 
-    weather_name = SEASON_FILES[season]
-    t0_df = _read_table(_require_file(data_dir / weather_name), encoding="cp949")
+    weather_path = _profile_file(data_dir, SEASON_FILES[season])
+    weather_name = weather_path.name
+    t0_df = _read_table(weather_path, encoding="cp949")
     if STATION_COLUMN in t0_df.columns:
         t0_df = t0_df[t0_df[STATION_COLUMN] == STATION_ID]
     t0_1day = _one_day(t0_df[_temperature_column(t0_df.columns, weather_name)], weather_name)

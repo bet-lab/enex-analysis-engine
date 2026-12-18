@@ -838,6 +838,45 @@ def test_weather_profile_with_only_a_quality_flag_has_no_temperature(monkeypatch
     assert error.status_code == 422 and "no temperature column" in error.detail
 
 
+# ----------------------------------------------------------- compressed profiles
+
+
+@pytest.mark.parametrize("kind", ["gz", "bz2", "xz", "zip"])
+@pytest.mark.parametrize("target", [MILD_FILE, DHW_FILE])
+def test_compressed_season_profile_is_found_and_read(monkeypatch, tmp_path, target, kind):
+    """A profile stored as ``<name>.gz`` (or ``.bz2``, ``.xz``, ``.zip``) is used like the plain file.
+
+    Before, only the plain ``.csv`` name was looked up, so ``Seoul_251101_T0.csv.gz`` was a 404.
+    """
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 7.5))
+    plain = tmp_path / target
+    plain.with_name(f"{target}.{kind}").write_bytes(compressed(kind, plain.read_bytes()))
+    plain.unlink()
+    configure_data(monkeypatch, tmp_path)
+    t0, draw = router_mod.load_season_data("Mild", 24, 3600)
+    assert t0 == pytest.approx(np.full(24, 7.5))
+    assert draw == pytest.approx(np.zeros(24))
+
+
+def test_profile_present_in_two_forms_is_422_naming_both(monkeypatch, tmp_path):
+    """``Seoul_251101_T0.csv`` next to ``Seoul_251101_T0.csv.gz``: which one is meant is not guessed."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 7.5))
+    plain = tmp_path / MILD_FILE
+    plain.with_name(MILD_FILE + ".gz").write_bytes(compressed("gz", plain.read_bytes()))
+    error = season_error(monkeypatch, tmp_path)
+    assert error.status_code == 422
+    assert MILD_FILE in error.detail and MILD_FILE + ".gz" in error.detail
+    assert str(tmp_path) not in error.detail
+
+
+def test_absent_profile_is_404_naming_the_plain_name(monkeypatch, tmp_path):
+    """With no form of the weather profile present, the 404 names the plain file name."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 7.5))
+    (tmp_path / MILD_FILE).unlink()
+    error = season_error(monkeypatch, tmp_path)
+    assert error.status_code == 404 and MILD_FILE in error.detail
+
+
 # ------------------------------------------------------------------ zip folders
 
 
