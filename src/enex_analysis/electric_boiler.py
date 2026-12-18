@@ -22,6 +22,7 @@ from .dynamic_context import (
     StorageTankModel,
     _RunColumns,
     _tank_core_exergy,
+    celsius_K,
     real_number,
 )
 from .tmhp import calc_util as cu
@@ -140,8 +141,8 @@ class ElectricBoiler(StorageTankModel):
         self.T_sup_w: float = T_sup_w_C
         self.T_tank_w_lower_bound: float = T_tank_w_lower_bound_C
         self.T_tank_w_upper_bound: float = T_tank_w_upper_bound_C
-        self.T_tank_w_in_K: float = cu.C2K(T_tank_w_in_C)
-        self.T_mix_w_out_K: float = cu.C2K(T_mix_w_out_C)
+        self.T_tank_w_in_K: float = celsius_K("T_tank_w_in_C", T_tank_w_in_C)
+        self.T_mix_w_out_K: float = celsius_K("T_mix_w_out_C", T_mix_w_out_C)
         self.dV_mix_w_out_max: float = dV_mix_w_out_max
         self.on_schedule: dict | None = on_schedule
         self.UA_tank: float = UA_tank
@@ -275,11 +276,11 @@ class ElectricBoiler(StorageTankModel):
     def _temperatures_K(self) -> dict[str, float]:
         """Mains, makeup, service target and thermostat bounds [K]."""
         return {
-            "T_sup_w_C": self.T_sup_w_K,
+            "T_sup_w_C": celsius_K("T_sup_w_C", self.T_sup_w),
             "T_tank_w_in_C": self.T_tank_w_in_K,
             "T_mix_w_out_C": self.T_mix_w_out_K,
-            "T_tank_w_lower_bound_C": cu.C2K(self.T_tank_w_lower_bound),
-            "T_tank_w_upper_bound_C": cu.C2K(self.T_tank_w_upper_bound),
+            "T_tank_w_lower_bound_C": celsius_K("T_tank_w_lower_bound_C", self.T_tank_w_lower_bound),
+            "T_tank_w_upper_bound_C": celsius_K("T_tank_w_upper_bound_C", self.T_tank_w_upper_bound),
         }
 
     def _source_windows(self) -> list[tuple[float, float]]:

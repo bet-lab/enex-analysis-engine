@@ -36,6 +36,7 @@ from .dynamic_context import (
     StorageTankModel,
     _RunColumns,
     _tank_core_exergy,
+    celsius_K,
     is_solar_collector,
     make_solar_subsystem,
     real_number,
@@ -360,12 +361,12 @@ class GasBoilerTank(StorageTankModel):
     def _temperatures_K(self) -> dict[str, float]:
         """Exhaust, mains, service target and thermostat bounds [K]."""
         return {
-            "T_exh": self.T_exh_K,
-            "T_sup_w": self.T_sup_w_K,
+            "T_exh": celsius_K("T_exh", self.T_exh),
+            "T_sup_w": celsius_K("T_sup_w", self.T_sup_w),
             "T_tank_w_in_K": self.T_tank_w_in_K,
-            "T_mix_w_out": self.T_mix_w_out_K,
-            "T_tank_w_lower_bound": cu.C2K(self.T_tank_w_lower_bound),
-            "T_tank_w_upper_bound": cu.C2K(self.T_tank_w_upper_bound),
+            "T_mix_w_out": celsius_K("T_mix_w_out", self.T_mix_w_out),
+            "T_tank_w_lower_bound": celsius_K("T_tank_w_lower_bound", self.T_tank_w_lower_bound),
+            "T_tank_w_upper_bound": celsius_K("T_tank_w_upper_bound", self.T_tank_w_upper_bound),
         }
 
     def _source_windows(self) -> list[tuple[float, float]]:

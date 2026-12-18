@@ -2115,6 +2115,20 @@ def real_number(name: str, value: Any) -> float:
     return float(value)
 
 
+def celsius_K(name: str, value: Any) -> float:
+    """A temperature given in °C, checked by :func:`real_number` before it is converted to K.
+
+    Converting first would hide the type: ``True + 273.15`` is a valid-looking
+    274.15 K, and a string fails the addition with an unnamed ``TypeError``.
+
+    Raises
+    ------
+    ValueError
+        If ``value`` is not a real number (the message names ``name``).
+    """
+    return float(cu.C2K(real_number(name, value)))
+
+
 def _require(condition: Any, message: str) -> None:
     """Raise ``ValueError(message)`` unless ``condition`` holds for every element."""
     if not np.all(condition):
@@ -2417,9 +2431,10 @@ class StorageTankModel:
             ``Q_heat_target`` [W] is not finite.
         """
         for name, T in (("T_tank_w", T_tank_w), ("T0", T0)):
+            T = real_number(name, T)
             if not (math.isfinite(T) and cu.C2K(T) > 0):
                 raise ValueError(f"{name} must be finite and above 0 K (-273.15 °C), got {T} °C")
-        if not math.isfinite(Q_heat_target):
+        if not math.isfinite(real_number("Q_heat_target", Q_heat_target)):
             raise ValueError(f"Q_heat_target must be finite, got {Q_heat_target} W")
 
     def validate_temperatures(self) -> None:
@@ -2806,6 +2821,7 @@ class StorageTankModel:
             raise ValueError(f"tank_level_init must be in [{tank.level_min}, 1], got {tank_level_init}")
         if policy.tank_always_full and not policy.prevent_simultaneous_flow and tank_level_init != 1.0:
             raise ValueError("an always-full tank with simultaneous makeup must start full (tank_level_init=1)")
+        T_tank_w_init_C = real_number("T_tank_w_init_C", T_tank_w_init_C)
         _require(
             math.isfinite(T_tank_w_init_C) and cu.C2K(T_tank_w_init_C) > 0,
             f"T_tank_w_init_C must be finite and above 0 K, got {T_tank_w_init_C}",

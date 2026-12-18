@@ -445,6 +445,46 @@ def test_non_real_model_ratings_are_named(make, attr, value):
         one_step(m, T_init=45.0)
 
 
+EB_CELSIUS = ["T_sup_w_C", "T_tank_w_in_C", "T_mix_w_out_C", "T_tank_w_lower_bound_C", "T_tank_w_upper_bound_C"]
+GAS_CELSIUS = ["T_exh", "T_sup_w", "T_mix_w_out", "T_tank_w_lower_bound", "T_tank_w_upper_bound"]
+NON_REAL_CELSIUS = [True, np.bool_(True), "15", None]
+
+
+@pytest.mark.parametrize("value", NON_REAL_CELSIUS, ids=repr)
+@pytest.mark.parametrize("make, name", [(_boiler, n) for n in EB_CELSIUS] + [(GasBoilerTank, n) for n in GAS_CELSIUS])
+def test_non_real_celsius_temperatures_are_named_at_construction(make, name, value):
+    """A °C temperature is checked before it becomes K: True + 273.15 = 274.15 K passed the K check, and a
+    string failed the conversion with an unnamed TypeError (stop review of 6th-review fixes)."""
+    with pytest.raises(ValueError, match=rf"{name} must be a real number"):
+        make(**{name: value})
+
+
+@pytest.mark.parametrize("value", [True, "15"], ids=repr)
+@pytest.mark.parametrize(
+    "make, attr, name",
+    [(_boiler, "T_sup_w", "T_sup_w_C"), (_boiler, "T_tank_w_lower_bound", "T_tank_w_lower_bound_C")]
+    + [(GasBoilerTank, n, n) for n in GAS_CELSIUS],
+)
+def test_non_real_celsius_temperatures_changed_after_construction_are_named(make, attr, name, value):
+    m = make()
+    setattr(m, attr, value)
+    with pytest.raises(ValueError, match=rf"{name} must be a real number"):
+        m.analyze_steady(45.0, 20.0, 1000.0)
+    with pytest.raises(ValueError, match=rf"{name} must be a real number"):
+        one_step(m, T_init=45.0)
+
+
+@pytest.mark.parametrize("args", [(True, 20.0, 0.0), (45.0, "20", 0.0), (45.0, 20.0, None)], ids=repr)
+def test_non_real_steady_inputs_are_named(args):
+    with pytest.raises(ValueError, match=r"(T_tank_w|T0|Q_heat_target) must be a real number"):
+        _boiler().analyze_steady(*args)
+
+
+def test_non_real_initial_tank_temperature_is_named():
+    with pytest.raises(ValueError, match=r"T_tank_w_init_C must be a real number"):
+        _boiler().analyze_dynamic(HOUR, HOUR, True, FULL_DAY, [20.0])
+
+
 def test_numpy_ratings_are_accepted():
     pv = PhotovoltaicSystem()
     pv.A_pv, pv.eta_ctrl = np.float32(5.0), np.float64(0.9)
