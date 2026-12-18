@@ -14,7 +14,7 @@ from fractions import Fraction
 
 import numpy as np
 
-from .tdma import _add_loop_advection_terms, _integer_value, _real_array, solve_tridiagonal_with_entry
+from .tdma import _add_loop_advection_terms, _integer_value, _real_array, _shown, solve_tridiagonal_with_entry
 from .tmhp.constants import beta, c_w, g, k_w, mu_w, rho_w
 
 _TINY = sys.float_info.min  # 2⁻¹⁰²², the smallest normal float
@@ -170,9 +170,9 @@ def _finite_real(name, value):
     try:
         arr = _real_array(name, value)
     except ValueError as exc:
-        raise ValueError(f"{name} must be a finite real number, got {value!r} ({exc})") from None
+        raise ValueError(f"{name} must be a finite real number, got {_shown(value)} ({exc})") from None
     if arr.ndim != 0 or not math.isfinite(float(arr)):
-        raise ValueError(f"{name} must be a finite real number, got {value!r}")
+        raise ValueError(f"{name} must be a finite real number, got {_shown(value)}")
     return float(arr)
 
 
@@ -201,9 +201,9 @@ def _node_index(value, name, N):
     try:
         number = _integer_value(value, name)
     except ValueError:
-        raise ValueError(f"{name} must be an integer node number in 1..{N}, got {value!r}") from None
+        raise ValueError(f"{name} must be an integer node number in 1..{N}, got {_shown(value)}") from None
     if not 1 <= number <= N:
-        raise ValueError(f"{name} must be in 1..{N}, got {value!r}")
+        raise ValueError(f"{name} must be in 1..{N}, got {_shown(value)}")
     return number - 1
 
 
@@ -216,10 +216,10 @@ def _validate_layer_count(N):
     ``int()``; so are integer-valued floats.
     """
     if isinstance(N, bool | np.bool_ | np.timedelta64 | np.datetime64) or not isinstance(N, numbers.Integral):
-        raise ValueError(f"N must be an integer number of layers >= 1, got {N!r}")
+        raise ValueError(f"N must be an integer number of layers >= 1, got {_shown(N)}")
     N = int(N)
     if N < 1:
-        raise ValueError(f"N must be an integer number of layers >= 1, got {N!r}")
+        raise ValueError(f"N must be an integer number of layers >= 1, got {_shown(N)}")
     return N
 
 
@@ -245,9 +245,9 @@ def _tank_inputs(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     ):
         x = _finite_real(name, value)
         if not positive and not x >= 0.0:
-            raise ValueError(f"{name} must be a non-negative finite number, got {value!r}")
+            raise ValueError(f"{name} must be a non-negative finite number, got {_shown(value)}")
         if positive and not x > 0.0:
-            raise ValueError(f"{name} must be a positive finite number, got {value!r}")
+            raise ValueError(f"{name} must be a positive finite number, got {_shown(value)}")
         values.append(x)
     return values
 
@@ -325,14 +325,16 @@ class StratifiedTankTDMA:
     Stable stratification (dT < 0, upper warmer than lower):
 
     - Convection is suppressed, primarily molecular conduction
-    - Nu ≈ 1.0 with small correction terms
+    - Nu = 1 + 0.1 · (Ra / 1708)^0.25
 
-    Unstable stratification (dT > 0, lower warmer than upper):
+    Unstable stratification (dT > 0, lower warmer than upper) and dT = 0:
 
-    - Natural convection enhances heat transfer
-    - Nu > 1.0, increasing with Rayleigh number
-    - Laminar (Ra < 1e7): Nu ∝ Ra^0.25
-    - Turbulent (Ra ≥ 1e7): Nu ∝ Ra^0.33
+    - Conduction (Ra < 1e3): Nu = 1
+    - Laminar convection (1e3 ≤ Ra < 1e7): Nu = 0.2 · Ra^0.25
+    - Turbulent convection (Ra ≥ 1e7): Nu = 0.1 · Ra^0.33
+
+    The method ``effective_conductivity`` states which value of ``Ra`` decides
+    the branch and which one the correlation is evaluated at.
 
     The effective conduction coefficient between nodes is:
     K_eff = k_eff * A / dh, where k_eff = k_molecular * Nu
@@ -538,7 +540,7 @@ class StratifiedTankTDMA:
         ``g``, ``beta``, ``nu``, ``alpha``, ``dh`` and the two temperatures.
         What is guaranteed is the regime: the branch of the correlation (for
         an unstable pair ``Ra < 1e3``, ``Ra < 1e7`` or above) and whether
-        ``Ra`` fits in a float are always those of this exact value. The value
+        the exact ``Ra`` rounds to a finite float are always those of this exact value. The value
         of ``k_eff`` then comes from one of two paths (details in
         ``_effective_conductivity``):
 
@@ -575,9 +577,10 @@ class StratifiedTankTDMA:
             If ``T_upper`` or ``T_lower`` is not a finite real number exactly
             representable in float64 (``bool`` and NumPy booleans, complex
             values, durations, dates, strings, masked values, NaN and
-            infinities are refused, naming the argument), or if ``Ra``
-            exceeds the largest float (the message names both temperatures
-            and ``dh``).
+            infinities are refused, naming the argument), or if rounding the
+            exact ``Ra`` to float64 overflows (the message names both
+            temperatures and ``dh``). An exact ``Ra`` less than half an ulp
+            above the largest float rounds to it and is accepted.
 
         References
         ----------
@@ -698,7 +701,7 @@ class StratifiedTankTDMA:
         except OverflowError:
             raise ValueError(
                 f"the Rayleigh number Ra = g beta |dT| dh^3 / (nu alpha) of the stratification correlation "
-                f"exceeds the largest float for T_upper = {T_upper!r} K, T_lower = {T_lower!r} K "
+                f"rounds beyond the largest float for T_upper = {T_upper!r} K, T_lower = {T_lower!r} K "
                 f"and node height dh = {float(self.dh)!r} m"
             ) from None
 
@@ -802,11 +805,11 @@ class StratifiedTankTDMA:
             solver (``enex_analysis.tdma``) when the assembled matrix fails
             its checks: strict row dominance with margins of at least 2⁻¹⁰²²,
             the conservative cutoffs for the error bound and for overflow.
-            Also raised when the exact Rayleigh number of a node pair exceeds
-            the largest float (the message names the two temperatures and the
-            node height ``dh``), or when the exact conduction coefficient
-            ``K_eff = k_eff A / dh`` of a pair does (the message names the node
-            pair, ``k_eff``, ``A`` and ``dh``). In exact arithmetic the row
+            Also raised when rounding the exact Rayleigh number of a node pair
+            to float64 overflows (the message names the two temperatures and
+            the node height ``dh``), or when rounding the exact conduction
+            coefficient ``K_eff = k_eff A / dh`` of a pair does (the message
+            names the node pair, ``k_eff``, ``A`` and ``dh``). In exact arithmetic the row
             margin of node i is exactly ``C·V/dt + UA_i``, and exactly
             ``C·V/dt + UA_i + G_use`` for the bottom node (mains water enters at
             the known ``T_in``); the loop terms leave every margin unchanged.

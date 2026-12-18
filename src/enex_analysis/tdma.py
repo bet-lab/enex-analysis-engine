@@ -58,10 +58,11 @@ fails the conservative cutoff; the message names that check and the cutoff.
 
 Proof. Thomas factors a band ``B``: ``A``, or for an entry inside the band ``A``
 with ``fl(A_rc + value)`` in its cell, one rounding, ``|B_rc - M_rc| ≤ u|M_rc|``.
-``L``, ``U`` are its lower and upper diagonals, ``Σ_i`` its absolute row sums. A
-normal result satisfies ``fl(a∘b) = (a∘b)(1+ε)``, ``|ε| ≤ u``; a subnormal
-product or quotient has an absolute error ``≤ μ = 2⁻¹⁰⁷⁵`` instead and a
-subnormal sum is exact. (a) gives ``μ ≤ uδ`` and (b) gives ``δ > 6η‖M‖∞``, so
+``L``, ``U`` are its lower and upper diagonals, ``Σ_i`` its absolute row sums.
+When the exact result is normal and rounds to a finite float,
+``fl(a∘b) = (a∘b)(1+ε)``, ``|ε| ≤ u``; when the exact product or quotient is
+below 2⁻¹⁰²² in magnitude (even if it rounds up to 2⁻¹⁰²²) its absolute error
+is ``≤ μ = 2⁻¹⁰⁷⁵`` instead, and a subnormal sum is exact. (a) gives ``μ ≤ uδ`` and (b) gives ``δ > 6η‖M‖∞``, so
 ``uκ < 1/48`` and ``δ_i(B) ≥ (47/48)δ``.
 
 1. Pivots. ``β_0 = B_00``, ``c'_i = fl(U_i/β_i)``,
@@ -155,7 +156,23 @@ def _integer_value(value, name):
                 number = None
             if number is not None and value == number:
                 return number
-    raise ValueError(f"{name} must be an integer, got {value!r}")
+    raise ValueError(f"{name} must be an integer, got {_shown(value)}")
+
+
+def _shown(value):
+    """``repr(value)`` for an error message, or a description when the value cannot be displayed.
+
+    ``repr`` of an integer beyond Python's limit for int-to-str conversion
+    (4300 digits by default) raises ValueError, also inside a list or array, and
+    that error would replace the message naming the argument. The size in bits
+    is reported instead; the limit itself is left as configured.
+    """
+    try:
+        return repr(value)
+    except ValueError:
+        if isinstance(value, numbers.Integral):
+            return f"an integer of {int(value).bit_length()} bits (too long to display)"
+        return f"a {type(value).__name__} holding an integer too long to display"
 
 
 def _exact_float(name, item):
@@ -163,7 +180,7 @@ def _exact_float(name, item):
     if isinstance(item, numbers.Complex) and not isinstance(item, numbers.Real):
         raise ValueError(f"{name} is complex; only real values are supported")
     if not isinstance(item, numbers.Real) or isinstance(item, bool | np.timedelta64):
-        raise ValueError(f"{name} must hold real numbers, got {item!r}")
+        raise ValueError(f"{name} must hold real numbers, got {_shown(item)}")
     if isinstance(item, numbers.Integral):
         item = int(item)  # compare as a Python int: NumPy would compare in float64
     try:
@@ -171,7 +188,7 @@ def _exact_float(name, item):
     except OverflowError:
         x = math.inf
     if x != item and not math.isnan(x):
-        raise ValueError(f"{name} holds {item!r}, which float64 cannot represent exactly")
+        raise ValueError(f"{name} holds {_shown(item)}, which float64 cannot represent exactly")
     return x
 
 
@@ -196,7 +213,7 @@ def _real_array(name, value):
         try:
             value = np.asarray(value, dtype=object)  # keeps Python ints and other objects as they are
         except (TypeError, ValueError):
-            raise ValueError(f"{name} must be a real number or an array of real numbers, got {value!r}") from None
+            raise ValueError(f"{name} must be a real number or an array of real numbers, got {_shown(value)}") from None
     kind = value.dtype.kind
     if kind == "O":
         return np.array([_exact_float(name, item) for item in value.flat], dtype=float).reshape(value.shape)
@@ -206,7 +223,7 @@ def _real_array(name, value):
     if kind in "iu":  # integers beyond 2⁵³ may round; check those in Python ints
         for i in np.flatnonzero(np.abs(arr) >= 2.0**53):
             if int(value.flat[i]) != int(arr.flat[i]):
-                raise ValueError(f"{name} holds {value.flat[i]!r}, which float64 cannot represent exactly")
+                raise ValueError(f"{name} holds {_shown(value.flat[i])}, which float64 cannot represent exactly")
     elif value.dtype.itemsize > 8 and not np.array_equal(arr.astype(value.dtype), value, equal_nan=True):
         raise ValueError(f"{name} holds long doubles that float64 cannot represent exactly")
     return arr
