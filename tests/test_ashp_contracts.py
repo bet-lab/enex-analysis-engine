@@ -788,8 +788,9 @@ _DESTRUCTIONS = ("X_c_int", "X_c_r", "X_c_ext", "X_c_exh", "X_c")
 # Unit roundoff of float64 and the relative factor 16*eps of the air-flow balance bound.
 U = 2.0**-53
 BALANCE_TOLERANCE = 2.0**-48
-# The model's own roundings of X_out, X_in and their quotient, on top of the derived bound: observed up to 3.7*u from
-# the exact efficiency at the model's flow, fan powers and COP.  An allowance for the tests, not a derived bound.
+# The model's own roundings of X_out, X_in and their quotient, on top of the derived bound: observed up to about
+# 3.73*u (absolute) from the exact efficiency at the model's flow, fan powers and COP.  An allowance for the tests, not
+# a derived bound.
 ROUNDING_ALLOWANCE = Fraction(8, 2**53)
 
 
@@ -806,18 +807,29 @@ def _exact_balance_residual(model: Any) -> Fraction:
     return abs(carried - _air_heat(model))
 
 
+def _float_tolerance(model: Any) -> float:
+    """The float tolerance the solver holds the indoor balance to: ``2**-48`` times the float sum of the load, the fan
+    power and the carried heat ``fl(fl(fl(c_a*rho_a)*dT)*dV)``, or, where that sum overflows float64, the sum of the
+    three terms each scaled by ``2**-48`` first, as the solver does."""
+    load, fan, flow = float(model.Q_r_int), float(model.E_fan_int), float(model.dV_int)
+    capacity: float = c_a * rho_a * float(model.dT_a_int)
+    terms = load + fan + capacity * flow
+    if math.isfinite(terms):
+        return BALANCE_TOLERANCE * terms
+    return BALANCE_TOLERANCE * load + BALANCE_TOLERANCE * fan + (BALANCE_TOLERANCE * capacity) * flow
+
+
 def _residual_bound(model: Any) -> Fraction:
     """An upper bound on :func:`_exact_balance_residual` from what the solver checked.
 
     The solver holds the float residual ``fl(fl(fl(c_a*rho_a)*dT)*dV) - fl(Q_r_int -/+ E_fan_int)`` to the float
-    tolerance ``tol = 2**-48*fl(fl(Q_r_int + E_fan_int) + carried)``.  The exact residual differs from it by the
-    roundings of that evaluation: the subtraction (relative ``u``, exact where its result is subnormal), the three
-    products of the carried heat (``gamma_3 = 3u/(1 - 3u)`` of it, plus at most 6.01 half subnormal spacings that
-    a subnormal ``fl(c_a*rho_a)*dT`` carries through ``dV <= 5`` m3/s and the last product) and the air heat
-    (relative ``u``).  So ``t <= tol/(1 - u) + gamma_3*carried + u*|Q_a|/(1 - u) + 7*2**-1075``, at most
-    ``1.126*tol + 2**-1072`` W."""
-    carried = c_a * rho_a * model.dT_a_int * model.dV_int
-    tolerance = Fraction(BALANCE_TOLERANCE * (model.Q_r_int + model.E_fan_int + carried))
+    tolerance ``tol`` of :func:`_float_tolerance`.  The exact residual differs from it by the roundings of that
+    evaluation: the subtraction (relative ``u``, exact where its result is subnormal), the three products of the
+    carried heat (``gamma_3 = 3u/(1 - 3u)`` of it, plus at most 6.01 half subnormal spacings that a subnormal
+    ``fl(c_a*rho_a)*dT`` carries through ``dV <= 5`` m3/s and the last product) and the air heat (relative ``u``).  So
+    ``t <= tol/(1 - u) + gamma_3*carried + u*|Q_a|/(1 - u) + 7*2**-1075``, at most ``1.126*tol + 2**-1072`` W, also
+    where ``tol`` is the sum of scaled terms."""
+    tolerance = Fraction(_float_tolerance(model))
     exact_carried = Fraction(c_a) * Fraction(rho_a) * Fraction(model.dT_a_int) * Fraction(model.dV_int)
     u = Fraction(U)
     return (
@@ -1337,8 +1349,10 @@ def test_no_public_run_hands_a_non_finite_value_to_the_exact_product(monkeypatch
     """Every exact product and quotient of a run receives finite floats: a non-finite argument raises an unnamed
     :class:`OverflowError` or :class:`ValueError` of :meth:`float.as_integer_ratio`.  Runs with a temperature ratio or
     offset quotient beyond float64 (room air or a dead state near absolute zero, offsets up to 1.8e308 K) either
-    succeed with finite results or raise a named :class:`ValueError` of the model; the product is wrapped to fail on any
-    non-finite argument."""
+    succeed with finite results or raise a :class:`ValueError` that names its source (the model, a unit or the fan);
+    the product is wrapped to fail on any non-finite argument.  Some runs of each family take the log of an overflowed
+    quotient (``ln(1 + q)`` from the kelvin values) and succeed, so a failure of that branch cannot hide among the
+    rejections."""
     import random
 
     import enex_analysis.enex_engine as module
@@ -1350,9 +1364,19 @@ def test_no_public_run_hands_a_non_finite_value_to_the_exact_product(monkeypatch
         assert all(math.isfinite(value) for value in (*factors, *divisors)), (factors, divisors)
         return product(factors, divisors)
 
+    log_one_plus = module._log_one_plus
+    overflowed = []
+
+    def tracing_log(q, a, b):
+        if q == math.inf:
+            overflowed.append(q)
+        return log_one_plus(q, a, b)
+
     monkeypatch.setattr(module, "product_quotient", finite_only)
+    monkeypatch.setattr(module, "_log_one_plus", tracing_log)
+    named = re.compile(r"(AirSourceHeatPump_(cooling|heating)|(internal|external) unit|Fan\.)\b")
     rng = random.Random(20261223)
-    outcomes = {"succeeded": 0, "rejected": 0}
+    outcomes = {"succeeded": 0, "rejected": 0, "succeeded through an overflowed quotient": 0}
     for _ in range(150):
         big = 10 ** rng.uniform(280, 307.5)
         near_zero = -273.1499999999999 if rng.random() < 0.7 else -273.15 + 10 ** rng.uniform(-13, -5)
@@ -1374,15 +1398,18 @@ def test_no_public_run_hands_a_non_finite_value_to_the_exact_product(monkeypatch
             model.dT_a_ext = 10 ** rng.uniform(-13, 307)
             model.dT_r_ext = max(2 * model.dT_a_ext, model.T_a_room * rng.uniform(1.01, 3))
             model.Q_r_int = 10 ** rng.uniform(-300, 4)
+        overflowed.clear()
         try:
             model.system_update()
-        except ValueError:
+        except ValueError as raised:
+            assert named.match(str(raised)), str(raised)
             outcomes["rejected"] += 1
             continue
         outcomes["succeeded"] += 1
+        outcomes["succeeded through an overflowed quotient"] += bool(overflowed)
         for name in _EXERGY_RESULTS[:-1]:  # every float result; the last is the balance dictionary
             assert math.isfinite(getattr(model, name)), name
-    assert outcomes["succeeded"] > 0, outcomes
+    assert outcomes["succeeded through an overflowed quotient"] > 0, outcomes
 
 
 # --- A run replaces every result of the previous one ----------------------------------------------
@@ -2481,6 +2508,13 @@ _BOUND_CASES = {
             "Q_r_int": 2.3379108594297026e-108,
         },
     ),
+    # Heating a 1e308 W load at COP 1: the balance terms add past float64 and the solver scales each by 2**-48 before
+    # adding (tolerance 7.1e293 W).  X_out and X_in are 1e308 W and differ from the bound by 4.2e8 W, which needs more
+    # than 300 digits to resolve.
+    "heating with terms past float64": (
+        AirSourceHeatPump_heating,
+        {"T0": -31.0, "Q_r_int": 1e308, "Q_r_max": 1.7562514862475494e308, "dT_a_int": 4e304, "dT_r_int": 4.4e304},
+    ),
 }
 
 
@@ -2489,7 +2523,8 @@ def test_the_efficiency_stays_within_the_bound_of_the_indoor_flow_balance(cls, i
     """At a COP at or below the exact Carnot COP the efficiency is at most 1 in exact arithmetic at the exact flow.  The
     indoor flow balance admits a residual ``t``, so in exact arithmetic at the model's flow, fan powers and COP
     ``X_eff <= 1 + t/Q_r_int`` and ``X_out - X_in <= t/COP_Carnot`` (:func:`_excess_bound`); this is checked on
-    250-digit Decimals, also where the fan heat cancels the load (``Q_a_int = 0``).  The stored ``X_eff`` is
+    600-digit Decimals, also where the fan heat cancels the load (``Q_a_int = 0``) and where the balance terms add past
+    float64 (``Q_r_int = 1e308`` W).  The stored ``X_eff`` is
     ``X_out/X_in`` rounded, not clipped, ``X_out`` matches the Decimal, and with the model's roundings
     (``ROUNDING_ALLOWANCE``) ``X_eff`` and ``X_c`` stay within the bound: the subnormal flow is 31 spacings above 1,
     the normal flow of 1.44e-306 m3/s 32.  The flow meets the balance bound as the solver evaluates it."""
@@ -2501,7 +2536,7 @@ def test_the_efficiency_stays_within_the_bound_of_the_indoor_flow_balance(cls, i
     residual = _exact_balance_residual(model)
     assert residual <= _residual_bound(model)
     with localcontext() as context:
-        context.prec = 250
+        context.prec = 600
         kelvin = Decimal(273.15)
         room, T0 = Decimal(model.T_a_room), Decimal(model.T0)
         d = Decimal(model.dT_a_int) if heating else -Decimal(model.dT_a_int)
@@ -2522,4 +2557,4 @@ def test_the_efficiency_stays_within_the_bound_of_the_indoor_flow_balance(cls, i
     assert -Fraction(model.X_c) <= bound * Fraction(model.X_in)
     carried = c_a * rho_a * model.dT_a_int * model.dV_int
     air_heat = model.Q_r_int + model.E_fan_int if heating else model.Q_r_int - model.E_fan_int
-    assert abs(carried - air_heat) <= BALANCE_TOLERANCE * (model.Q_r_int + model.E_fan_int + carried)
+    assert abs(carried - air_heat) <= _float_tolerance(model)
