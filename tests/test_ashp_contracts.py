@@ -785,7 +785,8 @@ def test_air_far_below_the_dead_state_takes_the_log_of_the_temperature_ratio(T0,
     ``x = (T - T0)/T0_K`` of -0.9999999999999984 and -0.9999999999999986: ``1 + x`` kept two significant digits of
     the temperature ratio, and the run returned ``X_eff = 1.794`` with ``X_c = -65.6`` W (at ``T0 = 1e17`` C both
     ``x`` rounded alike and ``X_out = X_eff = 0``).  The expected values are the same air exergy evaluated with
-    80-digit Decimals at the model's flow and powers, ``c_a*rho_a*dV*[(T_out - T_in) - T0_K*ln(T_out_K/T_in_K)]``."""
+    80-digit Decimals at the model's flow and powers, ``c_a*rho_a*dV*[D - T0_K*ln(T_out_K/T_in_K)]`` with the offset
+    ``D = -10`` K (the stored outlet is exactly 10 K below the inlet here)."""
     model = _model(AirSourceHeatPump_cooling, {"T0": T0, "Q_r_int": 1e-13})
     model.system_update()
     for name, value in expected.items():
@@ -820,7 +821,8 @@ def test_air_exergy_whose_x_rounds_to_minus_one_is_computed_from_the_temperature
 def test_heating_air_near_absolute_zero_takes_the_log_of_the_temperature_ratio():
     """Heating takes the same path when its air is far below the dead state: room air at 0.25 K against ``T0 = 20``
     C has ``x = -0.99915``.  Warming air below the dead state lowers its exergy, so ``X_out`` is negative; it matches
-    the 80-digit Decimal value -1.1487557539769284 W to 7e-14 (``log1p`` of the rounded ``x`` gave 1.2e-12)."""
+    the 100-digit Decimal value -1.1487557539780555 W of the 0.01 K offset (``log1p`` of the rounded ``x`` gave
+    1.2e-12; the stored outlet is 0.009999999999990905 K above the inlet, which gave -1.1487557539769284 W)."""
     model = _model(
         AirSourceHeatPump_heating,
         {
@@ -835,8 +837,8 @@ def test_heating_air_near_absolute_zero_takes_the_log_of_the_temperature_ratio()
     )
     model.system_update()
     assert (model.T_a_int_in - model.T0) / model.T0_K < -0.999
-    assert model.X_out == pytest.approx(-1.1487557539769284, rel=4e-13)
-    assert model.X_c_int == pytest.approx(0.06401501371305669, rel=4e-13)
+    assert model.X_out == pytest.approx(-1.1487557539780555, rel=4e-13)
+    assert model.X_c_int == pytest.approx(0.06401501371418372, rel=4e-13)
     assert model.X_eff <= 1.0
     for name in _DESTRUCTIONS:
         assert getattr(model, name) >= 0.0, name
@@ -860,9 +862,9 @@ def test_a_coil_change_far_from_the_dead_state_is_computed_from_the_temperature_
     """Cooling at ``T0 = 1e20`` C and ``Q_r_int = 1e-16`` W cools room air by a few float64 spacings at 293.15 K.  Each
     air stream then carries about 9.3e17 W, whose float64 spacing is 128 W: the difference of the outlet and inlet
     exergies returned ``X_out = 128`` W, ``X_eff = 3.099`` and ``X_c = -86.7`` W for 7 spacings, and ``X_out = 0`` for
-    one.  The change of the stream, ``c_a*rho_a*dV*(D - T0_K*ln(T_out_K/T_in_K))`` with ``D = T_out - T_in``, is
-    computed directly.  The expected values are that expression in 90-digit Decimals at the model's flow, stored
-    temperatures and powers."""
+    one.  The change of the stream, ``c_a*rho_a*dV*(D - T0_K*ln(T_out_K/T_in_K))`` with the offset ``D = -dT_a_int``
+    (here a whole number of spacings, so the stored outlet is exact), is computed directly.  The expected values are
+    that expression in 90-digit Decimals at the model's flow, stored temperatures and powers."""
     model = _model(AirSourceHeatPump_cooling, {"T0": 1e20, "Q_r_int": 1e-16, "dT_a_int": delta})
     model.system_update()
     assert model.T_a_int_in_K - model.T_a_int_out_K == delta
@@ -882,8 +884,8 @@ def test_a_coil_change_far_from_the_dead_state_is_computed_from_the_temperature_
 def test_air_cooled_to_near_absolute_zero_takes_the_log_of_the_kelvin_ratio():
     """Cooling 20 C room air by 293.149999 K (to about 1e-6 K) against ``T0 = 1000`` C has ``D/T_in_K =
     -0.9999999966``: ``1 + D/T_in_K`` keeps only the digits above the float64 spacing at 1, and ``log1p`` of it was
-    8.4e-10 off.  The logarithm is taken of the ratio of the kelvin temperatures, and the change matches the 90-digit
-    Decimal value at the model's flow and stored temperatures to 1e-13."""
+    8.4e-10 off.  The logarithm is taken of the ratio of the stored kelvin temperatures, and the change matches the
+    90-digit Decimal value at the model's flow, the offset ``D = -dT_a_int`` and those temperatures to 1e-13."""
     model = _model(
         AirSourceHeatPump_cooling,
         {
@@ -902,9 +904,9 @@ def test_air_cooled_to_near_absolute_zero_takes_the_log_of_the_kelvin_ratio():
     with localcontext() as context:
         context.prec = 90
         kelvin_ratio = Decimal(model.T_a_int_out_K) / Decimal(model.T_a_int_in_K)
-        change = Decimal(model.T_a_int_out) - Decimal(model.T_a_int_in) - Decimal(model.T0_K) * kelvin_ratio.ln()
+        change = -Decimal(model.dT_a_int) - Decimal(model.T0_K) * kelvin_ratio.ln()
         expected = float(Decimal(c_a) * Decimal(rho_a) * Decimal(model.dV_int) * change)
-    assert expected == pytest.approx(8.367194517626908e-09, rel=1e-15)
+    assert expected == pytest.approx(8.367194517626908e-09, rel=1e-15, abs=0)
     assert model.X_out == pytest.approx(expected, rel=1e-13, abs=0)
     for name in _DESTRUCTIONS:
         assert getattr(model, name) >= 0.0, name
@@ -929,12 +931,139 @@ def test_heating_a_cold_stream_by_one_spacing_keeps_the_sign_of_the_indoor_destr
     )
     model.system_update()
     assert model.X_out_int == model.X_out
-    assert model.X_out == pytest.approx(-2.147074610842772e-24, rel=1e-12)
+    assert model.X_out == pytest.approx(-2.147074610842772e-24, rel=1e-12, abs=0)
     assert model.X_c_int == pytest.approx(6.74528953536285e-38, rel=0, abs=2e-39)
     assert model.X_c_int > 0.0
-    assert model.X_c == pytest.approx(2.3395600508687623e-24, rel=1e-12)
+    assert model.X_c == pytest.approx(2.3395600508687623e-24, rel=1e-12, abs=0)
     for name in _DESTRUCTIONS:
         assert getattr(model, name) >= 0.0, name
+
+
+def _decimal_coil_change(dV: float, T_in_K: float, delta: float, T0_K: float) -> Decimal:
+    """``c_a*rho_a*dV*(delta - T0_K*ln(1 + delta/T_in_K))`` in 100-digit Decimals, ``delta`` the signed offset."""
+    with localcontext() as context:
+        context.prec = 100
+        d = Decimal(delta)
+        return Decimal(c_a) * Decimal(rho_a) * Decimal(dV) * (d - Decimal(T0_K) * (1 + d / Decimal(T_in_K)).ln())
+
+
+@pytest.mark.parametrize(
+    ("cls", "inputs", "expected"),
+    [
+        (
+            AirSourceHeatPump_cooling,
+            {"T0": 1e24, "Q_r_int": 1e-20, "dT_a_int": 1.8e-15},
+            {"X_out": 33.839888, "X_eff": 0.819367, "X_c": 7.460144},
+        ),
+        (
+            AirSourceHeatPump_cooling,
+            {"T0": 1e24, "Q_r_int": 1e-20, "dT_a_int": 1e-15},
+            {"X_out": 32.68152},
+        ),
+        (
+            AirSourceHeatPump_heating,
+            {"T0": 0.0, "T_a_room": 60.0, "Q_r_int": 1e-24, "dT_a_int": 4e-15},
+            {"X_out": 1.800991e-25, "X_eff": 0.678541, "X_c": 8.532179e-26},
+        ),
+    ],
+    ids=["cooling 1.8e-15 K", "cooling 1e-15 K", "heating 4e-15 K"],
+)
+def test_the_coil_change_uses_the_temperature_offset_of_the_air_flow_balance(cls, inputs, expected):
+    """The air flow comes from the heat balance ``c_a*rho_a*dV*dT_a_int = |Q|`` with the input offset, so the exergy
+    change of the same stream takes that offset too.  The stored outlet is rounded to the float64 spacing of the
+    Celsius temperature: subtracting the inlet again turned cooling by 1.8e-15 K at ``T0 = 1e24`` C into -3.55e-15 K
+    (``X_out = 66.79`` W, ``X_eff = 1.617``, ``X_c = -25.49`` W), cooling by 1e-15 K into 0 K (``X_out = 0``), and
+    heating 60 C air by 4e-15 K into 7.1e-15 K (``X_eff = 1.205``).  The expected values keep the model's flow, powers
+    and inlet kelvin temperature and take the signed offset as the temperature change (100-digit Decimals); the outdoor
+    change is checked the same way with its own offset."""
+    model = _model(cls, inputs)
+    model.system_update()
+    delta = model.dT_a_int if cls is AirSourceHeatPump_heating else -model.dT_a_int
+    change = _decimal_coil_change(model.dV_int, model.T_a_int_in_K, delta, model.T0_K)
+    assert model.X_out == model.X_out_int
+    assert model.X_out == pytest.approx(float(change), rel=1e-12, abs=0)
+    assert model.X_eff == pytest.approx(float(change / Decimal(model.X_in)), rel=1e-12, abs=0)
+    assert model.X_c == pytest.approx(float(Decimal(model.X_in) - change), rel=1e-12, abs=0)
+    for name, value in expected.items():
+        assert getattr(model, name) == pytest.approx(value, rel=1e-6, abs=0), name
+    # The outdoor stream takes its own offset: at T0 = 1e24 C the stored outlet equals the inlet.
+    outdoor = -model.dT_a_ext if cls is AirSourceHeatPump_heating else model.dT_a_ext
+    outdoor_change = _decimal_coil_change(model.dV_ext, model.T_a_ext_in_K, outdoor, model.T0_K)
+    assert model.X_c_exh == model.X_out_ext
+    assert model.X_out_ext == pytest.approx(float(outdoor_change), rel=1e-12, abs=0)
+    assert model.X_eff <= 1.0
+    for name in _DESTRUCTIONS:
+        assert getattr(model, name) >= 0.0, name
+
+
+@pytest.mark.parametrize(
+    ("cls", "dT_a_ext", "expected"),
+    [
+        (AirSourceHeatPump_cooling, 4.900000000000001e-16, 1.07475e-43),
+        (AirSourceHeatPump_heating, 1e-17, 1.34464e-45),
+    ],
+    ids=["cooling", "heating"],
+)
+def test_the_exhaust_destruction_of_air_leaving_the_dead_state_by_a_tiny_offset_is_positive(cls, dT_a_ext, expected):
+    """Outdoor air enters at the dead state, so its change is ``T0_K*(r - log1p(r))`` with ``r = D/T0_K``, which is
+    never negative.  Evaluated as ``D - T0_K*log1p(r)`` the two terms agree to about ``r``: at ``T0 = 0`` C,
+    ``T_a_room = 15`` C and ``Q_r_int = 1e-25`` W the exhaust destruction came out -2.41e-41 W (cooling by
+    4.9e-16 K) and -1.13e-41 W (heating by 1e-17 K) instead of +1.07e-43 W and +1.34e-45 W (100-digit Decimals at the
+    model's flow)."""
+    model = _model(cls, {"T0": 0.0, "T_a_room": 15.0, "Q_r_int": 1e-25, "dT_a_ext": dT_a_ext})
+    model.system_update()
+    delta = -model.dT_a_ext if cls is AirSourceHeatPump_heating else model.dT_a_ext
+    change = float(_decimal_coil_change(model.dV_ext, model.T_a_ext_in_K, delta, model.T0_K))
+    assert change == pytest.approx(expected, rel=1e-5, abs=0)
+    assert model.X_c_exh == model.X_out_ext
+    assert model.X_c_exh == pytest.approx(change, rel=1e-12, abs=0)
+    assert model.X_c_exh > 0.0
+    for name in _DESTRUCTIONS:
+        assert getattr(model, name) >= 0.0, name
+
+
+@pytest.mark.parametrize(
+    ("T_in", "delta", "T_out", "T0"),
+    [
+        (1e300, 1e-20, 1e300, 0.0),
+        (-273.1499999999999, 1e-14, -273.1499999999999 + 1e-14, 1e300),
+        (-273.1499999999999, 1000.0, -273.1499999999999 + 1000.0, 20.0),
+        (-200.0, 30.0, -170.0, 20.0),
+        (20.0, -10.0, 10.0, 0.0),
+        (-180.0, -46.6, -226.6, 25.0),
+    ],
+    ids=[
+        "offset far below the inlet kelvin temperature",
+        "dead state far above a near-zero inlet",
+        "heating near-zero air far above its kelvin temperature",
+        "heating cold air by 41 percent",
+        "ordinary cooling",
+        "cooling cold air to 47 K",
+    ],
+)
+def test_the_coil_change_matches_the_exact_value_on_every_branch(T_in, delta, T_out, T0):
+    """The change is ``D*(T_in - T0)/T_in_K + T0_K*g(r)`` with ``g(r) = r - ln(1 + r) >= 0`` and ``r = D/T_in_K``
+    (``g`` by its series for ``|r| <= 0.5``, from the ratio of the kelvin temperatures for ``r <= -0.5``) and
+    ``D - T0_K*log1p(r)`` for ``r > 0.5``, where the two parts of the split are far larger than the change.  Each case
+    is compared with the 100-digit Decimal value at the same inlet kelvin temperature and dead state.  The first term
+    is ``D*((T_in - T0)/T_in_K)`` unless that quotient exceeds 1 in magnitude (``r*(T_in - T0)``), so neither a
+    subnormal ``r`` nor an overflowing quotient enters it."""
+    from types import SimpleNamespace
+
+    from enex_analysis.enex_engine import _air_exergy_change
+
+    T0_K = T0 + 273.15
+    T_in_K = T_in + 273.15
+    got = _air_exergy_change(1.0, T_in, delta, T_out, T0, T0_K, "indoor-unit", SimpleNamespace(Q_r_int=1.0))
+    if delta / T_in_K <= -0.5:
+        with localcontext() as context:
+            context.prec = 100
+            ratio = Decimal(T_out + 273.15) / Decimal(T_in_K)
+            d = Decimal(delta)
+            want = Decimal(c_a) * Decimal(rho_a) * (d - Decimal(T0_K) * ratio.ln())
+    else:
+        want = _decimal_coil_change(1.0, T_in_K, delta, T0_K)
+    assert got == pytest.approx(float(want), rel=1e-13, abs=0)
 
 
 @pytest.mark.parametrize("cls", MODELS)
@@ -947,23 +1076,43 @@ def test_the_exhaust_destruction_is_the_outdoor_air_change(cls):
     assert model.X_out == model.X_out_int
 
 
-def test_an_air_exergy_change_that_overflows_names_the_stream_flow_temperatures_and_dead_state():
+@pytest.mark.parametrize(
+    ("dV", "D", "T_out", "head", "tail"),
+    [
+        (
+            1e300,
+            9999999980.0,
+            1e10,
+            "from T_in=20.0 °C by D=9999999980.0 K (T_out=10000000000.0 °C) against the dead state T0=0.0 °C "
+            "(T0_K=273.15 K), c_a*rho_a*dV*(D - T0_K*log1p(r)) with r = D/T_in_K = ",
+            "is inf, not a finite float64 (flow 1e+300 m3/s, Q_r_int=6000.0 W)",
+        ),
+        (
+            1e306,
+            -10.0,
+            10.0,
+            "from T_in=20.0 °C by D=-10.0 K (T_out=10.0 °C) against the dead state T0=0.0 °C (T0_K=273.15 K), "
+            "c_a*rho_a*dV*(D*(T_in - T0)/T_in_K + T0_K*(r - log1p(r))) with r = D/T_in_K = ",
+            "is -inf, not a finite float64 (flow 1e+306 m3/s, Q_r_int=6000.0 W)",
+        ),
+    ],
+    ids=["direct form", "split form"],
+)
+def test_an_air_exergy_change_that_overflows_names_the_stream_flow_temperatures_and_dead_state(
+    dV, D, T_out, head, tail
+):
     """The change is checked before it is returned.  With finite flow exergies the true change is no larger than the
     larger of them, so no model input was found to overflow it; the helper is called directly (1e300 m3/s of air
-    warmed from 20 C to 1e10 C against ``T0 = 0`` C)."""
+    warmed from 20 C to 1e10 C, and 1e306 m3/s cooled by 10 K, against ``T0 = 0`` C)."""
     from types import SimpleNamespace
 
     from enex_analysis.enex_engine import _air_exergy_change
 
     with pytest.raises(ValueError) as raised:
-        _air_exergy_change(1e300, 20.0, 1e10, 0.0, 273.15, "indoor-unit", SimpleNamespace(Q_r_int=6000.0))
+        _air_exergy_change(dV, 20.0, D, T_out, 0.0, 273.15, "indoor-unit", SimpleNamespace(Q_r_int=6000.0))
     message = str(raised.value)
-    assert message.startswith(
-        "SimpleNamespace: the exergy change of the indoor-unit air from T_in=20.0 °C to T_out=10000000000.0 °C "
-        "against the dead state T0=0.0 °C (T0_K=273.15 K), c_a*rho_a*dV*(D - T0_K*L) with D = T_out - T_in = "
-        "9999999980.0 K and L = log1p(D/T_in_K) = "
-    )
-    assert "is inf, not a finite float64 (flow 1e+300 m3/s, Q_r_int=6000.0 W)" in message
+    assert message.startswith("SimpleNamespace: the exergy change of the indoor-unit air " + head)
+    assert tail in message
 
 
 def test_no_flow_carries_no_exergy_change():
@@ -973,7 +1122,7 @@ def test_no_flow_carries_no_exergy_change():
 
     from enex_analysis.enex_engine import _air_exergy_change
 
-    assert _air_exergy_change(0.0, 20.0, -273.0, 1e308, 1e308, "indoor-unit", SimpleNamespace()) == 0.0
+    assert _air_exergy_change(0.0, 20.0, -293.0, -273.0, 1e308, 1e308, "indoor-unit", SimpleNamespace()) == 0.0
 
 
 # --- A run replaces every result of the previous one ----------------------------------------------
@@ -1065,7 +1214,7 @@ def test_a_tiny_load_carries_the_air_exergy_of_its_tiny_flow():
     # abs=0: the default absolute tolerance of 1e-12 W is larger than these 1e-10 W exergies' relative tolerance.
     assert model.X_a_int_in == pytest.approx(inlet, rel=1e-12, abs=0)
     assert model.X_a_int_out == pytest.approx(outlet, rel=1e-12, abs=0)
-    assert model.X_a_int_out == pytest.approx(1.5359569187970352e-10, rel=1e-6)
+    assert model.X_a_int_out == pytest.approx(1.5359569187970352e-10, rel=1e-6, abs=0)
     supplied = model.E_fan_int + model.E_cmp + model.E_fan_ext
     assert model.X_eff == pytest.approx((outlet - inlet) / supplied, rel=1e-9)
     assert model.X_eff == pytest.approx(0.31559131343629737, rel=1e-6)
@@ -1153,13 +1302,15 @@ def test_an_air_exergy_that_overflows_is_named_and_a_rerun_keeps_no_x_eff():
             AirSourceHeatPump_cooling,
             6000.0,
             {"indoor-unit": math.inf},
-            "X_out_int = c_a*rho_a*dV_int*(D - T0_K*ln(T_a_int_out_K/T_a_int_in_K)), D = T_a_int_out - T_a_int_in = inf",
+            "X_out_int = c_a*rho_a*dV_int*(D - T0_K*ln(1 + D/T_a_int_in_K)), D = -dT_a_int (cooling) or dT_a_int "
+            "(heating) = inf",
         ),
         (
             AirSourceHeatPump_heating,
             6000.0,
             {"outdoor-unit": math.inf},
-            "X_out_ext = c_a*rho_a*dV_ext*(D - T0_K*ln(T_a_ext_out_K/T_a_ext_in_K)), D = T_a_ext_out - T_a_ext_in = inf",
+            "X_out_ext = c_a*rho_a*dV_ext*(D - T0_K*ln(1 + D/T_a_ext_in_K)), D = dT_a_ext (cooling) or -dT_a_ext "
+            "(heating) = inf",
         ),
         (AirSourceHeatPump_heating, 1e-9, {"indoor-unit": 1e300}, "X_eff = X_out / X_in = inf"),
         (
@@ -1186,8 +1337,8 @@ def test_an_exergy_result_that_is_not_finite_is_named_before_the_run_succeeds(mo
     def patched(dV, T, T0, T0_K, stream, hp):
         return exergies.get(stream, evaluate(dV, T, T0, T0_K, stream, hp))
 
-    def patched_change(dV, T_in, T_out, T0, T0_K, stream, hp):
-        return exergies.get(stream, change(dV, T_in, T_out, T0, T0_K, stream, hp))
+    def patched_change(dV, T_in, D, T_out, T0, T0_K, stream, hp):
+        return exergies.get(stream, change(dV, T_in, D, T_out, T0, T0_K, stream, hp))
 
     monkeypatch.setattr(module, "_air_exergy", patched)
     monkeypatch.setattr(module, "_air_exergy_change", patched_change)
