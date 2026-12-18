@@ -173,8 +173,8 @@ repeated within that page), compared after the times are read as above, so
 ``"0"``, ``"00"`` and ``"0 "`` of one date, stop it; a page served again costs one
 request whatever total count the service announces. Paging also stops at the
 first page holding a time that cannot be read (incomplete, blank, outside the
-nanosecond range, or a local time that does not exist), since the whole answer
-is refused for it.
+supported window below, or a local time that does not exist), since the whole
+answer is refused for it.
 
 A row whose measurement time is missing, incomplete or cannot be read, a NIER
 row whose date or hour field is blank (each is checked before they are joined,
@@ -183,28 +183,53 @@ or a KMA time that is not on the hour, raises ``ValueError`` naming the row
 position instead of being dropped. A message lists at most five rows and counts
 the rest (``..., row 4 (2023-12-31) and 1 more``); a row outside the requested
 days is shown with its local date, and an off-hour KMA time with all its
-fractional seconds, for example ``01:00:00.500``. A time also cannot be read
-when it lies outside the nanosecond range of pandas (1677-09-21
-00:12:43.145224193 to 2262-04-11 23:47:16.854775807) as written, in UTC or as
-an Asia/Seoul wall-clock time; this is checked with exact integer arithmetic
-before pandas converts it, so no date is wrapped to the other end of the range
-and pandas 2 and 3 refuse the same rows. A local time that does not exist or is ambiguous at the
-1987–1988 daylight-saving changes (``1987-05-10 02:30``, ``1987-10-11 02:00``)
-raises ``ValueError`` naming the row position with that local time. KMA hours
-are placed on an hourly grid counted from the earliest row; a KMA time on the
-local hour that is not a whole number of hours after it (Seoul's offset moved
-by 30 minutes on 1954-03-21 and 1961-08-10) would fall off that grid, so it
-raises ``ValueError`` naming the row and its local time. A KMA answer in which
+fractional seconds, for example ``01:00:00.500``. The message about an
+unreadable time names the field it was read from (KMA ``tm``; for NIER the
+fields of the scheme, for example ``'msrDate' + 'msrTime'``), never the text
+written in it.
+
+Measurement times must lie in the supported window, from 1908-04-01 00:02:08
+Asia/Seoul (+08:30, 1908-03-31T15:32:08Z) inclusive to 2100-01-01 00:00
+Asia/Seoul (+09:00, 2099-12-31T15:00:00Z) exclusive. Before 1908-04-01
+00:02:08 Seoul kept local mean time, and its offset differs between time-zone
+databases (pytz, used by pandas 2: +08:28; zoneinfo, used by pandas 3:
++08:27:52), so a local time there cannot be placed at one instant
+consistently, and a cache written under one pandas would be read back seconds,
+or a day, apart under the other. From that instant on both use +08:30. The
+window is under 192 years, so every difference of two times in it fits in
+int64 nanoseconds. A time with an offset is compared by its UTC instant, a
+time without one by its written wall clock (``1908-04-01 00:00`` to
+``00:02:07`` are outside: Seoul's clocks moved from local mean time to +08:30
+there). The check uses exact integers from the written date, clock and offset
+before pandas converts anything, and a time outside the window is an
+unreadable row, named as above, on pandas 2 and 3 alike. The requested
+``start_date`` and ``end_date`` must lie from 1908-04-01 to 2099-12-31; a day
+outside is a ``ValueError`` naming the argument, raised before any request or
+cache lookup, so the first months of the Seoul station's record (1907-10 to
+1908-03) can no longer be requested.
+
+A local time that does not exist or is ambiguous where the Seoul offset changes
+(the 1987–1988 daylight-saving changes, ``1987-05-10 02:30``,
+``1987-10-11 02:00``) raises ``ValueError`` naming the row position with that
+local time.
+
+KMA hours are placed on an hourly grid counted from the earliest row,
+wherever it stands in the response; a KMA time on the local hour that is not a
+whole number of hours after it (Seoul's offset moved by 30 minutes on
+1954-03-21 and 1961-08-10) would fall off that grid, so it raises
+``ValueError`` naming the row and its local time. A KMA answer in which
 none of the rows has a ``tm`` time field raises ``ValueError`` saying so.
 Nothing is cached when a loader raises, and nothing is returned or cached when
 paging stopped at a repeated or unreadable time, even if the rows received so
 far would otherwise build a frame. A cache file is written under a temporary
 name in the cache directory and renamed when complete, so a write that fails
 part-way (a full disk) leaves no cache file behind and the next call fetches
-again. Cache files carry the format version in their name (``v9`` for KMA,
-``v11`` for NIER); files of earlier versions are never read, because they may
-hold answers the current checks refuse. They are written with UTC times and read
-back with their times parsed as ISO 8601 entry by entry and converted to
+again. Cache files carry the format version in their name (``v10`` for KMA,
+``v12`` for NIER); files of earlier versions are never read, because they may
+hold answers the current checks refuse (a v9 or v11 file may hold a time
+before the window placed by another time-zone database). The ``datetime``
+field holds each instant in UTC (``2023-12-31 15:00:00+00:00`` for 2024-01-01
+00:00 in Seoul); it is read back entry by entry as ISO 8601 and converted to
 Asia/Seoul, so fractional seconds survive the round trip.
 
 See the :doc:`../guides/user-guide` for the models and their results.

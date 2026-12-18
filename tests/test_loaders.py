@@ -489,7 +489,7 @@ def test_slash_dates_are_normalized_for_the_cache_and_the_request(kma_http, nier
     http = kma_http([kma_page([kma_item(0, 0.0, 0), kma_item(1, 1.0, 0)])])
     kma_loader.get_kma_weather_data("2024/01/01", "2024/01/02")
     assert (http.calls[0]["params"]["startDt"], http.calls[0]["params"]["endDt"]) == ("20240101", "20240102")
-    assert [p.name for p in tmp_path.glob("kma_*")] == ["kma_v9_108_2024-01-01_2024-01-02_gap3.0_nopos.csv"]
+    assert [p.name for p in tmp_path.glob("kma_*")] == ["kma_v10_108_2024-01-01_2024-01-02_gap3.0_nopos.csv"]
     kma_loader.get_kma_weather_data("2024-01-01", "20240102")
     assert len(http.calls) == 1
 
@@ -497,7 +497,7 @@ def test_slash_dates_are_normalized_for_the_cache_and_the_request(kma_http, nier
     nier_loader.get_nier_water_temp("2024/01/01", "2024/01/02")
     params = http_n.calls[0]["params"]
     assert (params["startDate"], params["endDate"]) == ("20240101000000", "20240102235959")
-    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v11_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
+    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v12_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
 
 
 def test_unparseable_date_is_a_value_error(kma_http):
@@ -2104,76 +2104,245 @@ def test_kma_v8_and_nier_v10_caches_are_not_reused(kma_http, nier_http, tmp_path
     assert nier["Ts_C"].tolist() == [10.0, 11.0, 12.0]
 
 
-# --------------------------------------------- times outside the nanosecond range
+# --------------------------------------------------------- the supported time window
+
+WINDOW_MESSAGE = (
+    r"missing or cannot be read at {rows} \(0-based positions in the response\); each needs a full date and "
+    r"time, .*inside the supported window from 1908-04-01 00:02:08 Asia/Seoul \(\+08:30, 1908-03-31T15:32:08Z\) "
+    r"inclusive to 2100-01-01 00:00 Asia/Seoul \(\+09:00, 2099-12-31T15:00:00Z\) exclusive"
+)
+FIELD = {"kma": "KMA field 'tm'", "nier": "NIER field 'msrDate'"}
+
+
+def refused_outside_the_window(name: str, rows: str) -> str:
+    """Return the pattern of the unreadable-row error naming the service field and ``rows`` (``row 0, 2``)."""
+    return re.escape(f"Measurement times in {FIELD[name]} are ") + WINDOW_MESSAGE.format(rows=re.escape(rows))
 
 
 @pytest.mark.parametrize(
-    "stamp",
+    ("day", "stamp", "utc"),
     [
-        "2262-04-11 23:06:33.709551616-09:00",
-        "2262-04-11 23:00-09:00",
-        "2262-04-11 23:00Z",
-        "1677-09-21 01:00",
-        "1677-09-21 01:00+09:00",
-        "1677-09-21 00:00-09:00",
-        "1677-09-21 00:12:43.145224192Z",
+        ("1908-04-01", "1908-03-31T15:32:08Z", "1908-03-31T15:32:08Z"),
+        ("1908-04-01", "1908-04-01 00:02:08", "1908-03-31T15:32:08Z"),
+        ("1908-04-01", "1908-03-31T15:32:07.999999999Z", None),
+        ("1908-04-01", "1908-04-01 00:02:07.999999999", None),
+        ("1908-04-01", "1908-04-01 00:00", None),
+        ("1908-04-01", "1908-03-31T15:32:00Z", None),
+        ("1908-04-01", "1908-03-31T15:30:00Z", None),
+        ("2099-12-31", "2099-12-31T14:59:59.999999999Z", "2099-12-31T14:59:59.999999999Z"),
+        ("2099-12-31", "2099-12-31 23:59:59.999999999", "2099-12-31T14:59:59.999999999Z"),
+        ("2099-12-31", "2099-12-31T15:00:00Z", None),
+        ("2099-12-31", "2100-01-01 00:00", None),
     ],
     ids=[
-        "utc-past-the-end-by-ns",
-        "utc-past-the-end",
-        "seoul-past-the-end",
-        "local-before-the-start",
-        "utc-before",
-        "written-before-the-start",
-        "one-ns-before-the-start",
+        "lower-bound-utc",
+        "lower-bound-local",
+        "1ns-before-lower-utc",
+        "1ns-before-lower-local",
+        "local-mean-time-gap-midnight",
+        "local-mean-time-15-32Z",
+        "local-mean-time-15-30Z",
+        "1ns-before-upper-utc",
+        "1ns-before-upper-local",
+        "upper-bound-utc",
+        "upper-bound-local",
     ],
 )
-def test_time_outside_the_nanosecond_range_is_an_unreadable_row_on_both_pandas(service, tmp_path, stamp):
-    """A time whose UTC instant or Seoul wall clock leaves the pandas range is refused naming row 0, never wrapped.
+def test_nier_window_edges_are_the_same_on_both_pandas(nier_http, tmp_path, day, stamp, utc):
+    """The lower bound (with or without an offset) loads and 1 ns before it is refused; the upper bound is refused.
 
-    Before, pandas 2.2.3 wrapped ``2262-04-11 23:06:33.709551616-09:00``
-    (and, for NIER, ``2262-04-11 23:00-09:00``) to 1677-09-21 17:00+08:28 in
-    the UTC conversion; the range check after it passed, and the reading was
-    returned and cached under 1677. ``2262-04-11 23:00Z`` and
-    ``1677-09-21 01:00`` raised ``OutOfBoundsDatetime`` without a row on
-    pandas 3. ``1677-09-21 00:00-09:00`` is 09:00 UTC, inside the range, but
-    is written before it: pandas 2 reads it as no time and pandas 3 as
-    09:00 UTC, so it is refused on both. The range is now checked with
-    integers before any conversion.
+    Before 1908-04-01 00:02:08 (+08:30, 1908-03-31T15:32:08Z) Seoul kept local
+    mean time, +08:28 in pandas 2 (pytz) and +08:27:52 in pandas 3
+    (zoneinfo). Before, ``1908-04-01 00:00`` loaded as 15:32:00Z on pandas 2
+    and was refused as a daylight-saving gap on pandas 3, and
+    ``1908-03-31T15:32:00Z`` fell on 1908-04-01 in pandas 2 and on 1908-03-31
+    in pandas 3. Every time on the refused side is now an unreadable row,
+    named with the field, on both.
+    """
+    http = nier_http([nier_page(time_rows("nier", [stamp]))], strict=True)
+    if utc is None:
+        with pytest.raises(ValueError, match=refused_outside_the_window("nier", "row 0")) as caught:
+            nier_loader.get_nier_water_temp(day, day)
+        assert type(caught.value) is ValueError
+        assert list(tmp_path.iterdir()) == []
+        assert len(http.calls) == 1
+        return
+    fresh = nier_loader.get_nier_water_temp(day, day)
+    cached = nier_loader.get_nier_water_temp(day, day)
+    assert list(fresh.index.tz_convert("UTC")) == [pd.Timestamp(utc)]
+    assert fresh.index[0].utcoffset() == pd.Timedelta(hours=8.5 if day < "2000" else 9)
+    assert_same_frame(cached, fresh)
+    assert len(http.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("day", "stamp", "outcome"),
+    [
+        ("1908-04-01", "1908-03-31T15:32:08Z", "off the hour"),
+        ("1908-04-01", "1908-04-01 00:02:08", "off the hour"),
+        ("1908-04-01", "1908-04-01 00:00", "outside"),
+        ("1908-04-01", "1908-04-01 01:00", "1908-03-31T16:30:00Z"),
+        ("2099-12-31", "2099-12-31 23:00", "2099-12-31T14:00:00Z"),
+        ("2099-12-31", "2099-12-31T15:00:00Z", "outside"),
+        ("2099-12-31", "2100-01-01 00:00", "outside"),
+    ],
+    ids=[
+        "lower-bound-utc",
+        "lower-bound-local",
+        "midnight-before-the-window",
+        "first-hour",
+        "last-hour",
+        "upper-bound-utc",
+        "upper-bound-local",
+    ],
+)
+def test_kma_window_edges_are_the_same_on_both_pandas(kma_http, tmp_path, day, stamp, outcome):
+    """KMA: the lower bound is not on the hour (refused alike), 01:00 is the first hour, 2100 is outside.
+
+    The off-the-hour message shows ``1908-04-01T00:02:08+08:30`` on both
+    pandas. Before, ``1908-04-01 00:00`` loaded on pandas 2 (+08:28) and was
+    refused as a daylight-saving gap on pandas 3.
+    """
+    http = kma_http([kma_page(time_rows("kma", [stamp]))], strict=True)
+    if outcome == "off the hour":
+        with pytest.raises(ValueError, match=re.escape("not on the hour at row 0 (1908-04-01T00:02:08+08:30)")):
+            kma_loader.get_kma_weather_data(day, day)
+    elif outcome == "outside":
+        with pytest.raises(ValueError, match=refused_outside_the_window("kma", "row 0")):
+            kma_loader.get_kma_weather_data(day, day)
+    else:
+        fresh = kma_loader.get_kma_weather_data(day, day)
+        assert list(fresh.index.tz_convert("UTC")) == [pd.Timestamp(outcome)]
+        assert_same_frame(kma_loader.get_kma_weather_data(day, day), fresh)
+        assert len(http.calls) == 1
+        return
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "named"),
+    [
+        ("1908-03-31", "1908-04-01", "start_date 1908-03-31"),
+        ("1907-12-01", "1907-12-01", "start_date 1907-12-01"),
+        ("1800-01-01", "2200-01-01", "start_date 1800-01-01"),
+        ("2099-12-31", "2100-01-01", "end_date 2100-01-01"),
+        ("1908-04-01", "1908/03/31", "end_date 1908-03-31"),
+    ],
+)
+def test_requested_day_outside_the_window_is_refused_before_any_request(service, tmp_path, start, end, named):
+    """A start or end day outside 1908-04-01 to 2099-12-31 is a ``ValueError`` naming the argument; nothing is asked.
+
+    Before, 1907-12-01 was requested and cached in UTC; pandas 3 read a
+    pandas 2 cache of its midnight back as 1907-11-30 23:59:52 with no
+    request, and the other way round as 1907-12-01 00:00:08.
+    """
+    name, load, _page, install = service
+    http = install([], strict=True)
+    with pytest.raises(ValueError, match=re.escape(f"{named} is outside the supported days 1908-04-01 to 2099-12-31")):
+        load(start, end, api_key="synthetic")
+    assert http.calls == []
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("day", "stamps", "rows", "gap"),
+    [
+        ("2000-01-01", ["1800-01-01 00:00Z", "2000-01-01 00:00Z", "2200-01-01 00:00Z"], "row 0, 2", float("inf")),
+        ("2000-01-01", ["1800-01-01 00:00Z", "2000-01-01 00:00Z", "2200-01-01 00:00Z"], "row 0, 2", 1e20),
+        ("2000-01-01", ["1800-01-01 00:00Z", "2000-01-01 00:00Z", "2200-01-01 00:00Z"], "row 0, 2", 3.0),
+        ("1909-01-01", ["1909-01-01 00:00", "2210-01-01 00:00"], "row 1", 3.0),
+        ("1913-01-01", ["1913-01-01 00:00", "2213-01-01 00:00"], "row 1", 3.0),
+        ("2024-01-01", ["1677-09-21 09:00"], "row 0", 3.0),
+        ("2024-01-01", ["1677-09-21 00:32:00Z"], "row 0", 3.0),
+        ("2024-01-01", ["1677-09-21 00:32:08Z"], "row 0", 3.0),
+        ("2024-01-01", ["1677-09-21 00:12:43.145224192Z"], "row 0", 3.0),
+        ("2024-01-01", ["2262-04-11 14:47:16.854775808Z"], "row 0", 3.0),
+        ("2024-01-01", ["2262-04-11 23:06:33.709551616-09:00"], "row 0", 3.0),
+        ("2024-01-01", ["2024-01-01 00:00", "2300-01-01 00:00"], "row 1", 3.0),
+    ],
+    ids=[
+        "1800-2000-2200-inf",
+        "1800-2000-2200-1e20",
+        "1800-2000-2200-3h",
+        "1909-2210",
+        "1913-2213",
+        "1677-local",
+        "1677-00-32-00Z",
+        "1677-00-32-08Z",
+        "1ns-before-pandas-min",
+        "1ns-past-seoul-pandas-max",
+        "1ns-past-utc-pandas-max",
+        "2300",
+    ],
+)
+def test_times_far_outside_the_window_are_refused_naming_the_rows(service, tmp_path, day, stamps, rows, gap):
+    """Times the reviews showed overflowing, wrapping or splitting by pandas version are unreadable rows on both.
+
+    The middle reading of 1800/2000/2200 is null. Before, NIER filled it
+    with 0 (between 10 and 20) at an unbounded limit, because the sum of the
+    two ~200-year distances overflowed int64 nanoseconds, and raised
+    ``OverflowError`` at 3 h; KMA refused 1913/2213 as off its hourly grid
+    (the difference overflowed), and the 1677 rows were read on pandas 3,
+    wrapped or raised ``OverflowError``/``OutOfBoundsDatetime`` (KMA with a
+    position). Every case is now a ``ValueError`` naming the field and rows,
+    with nothing cached.
     """
     name, load, page, install = service
-    http = install([page(time_rows(name, [stamp]), total=1)], strict=True)
-    with pytest.raises(ValueError, match=r"cannot be read at row 0 \(0-based.*nanosecond range") as caught:
-        load("1677-09-21", "1677-09-21")
+    items = time_rows(name, stamps)
+    if len(stamps) == 3:
+        items[1]["ta" if name == "kma" else "M38"] = None
+    http = install([page(items)], strict=True)
+    position = {"latitude": 37.5, "longitude": 127.0} if name == "kma" else {}
+    with pytest.raises(ValueError, match=refused_outside_the_window(name, rows)) as caught:
+        load(day, day, max_gap_hours=gap, **position)
     assert type(caught.value) is ValueError
     assert len(http.calls) == 1
     assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize(
-    "stamp", ["1677-09-22 00:00", "2262-04-10 00:00", "2262-04-11 08:00+09:00", "1677-09-21 00:12:43.145224193Z"]
+    ("first", "row", "fields"),
+    [
+        (
+            {"msrDate": "2024-01-01", "msrTime": "0"},
+            {"msrDate": "2300-01-01", "msrTime": "0"},
+            "fields 'msrDate' + 'msrTime'",
+        ),
+        (
+            {"MSR_DATE": "2024-01-01", "MSR_TIME": "0"},
+            {"MSR_DATE": "2300-01-01", "MSR_TIME": "0"},
+            "fields 'MSR_DATE' + 'MSR_TIME'",
+        ),
+        ({"MSR_DATE": "2024-01-01 00:00"}, {"MSR_DATE": "2300-01-01 00:00"}, "field 'MSR_DATE'"),
+        ({"msr_dt": "202401010000"}, {"msr_dt": "230001010000"}, "field 'msr_dt'"),
+    ],
+    ids=["msrDate-msrTime", "MSR_DATE-MSR_TIME", "MSR_DATE", "msr_dt"],
 )
-def test_times_inside_the_nanosecond_range_near_its_ends_still_load(service, stamp):
-    """The range check refuses only what pandas cannot hold: a day inside either end loads and caches.
+def test_nier_time_outside_the_window_names_the_fields_of_the_scheme(nier_http, tmp_path, first, row, fields):
+    """The message names the NIER fields the time was read from and row 1, never the text written in them."""
+    nier_http([nier_page([{**first, "M38": "1"}, {**row, "M38": "2"}])])
+    with pytest.raises(ValueError, match=re.escape(f"Measurement times in NIER {fields} are missing")) as caught:
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert "at row 1 (0-based" in str(caught.value) and "2300" not in str(caught.value)
+    assert list(tmp_path.iterdir()) == []
 
-    ``1677-09-21 00:12:43.145224193Z`` is the first instant pandas holds
-    (``Timestamp.min``); KMA refuses it only because it is not on the hour
-    (08:40:35 local in pandas 3, 08:40:43 in pandas 2, whose Seoul local mean
-    time is +08:28).
-    """
-    name, load, page, install = service
-    if name == "kma" and stamp.endswith("Z"):
-        install([page(time_rows(name, [stamp]))])
-        with pytest.raises(ValueError, match=r"not on the hour at row 0 \(1677-09-21T08:40:\d\d\.145224193"):
-            load(stamp[:10], stamp[:10])
-        return
-    install([page(time_rows(name, [stamp]))])
-    fresh = load(stamp[:10], stamp[:10])
-    cached = load(stamp[:10], stamp[:10])
-    assert len(fresh) == 1
-    written = pd.Timestamp(stamp)
-    assert fresh.index[0] == (written if written.tz is not None else written.tz_localize("Asia/Seoul"))
-    assert_same_frame(cached, fresh)
+
+def test_kma_v9_and_nier_v11_caches_are_not_reused(kma_http, nier_http, tmp_path):
+    """KMA v9 and NIER v11 files may hold a pre-1908 time placed by another time-zone database; never read."""
+    (tmp_path / "kma_v9_108_2024-01-01_2024-01-01_gap3.0_nopos.csv").write_text(
+        "datetime,T0_K,ghi,T0_missing,T0_filled,ghi_missing,ghi_night_assumed\n"
+        "2023-12-31 15:00:00+00:00,276.15,0.0,False,False,False,False\n"
+    )
+    (tmp_path / "nier_v11_S04005_2024-01-01_2024-01-01_gap3.0.csv").write_text(
+        "datetime,Ts_C,Ts_K,Ts_missing,Ts_filled\n2023-12-31 15:00:00+00:00,1.0,274.15,False,False\n"
+    )
+    http = kma_http([kma_page([kma_item(h, h + 10.0, 0) for h in range(3)])])
+    kma = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    http_n = nier_http([nier_page([nier_item(h, h + 10.0) for h in range(3)])])
+    nier = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert len(http.calls) == len(http_n.calls) == 1
+    assert kma["T0_K"].tolist() == pytest.approx([283.15, 284.15, 285.15])
+    assert nier["Ts_C"].tolist() == [10.0, 11.0, 12.0]
 
 
 # ----------------------------------------- weights at the far end of a long gap
@@ -2285,18 +2454,3 @@ def test_answer_whose_paging_stopped_early_is_refused_even_if_the_frame_builds(s
 
 
 # ------------------------------------------------------------ cache written in UTC
-
-
-def test_time_in_seouls_local_mean_time_is_read_back_from_the_cache(service):
-    """1907-12-01 00:00 (Seoul local mean time, +08:27:52 in pandas 3) is cached and read back.
-
-    The cache is written in UTC and converted back to Asia/Seoul on reading.
-    Before, pandas 3 wrote the offset with seconds, which is not ISO 8601
-    text the reader accepts, so every call after the first failed.
-    """
-    name, load, page, install = service
-    install([page(time_rows(name, ["1907-12-01 00:00", "1907-12-01 01:00"]))])
-    fresh = load("1907-12-01", "1907-12-01")
-    cached = load("1907-12-01", "1907-12-01")
-    assert len(fresh) == 2
-    assert_same_frame(cached, fresh)

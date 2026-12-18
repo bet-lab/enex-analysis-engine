@@ -67,7 +67,12 @@ CACHE_DIR = Path("00_data/.api_cache")
 # by 30 minutes (1954-03-21, 1961-08-10: off the hourly grid of the first row, dropped by the
 # reindex), hold a time wrapped from 2262 to 1677 by pandas 2's UTC conversion, or a fill whose
 # small weight at the far end of a long gap was lost to ``1 - w``; they are never read.
-CACHE_VERSION = "v9"
+# v10: files written by v9 may hold times before 1908-04-01 00:02:08 (Seoul's local mean time),
+# placed at an instant that depends on the time-zone database of the pandas that wrote them
+# (+08:28 or +08:27:52), so another pandas reads them back seconds or a day apart; they are never read.
+CACHE_VERSION = "v10"
+# The field every KMA row carries its measurement time in.
+TIME_FIELD = "tm"
 # MJ/m² accumulated over one hour to mean W/m²: one factor, applied once, so a large finite
 # reading is not pushed through an intermediate in J/m² that overflows.
 MJ_PER_HOUR_TO_W = cu.MJ2J * cu.s2h
@@ -155,7 +160,7 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
 
 def _times(items: list[dict]) -> pd.Series:
     """Return the raw ``tm`` value of each row (``None`` where a row has none), as the time column of an answer."""
-    return pd.Series([row.get("tm") for row in items], dtype=object)
+    return pd.Series([row.get(TIME_FIELD) for row in items], dtype=object)
 
 
 def _assume_night(index: pd.DatetimeIndex, latitude: float, longitude: float) -> np.ndarray:
@@ -217,7 +222,8 @@ def build_kma_frame(
     ------
     ValueError
         If no row has a ``tm`` field, no temperature was read at all, a time
-        is missing, is not a full date and time or cannot be placed (see
+        is missing, is not a full date and time, lies outside the supported
+        window or cannot be placed (the message names the field ``tm``; see
         :func:`~enex_analysis.external_api._quality.to_local_index`), a time
         is not on the hour (it would vanish from the hourly grid; the message
         names the row and the time with its fractional seconds), a time
@@ -234,11 +240,11 @@ def build_kma_frame(
     temperatures are missing (measured before filling).
     """
     df = pd.DataFrame(items)
-    if "tm" not in df.columns:
+    if TIME_FIELD not in df.columns:
         raise ValueError(
             f"KMA response: none of the {len(df)} rows has a 'tm' (measurement time) field; cannot place the readings."
         )
-    stamps = to_local_index(_times(items), TIMEZONE)
+    stamps = to_local_index(_times(items), TIMEZONE, f"KMA field '{TIME_FIELD}'")
     if days is not None:
         require_within_days(stamps, days, TIMEZONE, "KMA")
     off_grid = np.flatnonzero(
@@ -321,6 +327,12 @@ def get_kma_weather_data(
     start_date, end_date:
         First and last day, anything ``pandas.Timestamp`` accepts
         (``2024-01-01``, ``2024/01/01``, ...). Whole days are requested.
+        Both must lie from 1908-04-01 to 2099-12-31, the local days of the
+        supported window (:data:`~enex_analysis.external_api._quality.WINDOW_TEXT`):
+        before 1908-04-01 00:02:08 Seoul kept local mean time, whose offset
+        differs between time-zone databases (pytz +08:28, zoneinfo
+        +08:27:52), so pandas 2 and 3 would place its times apart; a day
+        outside is a ``ValueError`` naming the argument, before any request.
     stn_id:
         ASOS station number.
     api_key:
@@ -344,9 +356,10 @@ def get_kma_weather_data(
     including v3 files that may hold over-bridged gaps, v4 files that may hold
     unchecked values, v6 files that may hold a repeated page, completed
     times or rows outside the requested days, v7 files that may hold
-    collapsed repeated times or ``inf``, and v8 files that may have lost a
-    reading at a 30-minute offset change or hold a wrapped date, are not
-    reused) and may issue HTTP requests. On a cache hit no key is needed and nothing is requested.
+    collapsed repeated times or ``inf``, v8 files that may have lost a
+    reading at a 30-minute offset change or hold a wrapped date, and v9
+    files that may hold a time before the supported window placed by
+    another time-zone database, are not reused) and may issue HTTP requests. On a cache hit no key is needed and nothing is requested.
     The file is written to a temporary name and renamed when complete, so an
     interrupted write leaves no cache behind. Nothing is written when the
     answer is refused, nor when paging stopped at a repeated or unreadable

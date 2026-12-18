@@ -8,7 +8,6 @@ reconstructed so a caller can exclude them.
 from __future__ import annotations
 
 import datetime as dt
-import functools
 import os
 import re
 import tempfile
@@ -57,14 +56,20 @@ COMPACT_FORM = "YYYYMMDDHHMM (exactly twelve digits)"
 
 
 def normalize_day(value, label: str) -> str:
-    """Return ``value`` as an ISO calendar day ``YYYY-MM-DD``.
+    """Return ``value`` as an ISO calendar day ``YYYY-MM-DD`` inside the supported days.
 
     Accepts anything ``pandas.Timestamp`` parses (``2024-01-01``,
     ``2024/01/01``, ``20240101``, a ``datetime``). The result is safe in a file
     name and is the form both loaders build their request arguments from; the
-    services are queried by whole days, so a time of day is dropped. Pure.
+    services are queried by whole days, so a time of day is dropped. The day
+    must be one of the local days the supported window touches,
+    :data:`FIRST_DAY` to :data:`LAST_DAY` (see :data:`WINDOW_TEXT`); the
+    loaders call this before any request, so no service is asked for a day
+    outside it. On 1908-04-01 the times before 00:02:08 are refused row by
+    row. Pure.
 
-    Raises ``ValueError`` naming ``label`` when the value cannot be parsed.
+    Raises ``ValueError`` naming ``label`` when the value cannot be parsed or
+    lies outside those days.
     """
     try:
         stamp = pd.Timestamp(value)
@@ -72,7 +77,13 @@ def normalize_day(value, label: str) -> str:
         stamp = pd.NaT
     if pd.isna(stamp):
         raise ValueError(f"{label} {value!r} is not a date")
-    return stamp.strftime("%Y-%m-%d")
+    day = stamp.strftime("%Y-%m-%d")
+    if not FIRST_DAY <= day <= LAST_DAY:
+        raise ValueError(
+            f"{label} {day} is outside the supported days {FIRST_DAY} to {LAST_DAY}: measurement times must lie in "
+            f"the supported window, {WINDOW_TEXT}; nothing is requested."
+        )
+    return day
 
 
 def _iso_text(match: re.Match[str] | None) -> str:
@@ -113,31 +124,40 @@ def _row_text(raw, compact: bool) -> tuple[pd.Series, np.ndarray, str]:
     return matches.map(_iso_text), has_offset, TIME_FORMS
 
 
-# The ISO 8601 text :func:`_row_text` produces, split into its parts for the range check.
+# The ISO 8601 text :func:`_row_text` produces, split into its parts for the window check.
 _ISO_PARTS = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?")
-# The nanosecond range of pandas (Timestamp.min and Timestamp.max), as integers since the epoch (UTC).
-_NS_LOW = int(pd.Timestamp.min.value)
-_NS_HIGH = int(pd.Timestamp.max.value)
 _SECOND_NS = 1_000_000_000
 _EPOCH_ORDINAL = dt.date(1970, 1, 1).toordinal()
-# Far enough inside the range that a UTC offset (less than a day) cannot cross it.
-_EDGE_MARGIN_NS = 2 * 86_400 * _SECOND_NS
 
 
-@functools.lru_cache(maxsize=8)
-def _edge_offsets(timezone: str) -> tuple[int, int]:
-    """Return the UTC offset (ns) pandas itself applies in ``timezone`` near the low and the high end of its range.
+def _epoch_ns(year: int, month: int, day: int, hour: int = 0, minute: int = 0, second: int = 0) -> int:
+    """Return a calendar date and clock as exact nanoseconds since 1970-01-01 00:00 (no zone applied). Pure."""
+    days = dt.date(year, month, day).toordinal() - _EPOCH_ORDINAL
+    return (((days * 24 + hour) * 60 + minute) * 60 + second) * _SECOND_NS
 
-    Read from pandas two days inside each end, so it is the offset pandas
-    uses there (pandas 2 with pytz gives Seoul's local mean time as
-    +08:28, pandas 3 with zoneinfo as +08:27:52). Assumes no offset change
-    in the last two days at either end, true of ``Asia/Seoul``.
-    """
-    low, high = (
-        pd.Timestamp(value, tz="UTC").tz_convert(timezone).utcoffset()
-        for value in (_NS_LOW + _EDGE_MARGIN_NS, _NS_HIGH - _EDGE_MARGIN_NS)
-    )
-    return int(pd.Timedelta(low).value), int(pd.Timedelta(high).value)
+
+# The supported window of measurement times (Asia/Seoul), lower end inclusive, upper end exclusive.
+# Before 1908-04-01 00:02:08 (+08:30, 1908-03-31T15:32:08Z) Seoul kept local mean time, whose
+# offset differs between time-zone databases (pytz, used by pandas 2: +08:28; zoneinfo, used by
+# pandas 3: +08:27:52), so a written local time there cannot be placed at one instant
+# consistently: a cache written under one pandas would be read back seconds, or a day, apart under
+# the other. From that instant on both use +08:30. Ending at 2100-01-01 00:00 (+09:00,
+# 2099-12-31T15:00:00Z) keeps the window under 192 years, so every difference of two times inside
+# it fits in int64 nanoseconds. A time with an offset is compared by its UTC instant, a time
+# without one by its written wall clock (the first Seoul wall clock under +08:30 is 00:02:08, the
+# minutes before it do not exist in either database).
+WINDOW_START_UTC_NS = _epoch_ns(1908, 3, 31, 15, 32, 8)
+WINDOW_END_UTC_NS = _epoch_ns(2099, 12, 31, 15)
+WINDOW_START_WALL_NS = _epoch_ns(1908, 4, 1, 0, 2, 8)
+WINDOW_END_WALL_NS = _epoch_ns(2100, 1, 1)
+WINDOW_TIMEZONE = "Asia/Seoul"
+WINDOW_TEXT = (
+    "from 1908-04-01 00:02:08 Asia/Seoul (+08:30, 1908-03-31T15:32:08Z) inclusive "
+    "to 2100-01-01 00:00 Asia/Seoul (+09:00, 2099-12-31T15:00:00Z) exclusive"
+)
+# The local days the window touches, as ISO text (compared as text: same fixed-width form).
+FIRST_DAY = "1908-04-01"
+LAST_DAY = "2099-12-31"
 
 
 def _wall_and_offset(text: str) -> tuple[int, int | None] | None:
@@ -166,40 +186,29 @@ def _wall_and_offset(text: str) -> tuple[int, int | None] | None:
     return wall, (-1 if offset[0] == "-" else 1) * minutes * 60 * _SECOND_NS
 
 
-def _representable(iso: pd.Series, timezone: str) -> np.ndarray:
-    """Return ``True`` for each row whose time pandas can hold exactly, ``False`` for one outside its range.
+def _inside_window(iso: pd.Series) -> np.ndarray:
+    """Return ``True`` for each row whose time lies in the supported window (:data:`WINDOW_TEXT`).
 
-    A row is representable when the time as written, its UTC instant and its
-    wall-clock time in ``timezone`` all lie in the nanosecond range of
-    pandas (1677-09-21 00:12:43.145224193 to 2262-04-11 23:47:16.854775807,
-    as integers since the epoch). Computed with exact integers from the
-    date, clock and offset before any pandas conversion, because pandas 2
-    wraps an instant that leaves the range during the UTC conversion (to
-    1677) and pandas 3 raises ``OutOfBoundsDatetime`` without a row. Text
-    that is not a valid time is left to the parser (``True``). Pure.
+    Computed with exact integers from the written date, clock and offset
+    before any pandas conversion: a time with an offset by its UTC instant
+    (:data:`WINDOW_START_UTC_NS` inclusive to :data:`WINDOW_END_UTC_NS`
+    exclusive), a time without one by its written wall clock
+    (:data:`WINDOW_START_WALL_NS` to :data:`WINDOW_END_WALL_NS`). Text that is
+    not a valid date and time (``""``, a date that does not exist) is
+    ``False``; the row is unreadable either way. Pure.
     """
-    low_offset, high_offset = _edge_offsets(timezone)
 
     def inside(text: str) -> bool:
         parts = _wall_and_offset(text) if text else None
         if parts is None:
-            return True
+            return False
         wall, offset = parts
-        utc = wall - (offset if offset is not None else (low_offset if wall < 0 else high_offset))
-        local = utc + (low_offset if utc < 0 else high_offset)
-        return all(_NS_LOW <= value <= _NS_HIGH for value in (wall, utc, local))
+        if offset is None:
+            return WINDOW_START_WALL_NS <= wall < WINDOW_END_WALL_NS
+        return WINDOW_START_UTC_NS <= wall - offset < WINDOW_END_UTC_NS
 
     result: np.ndarray = np.fromiter((inside(text) for text in iso), dtype=bool, count=len(iso))
     return result
-
-
-def _nanoseconds(parsed) -> pd.DatetimeIndex:
-    """Return parsed times in nanoseconds, with ``NaT`` for a time outside the nanosecond range."""
-    index = pd.DatetimeIndex(parsed)
-    inside = index.isna() | (
-        (index >= pd.Timestamp.min.tz_localize(index.tz)) & (index <= pd.Timestamp.max.tz_localize(index.tz))
-    )
-    return index.where(inside).as_unit("ns")
 
 
 def _place_rows(iso: pd.Series, has_offset: np.ndarray, timezone: str):
@@ -212,12 +221,18 @@ def _place_rows(iso: pd.Series, has_offset: np.ndarray, timezone: str):
     ``unread`` marks the rows without a readable time; ``naive`` holds the
     wall-clock time of each row without an offset (``NaT`` elsewhere), so the
     local times that cannot be placed can be named. A time outside the
-    nanosecond range of pandas, in UTC or in ``timezone``
-    (:func:`_representable`), is unread before pandas converts it. Pure.
+    supported window (:func:`_inside_window`) is unread before pandas
+    converts it, so pandas only ever sees times it holds in nanoseconds and
+    places identically under pytz and zoneinfo. The window is defined for
+    ``Asia/Seoul`` (:data:`WINDOW_TIMEZONE`); another ``timezone`` raises
+    ``ValueError``. Pure.
     """
-    iso = iso.where(_representable(iso, timezone), "")
-    aware = _nanoseconds(pd.to_datetime(iso.where(has_offset, ""), utc=True, format="ISO8601", errors="coerce"))
-    naive = _nanoseconds(pd.to_datetime(iso.where(~has_offset, ""), format="ISO8601", errors="coerce"))
+    if timezone != WINDOW_TIMEZONE:
+        raise ValueError(f"the supported window is defined for {WINDOW_TIMEZONE}, not {timezone}")
+    iso = iso.where(_inside_window(iso), "")
+    aware = pd.DatetimeIndex(pd.to_datetime(iso.where(has_offset, ""), utc=True, format="ISO8601", errors="coerce"))
+    naive = pd.DatetimeIndex(pd.to_datetime(iso.where(~has_offset, ""), format="ISO8601", errors="coerce"))
+    aware, naive = aware.as_unit("ns"), naive.as_unit("ns")
     local = naive.tz_localize(timezone, ambiguous="NaT", nonexistent="NaT")
     instants = pd.DatetimeIndex(pd.Series(local).where(~has_offset, pd.Series(aware.tz_convert(timezone))))
     unread = (iso == "").to_numpy() | np.where(has_offset, aware.isna(), naive.isna())
@@ -228,7 +243,8 @@ def measurement_instants(raw, timezone: str, compact: bool = False) -> pd.Dateti
     """Return each row's measurement time as :func:`to_local_index` reads it, or ``NaT`` where it cannot.
 
     The same text rules and conversion as :func:`to_local_index`, applied to
-    every row on its own: a row that is missing, not a full date and time, or
+    every row on its own: a row that is missing, not a full date and time,
+    outside the supported window (:data:`WINDOW_TEXT`), or
     a local time that does not exist or is ambiguous in ``timezone`` gives
     ``NaT`` instead of an error, and rows with and without an offset may be
     mixed. The loaders use it while pages are still arriving, to see whether
@@ -247,45 +263,53 @@ def instant_keys(instants: pd.DatetimeIndex) -> list[int | None]:
     return [None if absent else int(value) for value, absent in zip(index.asi8, index.isna(), strict=True)]
 
 
-def to_local_index(raw, timezone: str, compact: bool = False) -> pd.DatetimeIndex:
+def to_local_index(raw, timezone: str, source: str, compact: bool = False) -> pd.DatetimeIndex:
     """Parse measurement times into a ``timezone``-aware, nanosecond ``DatetimeIndex``.
 
     Every time must be a full date and clock time in one of the forms of
     :data:`TIME_FORMS` (or, with ``compact=True``, exactly twelve digits
-    ``YYYYMMDDHHMM``, :data:`COMPACT_FORM`); each row is matched, rewritten
-    and parsed on its own as ISO 8601, so rows may differ in fraction and offset spelling. Times that carry
-    a UTC offset (``+09:00``, ``Z``) are converted to ``timezone``; times
-    without one are read as local wall-clock times of ``timezone``. Each row
-    gets the instant :func:`measurement_instants` gives it. Pure function.
+    ``YYYYMMDDHHMM``, :data:`COMPACT_FORM`) inside the supported window
+    (:data:`WINDOW_TEXT`); each row is matched, rewritten and parsed on its
+    own as ISO 8601, so rows may differ in fraction and offset spelling.
+    Times that carry a UTC offset (``+09:00``, ``Z``) are converted to
+    ``timezone``; times without one are read as local wall-clock times of
+    ``timezone``. Each row gets the instant :func:`measurement_instants` gives
+    it. ``source`` names where the times were read from (``"KMA field 'tm'"``)
+    and is put into the messages. Pure function.
 
     Raises
     ------
     ValueError
         If a time is missing (``None``, NaN, blank), is not a full date and
         time (a clock alone, a date alone, a bare hour), cannot be parsed, or
-        lies outside the nanosecond range of pandas in UTC or in ``timezone``
-        (the message names the row positions, not the text), the column mixes
-        times with and without an offset, or a local time does not exist or is
-        ambiguous in ``timezone`` (the 1987–1988 Korean daylight-saving
-        changes; the message names the row positions with those times). No row is dropped, no date or
-        clock is supplied, and no guess is made about which offset was meant.
+        lies outside the supported window (the message names ``source``, the
+        window and the row positions, not the text), the column mixes times
+        with and without an offset, or a local time does not exist or is
+        ambiguous in ``timezone`` (where its UTC offset changed: the
+        1987–1988 daylight-saving changes, the 30-minute changes of 1954 and
+        1961; the message names the row positions with those times). No row
+        is dropped, no date or clock is supplied, and no guess is made about
+        which offset was meant.
     """
     iso, has_offset, forms = _row_text(raw, compact)
     instants, unread, naive = _place_rows(iso, has_offset, timezone)
     unread_rows = np.flatnonzero(unread)
     if len(unread_rows):
         raise ValueError(
-            f"Measurement times are missing or cannot be read at {_rows_named(unread_rows)} (0-based positions in "
-            f"the response); each needs a full date and time, {forms}, inside the nanosecond range of pandas "
-            "(1677-09-21 to 2262-04-11, in UTC and in local time); no row is dropped."
+            f"Measurement times in {source} are missing or cannot be read at {_rows_named(unread_rows)} (0-based "
+            f"positions in the response); each needs a full date and time, {forms}, inside the supported window "
+            f"{WINDOW_TEXT}; no row is dropped."
         )
     if has_offset.any() and not has_offset.all():
-        raise ValueError("Measurement times mix values with and without a UTC offset; cannot place them in time.")
+        raise ValueError(
+            f"Measurement times in {source} mix values with and without a UTC offset; cannot place them in time."
+        )
     unplaceable = np.flatnonzero(instants.isna() & naive.notna())
     if len(unplaceable):
         shown = ", ".join(f"row {i} ({naive[i]})" for i in unplaceable[:5])
         raise ValueError(
-            f"Local times that do not exist or are ambiguous in {timezone} (daylight-saving change) at {shown}"
+            f"Local times in {source} that do not exist or are ambiguous in {timezone} (its UTC offset changes "
+            f"there, e.g. at a daylight-saving change) at {shown}"
             + (f" and {len(unplaceable) - 5} more" if len(unplaceable) > 5 else "")
             + " (0-based positions in the response, with the local time of each); no row is dropped."
         )
@@ -356,9 +380,10 @@ def write_cache_atomically(frame: pd.DataFrame, path: Path) -> None:
     the temporary file is removed and the error is raised; no partial cache
     is ever left under the final name, and no temporary file is left beside it.
     A zone-aware ``DatetimeIndex`` is written in UTC (``+00:00``), which
-    :func:`read_cached_frame` converts back to the zone: offsets with
-    seconds (Seoul's local mean time before 1908 is +08:27:52 in pandas 3)
-    are not ISO 8601 text that the reader could parse.
+    :func:`read_cached_frame` converts back to the zone, so the file holds
+    instants, not local times whose offset depends on the time-zone database
+    (offsets with seconds, such as Seoul's local mean time +08:27:52 in
+    pandas 3, are not even ISO 8601 text the reader could parse).
     """
     path = Path(path)
     if isinstance(frame.index, pd.DatetimeIndex) and frame.index.tz is not None:

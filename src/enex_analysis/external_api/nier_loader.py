@@ -72,7 +72,11 @@ CACHE_DIR = Path("00_data/.api_cache")
 # v11: files written by v10 may hold a time wrapped from 2262 to 1677 by pandas 2's UTC
 # conversion, or a fill whose small weight at the far end of a long gap was lost to ``1 - w``
 # (1.0 where 0.0 belongs); they are never read.
-CACHE_VERSION = "v11"
+# v12: files written by v11 may hold times before 1908-04-01 00:02:08 (Seoul's local mean time),
+# placed at an instant that depends on the time-zone database of the pandas that wrote them
+# (+08:28 or +08:27:52), or a fill of 0 between observations so far apart that the sum of the
+# two distances overflowed int64 nanoseconds; they are never read.
+CACHE_VERSION = "v12"
 # The measurement-time layouts the service is known to use, as (fields, how they are read).
 # An answer must use exactly one of them; any other field (``updateTime``, ...) is ignored.
 TIME_SCHEMES: tuple[tuple[tuple[str, ...], str], ...] = (
@@ -236,8 +240,11 @@ def _time_text(items: list[dict], fields: tuple[str, ...]) -> pd.Series:
 
 def _read_times(items: list[dict], fields: tuple[str, ...], strict: bool) -> pd.DatetimeIndex:
     """Read the measurement times of ``items`` under the scheme ``fields``: strictly, or ``NaT`` where unreadable."""
-    reader = to_local_index if strict else measurement_instants
-    return reader(_time_text(items, fields), TIMEZONE, compact=fields == ("msr_dt",))
+    text, compact = _time_text(items, fields), fields == ("msr_dt",)
+    if strict:
+        source = "NIER field" + ("s " if len(fields) > 1 else " ") + " + ".join(f"'{field}'" for field in fields)
+        return to_local_index(text, TIMEZONE, source, compact=compact)
+    return measurement_instants(text, TIMEZONE, compact=compact)
 
 
 def _page_instants(rows: list[dict]) -> list[int | None]:
@@ -276,8 +283,10 @@ def _parse_timestamps(items: list[dict]) -> pd.DatetimeIndex:
     scheme (named with the row positions), a date or hour field is missing
     or blank (checked separately, before they are joined, and named with the
     row positions), a time is not a full date and time (a clock or a date
-    alone is never completed), or a time cannot be placed (see
-    :func:`~enex_analysis.external_api._quality.to_local_index`).
+    alone is never completed), a time lies outside the supported window, or
+    a time cannot be placed (see
+    :func:`~enex_analysis.external_api._quality.to_local_index`; the message
+    names the fields of the scheme, e.g. ``'msrDate' + 'msrTime'``).
     """
     fields = _time_scheme(_field_names(items))
     for field in fields:
@@ -334,7 +343,8 @@ def build_nier_frame(
         on the row objects, so an absent field is not read as a missing
         reading), every reading is missing, the answer does not use exactly one
         time scheme, a date or hour field is blank, a time is missing, is not
-        a full date and time or cannot be placed, a time occurs more than once
+        a full date and time, lies outside the supported window or cannot be
+        placed (the message names the scheme's fields), a time occurs more than once
         (see :func:`~enex_analysis.external_api._quality.require_unique_times`),
         or, with ``days``, a time lies outside the requested days.
 
@@ -386,6 +396,12 @@ def get_nier_water_temp(
     start_date, end_date:
         First and last day, anything ``pandas.Timestamp`` accepts
         (``2024-01-01``, ``2024/01/01``, ...). Whole days are requested.
+        Both must lie from 1908-04-01 to 2099-12-31, the local days of the
+        supported window (:data:`~enex_analysis.external_api._quality.WINDOW_TEXT`):
+        before 1908-04-01 00:02:08 Seoul kept local mean time, whose offset
+        differs between time-zone databases (pytz +08:28, zoneinfo
+        +08:27:52), so pandas 2 and 3 would place its times apart; a day
+        outside is a ``ValueError`` naming the argument, before any request.
     station_code:
         NIER site id.
     api_key:
@@ -411,7 +427,9 @@ def get_nier_water_temp(
     collapsed repeated times or ``inf``, and v9 files that may hold a row
     without the temperature field filled by interpolation or a sub-second
     fill weighted by an earlier row, and v10 files that may hold a wrapped
-    date or a fill that lost the small weight of a long gap, are not
+    date or a fill that lost the small weight of a long gap, and v11 files
+    that may hold a time before the supported window placed by another
+    time-zone database or a fill of 0 across an overflowing span, are not
     reused) and may issue HTTP
     requests. On a cache hit no key is needed and nothing is requested. The
     file is written to a temporary name and renamed when complete, so an
