@@ -551,14 +551,16 @@ def window_hours(name: str, windows: Sequence[tuple[float, float]]) -> list[tupl
         message names ``name`` and the window index (``on_schedule[1] start
         hour must be a real number``).
     """
-    out = []
-    for i, window in enumerate(windows):
-        try:
-            a, b = window
-        except (TypeError, ValueError):
-            raise ValueError(f"{name}[{i}] must be a (start hour, end hour) pair, got {window!r}") from None
-        out.append((real_number(f"{name}[{i}] start hour", a), real_number(f"{name}[{i}] end hour", b)))
-    return out
+    return [_window_pair(name, i, window) for i, window in enumerate(windows)]
+
+
+def _window_pair(name: str, i: int, window: Any) -> tuple[float, float]:
+    """Window ``i`` of ``name`` as two Python floats, checked as :func:`window_hours` describes."""
+    try:
+        a, b = window
+    except (TypeError, ValueError):
+        raise ValueError(f"{name}[{i}] must be a (start hour, end hour) pair, got {window!r}") from None
+    return real_number(f"{name}[{i}] start hour", a), real_number(f"{name}[{i}] end hour", b)
 
 
 def check_hour_windows(name: str, windows: Sequence[tuple[float, float]]) -> None:
@@ -572,9 +574,11 @@ def check_hour_windows(name: str, windows: Sequence[tuple[float, float]]) -> Non
     ValueError
         If a window is not a pair of finite real hours (the type is checked
         before the conversion, :func:`window_hours`); the message names
-        ``name`` and the window index.
+        ``name`` and the index of the first offending window, whatever is
+        wrong with it.
     """
-    for i, (a, b) in enumerate(window_hours(name, windows)):
+    for i, window in enumerate(windows):
+        a, b = _window_pair(name, i, window)
         if not (math.isfinite(a) and math.isfinite(b)):
             raise ValueError(f"{name}[{i}] hours must be finite, got ({a}, {b})")
 
@@ -651,7 +655,8 @@ def determine_heat_source_on_off(
     lies a round-off below ``T_upper`` counts as reaching it.  Every number
     is checked as given and compared as its Python float
     (:func:`real_number`): a NumPy ``float16`` bound of 50 °C would round
-    50.01 °C down to it.  No side effects.
+    50.01 °C down to it.  The hour and the windows are checked in every
+    state, not only when the hysteresis asks for heat.  No side effects.
 
     Raises
     ------
@@ -662,18 +667,32 @@ def determine_heat_source_on_off(
     T_tank_w_C = real_number("T_tank_w_C", T_tank_w_C)
     T_lower = real_number("T_lower", T_lower)
     T_upper = real_number("T_upper", T_upper)
+    scheduled = check_hp_schedule_active(hour_of_day, on_schedule)
     if T_tank_w_C <= T_lower + THERMOSTAT_TOL_K:
         is_on: bool = True
     elif T_tank_w_C >= T_upper - THERMOSTAT_TOL_K:
         is_on = False
     else:
         is_on = is_on_prev
-    return is_on and check_hp_schedule_active(hour_of_day, on_schedule)
+    return is_on and scheduled
 
 
 # ------------------------------------------------------------------
 # Tank description and makeup policy
 # ------------------------------------------------------------------
+
+
+def positive_step(name: str, dt: float) -> float:
+    """``dt`` [s] itself if it is finite and positive (every step balance divides by it).
+
+    Raises
+    ------
+    ValueError
+        If ``dt`` is zero, negative or not finite (the message names ``name``).
+    """
+    if not (math.isfinite(dt) and dt > 0):
+        raise ValueError(f"{name} must be finite and positive, got {dt}")
+    return dt
 
 
 def _store_float_fields(obj: Any, names: Sequence[str], optional: Sequence[str] = ()) -> None:
@@ -857,13 +876,14 @@ class MakeupPlan:
         Raises
         ------
         ValueError
-            If an argument is not a real number (the message names it).
+            If an argument is not a real number (the message names it), or
+            ``dt`` is not finite and positive.
         """
         return self._inflow(
             real_number("dV_out", dV_out),
             real_number("level0", level0),
             real_number("V_full", V_full),
-            real_number("dt", dt),
+            positive_step("dt", real_number("dt", dt)),
         )
 
     def _inflow(self, dV_out: float, level0: float, V_full: float, dt: float) -> float:
@@ -883,13 +903,14 @@ class MakeupPlan:
         Raises
         ------
         ValueError
-            If an argument is not a real number (the message names it).
+            If an argument is not a real number (the message names it), or
+            ``dt`` is not finite and positive.
         """
         return self._outflow_capacity(
             real_number("level0", level0),
             real_number("level_min", level_min),
             real_number("V_full", V_full),
-            real_number("dt", dt),
+            positive_step("dt", real_number("dt", dt)),
         )
 
     def _outflow_capacity(self, level0: float, level_min: float, V_full: float, dt: float) -> float:
@@ -968,8 +989,8 @@ class TankStepInputs:
     ------
     ValueError
         If a number is not a real number (checked as given; the numbers are
-        stored as Python floats before any check reads them), the makeup is
-        colder than the valve bypass while the valve can mix
+        stored as Python floats before any check reads them), ``dt`` is not
+        finite and positive, the makeup is colder than the valve bypass while the valve can mix
         (:func:`check_makeup_against_bypass`), or more than one subsystem
         overrides the makeup inlet temperature (see :func:`inlet_override_owner`).
     """
@@ -987,11 +1008,12 @@ class TankStepInputs:
     sub_states: dict
 
     def __post_init__(self) -> None:
-        """Store the numbers as Python floats, then reject makeup colder than the bypass and two inlet overrides."""
+        """Store the numbers as Python floats, then check the step width, the makeup against the bypass and the overrides."""
         _store_float_fields(
             self,
             ("T_start_K", "level_start", "dt", "dV_mix_req", "T_sup_K", "T_makeup_K", "T_mix_target_K", "T_amb_K"),
         )
+        positive_step("dt", self.dt)
         check_makeup_against_bypass(self.T_sup_K, self.T_makeup_K, self.T_mix_target_K)
         inlet_override_owner(self.sub_states)
 
