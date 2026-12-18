@@ -1,4 +1,5 @@
 import math
+import sys
 from dataclasses import dataclass
 
 import numpy as np
@@ -82,6 +83,38 @@ _RUN_OUTPUTS = (
     "V",
     "K_cond",
 )
+
+
+def _series_conductance(a, b):
+    """``a*b/(a + b)`` [W/K] for positive finite ``a``, ``b`` with a finite sum, without forming ``a*b``.
+
+    ``min(a, b) * (max(a, b)/(a + b))``: the second factor is in [0.5, 1] (rounded, at most 1, since ``a + b`` rounds
+    to at least the larger term), so the product is at most ``min(a, b)`` and underflows only where the value is
+    below the smallest float64.  ``a * (b/(a + b))`` lost it whenever ``b/(a + b)`` underflowed first: at ``a =
+    1.56e305`` W/K and ``b = 6.4e-20`` W/K the ratio 4.1e-325 rounds to 0 although the conductance is 6.4e-20 W/K.
+    """
+    small, large = (a, b) if a <= b else (b, a)
+    return small * (large / (a + b))
+
+
+def _conduction_share(b, power, total):
+    """``b*power/total`` [W], the share ``w*E_heater`` of the input that a step conducts, ``w = b/total``.
+
+    ``total = a + b >= b``, so ``w`` is at most 1.  When ``w`` is a normal float64 its rounding is relative and ``w *
+    power`` is at most ``power``.  Below the smallest normal float ``w`` keeps few or no digits (``k = epsilon_hs =
+    1e-21`` with ``dt = 1e-301`` s rounded it to the smallest subnormal and put the first surface 0.0115 K high), and
+    neither ``b*power`` nor ``power/total`` underflows or overflows only with the value (``power/total`` overflows
+    for ``power = 1e300`` W over ``total = 3e-10`` W/K), so the value is assembled from the mantissas and binary
+    exponents of the three numbers and scaled once.  Then ``b/total`` is below 2.3e-308 and the value below 4.2 W:
+    it cannot overflow, and :func:`math.ldexp` rounds it into the subnormal range only where it is that small.
+    """
+    w = b / total
+    if w >= sys.float_info.min:
+        return w * power
+    b_mantissa, b_exponent = math.frexp(b)
+    power_mantissa, power_exponent = math.frexp(power)
+    total_mantissa, total_exponent = math.frexp(total)
+    return math.ldexp(b_mantissa * power_mantissa / total_mantissa, b_exponent + power_exponent - total_exponent)
 
 
 def _trial_point(T_hs, who, lower, upper):
@@ -379,7 +412,11 @@ class ElectricHeater:
         not close, the message gives it at the final body temperature, says
         that closure then depends on rounding, and gives the step at which it
         equals the tolerance at that spacing (the spacing doubles where the body
-        crosses a power of two).  It is a diagnostic, not a verdict.  Of the 16
+        crosses a power of two), or says that step is beyond float64.  It is a
+        diagnostic, not a verdict.  Below about 2.5e-317 W the tolerance
+        ``1e-7 * E_heater`` rounds to 0, and the message says so and gives no
+        step (``E_heater = 1e-318`` W divided by it and ended in the
+        :class:`ValueError` of the balance).  Of the 16
         steps tried from 1e-5 s to 1e12 s with the default body, 1 mW, 3 mW and
         10 mW each solve at the 12 from 3 s to 1e12 s and fail at the 3 below 1
         s (1e-5 s, 1e-3 s and 0.1 s), where the body balance does not close (a
@@ -442,8 +479,14 @@ class ElectricHeater:
         body_tolerance = _BODY_RTOL * self.E_heater
         steady_tolerance = _STORAGE_RTOL * self.E_heater
         head = f"ElectricHeater: did not reach steady state within {_MAX_STEPS} steps of dt = {self.dt} s: "
+        # |Q_st| / E_heater overflows for a power near the smallest float64 (5e-11 W stored of 1e-315 W).
+        stored = (
+            f"{storage_ratio:.3g} of E_heater"
+            if math.isfinite(storage_ratio)
+            else f"{abs(self.Q_st):.3g} W, beyond float64 as a fraction of E_heater"
+        )
         residuals = (
-            f"stored power {storage_ratio:.3g} of E_heater (limit {_STORAGE_RTOL}), steady surface balance "
+            f"stored power {stored} (limit {_STORAGE_RTOL}), steady surface balance "
             f"residual {steady_residual:.3g} W (limit {steady_tolerance:.3g} W), body energy balance residual "
             f"|E_heater - Q_st - Q_cond| = {body_residual:.3g} W (limit {body_tolerance:.3g} W)"
         )
@@ -453,13 +496,27 @@ class ElectricHeater:
         # spacing is that of the final body temperature; it doubles where the body crosses a power of two.
         spacing = math.ulp(self.T_hb)
         shift = a * spacing
+        if body_tolerance == 0:
+            # 1e-7 * E_heater below half the smallest subnormal: no residual but an exact 0 meets it, and no step
+            # length brings the sensitivity down to it.
+            return (
+                f"{head}{residuals}; the body balance limit {_BODY_RTOL} * E_heater = {_BODY_RTOL} * "
+                f"{self.E_heater!r} W rounds to 0 in float64, so this power has no representable limit and the body "
+                f"balance can close only exactly (one float64 spacing of the body temperature moves the stored power "
+                f"by C*V/dt * ulp(T_hb) = {shift:.3g} W)"
+            )
         if body_residual > body_tolerance and shift > body_tolerance:
+            equal_step = a * self.dt * spacing / body_tolerance
+            where = (
+                f"equals the limit at dt = {equal_step:.3g} s at this spacing"
+                if math.isfinite(equal_step)
+                else "would equal the limit only at a dt beyond the float64 range"
+            )
             return (
                 f"{head}{residuals}; one float64 spacing of the body temperature ({spacing:.3g} K at "
                 f"{self.T_hb:.6g} K) moves the stored power C*V/dt * (T_hb - T_hb_old) by C*V/dt * ulp(T_hb) = "
                 f"{shift:.3g} W, above the limit, so whether the body balance closes depends on rounding; that "
-                f"sensitivity falls as 1/dt and equals the limit at dt = {a * self.dt * spacing / body_tolerance:.3g} s "
-                "at this spacing"
+                f"sensitivity falls as 1/dt and {where}"
             )
         if storage_ratio <= _STORAGE_RTOL and abs(steady_residual) <= steady_tolerance:
             return (
@@ -576,18 +633,19 @@ class ElectricHeater:
         ``w*E_heater + a*w*(T_hb_old - T_hs)`` with ``w = b/(a + b)`` in [0, 1]: multiplying the rounded body
         temperature by ``b`` adds ``b*ulp(T_hb)`` of noise, and at ``k = 1.66e18`` W/mK (``b = 1.06e21`` W/K) that
         noise turned the residual negative at both ends of the first bracket although its root is at 293.7588867833
-        K.  ``a*w`` is never larger than ``a`` or ``b``, so no product of ``a`` and ``b`` is formed, ``w*E_heater``
-        is at most ``E_heater``, and ``a*w*|T_hb_old - T_hs|`` is at most the larger of ``a*T_hb_old`` and
-        ``b*T_hs``: wherever the storage and conduction terms of the body balance are finite, so is the conduction
-        heat.
+        K.  The two products are formed so that each underflows only with its value (:func:`_series_conductance`,
+        :func:`_conduction_share`): computing ``w`` first lost both when it fell below the smallest float64 (``dt =
+        1e-301`` s with ``k = epsilon_hs = 1e-22`` stored the first surface at 288.15 K with no conduction heat
+        instead of 293.0814 K).  ``a*w`` is never larger than ``a`` or ``b``, so no product of ``a`` and ``b`` is
+        formed, ``w*E_heater`` is at most ``E_heater``, and ``a*w*|T_hb_old - T_hs|`` is at most the larger of
+        ``a*T_hb_old`` and ``b*T_hs``: wherever the storage and conduction terms of the body balance are finite, so
+        is the conduction heat.
         """
         stored = a * T_hb_old
         conducted = b * T_hs
         numerator = self.E_heater + stored + conducted
         T_hb = numerator / (a + b)
-        w = b / (a + b)
-        aw = a * w
-        q_cond = w * self.E_heater + aw * (T_hb_old - T_hs)
+        q_cond = _conduction_share(b, self.E_heater, a + b) + _series_conductance(a, b) * (T_hb_old - T_hs)
         q_conv = self.A * self.h_cp * (T_hs - self.T_a_room_K)
         try:
             q_net = net_radiation(T_hs)
@@ -617,7 +675,8 @@ class ElectricHeater:
             ),
             (
                 "the conduction heat w*E_heater + C*V/dt*w * (T_hb_old - T_hs) with w = A*K_cond/(C*V/dt + A*K_cond)",
-                f"{b / (a + b)!r} * {self.E_heater!r} W + {a * (b / (a + b))!r} W/K * ({T_hb_old!r} K - {T_hs!r} K)",
+                f"{_conduction_share(b, self.E_heater, a + b)!r} W + {_series_conductance(a, b)!r} W/K * "
+                f"({T_hb_old!r} K - {T_hs!r} K)",
                 q_cond,
                 body,
             ),

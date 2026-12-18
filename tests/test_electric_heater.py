@@ -694,6 +694,55 @@ def test_a_body_balance_that_float64_cannot_close_states_the_storage_sensitivity
     _assert_storage_sensitivity(message, heater)
 
 
+@pytest.mark.parametrize(
+    "inputs",
+    [{"E_heater": 1e-318}, {"E_heater": 5e-324, "dt": 1e-13}],
+    ids=["1e-318 W", "5e-324 W, dt=1e-13 s"],
+)
+def test_a_power_whose_body_limit_rounds_to_zero_ends_in_the_step_limit_error(inputs):
+    """The body balance limit ``1e-7 * E_heater`` is 0 in float64 below about 2.5e-317 W.  The diagnostic of the step
+    limit divided by it to give the step at which the storage sensitivity equals the limit: ``E_heater = 1e-318`` W
+    (and 5e-324 W at ``dt = 1e-13`` s) raised ``ZeroDivisionError`` there, which came out as the input
+    ``ValueError`` of the balance instead of the step limit's ``RuntimeError``.  The message now says that the limit
+    rounds to 0, keeps the step count and the residuals, and gives no step."""
+    heater = ElectricHeater()
+    for name, value in inputs.items():
+        setattr(heater, name, value)
+    with pytest.raises(RuntimeError) as raised:
+        heater.system_update()
+    message = str(raised.value)
+    assert len(heater.time) == 10000
+    assert message.startswith(f"ElectricHeater: did not reach steady state within 10000 steps of dt = {heater.dt} s: ")
+    body = abs(heater.E_heater - heater.Q_st - heater.Q_cond)
+    assert body > 0.0
+    assert f"|E_heater - Q_st - Q_cond| = {body:.3g} W (limit 0 W)" in message
+    assert f"the body balance limit 1e-07 * E_heater = 1e-07 * {heater.E_heater!r} W rounds to 0 in float64" in message
+    shift = heater.C * heater.V / heater.dt * math.ulp(heater.T_hb)
+    assert message.endswith(f"moves the stored power by C*V/dt * ulp(T_hb) = {shift:.3g} W)")
+    assert "dt =" not in message.split("10000 steps of dt = ")[1]
+
+
+def test_a_step_that_equals_the_body_limit_beyond_float64_is_not_given_as_a_finite_step(monkeypatch):
+    """At ``E_heater = 1e-315`` W the body balance limit is 1e-322 W, not 0, but the step at which the storage
+    sensitivity ``C*V/dt * ulp(T_hb)`` would equal it, ``C*V * ulp(T_hb) / 1e-322``, exceeds float64.  The message says
+    so instead of printing ``inf`` as a step to use, and gives the stored power in watts, as its fraction of the input
+    overflows too (50 steps are enough to reach the message)."""
+    import enex_analysis.components.electric_heater as module
+
+    monkeypatch.setattr(module, "_MAX_STEPS", 50)
+    heater = ElectricHeater()
+    heater.E_heater = 1e-315
+    with pytest.raises(RuntimeError) as raised:
+        heater.system_update()
+    message = str(raised.value)
+    assert len(heater.time) == 50
+    assert heater.C * heater.V * math.ulp(heater.T_hb) / (1e-7 * heater.E_heater) == math.inf
+    assert "whether the body balance closes depends on rounding" in message
+    assert message.endswith("would equal the limit only at a dt beyond the float64 range")
+    assert f"stored power {abs(heater.Q_st):.3g} W, beyond float64 as a fraction of E_heater (limit 1e-06)" in message
+    assert "inf" not in message
+
+
 def _assert_storage_sensitivity(message: str, heater: ElectricHeater) -> None:
     """The reported ``C*V/dt * ulp(T_hb)`` and the step at which it equals the body tolerance, against independent
     values at displayed precision."""

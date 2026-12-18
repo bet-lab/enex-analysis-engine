@@ -375,6 +375,125 @@ def test_the_conduction_heat_is_finite_where_the_body_balance_is():
     assert terms[-1] == terms[4]
 
 
+def _first_surface_root(heater: ElectricHeater) -> tuple[float, float]:
+    """First surface temperature and conduction heat of a step from an 80-digit Decimal bisection of its balance.
+
+    The balance is ``a*b/(a + b) * (E/a + T_old - T) + rad*(T_mr**4 - T**4) - A*h*(T - T_a_room)`` with the model's
+    float64 ``a = C*V/dt``, ``b = A*K_cond``, ``rad`` and the coefficient of the step taken as exact: the conduction
+    heat with the body temperature eliminated, written so that no term needs 300 digits."""
+    from decimal import Decimal, localcontext
+
+    from enex_analysis.tmhp.constants import sigma
+
+    with localcontext() as context:
+        context.prec = 80
+        a = Decimal(heater.C * heater.V / heater.dt)
+        b = Decimal(heater.A * heater.K_cond)
+        rad = Decimal(heater.A * heater.epsilon_hs * heater.epsilon_rs * sigma)
+        old, wall, air = Decimal(heater.T_init_K), Decimal(heater.T_mr_K), Decimal(heater.T_a_room_K)
+        energy, convection = Decimal(heater.E_heater), Decimal(heater.A) * Decimal(heater.h_cp)
+        conductance = a * b / (a + b)
+
+        def conduction(t):
+            return conductance * (energy / a + old - t)
+
+        def residual(t):
+            return conduction(t) + rad * (wall**4 - t**4) - convection * (t - air)
+
+        low, high = Decimal(1), Decimal(1000)
+        assert residual(low) > 0 > residual(high)
+        for _ in range(300):
+            mid = (low + high) / 2
+            if residual(mid) > 0:
+                low = mid
+            else:
+                high = mid
+        return float(low), float(conduction(low))
+
+
+@pytest.mark.parametrize(
+    ("inputs", "root"),
+    [
+        ({"dt": 1e-301, "k": 1e-22, "epsilon_hs": 1e-22}, 293.0813660953937),
+        ({"dt": 1e-301, "k": 1e-22, "epsilon_hs": 0.0}, 293.15),
+        ({"dt": 1e-301, "k": 1e-22, "epsilon_hs": 1e-22, "E_heater": 1e306}, 299.39849394654834),
+        ({"dt": 1e-301, "k": 1e-21, "epsilon_hs": 1e-21}, 293.0813660953937),
+    ],
+    ids=["w underflows to 0", "no radiation", "w*E_heater underflows", "w rounds to the smallest float"],
+)
+def test_a_conduction_ratio_below_the_smallest_float_keeps_the_conduction_heat(monkeypatch, inputs, root):
+    """At ``dt = 1e-301`` s, ``k = 1e-22`` W/mK and ``epsilon_hs = 1e-22`` the storage conductance ``a = C*V/dt`` is
+    1.56e305 W/K and ``b = A*K_cond`` 6.4e-20 W/K, so ``w = b/(a + b)`` (4.1e-325) rounded to 0 and took ``a*w`` and
+    ``w*E_heater`` with it: the first step lost its conduction heat and stored the surface at 288.15 K with
+    ``Q_cond = 0`` instead of 293.0813660953937 K and 4.39e-21 W.  Without radiation the residual was 0 at every
+    trial and the lower bracket end 287.15 K was stored; with ``E_heater = 1e306`` W the surface was 288.15 K
+    instead of 299.3985 K; and at ``k = epsilon_hs = 1e-21`` ``w`` rounded to the smallest float64 and put the
+    surface 0.0115 K high.  ``a*w`` is now ``min(a, b)*(max(a, b)/(a + b))`` and ``w*E_heater`` the scaled
+    ``b*E_heater/(a + b)`` when ``w`` is below the smallest normal float.  These runs do not reach steady state;
+    the step limit is set to 1 so that the first step is the whole history, and its sample is compared with the
+    80-digit bisection."""
+    import enex_analysis.components.electric_heater as module
+
+    monkeypatch.setattr(module, "_MAX_STEPS", 1)
+    heater = ElectricHeater()
+    for name, value in inputs.items():
+        setattr(heater, name, value)
+    with pytest.raises(RuntimeError, match="did not reach steady state within 1 steps"):
+        heater.system_update()
+    assert len(heater.time) == 1
+    expected_root, expected_heat = _first_surface_root(heater)
+    assert expected_root == pytest.approx(root, rel=0, abs=1e-12)
+    assert heater.T_hs_list[0] == pytest.approx(expected_root, rel=0, abs=1e-12)
+    if inputs["epsilon_hs"]:
+        assert expected_heat > 0.0
+        assert heater.Q_cond_list[0] == pytest.approx(expected_heat, rel=1e-9, abs=0)
+    if inputs == {"dt": 1e-301, "k": 1e-22, "epsilon_hs": 1e-22}:
+        assert heater.Q_cond_list[0] == pytest.approx(4.39257e-21, rel=1e-5, abs=0)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "energy"),
+    [
+        (1.56e305, 6.4e-20, 1000.0),
+        (1.56e305, 6.4e-20, 1e306),
+        (4.0, 4e-318, 1e300),
+        (3e-10, 7e-321, 1e300),
+        (3e-10, 7e-321, 12345.678),
+        (2.0, 3.0, 10.0),
+    ],
+    ids=[
+        "w and w*E_heater underflow",
+        "w underflows, w*E_heater does not",
+        "w subnormal",
+        "E_heater/(a + b) overflows",
+        "b*E_heater underflows",
+        "ordinary",
+    ],
+)
+def test_the_conduction_terms_keep_their_size_when_the_ratio_is_subnormal(a, b, energy):
+    """``w*E_heater`` with ``w`` below the smallest normal float is formed from the mantissas and exponents of ``b``,
+    ``E_heater`` and ``a + b``, so it underflows or overflows only with its value: neither ``b*E_heater`` nor
+    ``E_heater/(a + b)`` alone has that property (the fourth case divides 1e300 W by 3e-10 W/K, and in the fifth
+    ``b*E_heater`` is 8.6e-317 W, a subnormal, of a 2.9e-307 W share).  ``a*w`` is ``min(a,
+    b)`` times ``max(a, b)/(a + b)``, a factor in [0.5, 1].  At a trial surface equal to ``T_hb_old`` the conduction
+    heat is ``w*E_heater`` alone, 1 K below it ``w*E_heater + a*w``; both are compared with 60-digit values (a
+    subnormal result to its own spacing)."""
+    from decimal import Decimal, localcontext
+
+    heater = ElectricHeater()
+    heater.E_heater, heater.A, heater.h_cp, heater.T_a_room_K = energy, 1.0, 0.0, 293.15
+    with localcontext() as context:
+        context.prec = 60
+        exact_a, exact_b, exact_e = Decimal(a), Decimal(b), Decimal(energy)
+        share = exact_b * exact_e / (exact_a + exact_b)
+        conductance = exact_a * exact_b / (exact_a + exact_b)
+        expected_at_old, expected_below = float(share), float(share + conductance)
+    at_old = heater._surface_balance(300.0, a, b, 300.0, lambda T_hs: 0.0)[4]
+    below = heater._surface_balance(299.0, a, b, 300.0, lambda T_hs: 0.0)[4]
+    assert at_old == pytest.approx(expected_at_old, rel=2e-15, abs=1e-323)
+    assert below == pytest.approx(expected_below, rel=2e-15, abs=1e-323)
+
+
 def test_a_bracket_whose_residual_is_negative_at_both_ends_is_named_before_brent(monkeypatch):
     """The conduction heat used to be ``A*K_cond*(T_hb - T_hs)`` of the rounded body temperature, and with a large
     conductance (``k = 1.66e18`` W/mK, or ``k = 1.029e20`` with room surfaces at -272 C) its noise made the residual
