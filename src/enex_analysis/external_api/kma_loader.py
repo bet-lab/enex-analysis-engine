@@ -19,7 +19,13 @@ import requests
 
 from ..tmhp import calc_util as cu
 from . import resolve_api_key
-from ._quality import DEFAULT_MAX_GAP_HOURS, interpolate_limited, missing_fraction, warn_if_mostly_missing
+from ._quality import (
+    DEFAULT_MAX_GAP_HOURS,
+    cache_token,
+    interpolate_limited,
+    missing_fraction,
+    warn_if_mostly_missing,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -236,8 +242,11 @@ def get_kma_weather_data(
         On service or data failure.
     """
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    position = "nopos" if latitude is None or longitude is None else f"pos{latitude:.4f}_{longitude:.4f}"
-    cache_path = CACHE_DIR / f"kma_{CACHE_VERSION}_{stn_id}_{start_date}_{end_date}_gap{max_gap_hours:g}_{position}.csv"
+    position = (
+        "nopos" if latitude is None or longitude is None else f"pos{cache_token(latitude)}_{cache_token(longitude)}"
+    )
+    gap = f"gap{cache_token(max_gap_hours)}"
+    cache_path = CACHE_DIR / f"kma_{CACHE_VERSION}_{stn_id}_{start_date}_{end_date}_{gap}_{position}.csv"
 
     if cache_path.exists():
         logger.info("Loading KMA weather data from cache: %s", cache_path)

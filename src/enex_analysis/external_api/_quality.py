@@ -16,6 +16,15 @@ MOSTLY_MISSING_THRESHOLD = 0.5
 DEFAULT_MAX_GAP_HOURS = 3.0
 
 
+def cache_token(value: float) -> str:
+    """Return a file-name-safe, lossless text form of a number for cache keys.
+
+    Uses ``repr(float(value))``, which round-trips every double: two different
+    values never share a token, and ``5`` and ``5.0`` do. Pure function.
+    """
+    return repr(float(value))
+
+
 def missing_fraction(series: pd.Series) -> float:
     """Return the fraction of entries of ``series`` that are NaN.
 

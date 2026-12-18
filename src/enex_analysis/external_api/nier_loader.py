@@ -17,7 +17,13 @@ import requests
 
 from ..tmhp import calc_util as cu
 from . import resolve_api_key
-from ._quality import DEFAULT_MAX_GAP_HOURS, interpolate_limited, missing_fraction, warn_if_mostly_missing
+from ._quality import (
+    DEFAULT_MAX_GAP_HOURS,
+    cache_token,
+    interpolate_limited,
+    missing_fraction,
+    warn_if_mostly_missing,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -203,7 +209,8 @@ def get_nier_water_temp(
         On service or data failure, or when no reading is valid.
     """
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = CACHE_DIR / f"nier_{CACHE_VERSION}_{station_code}_{start_date}_{end_date}_gap{max_gap_hours:g}.csv"
+    gap = f"gap{cache_token(max_gap_hours)}"
+    cache_path = CACHE_DIR / f"nier_{CACHE_VERSION}_{station_code}_{start_date}_{end_date}_{gap}.csv"
 
     if cache_path.exists():
         logger.info("Loading NIER water data from cache: %s", cache_path)

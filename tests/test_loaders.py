@@ -315,3 +315,28 @@ def test_nier_cache_is_keyed_by_the_gap_limit(nier_http):
     loose = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01", max_gap_hours=6)
     assert loose["Ts_filled"].iloc[1:5].all()
     assert len(http.calls) == 2
+
+
+def test_cache_key_keeps_the_exact_gap_limit_at_a_boundary(kma_http, nier_http):
+    """A limit just below 5 h and exactly 5 h bracket a 5 h gap and must not share a cache entry."""
+    kma_items = [kma_item(0, 0.0, 0)] + [kma_item(h, None, 0) for h in range(1, 5)] + [kma_item(5, 5.0, 0)]
+    kma_http_calls = kma_http([kma_page(kma_items)])
+    below = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01", max_gap_hours=4.999999)
+    at = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01", max_gap_hours=5.0)
+    assert not below["T0_filled"].any() and at["T0_filled"].iloc[1:5].all()
+    assert len(kma_http_calls.calls) == 2
+
+    nier_items = [nier_item(0, 10.0)] + [nier_item(h, None) for h in range(1, 5)] + [nier_item(5, 15.0)]
+    nier_http_calls = nier_http([nier_page(nier_items)])
+    below_n = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01", max_gap_hours=4.999999)
+    at_n = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01", max_gap_hours=5)
+    assert not below_n["Ts_filled"].any() and at_n["Ts_filled"].iloc[1:5].all()
+    assert len(nier_http_calls.calls) == 2
+
+
+def test_kma_cache_key_keeps_full_coordinate_precision(kma_http):
+    """Positions that agree to four decimals but differ beyond them are separate cache entries."""
+    http = kma_http([kma_page([kma_item(0, 0.0, None), kma_item(1, 1.0, None)])])
+    for latitude in (37.57001, 37.57004):
+        kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01", latitude=latitude, longitude=126.97)
+    assert len(http.calls) == 2
