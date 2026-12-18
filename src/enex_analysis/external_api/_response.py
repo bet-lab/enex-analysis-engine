@@ -132,7 +132,8 @@ def collect_pages(
     before it is reached, or a final number of rows different from it (fewer
     or more), raises ``ServiceResponseError`` and no rows are returned, so a
     caller never caches a partial answer as a complete one. A first page that
-    announces ``0`` and holds no rows returns ``[]``.
+    announces ``0`` and holds no rows returns ``Collected(items=[],
+    stopped_early=False)``.
 
     Each page must also be the page asked for: a reported page number other
     than ``n`` raises ``ServiceResponseError`` before anything is returned,
