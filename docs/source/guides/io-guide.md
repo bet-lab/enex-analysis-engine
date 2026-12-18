@@ -781,7 +781,8 @@ The station is the column named exactly `지점`, and only the rows whose `지�
 is 108 are used, whatever other stations the file holds. `지점` is read as the
 text written, without converting it to a number: every cell must be a station
 number written as ASCII digits (`108`, `119`; `0108` is also 108), compared
-with 108 as an integer. Any other cell, such as `108.0`,
+with 108 by its digits after any leading zeros, so a code of any length is
+compared exactly. Any other cell, such as `108.0`,
 `108.000000000000001` (which a float column would read as 108), an empty
 cell, `inf`, `invalid` or a code padded with spaces, is 422 naming `지점` and
 the 0-based data rows (at most five, then a count of the rest); such a row is

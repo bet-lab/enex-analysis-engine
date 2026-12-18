@@ -1153,10 +1153,30 @@ def test_valid_station_codes_select_108_through_the_api(monkeypatch, tmp_path):
 
 
 def test_station_code_with_leading_zero_is_the_integer_108(monkeypatch, tmp_path):
-    """``0108`` is ASCII digits for the integer 108, compared as an integer, so its rows are station 108's."""
+    """``0108`` is ASCII digits for 108, compared by its digits after the leading zero, so its rows are station 108's."""
     write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
     rows = "119,27\n" * 1440 + "0108,7\n" * 1440
     (tmp_path / MILD_FILE).write_bytes(("지점,기온(°C)\n" + rows).encode("cp949"))
     configure_data(monkeypatch, tmp_path)
     t0, _ = router_mod.load_season_data("Mild", 24, 3600)
     assert t0 == pytest.approx(np.full(24, 7.0))
+
+
+@pytest.mark.parametrize(
+    "other", ["1" + "0" * 4400, "0" * 5000, "108" + "0" * 4400], ids=["long-1", "long-0", "long-108000"]
+)
+def test_station_codes_longer_than_int_accepts_are_compared_exactly_through_the_api(monkeypatch, tmp_path, other):
+    """Codes of more than 4,300 digits are compared without ``int`` (which refuses them), so no HTTP 500.
+
+    108 written with 4,301 leading zeros is station 108; a long code of
+    another station is left out, whatever its digits. Before, ``int`` raised
+    ``ValueError`` on such a cell and the API answered 500.
+    """
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    rows = f"{other},27\n" * 1440 + ("0" * 4301 + "108,7\n") * 1440
+    (tmp_path / MILD_FILE).write_bytes(("지점,기온(°C)\n" + rows).encode("cp949"))
+    configure_data(monkeypatch, tmp_path)
+    t0, _ = router_mod.load_season_data("Mild", 24, 3600)
+    assert t0 == pytest.approx(np.full(24, 7.0))
+    status, body = post_simulation({"season_profile": "Mild", "simulation_period_hours": 1, "dt_s": 180})
+    assert status == 200 and len(body["results"]) == 20

@@ -14,7 +14,8 @@ Data files are configured explicitly:
 * The outdoor temperature of a weather profile is the column named exactly
   ``기온(°C)``; the station is the column named exactly ``지점``, whose
   cells must be station numbers written as ASCII digits (read as text and
-  compared with 108 as integers; any other cell is 422 naming the rows).
+  compared with 108 by their digits after any leading zeros, so a code of
+  any length is compared exactly; any other cell is 422 naming the rows).
 
 Every table (profiles and annual) must be unambiguous: each record has exactly
 as many fields as the header (empty trailing fields count), no column name
@@ -70,7 +71,8 @@ SEASON_FILES = {"Mild": "Seoul_251101_T0.csv", "Summer": "Seoul_250801_T0.csv", 
 POWER_COLUMN = "E_tot [W]"
 # Weather profile columns, matched by exact name; both are required. The station code
 # column is STATION_COLUMN (KMA downloads also carry "지점명", the station name), read as
-# text: every cell must be ASCII digits, and only the rows whose integer is STATION_ID are used; the outdoor temperature is TEMPERATURE_COLUMN, the KMA
+# text: every cell must be ASCII digits, and only the rows whose digits, without leading zeros, spell STATION_ID are
+# used; the outdoor temperature is TEMPERATURE_COLUMN, the KMA
 # download header of the hourly air temperature in °C. Every other column (지점명, 일시,
 # 기온 QC플래그, ...) is ignored.
 STATION_COLUMN = "지점"
@@ -385,10 +387,13 @@ _STATION_CODE = re.compile(r"[0-9]+")
 
 
 def _station_codes(cells: pd.Series, name: str) -> np.ndarray:
-    """Return the station codes of ``cells`` (the ``지점`` text as written) as Python integers.
+    """Return the station codes of ``cells`` (the ``지점`` text as written) as digit strings without leading zeros.
 
-    A code is a string of ASCII digits and nothing else; it is converted with
-    ``int``, so no digit is lost. Any other cell (``108.0``,
+    A code is a string of ASCII digits and nothing else. It is not converted to
+    a number: leading zeros are removed (``0108`` is ``108``, ``000`` is ``0``)
+    and the digits are compared as text, so no digit is lost and a code of any
+    length is compared exactly (``int`` refuses more than 4,300 digits). Any
+    other cell (``108.0``,
     ``108.000000000000001``, empty, ``inf``, ``invalid``, a code with spaces)
     raises ``ProfileDataError`` (422) naming the column and the 0-based data
     rows (at most five, then a count of the rest); no row is dropped or read
@@ -403,7 +408,7 @@ def _station_codes(cells: pd.Series, name: str) -> np.ndarray:
             f"{name} column '{STATION_COLUMN}' holds a value that is not a station number written as digits at row "
             f"{shown} (0-based data rows); the rows of station {STATION_ID} cannot be selected exactly.",
         )
-    return np.array([int(cell) for cell in text if cell is not None], dtype=object)
+    return np.array([cell.lstrip("0") or "0" for cell in text if cell is not None], dtype=object)
 
 
 def _numeric(values, what: str) -> np.ndarray:
@@ -497,9 +502,9 @@ def load_season_data(season: str, tN: int, dt_s: int):
         non-finite values (422), or has a ``지점`` cell that is not a station
         number written as ASCII digits (``108.0``, ``108.000000000000001``,
         empty, ``inf``, text or a padded `` 108``; 422 naming the column and up
-        to five 0-based rows). Only the rows whose ``지점`` is the integer 108
-        are used (compared as an integer, read from the text without a float
-        conversion); the rows of other stations are always left out.
+        to five 0-based rows). Only the rows whose ``지점`` is 108 are used
+        (its digits after any leading zeros, read from the text without a
+        number conversion); the rows of other stations are always left out.
     """
     data_dir = _data_dir()
 
@@ -524,7 +529,7 @@ def load_season_data(season: str, tN: int, dt_s: int):
             f"{weather_name} has no column named exactly '{STATION_COLUMN}' (the KMA download header of the station "
             f"code); the rows of station {STATION_ID} cannot be selected, and no other column is taken for it.",
         )
-    t0_df = t0_df[_station_codes(t0_df[STATION_COLUMN], weather_name) == STATION_ID]
+    t0_df = t0_df[_station_codes(t0_df[STATION_COLUMN], weather_name) == str(STATION_ID)]
     t0_1day = _one_day(t0_df[TEMPERATURE_COLUMN], weather_name)
 
     return (
