@@ -19,7 +19,8 @@ def test_a_time_step_whose_timestamp_overflows_is_rejected_before_the_history_gr
     """``dt = 1e308`` returned ``time[-1] = inf`` as a success: the second timestamp, ``2 * dt``, overflows."""
     heater = ElectricHeater()
     heater.dt = step
-    with pytest.raises(ValueError, match="dt"):
+    # Named from dt before the step runs, not later as a non-finite stored time.
+    with pytest.raises(ValueError, match=re.escape(f"the end of step 2, 2 * dt = 2 * {step} s, exceeds the float64")):
         heater.system_update()
     assert heater.time
     assert all(math.isfinite(t) for t in heater.time)
@@ -295,6 +296,13 @@ def test_the_message_says_which_evaluation_of_the_balance_failed(who, T_hs, expe
 
     upper = 294.15 if who == "bracket" else 308.15
     assert _trial_point(T_hs, who, 287.15, upper) == expected
+
+
+def test_only_step_1_is_said_to_start_from_the_initial_state():
+    heater = ElectricHeater()
+    heater.T_init = 20.0
+    assert heater._step_origin(1, 293.15) == "in step 1, from the initial state T_init = 20.0 °C = 293.15 K"
+    assert heater._step_origin(2, 300.5) == "in step 2, from the body at 300.5 K"
 
 
 def test_a_steady_test_whose_balance_is_not_finite_is_named_after_the_completed_step(monkeypatch):

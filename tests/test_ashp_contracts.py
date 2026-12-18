@@ -778,6 +778,21 @@ def test_air_exergy_whose_temperature_ratio_rounds_to_zero_is_a_named_error():
     assert "ln(T_K/T0_K) is undefined" not in message
 
 
+def test_air_exergy_whose_x_is_not_finite_is_named_and_not_returned_as_nan():
+    """``x = (T - T0)/T0_K`` overflows when ``T0_K`` is tiny and the air hot: ``log1p(inf) = inf`` would have made the
+    exergy ``inf - inf = nan``.  No combination of model inputs that passes the COP and fan checks was found to reach
+    it, so the helper is called directly (1e308 °C air against T0 = -273 °C, ``T0_K = 0.15`` K)."""
+    from types import SimpleNamespace
+
+    from enex_analysis.enex_engine import _air_exergy
+
+    with pytest.raises(ValueError, match=r"x = \(T - T0\)/T0_K = inf is not finite") as raised:
+        _air_exergy(1.0, 1e308, -273.0, -273.0 + 273.15, "indoor-unit outlet", SimpleNamespace(Q_r_int=6000.0))
+    message = str(raised.value)
+    assert "the exergy of the indoor-unit outlet air at T=1e+308 °C" in message
+    assert "log1p" not in message
+
+
 def test_a_tiny_load_carries_the_air_exergy_of_its_tiny_flow():
     """At 1e-9 W of heating the indoor flow is 8.1e-14 m3/s.  It is small, not zero: the outlet air exergy and
     ``X_eff`` follow from it, checked against 60-digit Decimal values (a zero-flow cutoff at 1e-12 m3/s returned
