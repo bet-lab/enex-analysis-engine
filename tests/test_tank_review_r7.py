@@ -299,7 +299,7 @@ def test_a_failed_assignment_is_not_recorded_and_the_earlier_ones_are_put_back()
 
     owner = Slotted()
     owner.x = 1
-    with pytest.raises(AttributeError) as err, dc.restored_on_failure():
+    with pytest.raises(AttributeError, match="'Slotted' object has no attribute 'y'") as err, dc.restored_on_failure():
         dc.set_restorable(owner, "x", 2)
         dc.set_restorable(owner, "y", 3)
     assert owner.x == 1
