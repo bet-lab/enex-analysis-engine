@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 import warnings
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -670,7 +671,8 @@ def loader(request, kma_http, nier_http):
 
 def page_envelope(body: dict) -> dict:
     """Return the object of a KMA or NIER page that holds ``totalCount``."""
-    return body["response"]["body"] if "response" in body else body["getRealTimeWaterQualityList"]
+    holder: dict = body["response"]["body"] if "response" in body else body["getRealTimeWaterQualityList"]
+    return holder
 
 
 def assert_fixed_response_error(caught, key: str) -> None:
@@ -705,9 +707,13 @@ def test_total_count_that_is_not_a_small_whole_number_is_a_fixed_response_error(
     assert list(tmp_path.iterdir()) == []
 
 
+# JSON bodies, or envelopes, that are not the object the loader reads.
+NOT_OBJECTS: list[Any] = [None, [], [1, 2], "text", 3, {"response": []}, {"getRealTimeWaterQualityList": "x"}]
+
+
 @pytest.mark.parametrize(
     "body",
-    [None, [], [1, 2], "text", 3, {"response": []}, {"getRealTimeWaterQualityList": "x"}],
+    NOT_OBJECTS,
     ids=["null", "empty-array", "array", "string", "number", "envelope-array", "envelope-string"],
 )
 def test_response_that_is_not_the_expected_object_is_a_fixed_response_error(loader, tmp_path, body):
