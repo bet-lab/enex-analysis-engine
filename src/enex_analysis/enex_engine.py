@@ -456,7 +456,9 @@ def _start_update(hp):
     stream with no flow carries no exergy (see :func:`_air_exergy`).  The inputs, ``COP_ref`` included (Off does not use
     it, so an assigned NaN stays NaN), and the derived temperatures keep their
     values.  A derived temperature that is not finite is rejected before the
-    Off branch (:func:`_set_kelvin`).
+    Off branch (:func:`_set_kelvin`).  A running load below the smallest normal
+    float64 is rejected here, and the compressor power and outdoor coil heat
+    once the COP is known (:func:`_require_normal_power`).
     """
     for name in _ASHP_RUN_OUTPUTS:
         hp.__dict__.pop(name, None)
@@ -478,6 +480,8 @@ def _start_update(hp):
             setattr(hp, name, 0.0)
         # No air flows, so no change of either stream: the offsets are not used.
         _air_exergy_and_balance(hp, 0.0, 0.0, 0.0, 0.0)
+    else:
+        _require_normal_power(hp, "Q_r_int", hp.Q_r_int)
     return hp.hp_is_on
 
 
@@ -652,22 +656,36 @@ _ASHP_RESULT_FORMULAS = {
 }
 
 
-def _system_cop(hp):
-    """``Q_r_int / (E_fan_int + E_fan_ext + E_cmp)``, or a named error when the three powers are all 0 W.
+def _require_normal_power(hp, name, value, formula=None):
+    """Reject a running unit's power ``name`` [W] whose magnitude is below the smallest normal float64.
 
-    A load whose compressor power ``Q_r_int / COP`` and fan powers lie below the smallest float64 (a 1e-305 W cooling
-    load at a COP of 1.6e20, a 5e-324 W heating load) leaves no electric input to divide by.  The sum is otherwise
-    the expression the system COP always had.
+    Below 2.2250738585072014e-308 a float64 keeps fewer significant digits the smaller it is, down to one at 5e-324,
+    so the air-flow balance, which holds each flow to a relative bound, and the exergy terms formed from the powers
+    lose the relative precision they have elsewhere: at 5e-324 W of cooling (``T0 = 1e24`` °C) the indoor air
+    carried 1.477 times the load, both rounded to the same watts, and ``X_eff`` was 1.220; at 4.4e-323 W of heating
+    it was 1.5.  Such powers are outside the range the model guarantees and raise :class:`ValueError` naming the
+    power, its value and the inputs.  ``Q_r_int`` and ``E_cmp`` are checked, and ``Q_r_ext`` unless it is exactly 0
+    (heating ``COP = 1``: the outdoor coil carries no heat).  ``formula`` is how the power was computed from
+    ``Q_r_int`` and the COP; the load itself has none.
     """
-    supplied = hp.E_fan_int + hp.E_fan_ext + hp.E_cmp
-    if supplied == 0:
-        raise ValueError(
-            f"{type(hp).__name__}: COP_sys = Q_r_int / (E_fan_int + E_fan_ext + E_cmp) has a zero denominator: the "
-            f"electric inputs E_cmp = Q_r_int / COP = {hp.E_cmp!r} W, E_fan_int = {hp.E_fan_int!r} W and "
-            f"E_fan_ext = {hp.E_fan_ext!r} W are below the smallest float64 for Q_r_int = {hp.Q_r_int!r} W "
-            f"(COP = {hp.COP!r})"
-        )
-    return hp.Q_r_int / supplied
+    if abs(value) >= sys.float_info.min or (name == "Q_r_ext" and value == 0):
+        return
+    computed = "" if formula is None else f" = {formula}"
+    inputs = f"T0={hp.T0} °C, T_a_room={hp.T_a_room} °C, Q_r_int={hp.Q_r_int!r} W" + (
+        "" if formula is None else f", COP={hp.COP!r}"
+    )
+    raise ValueError(
+        f"{type(hp).__name__}: {name}{computed} = {value!r} W is below the smallest normal float64 "
+        f"({sys.float_info.min!r} W), where float64 keeps less than its full relative precision; the flow and "
+        f"exergy balances are not guaranteed there, so the run is rejected ({inputs})"
+    )
+
+
+def _require_normal_cycle_powers(hp):
+    """:func:`_require_normal_power` for the compressor power and the outdoor coil heat of a running unit."""
+    _require_normal_power(hp, "E_cmp", hp.E_cmp, "Q_r_int / COP")
+    cooling = isinstance(hp, AirSourceHeatPump_cooling)
+    _require_normal_power(hp, "Q_r_ext", hp.Q_r_ext, "Q_r_int + E_cmp" if cooling else "Q_r_int - E_cmp")
 
 
 def _require_finite_results(hp, results):
@@ -864,6 +882,7 @@ class AirSourceHeatPump_cooling:
         self.COP = _correlation_cop(self, "cooling")  # COP [-]
         self.E_cmp = self.Q_r_int / self.COP  # compressor power input [W]
         self.Q_r_ext = self.Q_r_int + self.E_cmp  # heat transfer from external unit to refrigerant [W]
+        _require_normal_cycle_powers(self)
 
         # internal, external unit: volumetric flow rate [m3/s] and fan power [W].
         # Each fan's power heats its own air stream.
@@ -878,7 +897,7 @@ class AirSourceHeatPump_cooling:
         self.E_tot = self.E_fan_int + self.E_cmp + self.E_fan_ext  # total electric input [W]
 
         # System COP
-        self.COP_sys = _system_cop(self)
+        self.COP_sys = self.Q_r_int / (self.E_fan_int + self.E_fan_ext + self.E_cmp)
 
         # exergy result
         X_r_int = -self.Q_r_int * (1 - self.T0_K / self.T_r_int_K)
@@ -951,6 +970,7 @@ class AirSourceHeatPump_heating:
         self.COP = _correlation_cop(self, "heating")  # COP [-]
         self.E_cmp = self.Q_r_int / self.COP  # compressor power input [W]
         self.Q_r_ext = self.Q_r_int - self.E_cmp  # heat transfer from external unit to refrigerant [W]
+        _require_normal_cycle_powers(self)
 
         # internal, external unit: volumetric flow rate [m3/s] and fan power [W].
         # Each fan's power heats its own air stream.
@@ -965,7 +985,7 @@ class AirSourceHeatPump_heating:
         self.E_tot = self.E_fan_int + self.E_cmp + self.E_fan_ext  # total electric input [W]
 
         # System COP
-        self.COP_sys = _system_cop(self)
+        self.COP_sys = self.Q_r_int / (self.E_fan_int + self.E_fan_ext + self.E_cmp)
 
         # exergy result
         X_r_int = self.Q_r_int * (1 - self.T0_K / self.T_r_int_K)

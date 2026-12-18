@@ -1351,15 +1351,21 @@ def test_an_exergy_result_that_is_not_finite_is_named_before_the_run_succeeds(mo
 
 @pytest.mark.parametrize("cls", [AirSourceHeatPump_cooling, AirSourceHeatPump_heating])
 def test_an_operating_output_that_is_not_finite_is_named_before_any_exergy_result(monkeypatch, cls):
-    """The operating outputs are checked with the exergy results: a system COP that is not finite (here forced) is
-    named with its formula, and no refrigerant or air exergy, term, ``X_eff`` or balance is kept."""
+    """The operating outputs are checked with the exergy results: an indoor fan power that is not finite (here
+    forced) is named with its formula, and no refrigerant or air exergy, term, ``X_eff`` or balance is kept."""
     import enex_analysis.enex_engine as module
 
-    monkeypatch.setattr(module, "_system_cop", lambda hp: math.inf)
+    solve = module._air_flow_with_fan_heat
+
+    def patched(fan, coil_heat_to_air, dT_air, unit):
+        dV, E_fan = solve(fan, coil_heat_to_air, dT_air, unit)
+        return (dV, math.inf) if unit == "internal unit" else (dV, E_fan)
+
+    monkeypatch.setattr(module, "_air_flow_with_fan_heat", patched)
     model = cls()
     with pytest.raises(
         ValueError,
-        match=re.escape(f"{cls.__name__}: COP_sys = {module._ASHP_RESULT_FORMULAS['COP_sys']} = inf is not a finite"),
+        match=re.escape(f"{cls.__name__}: E_fan_int = {module._ASHP_RESULT_FORMULAS['E_fan_int']} = inf is not a"),
     ):
         model.system_update()
     for name in _EXERGY_RESULTS:
@@ -1369,29 +1375,72 @@ def test_an_operating_output_that_is_not_finite_is_named_before_any_exergy_resul
 _TINY_LIFT = {"T_a_room": 2e-20, "dT_r_int": 1e-20, "dT_a_int": 5e-21, "T0": 1e-20, "dT_r_ext": 1e-20}
 
 
-@pytest.mark.parametrize(
-    ("cls", "inputs", "cop"),
-    [
-        (AirSourceHeatPump_cooling, {"COP_ref": 1e20, "Q_r_int": 1e-305}, "COP = 1.5929654645087293e+20"),
-        (AirSourceHeatPump_heating, {"COP_ref": 1e10, "Q_r_int": 5e-324}, "COP = 3.76760166"),
-    ],
-    ids=["cooling", "heating"],
-)
-def test_a_system_cop_whose_electric_input_underflows_is_named(cls, inputs, cop):
-    """A 1e-305 W cooling load at a 1e-20 K lift (COP 1.6e20), or a 5e-324 W heating load, needs compressor and fan
-    powers below the smallest float64: all three are 0 W and ``COP_sys`` raised a bare ``ZeroDivisionError``.  The
-    system COP is named with the three powers, and the run publishes no exergy term."""
-    model = _model(cls, _TINY_LIFT | {"dT_a_ext": 5e-21} | inputs)
-    with pytest.raises(
-        ValueError,
-        match=re.escape(
-            f"{cls.__name__}: COP_sys = Q_r_int / (E_fan_int + E_fan_ext + E_cmp) has a zero denominator: the "
-            "electric inputs E_cmp = Q_r_int / COP = 0.0 W, E_fan_int = 0.0 W and E_fan_ext = 0.0 W are below the "
-            f"smallest float64 for Q_r_int = {inputs['Q_r_int']!r} W ({cop})"
-        ),
-    ):
+_SUBNORMAL_LOADS = [
+    pytest.param(
+        AirSourceHeatPump_cooling,
+        {"T0": 1e24, "Q_r_int": 5e-324, "dT_a_int": 0.0012, "dT_r_int": 0.002, "dT_a_ext": 0.001, "dT_r_ext": 0.002},
+        "Q_r_int = 5e-324 W",
+        id="cooling 5e-324 W",
+    ),
+    pytest.param(
+        AirSourceHeatPump_heating,
+        {
+            "T0": 0.0,
+            "T_a_room": 98.59556155707756,
+            "Q_r_int": 4.4e-323,
+            "dT_a_int": 0.007708396791552442,
+            "dT_r_int": 0.02,
+            "dT_a_ext": 0.0005,
+            "dT_r_ext": 0.001,
+        },
+        "Q_r_int = 4.4e-323 W",
+        id="heating 4.4e-323 W",
+    ),
+    pytest.param(
+        AirSourceHeatPump_heating,
+        _TINY_LIFT | {"dT_a_ext": 5e-21, "COP_ref": 1e10, "Q_r_int": 5e-324},
+        "Q_r_int = 5e-324 W",
+        id="heating 5e-324 W at a tiny lift",
+    ),
+    pytest.param(
+        AirSourceHeatPump_cooling,
+        _TINY_LIFT | {"dT_a_ext": 5e-21, "COP_ref": 1e20, "Q_r_int": 1e-305},
+        "E_cmp = Q_r_int / COP = 0.0 W",
+        id="cooling compressor power below the smallest float64",
+    ),
+    pytest.param(
+        AirSourceHeatPump_heating,
+        {"Q_r_int": 3e-308},
+        "E_cmp = Q_r_int / COP = 7.96262522084142e-309 W",
+        id="heating subnormal compressor power",
+    ),
+    pytest.param(
+        AirSourceHeatPump_heating,
+        {"T0": -30.0, "Q_r_int": 4e-308},
+        "Q_r_ext = Q_r_int - E_cmp = 1.0993890849315114e-308 W",
+        id="heating subnormal outdoor heat",
+    ),
+]
+
+
+@pytest.mark.parametrize(("cls", "inputs", "named"), _SUBNORMAL_LOADS)
+def test_a_load_or_compressor_power_below_the_smallest_normal_float_is_rejected(cls, inputs, named):
+    """Below the smallest normal float64 (2.2e-308) a power keeps fewer digits than float64 does elsewhere, and the
+    air-flow balance cannot be held to its relative bound: at 5e-324 W of cooling (``T0 = 1e24`` C) the carried heat
+    was 1.477 times the load but both rounded to the same watts, and ``X_eff`` came out 1.220; at 4.4e-323 W of
+    heating ``X_eff`` was 1.5.  A running unit's ``Q_r_int`` and ``E_cmp``, and a ``Q_r_ext`` that is not exactly 0,
+    must be at least that value; otherwise :class:`ValueError` names the power, its value and the inputs, and the run
+    publishes no exergy result.  A cooling load of 1e-305 W at a COP of 1.6e20 has no compressor power (it used to
+    end in a zero ``COP_sys`` denominator)."""
+    model = _model(cls, inputs)
+    with pytest.raises(ValueError) as raised:
         model.system_update()
-    for name in ("COP_sys", "X_r_int", "X_eff", "exergy_balance"):
+    message = str(raised.value)
+    assert message.startswith(f"{cls.__name__}: ")
+    assert named in message
+    assert "below the smallest normal float64 (2.2250738585072014e-308 W)" in message
+    assert f"Q_r_int={model.Q_r_int!r} W" in message
+    for name in ("COP_sys", "dV_int", *_EXERGY_RESULTS):
         assert not hasattr(model, name), name
 
 
