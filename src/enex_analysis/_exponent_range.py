@@ -7,9 +7,9 @@ from collections.abc import Iterable
 def product_quotient(factors: Iterable[float], divisors: Iterable[float] = ()) -> float:
     """The exact value of ``prod(factors)/prod(divisors)`` rounded once to float64.
 
-    Evaluated one operation at a time, a product or quotient of several floats can overflow or lose its digits as a
-    subnormal in an intermediate result although its value is an ordinary float64 (``1e-200*1e-200/1e-300``), and
-    each operation rounds again.  Here every argument is taken as the exact rational number it is
+    Evaluated one operation at a time, a product or quotient of several floats can overflow, or underflow to a
+    subnormal or to 0, in an intermediate result although its value is an ordinary float64 (``1e-200*1e-200`` is 0
+    before the division by ``1e-300``), and each operation rounds again.  Here every argument is taken as the exact rational number it is
     (:meth:`float.as_integer_ratio`), the numerator and denominator are multiplied out as integers, and one integer
     true division (which CPython rounds correctly, to the nearest float64 with ties to even, subnormals included)
     gives the result.  So the result underflows or overflows only with the value itself.

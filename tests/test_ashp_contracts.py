@@ -1094,7 +1094,7 @@ def test_the_exhaust_destruction_of_air_leaving_the_dead_state_by_a_tiny_offset_
 )
 def test_the_coil_change_matches_the_exact_value_on_every_branch(T_in, delta, T_out, T0):
     """The change is ``D*(T_in - T0)/T_in_K + T0_K*g(r)`` with ``g(r) = r - ln(1 + r) >= 0`` and ``r = D/T_in_K``
-    (``g`` by its series for ``|r| <= 0.5``, from the ratio of the kelvin temperatures for ``r <= -0.5``) and
+    (``g`` by its series for ``-0.5 < r <= 0.5``, from the ratio of the kelvin temperatures for ``r <= -0.5``) and
     ``D - T0_K*log1p(r)`` for ``r > 0.5``, where the two parts of the split are far larger than the change.  Each case
     is compared with the 750-digit Decimal value at the same inlet kelvin temperature and dead state (at 100 digits
     ``1 + r`` is 1 for ``r = -2.6e-324``).  The first term ``D*(T_in - T0)/T_in_K`` is its exact value rounded once,
@@ -1239,24 +1239,32 @@ def test_a_failed_rerun_keeps_nothing_of_an_earlier_successful_run(cls, change, 
         assert computed in kept
 
 
-@pytest.mark.parametrize(("T", "difference"), [(8e199, -2e199), (1.3e200, 3e199)], ids=["x = -0.2", "x = 0.3"])
-def test_a_stream_exergy_near_the_dead_state_is_formed_without_squaring_past_float64(T, difference):
+@pytest.mark.parametrize(
+    ("extra", "flow", "exergy"),
+    [
+        ({}, "dV_int", "X_a_int_in"),
+        ({"dT_a_ext": 3e199, "dT_r_ext": 3.3e199}, "dV_ext", "X_a_ext_out"),
+    ],
+    ids=["x = -0.2", "x = 0.3"],
+)
+def test_a_stream_exergy_near_the_dead_state_is_formed_without_squaring_past_float64(extra, flow, exergy):
     """For ``-0.5 < x <= 0.5`` the stream exergy is ``(T - T0)**2/T0_K`` times the series of ``(x - log1p(x))/x**2``;
     at ``T0 = 1e200`` C an offset of 2e199 K squares to 4e398 past float64, while the exergy is 2.3e198 W per unit
-    flow and heat capacity.  The square over ``T0_K`` is its exact value rounded once.  No model input reaches
-    such an offset inside the branch (the cooling COP correlation squares the temperatures and overflows above about
-    1.3e154 C), so the helper is called directly; the expected value is the 100-digit Decimal of
-    ``c_a*rho_a*((T - T0) - T0_K*ln(T_K/T0_K))``."""
-    from types import SimpleNamespace
-
-    from enex_analysis.enex_engine import _air_exergy
-
-    got = _air_exergy(1.0, T, T, difference, 1e200, 1e200, "indoor-unit inlet", SimpleNamespace(Q_r_int=1.0))
+    flow and heat capacity.  The square over ``T0_K`` is taken in the exact product rounded once.  The cooling COP
+    correlation is linear in the temperatures, so a model reaches such offsets: room air at 8e199 C is the indoor
+    inlet at ``x = -0.2``, and ``dT_a_ext = 3e199`` K the outdoor outlet at ``x = 0.3``.  The flow exergy matches
+    the 100-digit Decimal of ``c_a*rho_a*dV*((T - T0) - T0_K*ln(T_K/T0_K))`` at the model's flow."""
+    inputs = {"T0": 1e200, "T_a_room": 8e199, "COP_ref": 1e198, "Q_r_int": 1.0} | extra
+    model = _model(AirSourceHeatPump_cooling, inputs)
+    model.system_update()
     with localcontext() as context:
         context.prec = 100
-        T0_K = Decimal(1e200)
-        want = _decimal_stream_exergy(1.0, Decimal(difference), T0_K + Decimal(difference), T0_K)
-    assert got == pytest.approx(want, rel=1e-13, abs=0)
+        T0 = Decimal(model.T0)
+        # The indoor inlet is the room air; the outdoor outlet is dT_a_ext above the dead state.
+        difference = Decimal(model.T_a_room) - T0 if exergy == "X_a_int_in" else Decimal(model.dT_a_ext)
+        T0_K = T0 + Decimal(273.15)
+        want = _decimal_stream_exergy(getattr(model, flow), difference, T0_K + difference, T0_K)
+    assert getattr(model, exergy) == pytest.approx(want, rel=4 * U, abs=0)
 
 
 def test_air_exergy_whose_x_is_not_finite_is_named_and_not_returned_as_nan():
