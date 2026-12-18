@@ -409,7 +409,7 @@ COP 는 EnergyPlus WaterToAir EquationFit 상관식, 지중 응답은 pygfunctio
 - `X_*_list`: 각 엑서지 항목의 시간 이력
 
 **최종 값:**
-- `X_eff` (float): 엑서지 효율 [-]
+- `X_eff` (float): 전기 1 W 당 바깥으로 나가는 총(gross) 엑서지 `(X_rad_hs + X_conv) / E_heater` [-]. `X_rad_hs` 는 표면이 내보내는 복사 전체이므로 방 표면에서 받아 다시 내보내는 복사(`X_rad_rs`)도 들어 있습니다. 그래서 전력이 작으면 1 을 넘을 수 있습니다(10 W, `T0 = -20` °C, 방 표면 20 °C 에서 2.414). 전기 1 W 당 순(net) 엑서지는 `(X_rad_hs + X_conv - X_rad_rs) / E_heater` 이고(같은 경우 0.138), 따로 속성으로 두지 않습니다. 어떤 비를 효율로 보고할지는 이슈 #17 에서 정합니다.
 
 **밸런스:** 서브시스템별로 구성 (히터 본체, 히터 표면)
 

@@ -98,6 +98,15 @@ class ElectricHeater:
         layer between the body and the surface belongs to the surface control
         volume.
 
+        ``X_eff = (X_rad_hs + X_conv) / E_heater`` is the *gross* outward
+        exergy (surface radiation plus convection) per electrical watt of the
+        final step.  ``X_rad_hs`` is all the radiation the surface emits, which
+        includes the room radiation ``X_rad_rs`` it receives and re-emits, so
+        the ratio can exceed 1 at low power: 2.414 at 10 W, ``T0 = -20`` °C and
+        20 °C room surfaces.  The net outward exergy per electrical watt is
+        ``(X_rad_hs + X_conv - X_rad_rs) / E_heater`` (0.138 there); it is not
+        stored.  Which ratio is the efficiency is decided in issue #17.
+
         The history lists hold one sample per implicit (backward Euler) step:
         ``time[k] = (k + 1) * dt`` is the end of step ``k``, ``T_hb_list[k]``
         and ``T_hs_list[k]`` are the temperatures at that time, and every flow
@@ -337,6 +346,8 @@ class ElectricHeater:
                     f"use a longer time step"
                 )
 
+        # Gross outward exergy per electrical watt (see the system_update docstring); it counts
+        # re-emitted room radiation, so it can exceed 1.  Net: (X_rad_hs + X_conv - X_rad_rs) / X_heater.
         self.X_eff = (self.X_rad_hs + self.X_conv) / self.X_heater
         self.energy_balance = {}
         self.energy_balance["heater body"] = {

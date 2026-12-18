@@ -501,3 +501,17 @@ def test_history_samples_are_labelled_with_the_end_of_their_step(dt):
     for k in (0, len(heater.time) // 2, len(heater.time) - 1):
         stored = sum(heater.Q_st_list[: k + 1]) * dt
         assert stored == pytest.approx(heater.C * heater.V * (heater.T_hb_list[k] - heater.T_init_K), rel=1e-9)
+
+
+# --- The exergy ratio counts the gross outward exergy -----------------------------------------
+
+
+def test_x_eff_is_gross_outward_exergy_per_electric_watt_and_can_exceed_one():
+    """``X_eff = (X_rad_hs + X_conv) / E_heater``: the surface radiation it counts includes re-emitted room
+    radiation, so at 10 W, T0 = -20 C and 20 C walls it is 2.41.  The net outward exergy per watt subtracts
+    the incoming room radiation ``X_rad_rs``.  (Which ratio to report is issue #17.)"""
+    heater = _heater(E_heater=10.0, T0=-20.0, T_mr=20.0, dt=60.0)
+    assert heater.X_eff == (heater.X_rad_hs + heater.X_conv) / heater.E_heater
+    assert heater.X_eff > 1.0
+    net = (heater.X_rad_hs + heater.X_conv - heater.X_rad_rs) / heater.E_heater
+    assert 0.0 < net < 1.0

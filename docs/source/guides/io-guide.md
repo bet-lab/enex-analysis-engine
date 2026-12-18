@@ -480,7 +480,7 @@ Scalar inputs are converted to Python `float` when `system_update()` starts (non
 - `X_*_list`: Exergy-related lists [W]
 
 **Final values:**
-- `X_eff`: Exergy efficiency [-]
+- `X_eff`: Gross outward exergy per electrical watt, `(X_rad_hs + X_conv) / E_heater` [-]. `X_rad_hs` is all the radiation the surface emits, so it includes the room radiation (`X_rad_rs`) the surface receives and re-emits, and the ratio can exceed 1 at low power (2.414 at 10 W, `T0 = -20` °C and 20 °C room surfaces). The net outward exergy per electrical watt is `(X_rad_hs + X_conv - X_rad_rs) / E_heater` (0.138 in the same case); it is not stored as an attribute. Which ratio to report as the efficiency is decided in issue #17.
 
 ---
 
