@@ -263,6 +263,33 @@ def test_a_failing_configuration_keeps_a_lamp_adapters_last_accepted_schedule():
     assert type(lamp.lamp_watts) is np.float32
 
 
+def test_an_adapter_built_from_a_bad_lamp_leaves_the_lamp_as_it_was():
+    """Outside a model's check (an adapter built directly) nothing is put back: the lamp's numbers must be
+    range-checked before any is stored."""
+    lamp = UVLamp(lamp_watts=-1.0, period_sec=np.float32(HOUR), exposure_sec=np.float32(600.0), num_switching=1)
+    with pytest.raises(ValueError, match="lamp_watts"):
+        dc.UVLampAdapter(lamp)
+    assert type(lamp.period_sec) is np.float32 and type(lamp.exposure_sec) is np.float32
+
+
+def test_restored_on_failure_puts_back_changed_attributes_and_removes_created_ones():
+    class Owner:
+        kept = 1.0
+
+    owner = Owner()
+    owner.changed = np.float32(2.0)
+    with pytest.raises(RuntimeError), dc.restored_on_failure():
+        dc.set_restorable(owner, "changed", 2.0)
+        dc.set_restorable(owner, "changed", 3.0)
+        dc.set_restorable(owner, "created", 4.0)
+        raise RuntimeError
+    assert type(owner.changed) is np.float32 and owner.changed == 2.0
+    assert not hasattr(owner, "created")
+    with dc.restored_on_failure():
+        dc.set_restorable(owner, "created", 4.0)
+    assert owner.created == 4.0
+
+
 def test_a_direct_boiler_range_failure_leaves_its_numbers_as_they_were():
     g = GasBoiler()
     g.T_sup_w, g.eta_comb = np.float32(10.0), np.float32(1.5)
