@@ -136,3 +136,47 @@ def test_accepted_operating_points_are_physical(outdoor, load, heating):
     assert model.COP >= 1.0 if heating else model.COP > 0.0
     assert model.E_cmp > 0.0
     assert model.X_c_r >= 0.0
+
+
+def _air_heat_gain(model: object, unit: str) -> float:
+    """Sensible heat gained by the air stream of one unit [W] from its flow and temperatures."""
+    from enex_analysis.tmhp.constants import c_a, rho_a
+
+    flow = getattr(model, f"dV_{unit}")
+    rise = getattr(model, f"T_a_{unit}_out_K") - getattr(model, f"T_a_{unit}_in_K")
+    return c_a * rho_a * flow * rise
+
+
+@settings(max_examples=60, derandomize=True, deadline=None)
+@given(
+    outdoor=st.floats(min_value=-10.0, max_value=40.0),
+    load=st.floats(min_value=100.0, max_value=20000.0),
+    heating=st.booleans(),
+)
+@example(outdoor=32.0, load=6000.0, heating=False)
+@example(outdoor=0.0, load=6000.0, heating=True)
+def test_unit_energy_balances_include_fan_heat(outdoor, load, heating):
+    """Air enthalpy change equals refrigerant heat plus fan power in each unit.
+
+    Q_r_int is the refrigerant-side (gross coil) heat. The default cooling case
+    used to give an indoor air-side heat of -6000 W against -5830.4 W required
+    with the fan's heat, about 3 %.
+    """
+    model = AirSourceHeatPump_heating() if heating else AirSourceHeatPump_cooling()
+    model.T0 = outdoor
+    model.Q_r_int = load
+    model.system_update()
+    sign = 1.0 if heating else -1.0  # heat the refrigerant gives to indoor air
+    indoor = sign * model.Q_r_int + model.E_fan_int
+    outdoor_gain = -sign * model.Q_r_ext + model.E_fan_ext
+    assert _air_heat_gain(model, "int") == pytest.approx(indoor, rel=1e-9, abs=1e-6)
+    assert _air_heat_gain(model, "ext") == pytest.approx(outdoor_gain, rel=1e-9, abs=1e-6)
+    assert model.Q_a_int == pytest.approx(abs(indoor), rel=1e-12)
+    assert model.Q_a_ext == pytest.approx(abs(outdoor_gain), rel=1e-12)
+    # Refrigerant loop and whole system close as well.
+    assert model.Q_r_ext == pytest.approx(model.Q_r_int - sign * model.E_cmp, rel=1e-12)
+    assert model.E_tot == model.E_fan_int + model.E_cmp + model.E_fan_ext
+    if heating:
+        assert model.Q_a_int == pytest.approx(model.Q_a_ext + model.E_tot, rel=1e-9)
+    else:
+        assert model.Q_a_ext == pytest.approx(model.Q_a_int + model.E_tot, rel=1e-9)

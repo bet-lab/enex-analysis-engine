@@ -92,6 +92,33 @@ def _check_cop(hp, mode):
         )
 
 
+def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
+    """Air flow [m3/s] and fan power [W] of one unit with the fan's heat in the air stream.
+
+    The fan's electrical power ends up as heat in the air it moves, so the air
+    enthalpy change is ``coil_heat_to_air + E_fan``:
+    ``c_a * rho_a * dV * dT_air = |coil_heat_to_air + E_fan(dV)|``, where
+    ``coil_heat_to_air`` is signed (positive when the coil heats the air) and
+    ``dT_air`` is the magnitude of the air temperature change.  Solved by
+    fixed-point iteration; the fan power is a small fraction of the coil heat.
+    """
+    capacity = c_a * rho_a * dT_air
+    dV = abs(coil_heat_to_air) / capacity
+    for _ in range(100):
+        E_fan = Fan().get_power(fan, dV)
+        air_heat = coil_heat_to_air + E_fan
+        if coil_heat_to_air * air_heat <= 0:
+            raise ValueError(
+                f"{unit} fan heat {E_fan:.6g} W cancels the coil heat {coil_heat_to_air:.6g} W; "
+                "no air flow gives the prescribed outlet temperature"
+            )
+        dV_new = abs(air_heat) / capacity
+        if abs(dV_new - dV) <= 1e-13 * dV_new:
+            return dV_new, Fan().get_power(fan, dV_new)
+        dV = dV_new
+    raise ValueError(f"{unit} air flow with fan heat did not converge (last {dV} m3/s)")
+
+
 # class - AirSourceHeatPump
 @dataclass
 class AirSourceHeatPump_cooling:
@@ -101,6 +128,21 @@ class AirSourceHeatPump_cooling:
     heat exchangers and fans.  Call ``system_update()`` after
     setting operating conditions to compute COP, capacities, and
     component powers.
+
+    Inputs (set as attributes, then call ``system_update()``):
+
+    * ``Q_r_int`` [W] -- heat absorbed by the refrigerant at the indoor
+      coil (gross coil capacity, the load passed to the COP correlation);
+      must be ``>= 0``.
+    * ``T0``, ``T_a_room`` [°C] -- outdoor/dead-state and room air
+      temperatures; ``dT_*`` [K] -- approach offsets from which the air
+      outlet and refrigerant temperatures are derived on every call.
+
+    The indoor fan's power heats the indoor air stream, so the net heat
+    removed from room air is ``Q_a_int = Q_r_int - E_fan_int``.  Likewise
+    the outdoor air receives ``Q_a_ext = Q_r_ext + E_fan_ext``.  Kelvin
+    values are stored in ``*_K`` attributes; inputs stay in °C, so
+    ``system_update()`` may be called repeatedly.
     """
 
     def __post_init__(self):
@@ -157,17 +199,17 @@ class AirSourceHeatPump_cooling:
         self.E_cmp = self.Q_r_int / self.COP  # compressor power input [W]
         self.Q_r_ext = self.Q_r_int + self.E_cmp  # heat transfer from external unit to refrigerant [W]
 
-        # internal, external unit
-        self.dV_int = self.Q_r_int / (
-            c_a * rho_a * (abs(self.T_a_int_out_K - self.T_a_int_in_K))
-        )  # volumetric flow rate of internal unit [m3/s]
-        self.dV_ext = self.Q_r_ext / (
-            c_a * rho_a * (abs(self.T_a_ext_out_K - self.T_a_ext_in_K))
-        )  # volumetric flow rate of external unit [m3/s]
-
-        # fan power
-        self.E_fan_int = Fan().get_power(self.fan_int, self.dV_int)  # power input of internal unit fan [W]
-        self.E_fan_ext = Fan().get_power(self.fan_ext, self.dV_ext)  # power input of external unit fan [W]
+        # internal, external unit: volumetric flow rate [m3/s] and fan power [W].
+        # Each fan's power heats its own air stream.
+        self.dV_int, self.E_fan_int = _air_flow_with_fan_heat(
+            self.fan_int, -self.Q_r_int, self.dT_a_int, "internal unit"
+        )
+        self.dV_ext, self.E_fan_ext = _air_flow_with_fan_heat(
+            self.fan_ext, self.Q_r_ext, self.dT_a_ext, "external unit"
+        )
+        self.Q_a_int = self.Q_r_int - self.E_fan_int  # net heat removed from room air [W]
+        self.Q_a_ext = self.Q_r_ext + self.E_fan_ext  # heat given to outdoor air [W]
+        self.E_tot = self.E_fan_int + self.E_cmp + self.E_fan_ext  # total electric input [W]
 
         # System COP
         self.COP_sys = self.Q_r_int / (self.E_fan_int + self.E_fan_ext + self.E_cmp)
@@ -277,6 +319,13 @@ class AirSourceHeatPump_heating:
     Mirror of ``AirSourceHeatPump_cooling`` configured for space
     heating.  The condenser rejects heat to the indoor side while
     the evaporator absorbs from outdoor air.
+
+    ``Q_r_int`` [W] is the heat the refrigerant rejects at the indoor coil
+    (gross coil capacity, the load passed to the COP correlation); must be
+    ``>= 0``.  The indoor fan's power also heats the room air, so the net
+    heat delivered to room air is ``Q_a_int = Q_r_int + E_fan_int``; the
+    outdoor air gives up ``Q_a_ext = Q_r_ext - E_fan_ext``.  Temperatures
+    are inputs in °C with Kelvin twins in ``*_K`` attributes.
     """
 
     def __post_init__(self):
@@ -325,17 +374,17 @@ class AirSourceHeatPump_heating:
         self.E_cmp = self.Q_r_int / self.COP  # compressor power input [W]
         self.Q_r_ext = self.Q_r_int - self.E_cmp  # heat transfer from external unit to refrigerant [W]
 
-        # internal, external unit
-        self.dV_int = self.Q_r_int / (
-            c_a * rho_a * abs(self.T_a_int_out_K - self.T_a_int_in_K)
-        )  # volumetric flow rate of internal unit [m3/s]
-        self.dV_ext = self.Q_r_ext / (
-            c_a * rho_a * abs(self.T_a_ext_out_K - self.T_a_ext_in_K)
-        )  # volumetric flow rate of external unit [m3/s]
-
-        # fan power
-        self.E_fan_int = Fan().get_power(self.fan_int, self.dV_int)  # power input of internal unit fan [W]
-        self.E_fan_ext = Fan().get_power(self.fan_ext, self.dV_ext)  # power input of external unit fan [W]
+        # internal, external unit: volumetric flow rate [m3/s] and fan power [W].
+        # Each fan's power heats its own air stream.
+        self.dV_int, self.E_fan_int = _air_flow_with_fan_heat(
+            self.fan_int, self.Q_r_int, self.dT_a_int, "internal unit"
+        )
+        self.dV_ext, self.E_fan_ext = _air_flow_with_fan_heat(
+            self.fan_ext, -self.Q_r_ext, self.dT_a_ext, "external unit"
+        )
+        self.Q_a_int = self.Q_r_int + self.E_fan_int  # net heat delivered to room air [W]
+        self.Q_a_ext = self.Q_r_ext - self.E_fan_ext  # net heat taken from outdoor air [W]
+        self.E_tot = self.E_fan_int + self.E_cmp + self.E_fan_ext  # total electric input [W]
 
         # System COP
         self.COP_sys = self.Q_r_int / (self.E_fan_int + self.E_fan_ext + self.E_cmp)
