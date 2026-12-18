@@ -2,24 +2,25 @@
 
 from __future__ import annotations
 
+import secrets
 import warnings
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from enex_analysis.external_api import kma_loader, nier_loader
+from enex_analysis.external_api import ServiceResponseError, kma_loader, nier_loader
 
 
 class FakeResponse:
     """Minimal stand-in for ``requests.Response``."""
 
-    def __init__(self, payload: dict, status_code: int = 200):
+    def __init__(self, payload, status_code: int = 200):
         self._payload = payload
         self.status_code = status_code
         self.text = "fake"
 
-    def json(self) -> dict:
+    def json(self):
         """Return the canned JSON body."""
         return self._payload
 
@@ -27,13 +28,20 @@ class FakeResponse:
 class FakeHttp:
     """Records calls and serves canned pages in order."""
 
-    def __init__(self, pages: list[dict]):
+    def __init__(self, pages: list, strict: bool = False):
         self.pages = pages
+        self.strict = strict
         self.calls: list[dict] = []
 
     def get(self, url, params=None, **kwargs):
-        """Serve the next page and remember the request."""
+        """Serve the next page and remember the request.
+
+        Past the last page the last one is served again, or, when ``strict``,
+        the request fails (so a loader that keeps asking cannot loop forever).
+        """
         self.calls.append({"url": url, "params": dict(params or {}), **kwargs})
+        if self.strict and len(self.calls) > len(self.pages):
+            raise RuntimeError("no more pages")
         return FakeResponse(self.pages[min(len(self.calls) - 1, len(self.pages) - 1)])
 
 
@@ -93,8 +101,8 @@ def kma_http(monkeypatch, tmp_path):
     monkeypatch.setattr(kma_loader, "CACHE_DIR", tmp_path)
     monkeypatch.setenv("KMA_API_KEY", "test-key")
 
-    def install(pages):
-        http = FakeHttp(pages)
+    def install(pages, strict=False):
+        http = FakeHttp(pages, strict)
         monkeypatch.setattr(kma_loader.requests, "get", http.get)
         return http
 
@@ -107,8 +115,8 @@ def nier_http(monkeypatch, tmp_path):
     monkeypatch.setattr(nier_loader, "CACHE_DIR", tmp_path)
     monkeypatch.setenv("NIER_API_KEY", "test-key")
 
-    def install(pages):
-        http = FakeHttp(pages)
+    def install(pages, strict=False):
+        http = FakeHttp(pages, strict)
         monkeypatch.setattr(nier_loader.requests, "get", http.get)
         return http
 
@@ -636,3 +644,144 @@ def test_v4_caches_that_may_hold_unchecked_values_are_not_reused(kma_http, nier_
     df_n = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
     assert len(http_n.calls) == 1
     assert np.isfinite(df_n["Ts_C"]).all() and df_n["Ts_missing"].tolist() == [False, True, False]
+
+
+# ------------------------------------------------------------------ response structure
+
+
+def random_key() -> str:
+    """Return a fresh synthetic service key with characters that need URL encoding."""
+    return secrets.token_hex(23) + "+/=%"
+
+
+LOADERS = {
+    "kma": (kma_loader.get_kma_weather_data, kma_page, lambda h, v: kma_item(h, v, 0)),
+    "nier": (nier_loader.get_nier_water_temp, nier_page, nier_item),
+}
+
+
+@pytest.fixture(params=sorted(LOADERS))
+def loader(request, kma_http, nier_http):
+    """Return ``(load, page, item, install)`` for each loader with its fake HTTP layer."""
+    load, page, item = LOADERS[request.param]
+    install = kma_http if request.param == "kma" else nier_http
+    return load, page, item, lambda pages: install(pages, strict=True)
+
+
+def page_envelope(body: dict) -> dict:
+    """Return the object of a KMA or NIER page that holds ``totalCount``."""
+    return body["response"]["body"] if "response" in body else body["getRealTimeWaterQualityList"]
+
+
+def assert_fixed_response_error(caught, key: str) -> None:
+    """The error is a ``ServiceResponseError`` with no response text, no key and no exception chain."""
+    error = caught.value
+    assert type(error) is ServiceResponseError
+    assert key not in str(error) and key.lower() not in str(error).lower()
+    assert error.__cause__ is None and error.__context__ is None
+
+
+@pytest.mark.parametrize(
+    "count",
+    ["KEY", "3x", "-1", "", " ", None, True, -1, 3.0, 10**12, [3], {"n": 3}, "١", "99999999999"],
+    ids=lambda c: repr(c)[:12],
+)
+def test_total_count_that_is_not_a_small_whole_number_is_a_fixed_response_error(loader, tmp_path, count):
+    """A total count that is not a non-negative whole number in range is reported without echoing it.
+
+    ``"KEY"`` stands for the caller's own key echoed back as the count: before,
+    ``int()`` raised a ``ValueError`` whose message held it.
+    """
+    load, page, item, install = loader
+    key = random_key()
+    rows = [item(0, 1.0), item(1, 2.0), item(2, 3.0)]
+    body = page(rows)
+    page_envelope(body)["totalCount"] = key if count == "KEY" else count
+    install([body])
+    with pytest.raises(ServiceResponseError) as caught:
+        load("2024-01-01", "2024-01-01", api_key=key)
+    assert_fixed_response_error(caught, key)
+    assert "total count" in str(caught.value)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [None, [], [1, 2], "text", 3, {"response": []}, {"getRealTimeWaterQualityList": "x"}],
+    ids=["null", "empty-array", "array", "string", "number", "envelope-array", "envelope-string"],
+)
+def test_response_that_is_not_the_expected_object_is_a_fixed_response_error(loader, tmp_path, body):
+    """JSON ``null``, an array or another non-object body is a response error, not an ``AttributeError``."""
+    load, _, _, install = loader
+    key = random_key()
+    install([body])
+    with pytest.raises(ServiceResponseError) as caught:
+        load("2024-01-01", "2024-01-01", api_key=key)
+    assert_fixed_response_error(caught, key)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_rows_that_are_not_objects_are_a_fixed_response_error(loader, tmp_path):
+    """A row that is not a JSON object cannot be read by column name; it is a response error."""
+    load, page, item, install = loader
+    key = random_key()
+    install([page([item(0, 1.0), key, item(2, 3.0)], total=3)])
+    with pytest.raises(ServiceResponseError) as caught:
+        load("2024-01-01", "2024-01-01", api_key=key)
+    assert_fixed_response_error(caught, key)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_missing_total_count_is_a_fixed_response_error(loader, tmp_path):
+    """Without a total count the loader cannot tell a complete answer from a cut one."""
+    load, page, item, install = loader
+    body = page([item(0, 1.0)])
+    del page_envelope(body)["totalCount"]
+    install([body])
+    with pytest.raises(ServiceResponseError, match="total count"):
+        load("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------------------------------- partial answers
+
+
+@pytest.mark.parametrize(
+    ("pages", "label"),
+    [
+        ([(2, 3), (0, 3)], "empty page before the total"),
+        ([(0, 3)], "empty first page with a positive total"),
+        ([(2, 3), (0, 2)], "later page lowers the total"),
+        ([(3, 2)], "more rows than announced"),
+        ([(1, 0)], "rows with a zero total"),
+    ],
+    ids=lambda v: v if isinstance(v, str) else None,
+)
+def test_answer_that_does_not_reach_the_announced_total_is_rejected_and_not_cached(loader, tmp_path, pages, label):
+    """The first total count is the contract: any other number of rows raises and nothing is cached.
+
+    Before, ``totalCount=3`` with pages of 2 and 0 rows returned 2 rows with no
+    warning and cached them as the complete answer, which every later call reused.
+    """
+    load, page, item, install = loader
+    served = []
+    hour = 0
+    for n_rows, total in pages:
+        served.append(page([item(hour + i, 1.0 + hour + i) for i in range(n_rows)], total=total))
+        hour += n_rows
+    http = install(served)
+    with pytest.raises(ServiceResponseError, match="announced") as caught:
+        load("2024-01-01", "2024-01-01")
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+    assert len(http.calls) == len(pages), label
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_zero_total_with_no_rows_is_no_data_not_a_response_error(loader, tmp_path):
+    """An empty answer that announces zero rows is complete: the loader reports that no data exist."""
+    load, page, _, install = loader
+    install([page([], total=0)])
+    with pytest.raises(ValueError, match="No .* data found") as caught:
+        load("2024-01-01", "2024-01-01")
+    assert not isinstance(caught.value, ServiceResponseError)
+    assert list(tmp_path.iterdir()) == []

@@ -1,0 +1,109 @@
+"""Structure checks and pagination shared by the KMA and NIER loaders.
+
+A decoded answer is only read through these helpers, so a body of the wrong
+shape (JSON ``null``, an array, a string where an object belongs) or a total
+count that is not a small whole number becomes a
+:class:`~enex_analysis.external_api.ServiceResponseError` with a fixed message.
+No text or number taken from the answer is put into the message, and every
+error is raised outside any ``except`` block, so it has neither ``__cause__``
+nor ``__context__``.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from . import ServiceResponseError
+
+# Largest total count accepted. A real answer for a few years of hourly or
+# minute data is far below it; a larger number is treated as malformed.
+MAX_TOTAL_COUNT = 10_000_000
+_DIGITS = re.compile(r"[0-9]{1,8}")
+
+
+def member(service: str, container: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    """Return ``container[key]`` when it is a JSON object, ``{}`` when the key is absent.
+
+    Raises ``ServiceResponseError`` (fixed message) when the value is present
+    but not an object, e.g. ``null``, an array or a string.
+    """
+    if key not in container:
+        return {}
+    value = container[key]
+    if not isinstance(value, Mapping):
+        raise ServiceResponseError(f"{service} response has an unexpected structure")
+    return value
+
+
+def envelope(service: str, payload: Any) -> Mapping[str, Any]:
+    """Return the decoded body when it is a JSON object; otherwise raise ``ServiceResponseError``."""
+    if not isinstance(payload, Mapping):
+        raise ServiceResponseError(f"{service} response has an unexpected structure")
+    return payload
+
+
+def rows(service: str, value: Any) -> list[dict]:
+    """Return the row objects of a page.
+
+    An absent, ``null`` or empty-string value is an empty page; a single object
+    is one row; a list must hold only objects. Anything else raises
+    ``ServiceResponseError`` with a fixed message.
+    """
+    if value is None or value == "":
+        return []
+    if isinstance(value, Mapping):
+        return [dict(value)]
+    if isinstance(value, list) and all(isinstance(row, Mapping) for row in value):
+        return [dict(row) for row in value]
+    raise ServiceResponseError(f"{service} response has an unexpected structure")
+
+
+def total_count(service: str, value: Any) -> int:
+    """Return the announced total number of rows.
+
+    Accepted: an integer (not a boolean) or a string of one to eight ASCII
+    digits, between 0 and :data:`MAX_TOTAL_COUNT`. Anything else (absent,
+    ``null``, negative, fractional, text, a container) raises
+    ``ServiceResponseError`` with a fixed message that does not show the value.
+    """
+    number = -1
+    if isinstance(value, int) and not isinstance(value, bool):
+        number = value
+    elif isinstance(value, str) and _DIGITS.fullmatch(value):
+        number = int(value)  # at most eight ASCII digits: cannot fail
+    if not 0 <= number <= MAX_TOTAL_COUNT:
+        raise ServiceResponseError(f"{service} response has no valid total count")
+    return number
+
+
+def collect_pages(service: str, fetch_page: Callable[[int], tuple[list[dict], int]]) -> list[dict]:
+    """Request pages ``1, 2, ...`` until the announced total is reached, and return all rows.
+
+    ``fetch_page(n)`` returns the rows of page ``n`` and the total count that
+    page announces. The total of the first page is the contract: a page with
+    no rows before it is reached, or a final number of rows different from it
+    (fewer or more), raises ``ServiceResponseError`` and no rows are returned,
+    so a caller never caches a partial answer as a complete one. A first page
+    that announces ``0`` and holds no rows returns ``[]``.
+    """
+    collected: list[dict] = []
+    announced: int | None = None
+    page = 1
+    while True:
+        items, total = fetch_page(page)
+        if announced is None:
+            announced = total
+        if not items:
+            break
+        collected.extend(items)
+        if len(collected) >= announced:
+            break
+        page += 1
+    if len(collected) != announced:
+        raise ServiceResponseError(
+            f"{service} response is incomplete: the rows received do not match the total count the service "
+            "announced; nothing is returned or cached"
+        )
+    return collected

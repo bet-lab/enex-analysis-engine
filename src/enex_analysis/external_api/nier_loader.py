@@ -28,6 +28,7 @@ from ._quality import (
     to_local_index,
     warn_if_mostly_missing,
 )
+from ._response import collect_pages, envelope, member, rows, total_count
 
 logger = logging.getLogger(__name__)
 
@@ -61,18 +62,21 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
     Effects: one HTTP GET per page, each with ``REQUEST_TIMEOUT_S``.
     Failures: ``ServiceConnectionError`` (a ``ConnectionError``) on a transport
     failure or a non-200 status; ``ServiceResponseError`` (a ``ValueError``) on
-    an undecodable body or a service error code; ``ValueError`` on an empty
-    answer. No message or exception chain contains the key: the request URL
-    is never shown, and a service error is reported by its result code with a
-    message written in this package, never with text from the response.
+    an undecodable body, a service error code, a body of an unexpected shape,
+    a total count that is not a whole number in range, or a number of rows
+    different from the announced total (a partial answer); ``ValueError`` on
+    an answer that announces and holds no rows. No message or exception chain
+    contains the key: the request URL is never shown, and a service error is
+    reported by its result code with a message written in this package, never
+    with text from the response.
     """
     start_dt = pd.Timestamp(normalize_day(start_date, "start_date")).strftime("%Y%m%d000000")
     end_dt = pd.Timestamp(normalize_day(end_date, "end_date")).strftime("%Y%m%d235959")
     service_key = urllib.parse.unquote(api_key)
 
-    all_items: list[dict] = []
-    page_no = 1
-    while True:
+    secrets = (api_key, service_key)
+
+    def fetch_page(page_no: int) -> tuple[list[dict], int]:
         params = {
             "serviceKey": service_key,
             "pageNo": page_no,
@@ -82,23 +86,14 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
             "startDate": start_dt,
             "endDate": end_dt,
         }
-        data = fetch_json("NIER", URL, params, (api_key, service_key), REQUEST_TIMEOUT_S)
-
-        root = data.get("getRealTimeWaterQualityList", {})
-        header = root.get("header", {})
+        data = envelope("NIER", fetch_json("NIER", URL, params, secrets, REQUEST_TIMEOUT_S))
+        root = member("NIER", data, "getRealTimeWaterQualityList")
+        header = member("NIER", root, "header")
         # Only the result code is read; the service's message text is never shown.
-        check_result_code("NIER", header.get("code"), (api_key, service_key))
+        check_result_code("NIER", header.get("code"), secrets)
+        return rows("NIER", root.get("item")), total_count("NIER", root.get("totalCount"))
 
-        items = root.get("item", [])
-        if isinstance(items, dict):
-            items = [items]
-        if not items:
-            break
-        all_items.extend(items)
-        if len(all_items) >= int(root.get("totalCount", 0) or 0):
-            break
-        page_no += 1
-
+    all_items = collect_pages("NIER", fetch_page)
     if not all_items:
         raise ValueError(f"No NIER data found for {start_date} to {end_date}.")
     return all_items
