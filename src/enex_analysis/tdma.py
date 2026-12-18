@@ -2,8 +2,9 @@
 
 Provides:
 
-- ``TDMA``: solve a tri-diagonal system with the Thomas algorithm (O(N)),
-  falling back to a partially pivoted banded LU when a Thomas pivot vanishes.
+- ``TDMA``: solve a tri-diagonal system with the Thomas algorithm (O(N)) when
+  the matrix is diagonally dominant, and with a partially pivoted banded LU
+  otherwise.
 - ``solve_tridiagonal_with_entry``: solve a tri-diagonal system plus one
   extra coefficient anywhere in the matrix (Sherman–Morrison update).
 - ``_add_loop_advection_terms``: inject the implicit advection terms of a
@@ -120,8 +121,27 @@ def _thomas(lower, main, upper, rhs):
     return x
 
 
+def _is_diagonally_dominant(lower, main, upper):
+    """Return True if the compact matrix is weakly diagonally dominant by rows or columns.
+
+    Thomas elimination without pivoting is backward stable for such matrices;
+    for any other matrix a small non-zero pivot can destroy the solution.
+    """
+    off_lower = np.abs(np.r_[0.0, lower])  # A[i, i-1]
+    off_upper = np.abs(np.r_[upper, 0.0])  # A[i, i+1]
+    diag = np.abs(main)
+    rows = np.all(diag >= off_lower + off_upper)
+    # Column j holds A[j-1, j] = upper[j-1] and A[j+1, j] = lower[j].
+    cols = np.all(diag >= np.r_[0.0, np.abs(upper)] + np.r_[np.abs(lower), 0.0])
+    return bool(rows or cols)
+
+
 def _solve_compact(lower, main, upper, rhs):
-    """Solve a validated compact system: Thomas first, pivoted banded LU if needed.
+    """Solve a validated compact system.
+
+    Diagonally dominant matrices (by rows or columns) are solved with the
+    Thomas algorithm; all others, and dominant ones that still hit a zero
+    pivot, with partially pivoted banded LU.
 
     Returns
     -------
@@ -133,7 +153,7 @@ def _solve_compact(lower, main, upper, rhs):
     numpy.linalg.LinAlgError
         If the matrix is singular, or the solution is not finite.
     """
-    x = _thomas(lower, main, upper, rhs)
+    x = _thomas(lower, main, upper, rhs) if _is_diagonally_dominant(lower, main, upper) else None
     if x is None:
         n = main.size
         ab = np.zeros((3, n))
@@ -149,10 +169,12 @@ def _solve_compact(lower, main, upper, rhs):
 def TDMA(a, b, c, d):
     """Solve a tri-diagonal linear system ``A x = d``.
 
-    Uses the Thomas algorithm, which is exact (to rounding) and O(N) for the
-    diagonally dominant systems produced by implicit heat-balance schemes.
-    If an elimination pivot vanishes, the same system is solved with a
-    partially pivoted banded LU (``scipy.linalg.solve_banded``) instead.
+    Weakly diagonally dominant matrices (by rows or by columns), such as
+    those of implicit heat-balance schemes, are solved with the Thomas
+    algorithm, which is backward stable and O(N) for them. Any other matrix,
+    or a dominant one whose elimination meets a zero pivot, is solved with a
+    partially pivoted banded LU (``scipy.linalg.solve_banded``), because
+    unpivoted elimination can lose the solution at a small non-zero pivot.
 
     Reference: https://doi.org/10.1016/j.ijheatmasstransfer.2017.09.057
     [Appendix B - Eq.(B7)]

@@ -94,3 +94,16 @@ def test_extra_entry_solve_matches_dense_solve(n, seed, data):
     matrix[row, col] += value
     actual = solve_tridiagonal_with_entry(lower, main, upper, rhs, row, col, value)
     np.testing.assert_allclose(matrix @ actual, rhs, rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("eps", [1e-10, 1e-17, 1e-20])
+def test_small_nonzero_pivot_without_diagonal_dominance_stays_accurate(eps):
+    """Unpivoted elimination would lose the first unknown; pivoting keeps it."""
+    lower = np.array([1.0, 1.0])
+    main = np.array([eps, 1.0, 3.0])
+    upper = np.array([1.0, 1.0])
+    rhs = np.array([1.0, 2.0, 3.0])
+    matrix = np.diag(main) + np.diag(lower, -1) + np.diag(upper, 1)
+    actual = TDMA(lower, main, upper, rhs)
+    np.testing.assert_allclose(actual, np.linalg.solve(matrix, rhs), rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(matrix @ actual, rhs, rtol=0, atol=1e-12)
