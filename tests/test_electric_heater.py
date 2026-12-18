@@ -439,6 +439,29 @@ def test_a_light_body_is_not_reported_as_steady_while_the_surface_still_moves(po
     assert len(heater.time) > 3
 
 
+# --- The heat balance does not depend on the exergy reference T0 -------------------------------
+
+
+@pytest.mark.parametrize("dt", [10.0, 3600.0])
+def test_temperatures_and_heat_flows_do_not_depend_on_the_exergy_reference(dt):
+    """The surface balance used the gross terms ``rad*(T_mr**4 - T0**4)`` and ``rad*(T_hs**4 - T0**4)``.  At
+    ``T0 = 1e6`` C each is about 9e16 W with a 16 W spacing, so the march solved another balance (surface
+    344.137 K instead of 344.381 K) and the steady surface test cancelled to exactly 0 with 5.73 W missing.
+    The balance now uses the net exchange ``rad*(T_mr - T_hs)*(T_mr + T_hs)*(T_mr**2 + T_hs**2)``; only the
+    reported gross radiation, entropy and exergy terms depend on ``T0``."""
+    runs = [_heater(dt=dt, T0=t0) for t0 in (0.0, 293.15, 1e6)]
+    reference = runs[0]
+    for heater in runs:
+        for name in ("time", "T_hb_list", "T_hs_list", "Q_st_list", "Q_cond_list", "Q_conv_list"):
+            assert getattr(heater, name) == getattr(reference, name), name
+        assert heater.h_cp == reference.h_cp
+        assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-4)
+        assert abs(_steady_surface_residual(heater)) <= 1e-6 * heater.E_heater
+        t0 = heater.T0_K
+        assert heater.Q_rad_rs == pytest.approx(1.6 * SIGMA * (heater.T_mr_K**4 - t0**4), rel=1e-12)
+    assert runs[2].Q_rad_rs < -1e16  # the reported gross term still follows T0
+
+
 # --- The convection coefficient drops by 4.7 % at Ra = 1e9 (bet-lab/TMHP#343) --------------------
 
 
@@ -447,7 +470,8 @@ def test_a_step_across_the_convection_switch_is_not_reported_as_steady():
     0.25 uK and balanced its ledger with the coefficient of the previous surface temperature (3.502 W/m2K).
     The march stopped after 1196 steps at 315.4739650 K, 0.319 K below the steady state; at the returned
     surface the coefficient is 3.338 W/m2K and 5.86 W (1.47 %) of the input is missing from the surface loss.
-    Above 398.244 W the only steady state is on the upper branch.
+    Above 398.244380742 W, the steady loss at the top of the lower branch, the only steady state is on the upper
+    branch.
     """
     heater = _heater(E_heater=398.244777)
     assert heater.T_hs > _convection_switch(heater)[1]
@@ -490,6 +514,42 @@ def test_a_power_with_two_steady_states_returns_the_one_reached_from_the_start()
     assert hot.T_hb == pytest.approx(_steady_body_temperature(hot, low=high), abs=1e-4)
     for heater in (cold, hot):
         assert abs(_steady_surface_residual(heater)) <= 1e-6 * heater.E_heater
+
+
+@pytest.mark.parametrize(
+    ("power", "t_init", "lower_branch", "error"),
+    [(398.24443, 20.0, True, 0.3186), (392.38013, 80.0, False, 0.3204)],
+)
+def test_just_outside_the_two_steady_states_the_march_can_stop_on_the_branch_without_one(
+    power, t_init, lower_branch, error
+):
+    """Documented behaviour, pinned here; revisit when the correlation jump is resolved (bet-lab/TMHP#343).
+
+    The steady guarantee is residual-based.  398.24443 W is 49 uW above 398.244380742 W, the steady loss at the
+    top of the lower branch, and 392.38013 W is 54 uW below 392.380184459 W, the loss at the bottom of the upper
+    one: each has one steady state, on the other branch.  Both misses are inside the 1e-6 * E_heater allowance
+    (0.39 mW) of the steady surface test, so a march that approaches the switch on the wrong branch meets all
+    three criteria there and stops 0.319 K (0.320 K) from the unique steady state.
+    """
+    heater = _heater(E_heater=power, T_init=t_init)
+    low, high = _convection_switch(heater)
+    # The three residual criteria hold.
+    capacity = heater.c * heater.rho * heater.H * heater.W * heater.D
+    conductance = 2 * heater.H * heater.W * heater.k / (heater.D / 2)
+    stored = capacity * (heater.T_hb - heater.T_hb_list[-2]) / heater.dt
+    assert abs(stored) <= 1e-6 * power
+    assert abs(power - stored - conductance * (heater.T_hb - heater.T_hs)) <= 1e-7 * power
+    assert abs(_steady_surface_residual(heater)) <= 1e-6 * power
+    # The result is on the branch that has no steady state for this input.
+    if lower_branch:
+        assert heater.T_hs <= low
+        assert _surface_loss(heater, low) < power
+        unique = _steady_body_temperature(heater, low=high)
+    else:
+        assert heater.T_hs >= high
+        assert _surface_loss(heater, high) > power
+        unique = _steady_body_temperature(heater, high=low)
+    assert abs(heater.T_hb - unique) == pytest.approx(error, abs=5e-4)
 
 
 _GRID = [
@@ -576,9 +636,69 @@ def test_a_power_below_what_float64_resolves_in_the_body_balance_says_no_step_lo
     heater = ElectricHeater()
     heater.E_heater = 0.001
     heater.dt = 3600.0
-    with pytest.raises(RuntimeError, match=r"alone exceeds the limit, so no time step brings the sensitivity below it"):
+    with pytest.raises(
+        RuntimeError, match=r"alone is at or above the limit, so no time step brings the sensitivity below it there"
+    ) as raised:
         heater.system_update()
     assert len(heater.time) == 500
+    # The reported conduction part, checked against an independent 2*H*W*k/(D/2)*ulp(T_hb) at displayed precision.
+    reported = str(raised.value).split("A*K_cond * ulp(T_hb) = ")[1].split(" W")[0]
+    independent = 2 * heater.H * heater.W * heater.k / (heater.D / 2) * math.ulp(heater.T_hb)
+    assert reported == f"{independent:.3g}"
+
+
+def _sensitivity_message(power: float, dt: float, **inputs: float) -> str:
+    heater = ElectricHeater()
+    heater.E_heater, heater.dt = power, dt
+    for name, value in inputs.items():
+        setattr(heater, name, value)
+    with pytest.raises(RuntimeError) as raised:
+        heater.system_update()
+    return str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("inputs", "binade", "below"),
+    [
+        ({"T_init": -17.151}, (128, 256), True),
+        ({"T_init": -17.149, "T_a_room": -40.0, "T_mr": -40.0}, (256, 512), False),
+    ],
+    ids=["below-256K", "above-256K"],
+)
+def test_the_float64_sensitivity_advice_holds_only_between_powers_of_two(inputs, binade, below, monkeypatch):
+    """The float64 spacing of the body temperature halves or doubles at a power of two, so advice about it holds
+    at the final temperature only.  At 12 mW a body stuck at 255.999 K (spacing 2.8e-14 K) has a conduction part
+    of 0.76 times the limit, yet the run from there at 3600 s settles at 289.6 K, where it is 1.52 times the
+    limit; a body stuck at 256.001 K has 1.52 times the limit, yet the run at 3600 s in a -40 C room settles at
+    233.2 K with 0.76 times the limit and solves."""
+    import enex_analysis.components.electric_heater as module
+
+    monkeypatch.setattr(module, "_MAX_STEPS", 300)
+    message = _sensitivity_message(0.012, 1e-7, **inputs)
+    assert f"between {binade[0]} K and {binade[1]} K" in message
+    if below:
+        assert "conduction part is below the limit, so a longer time step brings the sensitivity below" in message
+        assert f"at or above {binade[1]} K has twice the spacing" in message
+    else:
+        assert "alone is at or above the limit" in message
+        assert f"settles below {binade[0]} K has half the spacing" in message
+    monkeypatch.setattr(module, "_MAX_STEPS", 10000)
+    settled = _heater(E_heater=0.012, dt=3600.0, **inputs)
+    conduction = 2 * settled.H * settled.W * settled.k / (settled.D / 2) * math.ulp(settled.T_hb)
+    # The run crossed the power of two: the conduction part is on the other side of the limit.
+    assert (conduction > 1e-7 * 0.012) is below
+    assert (settled.T_hb > binade[1]) is below
+    assert (settled.T_hb < binade[0]) is not below
+
+
+def test_a_conduction_part_equal_to_the_limit_is_reported_at_or_above_it(monkeypatch):
+    """``E_heater = 32000*ulp(293.15)/1e-7`` makes ``A*K_cond*ulp(T_hb)`` equal to the body tolerance exactly."""
+    import enex_analysis.components.electric_heater as module
+
+    monkeypatch.setattr(module, "_MAX_STEPS", 300)
+    power = 32000 * math.ulp(293.15) / 1e-7
+    assert 32000 * math.ulp(293.15) == 1e-7 * power
+    assert "alone is at or above the limit" in _sensitivity_message(power, 1e-7)
 
 
 def test_the_float64_sensitivity_message_does_not_rule_out_a_step_that_solves():
@@ -591,7 +711,7 @@ def test_the_float64_sensitivity_message_does_not_rule_out_a_step_that_solves():
     with pytest.raises(RuntimeError, match=r"depends on rounding") as raised:
         heater.system_update()
     assert "will not help" not in str(raised.value)
-    assert len(_heater(E_heater=0.003, dt=10.0).time) == 2807
+    assert len(_heater(E_heater=0.003, dt=10.0).time) == 2806  # 2807 while the balance used gross radiation terms
 
 
 @pytest.mark.parametrize(("dt", "steps"), [(10.0, 950), (1.0, 9439)])

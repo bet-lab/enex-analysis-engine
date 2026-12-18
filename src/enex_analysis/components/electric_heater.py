@@ -12,7 +12,8 @@ from ..tmhp.heat_transfer import calc_h_vertical_plate
 # Time marching stops when three criteria hold (see ``system_update``): the power stored in the
 # body is at most this fraction of the electric input, the body energy balance closes to
 # ``_BODY_RTOL``, and the steady surface balance, with the convection coefficient re-evaluated
-# at the step's own surface temperature, closes to this same fraction.  A storage *rate* and a
+# at the step's own surface temperature and the net radiation exchange with the room surfaces,
+# closes to this same fraction.  A storage *rate* and a
 # power residual do not shrink with the time step, unlike the temperature change per step.
 # The re-evaluation matters at the Ra = 1e9 switch of the TMHP correlation (bet-lab/TMHP#343):
 # a step that crosses it balances its ledger with the coefficient of the previous surface
@@ -101,9 +102,17 @@ class ElectricHeater:
         convection coefficient is evaluated between the surface and room air.
 
         Every heat flow ``Q`` crossing a boundary at temperature ``T`` carries
-        entropy ``Q / T`` and exergy ``Q - T0 * S``.  Radiation uses the
-        blackbody split relative to ``T0`` (energy ``A*eps*sigma*(T**4 - T0**4)``,
-        entropy ``4/3*A*eps*sigma*(T**3 - T0**3)``).  Body storage uses the
+        entropy ``Q / T`` and exergy ``Q - T0 * S``.  The reported radiation
+        uses the blackbody split relative to ``T0`` (energy
+        ``A*eps*sigma*(T**4 - T0**4)``, entropy ``4/3*A*eps*sigma*(T**3 -
+        T0**3)``).  The heat balance itself, in each step and in the steady
+        test, uses the net exchange ``A*eps*sigma*(T_mr**4 - T_hs**4)``
+        evaluated as ``(T_mr - T_hs)*(T_mr + T_hs)*(T_mr**2 + T_hs**2)``, so the
+        temperatures and the heat flows ``Q_st``, ``Q_cond`` and ``Q_conv`` do
+        not depend on ``T0``.  The difference of the gross terms did: at ``T0 =
+        1e6`` °C each is about 9e16 W with a 16 W float64 spacing, the march
+        solved another balance (surface 344.137 K instead of 344.381 K) and the
+        steady test cancelled to exactly 0 with 5.73 W missing.  Body storage uses the
         exact finite-step entropy ``C*V*ln(T_new/T_old)/dt``.  Hence each
         destruction equals ``T0 * S_gen`` and ``S_gen >= 0``.  The conduction
         layer between the body and the surface belongs to the surface control
@@ -141,11 +150,18 @@ class ElectricHeater:
         derived (``k = -0.05`` gave a negative surface entropy generation,
         ``D = 0`` a :class:`ZeroDivisionError` and ``epsilon_hs = -0.1`` an
         :class:`OverflowError`; negative ``rho`` or ``c`` and ``epsilon_rs = 1.5``
-        returned a success).  A finite input that still overflows float64 in the
-        balance (``T0 = 1e100`` °C to the fourth power, ``D = 5e-324``) raises
-        :class:`ValueError` listing the inputs, and a ``dt`` whose timestamp
-        ``(k + 1) * dt`` overflows (``dt = 1e308`` returned ``time = inf``) raises
-        it before that sample is appended.
+        returned a success).  A derived quantity of the balance that is not a
+        finite positive float64 (``C = c*rho``, ``A``, ``V``, ``K_cond =
+        k/(D/2)``, ``C*V/dt``, ``A*K_cond``) raises :class:`ValueError` naming
+        its inputs before the march: ``k = 1e308``, ``c = 1e308`` and ``dt =
+        5e-324`` overflowed to inf without raising and Brent's method reported
+        only a NaN at its bracket point.  A finite input that still overflows
+        float64 where Python raises (``T0 = 1e100`` °C to the fourth power,
+        ``D = 5e-324`` dividing by zero) raises :class:`ValueError` listing the
+        inputs, and a ``dt`` whose timestamp ``(k + 1) * dt`` overflows (``dt =
+        1e308`` returned ``time = inf``) raises it before step ``k`` runs.  A
+        sample, timestamp included, is appended to every history only when its
+        step is complete, so the histories always have equal lengths.
 
         Steady state is decided from powers, which do not depend on ``dt``.  The
         march ends when all three of these hold at the end of a step:
@@ -155,13 +171,19 @@ class ElectricHeater:
         2. the body energy balance closes: ``|E_heater - Q_st - Q_cond| <=
            _BODY_RTOL * E_heater`` (``_BODY_RTOL = 1e-7``);
         3. the steady surface balance closes at the step's own surface
-           temperature: ``|E_heater + Q_rad_rs - A*h(T_hs)*(T_hs - T_a_room) -
-           Q_rad_hs| <= _STORAGE_RTOL * E_heater``, where ``h(T_hs)`` is the
-           convection coefficient re-evaluated at the returned ``T_hs``.
+           temperature: ``|E_heater - A*h(T_hs)*(T_hs - T_a_room) -
+           A*eps_hs*eps_rs*sigma*(T_hs**4 - T_mr**4)| <= _STORAGE_RTOL *
+           E_heater``, where ``h(T_hs)`` is the convection coefficient
+           re-evaluated at the returned ``T_hs`` and the net radiation is
+           evaluated in the factored form above (``Q_rad_rs - Q_rad_hs`` in
+           exact arithmetic).
 
         Each step uses the coefficient of the previous surface temperature (the
         first step that of ``T_init``); ``h(T_hs)`` of a step is the coefficient
-        the next step uses, so the third test costs no extra correlation call.
+        the next step uses, so the third test adds one correlation call per
+        march, the coefficient after the final step, which no step uses (951
+        calls for the 950 steps of the defaults; the march without the third
+        test made 950).
         It is the coefficient at the returned temperature rather than the one
         the step used because the TMHP correlation drops by 4.7 % where the
         Rayleigh number reaches 1e9 (3.502 to 3.338 W/m2K at a 315.4739649 K
@@ -183,6 +205,20 @@ class ElectricHeater:
         the switch.  The march returns the one reached from ``T_init`` (at 395 W,
         surface 315.2968 K from 20 °C and 315.6164 K from 80 °C).
 
+        The steady guarantee is residual-based: the three residuals are within
+        their tolerances, not that the returned temperature is the steady state
+        of the input.  Near the jump an input within about the residual
+        allowance (``1e-6 * E_heater``, 0.4 mW at 400 W) outside the two-root
+        interval can stop on the branch that has no steady state, with the body
+        up to about 0.3 K from the unique steady temperature: 398.24443 W from
+        20 °C, 49 uW above the 398.244380742 W loss at the top of the lower
+        branch, stops 0.319 K below it on the lower branch, and 392.38013 W from
+        80 °C, 54 uW below the 392.380184459 W loss at the bottom of the upper
+        branch, stops 0.320 K above it on the upper branch.  At the other
+        switch, a 276.6965 K surface with a 240 K radiant wall, 147.667744 W and
+        143.580074 W stop 0.285 K and 0.281 K from it.  This follows from the
+        correlation's jump (bet-lab/TMHP#343) and is to be revisited with it.
+
         The old balance allowance, 1000 float machine epsilons times the terms of
         the balance, grew as ``C*V/dt`` times the body temperature (20.3 MW at
         ``dt = 1e-13`` s) and accepted a frozen body with 955 W missing.  The old
@@ -198,15 +234,37 @@ class ElectricHeater:
         293.15 K), whose body balance misses 955 W at every step.  When one
         float64 spacing of the body temperature moves the body balance,
         ``(C*V/dt + A*K_cond) * ulp(T_hb)``, by more than its tolerance and the
-        balance does not close, the message gives that sensitivity and its
-        conduction part ``A*K_cond * ulp(T_hb)``, which does not depend on
-        ``dt`` (1.8e-9 W at 290 K for the default body).  The sensitivity is a
+        balance does not close, the message gives that sensitivity at the final
+        body temperature, its storage part ``C*V/dt * ulp(T_hb)``, which
+        decreases as ``dt`` grows at that spacing, and its conduction part
+        ``A*K_cond * ulp(T_hb)``, which does not depend on ``dt`` (1.8e-9 W
+        between 256 K and 512 K for the default body), and says whether the
+        conduction part is below the limit or at or above it there.  The
+        float64 spacing halves or doubles where the body crosses a power of two,
+        so the statement holds at that temperature only: at 12 mW a body held
+        at 255.999 K has a conduction part 0.76 times the limit, but the run at
+        3600 s settles at 289.6 K, where it is 1.52 times; a body held at
+        256.001 K has 1.52 times, but in a -40 °C room the run at 3600 s
+        settles at 233.2 K with 0.76 times and solves.  The sensitivity is a
         diagnostic, not a verdict, and convergence near it holds step by step,
         not over intervals of ``dt``: with the default body 3 mW (conduction
         part 6 times its 3e-10 W tolerance) solved at ``dt`` = 3, 10, 30, 100
         and 3600 s but not at 1, 3.5, 7, 777, 3500 or 1e5 s; 10 mW solved at
-        each of the 12 steps tried from 3 s to 1e12 s, and 1 mW at none of the
-        11 tried from 1e-5 s to 1e12 s.
+        11 of the 12 steps tried from 3 s to 1e12 s, all but 1e8 s (which
+        solved, in 14 steps, while the balance subtracted gross radiation
+        terms: closure there is a matter of one rounding), and 1 mW at none of
+        the 11 tried from 1e-5 s to 1e12 s.
+
+        The convection coefficient comes from the TMHP vertical-plate
+        correlation, whose air properties cover a limited temperature range.  A
+        failure there, or a coefficient that is not finite and non-negative,
+        raises :class:`ValueError` naming the step, the surface, air and body
+        temperatures and ``dt``: with ``epsilon_hs = 0`` the surface starts at
+        room air, the lagged coefficient of the first step is 0 and nothing
+        leaves the surface, so one step of 86400 s carried a light plate to
+        5.5e5 K and a complex Nusselt number escaped from TMHP as a
+        :class:`TypeError`.  A shorter ``dt`` keeps each step near the previous
+        surface temperature (the same plate solves at 3600 s).
         """
         as_python_floats(self, self._SCALAR_INPUTS)
         require_finite(self, self._SCALAR_INPUTS)
@@ -252,21 +310,31 @@ class ElectricHeater:
         # Sensitivity of the body balance to one float64 spacing of the body temperature (a diagnostic, not a
         # bound on every rounding error): C*V/dt from the storage term, A*K_cond from the conduction term.
         # Above the limit the balance may still close by rounding (3 mW closed at dt = 10 s but not at 7 s although
-        # A*K_cond*ulp is 6 times the limit), so the message states the sensitivity and claims no outcome.
+        # A*K_cond*ulp is 6 times the limit), so the message states the sensitivity and claims no outcome.  The
+        # spacing is that of the final body temperature: it halves or doubles where the body crosses a power of
+        # two (256 K, 512 K), so a statement about it holds only between those powers.
         spacing = math.ulp(self.T_hb)
         shift, floor = (a + b) * spacing, b * spacing
         if body_residual > body_tolerance and shift > body_tolerance:
+            low = 2.0 ** (math.frexp(self.T_hb)[1] - 1)
             message = (
                 f"{head}{residuals}; one float64 spacing of the body temperature ({spacing:.3g} K at "
                 f"{self.T_hb:.6g} K) moves the body balance by (C*V/dt + A*K_cond) * ulp(T_hb) = {shift:.3g} W, "
-                f"above its limit; of that, A*K_cond * ulp(T_hb) = {floor:.3g} W does not depend on dt"
+                f"above its limit; of that, the storage part C*V/dt * ulp(T_hb) = {a * spacing:.3g} W decreases "
+                f"as dt grows at this spacing and the conduction part A*K_cond * ulp(T_hb) = {floor:.3g} W does "
+                f"not depend on dt.  The spacing holds while the body stays between {low:g} K and {2 * low:g} K"
             )
             if floor < body_tolerance:
-                message += ", so a longer time step brings the sensitivity below the limit"
+                message += (
+                    "; at this temperature the conduction part is below the limit, so a longer time step brings "
+                    f"the sensitivity below the limit there; a body that settles at or above {2 * low:g} K has twice "
+                    "the spacing"
+                )
             else:
                 message += (
-                    " and alone exceeds the limit, so no time step brings the sensitivity below it and whether the "
-                    "body balance closes depends on rounding"
+                    "; at this temperature the conduction part alone is at or above the limit, so no time step "
+                    "brings the sensitivity below it there; a body that settles below "
+                    f"{low:g} K has half the spacing, and whether the body balance closes depends on rounding"
                 )
             return message
         if storage_ratio <= _STORAGE_RTOL and abs(steady_residual) <= steady_tolerance:
@@ -276,32 +344,55 @@ class ElectricHeater:
             )
         return f"{head}{residuals}; use a longer time step"
 
+    def _convection_coefficient(self, T_hs, step):
+        """Coefficient of the TMHP vertical-plate correlation at surface ``T_hs`` [W/m²K].
+
+        ``step`` is the number of steps already taken (0: the coefficient of ``T_init``).  A
+        failure inside the correlation, or a value that is not a finite non-negative coefficient,
+        is a :class:`ValueError` naming the step, the temperatures and ``dt``: a long step on a body
+        that cannot lose heat can carry the surface out of the air property range (``epsilon_hs = 0``,
+        ``dt = 86400`` s: a complex Nusselt number and a :class:`TypeError` from TMHP).
+        """
+        try:
+            h = float(calc_h_vertical_plate(T_hs, self.T_a_room_K, self.H))
+            failure = None if math.isfinite(h) and h >= 0.0 else f"coefficient {h!r} W/m2K"
+        except (TypeError, ValueError, OverflowError, ZeroDivisionError) as error:
+            failure = f"{type(error).__name__}: {error}"
+        if failure is None:
+            return h
+        if step == 0:
+            where = f"at the initial surface temperature T_init = {T_hs!r} K"
+            advice = "the inputs are outside the range of the correlation"
+        else:
+            where = f"at the surface temperature {T_hs!r} K reached by step {step} of dt = {self.dt!r} s"
+            advice = (
+                "the step carried the surface outside the range of the correlation; a shorter dt keeps each "
+                "step closer to the previous surface temperature (if the steady surface temperature itself lies "
+                "outside that range, no dt helps)"
+            )
+        raise ValueError(
+            f"ElectricHeater: the natural-convection correlation failed {where}, with room air at "
+            f"{self.T_a_room_K!r} K and body at {self.T_hb!r} K ({failure}); {advice}"
+        )
+
+    def _require_finite_derived(self, derived):
+        """Raise :class:`ValueError` naming the inputs of the first derived quantity that is not finite and positive.
+
+        ``derived`` maps a description to ``(value, input names)``.  Float products and quotients give
+        ``inf`` (or 0) without raising: ``k = 1e308`` made the conductance infinite and Brent's method
+        received NaN at its first bracket point.
+        """
+        for label, (value, names) in derived.items():
+            if not (math.isfinite(value) and value > 0.0):
+                inputs = ", ".join(f"{name}={getattr(self, name)!r}" for name in names)
+                raise ValueError(
+                    f"ElectricHeater: {label} = {value!r} is not a finite positive float64 for {inputs}; "
+                    "the inputs are beyond what float64 can represent in the balance"
+                )
+
     def _march(self):
         """Derive the conductances and march the body and surface to steady state (see ``system_update``)."""
-        # Temperature [K]
-        self.T0_K = cu.C2K(self.T0)
-        self.T_mr_K = cu.C2K(self.T_mr)
-        self.T_a_room_K = cu.C2K(self.T_a_room)
-        self.T_init_K = cu.C2K(self.T_init)
-        T0 = self.T0_K
-        self.T_hb = self.T_init_K  # hb: heater body
-        self.T_hs = self.T_init_K  # hs: heater surface
-
-        # Heater material properties
-        self.C = self.c * self.rho
-        self.A = self.H * self.W * 2  # double side
-        self.V = self.H * self.W * self.D
-
-        # Conductance [W/m²K]
-        self.K_cond = self.k / (self.D / 2)
-        rad = self.A * self.epsilon_hs * self.epsilon_rs * sigma  # radiative exchange factor [W/K⁴]
-
-        # Body balance per step, linear in T_hb: a*(T_hb - T_hb_old) + b*(T_hb - T_hs) = E_heater.
-        a = self.C * self.V / self.dt  # storage conductance [W/K]
-        b = self.A * self.K_cond  # body-to-surface conductance [W/K]
-        body_tolerance = _BODY_RTOL * self.E_heater
-
-        # Iterative calculation
+        # Iterative calculation: one sample per completed step, appended to every history together.
         self.time = []
         self.T_hb_list = []
         self.T_hs_list = []
@@ -331,13 +422,57 @@ class ElectricHeater:
         self.X_c_hb_list = []
         self.X_c_hs_list = []
 
-        # Incoming radiation from the room surfaces (fixed T_mr)
-        self.Q_rad_rs = rad * (self.T_mr_K**4 - T0**4)
-        self.S_rad_rs = 4 / 3 * rad * (self.T_mr_K**3 - T0**3)
+        # Temperature [K]
+        self.T0_K = cu.C2K(self.T0)
+        self.T_mr_K = cu.C2K(self.T_mr)
+        self.T_a_room_K = cu.C2K(self.T_a_room)
+        self.T_init_K = cu.C2K(self.T_init)
+        T0 = self.T0_K
+        T_mr = self.T_mr_K
+        self.T_hb = self.T_init_K  # hb: heater body
+        self.T_hs = self.T_init_K  # hs: heater surface
+
+        # Heater material properties
+        self.C = self.c * self.rho
+        self.A = self.H * self.W * 2  # double side
+        self.V = self.H * self.W * self.D
+
+        # Conductance [W/m²K]
+        self.K_cond = self.k / (self.D / 2)
+        rad = self.A * self.epsilon_hs * self.epsilon_rs * sigma  # radiative exchange factor [W/K⁴]
+
+        # Body balance per step, linear in T_hb: a*(T_hb - T_hb_old) + b*(T_hb - T_hs) = E_heater.
+        a = self.C * self.V / self.dt  # storage conductance [W/K]
+        b = self.A * self.K_cond  # body-to-surface conductance [W/K]
+        body_tolerance = _BODY_RTOL * self.E_heater
+        self._require_finite_derived(
+            {
+                "C = c*rho": (self.C, ("c", "rho")),
+                "A = 2*H*W": (self.A, ("H", "W")),
+                "V = H*W*D": (self.V, ("H", "W", "D")),
+                "K_cond = k/(D/2)": (self.K_cond, ("k", "D")),
+                "C*V/dt": (a, ("c", "rho", "H", "W", "D", "dt")),
+                "A*K_cond": (b, ("H", "W", "k", "D")),
+                "C*V/dt + A*K_cond": (a + b, ("c", "rho", "H", "W", "D", "dt", "k")),
+            }
+        )
+
+        def net_radiation(T_hs):
+            """Net radiation from the room surfaces to the heater surface [W], ``rad*(T_mr**4 - T_hs**4)``.
+
+            Factored so that it does not depend on ``T0`` and keeps its relative precision near
+            ``T_hs = T_mr``: the difference of the gross terms ``rad*(T**4 - T0**4)`` cancels digits of
+            the size of ``T0**4`` (16 W spacing of 9e16 W terms at ``T0 = 1e6`` °C).
+            """
+            return rad * (T_mr - T_hs) * (T_mr + T_hs) * (T_mr**2 + T_hs**2)
+
+        # Incoming radiation from the room surfaces (fixed T_mr), gross against T0: reported, not used in the balance.
+        self.Q_rad_rs = rad * (T_mr**4 - T0**4)
+        self.S_rad_rs = 4 / 3 * rad * (T_mr**3 - T0**3)
 
         # Heat transfer coefficient between surface and room air [W/m²K], at the current surface temperature.
         # A step uses the coefficient of the surface temperature it starts from (``h_cp``).
-        h_next = calc_h_vertical_plate(self.T_hs, self.T_a_room_K, self.H)
+        h_next = self._convection_coefficient(self.T_hs, 0)
         index = 0
         while True:
             # Sample k is the state at the end of implicit step k, (k + 1) * dt; T_init is the state at 0.
@@ -348,7 +483,6 @@ class ElectricHeater:
                     f"ElectricHeater: the end of step {index + 1}, {index + 1} * dt = {index + 1} * {self.dt} s, "
                     f"exceeds the float64 range; dt is too long to label the history"
                 )
-            self.time.append(timestamp)
 
             self.h_cp = h_next
             T_hb_old = self.T_hb
@@ -360,11 +494,11 @@ class ElectricHeater:
             def surface_residual(T_hs, b=b, body_temperature=body_temperature):
                 q_cond = b * (body_temperature(T_hs) - T_hs)
                 q_conv = self.A * self.h_cp * (T_hs - self.T_a_room_K)
-                return q_cond + self.Q_rad_rs - q_conv - rad * (T_hs**4 - T0**4)
+                return q_cond + net_radiation(T_hs) - q_conv
 
             # The residual decreases strictly with T_hs, so the root is unique.
-            lower = min(T_hb_old, self.T_a_room_K, self.T_mr_K) - 1.0
-            upper = max(T_hb_old, self.T_a_room_K, self.T_mr_K) + 1.0
+            lower = min(T_hb_old, self.T_a_room_K, T_mr) - 1.0
+            upper = max(T_hb_old, self.T_a_room_K, T_mr) + 1.0
             while surface_residual(upper) > 0:
                 upper += 2 * (upper - lower)
             T_hs_new = brentq(surface_residual, lower, upper, xtol=1e-12, rtol=4 * np.finfo(float).eps)
@@ -374,22 +508,11 @@ class ElectricHeater:
             # Temperature update
             self.T_hb = self.T_hb_next
 
-            # Temperature [K]
-            self.T_hb_list.append(self.T_hb)
-            self.T_hs_list.append(self.T_hs)
-
             # Energy [W]
             self.Q_st = self.C * self.V * (self.T_hb - self.T_hb_old) / self.dt
             self.Q_cond = self.A * self.K_cond * (self.T_hb - self.T_hs)
             self.Q_conv = self.A * self.h_cp * (self.T_hs - self.T_a_room_K)
             self.Q_rad_hs = rad * (self.T_hs**4 - T0**4)
-
-            self.E_heater_list.append(self.E_heater)
-            self.Q_st_list.append(self.Q_st)
-            self.Q_cond_list.append(self.Q_cond)
-            self.Q_conv_list.append(self.Q_conv)
-            self.Q_rad_hs_list.append(self.Q_rad_hs)
-            self.Q_rad_rs_list.append(self.Q_rad_rs)
 
             # Entropy balance [W/K]
             self.S_st = self.C * self.V * math.log(self.T_hb / self.T_hb_old) / self.dt
@@ -400,15 +523,6 @@ class ElectricHeater:
             self.S_g_hb = self.S_st + self.S_cond - self.S_heater
             self.S_g_hs = self.S_rad_hs + self.S_conv - self.S_cond - self.S_rad_rs
 
-            self.S_st_list.append(self.S_st)
-            self.S_heater_list.append(self.S_heater)
-            self.S_cond_list.append(self.S_cond)
-            self.S_conv_list.append(self.S_conv)
-            self.S_rad_rs_list.append(self.S_rad_rs)
-            self.S_rad_hs_list.append(self.S_rad_hs)
-            self.S_g_hb_list.append(self.S_g_hb)
-            self.S_g_hs_list.append(self.S_g_hs)
-
             # Exergy balance [W]: X = Q - T0 * S for every flow
             self.X_st = self.Q_st - T0 * self.S_st
             self.X_heater = self.E_heater
@@ -418,6 +532,27 @@ class ElectricHeater:
             self.X_rad_hs = self.Q_rad_hs - T0 * self.S_rad_hs
             self.X_c_hb = -(self.X_st + self.X_cond - self.X_heater)
             self.X_c_hs = -(self.X_rad_hs + self.X_conv - self.X_cond - self.X_rad_rs)
+
+            # The completed sample, appended to every history at once.
+            self.time.append(timestamp)
+            self.T_hb_list.append(self.T_hb)
+            self.T_hs_list.append(self.T_hs)
+
+            self.E_heater_list.append(self.E_heater)
+            self.Q_st_list.append(self.Q_st)
+            self.Q_cond_list.append(self.Q_cond)
+            self.Q_conv_list.append(self.Q_conv)
+            self.Q_rad_hs_list.append(self.Q_rad_hs)
+            self.Q_rad_rs_list.append(self.Q_rad_rs)
+
+            self.S_st_list.append(self.S_st)
+            self.S_heater_list.append(self.S_heater)
+            self.S_cond_list.append(self.S_cond)
+            self.S_conv_list.append(self.S_conv)
+            self.S_rad_rs_list.append(self.S_rad_rs)
+            self.S_rad_hs_list.append(self.S_rad_hs)
+            self.S_g_hb_list.append(self.S_g_hb)
+            self.S_g_hs_list.append(self.S_g_hs)
 
             self.X_st_list.append(self.X_st)
             self.X_heater_list.append(self.X_heater)
@@ -431,10 +566,8 @@ class ElectricHeater:
             index += 1
             # The coefficient at the surface temperature just reached: the next step uses it, and the steady
             # surface balance is checked with it (criterion 3 of ``system_update``).
-            h_next = calc_h_vertical_plate(self.T_hs, self.T_a_room_K, self.H)
-            steady_residual = (
-                self.E_heater + self.Q_rad_rs - self.A * h_next * (self.T_hs - self.T_a_room_K) - self.Q_rad_hs
-            )
+            h_next = self._convection_coefficient(self.T_hs, index)
+            steady_residual = self.E_heater + net_radiation(self.T_hs) - self.A * h_next * (self.T_hs - self.T_a_room_K)
             stores_little = abs(self.Q_st) <= _STORAGE_RTOL * self.E_heater
             body_residual = abs(self.E_heater - self.Q_st - self.Q_cond)
             body_closes = body_residual <= body_tolerance
