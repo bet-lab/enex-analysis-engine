@@ -139,17 +139,18 @@ def _dense_factor(matrix):
     Returns
     -------
     tuple
-        ``(solve, rcond)``; ``solve`` maps a right-hand side to the solution,
-        or is None when ``dgetrf`` met an exact zero pivot (``rcond`` is then 0).
+        ``(solve, rcond, anorm)``. ``solve(rhs, transpose=False)`` returns
+        ``A⁻¹ rhs`` (or ``A⁻ᵀ rhs``); it is None when ``dgetrf`` met an exact
+        zero pivot, and ``rcond`` is then 0. ``anorm`` is ``‖A‖₁``.
     """
     anorm = float(np.abs(matrix).sum(axis=0).max())
     lu, piv, info = lapack.dgetrf(matrix)
     if info != 0 or not anorm > 0.0:
-        return None, 0.0
+        return None, 0.0, anorm
     rcond, info = lapack.dgecon(lu, anorm)
     if info != 0:
-        return None, 0.0
-    return (lambda rhs: lapack.dgetrs(lu, piv, rhs)[0]), float(rcond)
+        return None, 0.0, anorm
+    return (lambda rhs, transpose=False: lapack.dgetrs(lu, piv, rhs, trans=int(transpose))[0]), float(rcond), anorm
 
 
 def _tridiagonal_factor(lower, main, upper):
@@ -162,7 +163,7 @@ def _tridiagonal_factor(lower, main, upper):
     Returns
     -------
     tuple
-        ``(solve, rcond)`` as ``_dense_factor``.
+        ``(solve, rcond, anorm)`` as ``_dense_factor``.
     """
     n = main.size
     if n < 3:
@@ -171,11 +172,15 @@ def _tridiagonal_factor(lower, main, upper):
     anorm = float((np.abs(main) + np.r_[0.0, np.abs(upper)] + np.r_[np.abs(lower), 0.0]).max())
     dl, d, du, du2, ipiv, info = lapack.dgttrf(lower, main, upper)
     if info != 0 or not anorm > 0.0:
-        return None, 0.0
+        return None, 0.0, anorm
     rcond, info = lapack.dgtcon(dl, d, du, du2, ipiv, anorm)
     if info != 0:
-        return None, 0.0
-    return (lambda rhs: lapack.dgttrs(dl, d, du, du2, ipiv, rhs)[0]), float(rcond)
+        return None, 0.0, anorm
+    return (
+        (lambda rhs, transpose=False: lapack.dgttrs(dl, d, du, du2, ipiv, rhs, trans="T" if transpose else "N")[0]),
+        float(rcond),
+        anorm,
+    )
 
 
 def _checked_solve(solve, rcond, rhs, what):
@@ -200,7 +205,7 @@ def _solve_compact(lower, main, upper, rhs):
     numpy.linalg.LinAlgError
         If the matrix is singular to working precision.
     """
-    solve, rcond = _tridiagonal_factor(lower, main, upper)
+    solve, rcond, _ = _tridiagonal_factor(lower, main, upper)
     return _checked_solve(solve, rcond, rhs, "tri-diagonal matrix")
 
 
@@ -262,25 +267,43 @@ def _sherman_morrison(lower, main, upper, rhs, row, col, value):
     """Off-band update by Sherman–Morrison, or None when it cannot be trusted.
 
     Returns None if the tri-diagonal part is singular to working precision,
-    the Sherman–Morrison denominator ``1 + value · z[col]`` (with
-    ``A z = e_row``) is not clearly non-zero, or the result does not satisfy
-    the updated equations to a normwise backward error of
-    ``_RESIDUAL_TOL_FACTOR · N · eps``::
+    the updated matrix ``A' = A + value · e_row e_colᵀ`` may be (see below),
+    or the result does not satisfy the updated equations to a normwise
+    backward error of ``_RESIDUAL_TOL_FACTOR · N · eps``::
 
         ‖A' x - d‖∞ ≤ tol · (‖A'‖∞ ‖x‖∞ + ‖d‖∞)
+
+    With ``A z = e_row``, ``Aᵀ w = e_col`` and ``δ = 1 + value · z[col]``,
+    ``A'⁻¹ = A⁻¹ - (value / δ) z wᵀ``, so
+
+        ‖A'⁻¹‖₁ ≤ ‖A⁻¹‖₁ + |value| ‖z‖₁ ‖w‖∞ / |δ|.
+
+    The reciprocal condition number of ``A'`` implied by this bound must
+    reach ``N · eps``. The residual test alone cannot catch a singular
+    ``A'``: rounding leaves ``δ`` at about ``eps`` instead of 0, ``x`` grows
+    to about ``1/eps`` and the residual stays small relative to ``‖x‖``.
     """
     n = main.size
     threshold = _singular_threshold(n)
-    solve, rcond = _tridiagonal_factor(lower, main, upper)
+    solve, rcond, anorm = _tridiagonal_factor(lower, main, upper)
     if solve is None or not rcond >= threshold:
         return None
-    unit = np.zeros(n)
-    unit[row] = 1.0
+    unit_row = np.zeros(n)
+    unit_row[row] = 1.0
+    unit_col = np.zeros(n)
+    unit_col[col] = 1.0
     y = np.asarray(solve(rhs), dtype=float).reshape(n)
-    z = np.asarray(solve(unit), dtype=float).reshape(n)
-    coupling = value * z[col]
-    denom = 1.0 + coupling
-    if not np.isfinite(denom) or abs(denom) <= threshold * max(1.0, abs(coupling)):
+    z = np.asarray(solve(unit_row), dtype=float).reshape(n)
+    w = np.asarray(solve(unit_col, transpose=True), dtype=float).reshape(n)
+    denom = 1.0 + value * z[col]
+    if not np.isfinite(denom) or denom == 0.0:
+        return None
+    inverse_norm = 1.0 / (rcond * anorm) + abs(value) * np.abs(z).sum() * np.abs(w).max() / abs(denom)
+    col_sums = np.abs(main)
+    col_sums[1:] += np.abs(upper)
+    col_sums[:-1] += np.abs(lower)
+    col_sums[col] += abs(value)
+    if not 1.0 / (col_sums.max() * inverse_norm) >= threshold:
         return None
     x = y - (value * y[col] / denom) * z
     if not np.all(np.isfinite(x)):
@@ -302,9 +325,9 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     The extra coefficient may lie anywhere in the matrix. Inside the band it is
     folded into the diagonals and the system is solved by ``TDMA``. Outside
     the band the Sherman–Morrison identity is used (two tri-diagonal solves,
-    O(N)) when the tri-diagonal part is well conditioned, the update
-    denominator is clearly non-zero and the result satisfies the updated
-    equations to a backward error of order ``N · eps``. Otherwise — e.g. a
+    O(N)) when the tri-diagonal part is well conditioned, a bound on the
+    condition number of the updated matrix passes the ``N · eps`` test and
+    the result satisfies the updated equations to a backward error of order ``N · eps``. Otherwise — e.g. a
     nearly singular tri-diagonal part whose update is well conditioned — the
     updated matrix is assembled densely and solved with LAPACK ``dgetrf`` /
     ``dgetrs`` after the ``N · eps`` reciprocal-condition test of ``TDMA``.
@@ -356,7 +379,7 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
         return x
     matrix = _tridiagonal_dense(lower, main, upper)
     matrix[row, col] += value
-    solve, rcond = _dense_factor(matrix)
+    solve, rcond, _ = _dense_factor(matrix)
     return _checked_solve(solve, rcond, rhs, "tri-diagonal matrix with the extra coefficient")
 
 

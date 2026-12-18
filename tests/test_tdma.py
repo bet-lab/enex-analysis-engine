@@ -197,21 +197,30 @@ def test_off_band_entry_with_ill_conditioned_tridiagonal_part_is_accurate(eps):
 
 @pytest.mark.parametrize(
     ("corner", "value"),
-    [(1.0, -1.0), (0.0, 0.0), (1e-17, -1e-17)],
-    ids=["sherman-morrison-denominator-zero", "zero-row-dense-fallback", "tiny-row-dense-fallback"],
+    [(1.0, -1.0), (1.0, -1.0 + 2.0**-48), (0.0, 0.0), (1e-17, -1e-17)],
+    ids=["denominator-zero", "det-2^-48", "zero-row-dense-fallback", "tiny-row-dense-fallback"],
 )
 def test_singular_updated_matrix_raises(corner, value):
-    """An updated matrix [[corner, 0, value], [1, 1, 0], [0, 1, 1]] with zero determinant raises."""
+    """[[corner, 0, value], [1, 1, 0], [0, 1, 1]] singular to working precision raises."""
     with pytest.raises(np.linalg.LinAlgError):
         solve_tridiagonal_with_entry([1.0, 1.0], [corner, 1.0, 1.0], [0.0, 0.0], [1.0, 2.0, 3.0], 0, 2, value)
 
 
-def test_nearly_singular_update_with_well_conditioned_band_is_exact():
-    """det = 2**-48: the band part is benign, so Sherman–Morrison recovers the exact solution."""
-    value = -1.0 + 2.0**-48
-    actual = solve_tridiagonal_with_entry([1.0, 1.0], [1.0, 1.0, 1.0], [0.0, 0.0], [1.0, 2.0, 3.0], 0, 2, value)
-    first = (1.0 - value) / (1.0 + value)  # x0 + value·(1 + x0) = 1 with x1 = 2 - x0, x2 = 1 + x0
-    np.testing.assert_allclose(actual, [first, 2.0 - first, 1.0 + first], rtol=1e-12)
+@pytest.mark.parametrize(
+    ("main", "lower", "upper", "value"),
+    [
+        ([2.0, 3.0, 3.0], [1.0, 2.0], [1.0, 4.0], 0.5),
+        ([2.0, 4.0, 3.0], [1.0, 2.0], [1.0, 5.0], -0.5),
+        ([2.0, 5.0, 3.0], [3.0, 4.0], [1.0, 3.0], 0.25),
+    ],
+)
+def test_exactly_singular_update_of_well_conditioned_band_raises(main, lower, upper, value):
+    """Rounding leaves 1 + value·z[col] ≈ 1e-16 instead of 0; Sherman–Morrison returned ~1e15."""
+    matrix = np.diag(main) + np.diag(lower, -1) + np.diag(upper, 1)
+    matrix[0, 2] += value
+    assert np.linalg.matrix_rank(matrix) == 2  # exactly singular in binary arithmetic
+    with pytest.raises(np.linalg.LinAlgError):
+        solve_tridiagonal_with_entry(lower, main, upper, [1.0, 0.0, 0.0], 0, 2, value)
 
 
 @pytest.mark.parametrize(("row", "col"), [(0.0, 2.0), (np.int64(0), np.int64(2))])
