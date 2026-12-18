@@ -24,13 +24,13 @@ import pandas as pd
 import pytest
 from test_tank_review_fixes import one_step
 from test_tank_review_r6 import FULL_DAY, HOUR, _boiler, _inputs
-from test_tank_solar_pv import BASE
+from test_tank_solar_pv import BASE, pv_model
 
 from enex_analysis import dynamic_context as dc
 from enex_analysis.eb_stc_tank import EB_STC_tank
 from enex_analysis.gas_boiler import GasBoiler
 from enex_analysis.gas_boiler_tank import GasBoilerTank
-from enex_analysis.tmhp.subsystems import SolarThermalCollector, UVLamp
+from enex_analysis.tmhp.subsystems import EnergyStorageSystem, SolarThermalCollector, UVLamp
 
 NUMPY_FLOATS = [np.float16, np.float32]
 NOT_FINITE_REAL: list[Any] = [
@@ -647,3 +647,126 @@ def test_a_rejected_configuration_keeps_every_value():
 def test_the_journal_is_gone():
     for name in ("restored_on_failure", "set_restorable", "_STORE_JOURNAL", "_ABSENT"):
         assert not hasattr(dc, name)
+
+
+# ------------------------------------------- follow-up: gaps found after the fixes
+
+
+@pytest.mark.parametrize("term", ["X_tot_add", "X_in_tank_add"])
+def test_a_nullable_float_ledger_term_publishes_float64(term):
+    """Summing the declared Series as given kept the pandas Float64 dtype in X_tot and Xc_tank."""
+    frames = [
+        _boiler(
+            subsystems={"meter": _Ledger(1.0, term, lambda df, d=d: pd.Series(-0.5, index=df.index, dtype=d))}
+        ).analyze_dynamic(600, 600, 45.0, FULL_DAY, [20.0])
+        for d in ("Float64", "float64")
+    ]
+    for col in ("X_tot [W]", "Xc_tank [W]"):
+        assert frames[0][col].dtype == np.float64, (col, frames[0][col].dtype)
+        assert frames[0][col].tolist() == frames[1][col].tolist()
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        pytest.param(lambda: dc.real_array("T0_schedule", pd.DataFrame({20.0: [5.0, 6.0]})), id="real_array"),
+        pytest.param(
+            lambda: (
+                _boiler().analyze_dynamic(1200, 600, 45.0, [], pd.DataFrame({20.0: [5.0, 6.0]}))["T0 [°C]"].to_numpy()
+            ),
+            id="model",
+        ),
+    ],
+)
+def test_a_one_column_frame_schedule_is_read_by_its_values(make):
+    """A DataFrame was iterated as a Python sequence: its column label 20.0 became the schedule."""
+    assert np.asarray(make(), dtype=float).tolist() == [5.0, 6.0]
+
+
+def test_a_battery_given_integer_bounds_publishes_a_float_state():
+    """With SOC_min = SOC_init = 0 (ints, kept as given on the device) the state column was int64."""
+    m = pv_model(ess=EnergyStorageSystem(SOC_min=0, SOC_init=0, SOC_max=1))
+    df = m.analyze_dynamic(3 * HOUR, 600, 45.0, FULL_DAY, [5.0] * 18)
+    assert df["SOC_ess [-]"].dtype == np.float64 and (df["SOC_ess [-]"] == 0.0).all()
+    assert type(m.ess.SOC_init) is int and type(m.ess.SOC_min) is int
+
+
+@pytest.mark.parametrize("T", [40.0, 55.0, 70.0], ids=["on", "between", "off"])
+def test_the_thermostat_checks_its_hour_and_windows_in_every_state(T):
+    """With the tank above the upper bound the hour and windows were never read: True and a text hour passed."""
+    for hour, windows in ((True, [(0.0, 24.0)]), ("3", [(0.0, 24.0)]), (3.0, [(True, 24.0)]), (3.0, [(1.0,)])):
+        with pytest.raises(ValueError, match=r"hour|on_schedule\[0\]"):
+            dc.determine_heat_source_on_off(T, 50.0, 60.0, False, hour, windows)
+
+
+@pytest.mark.parametrize("dt", [0.0, -600.0, math.nan, math.inf], ids=repr)
+def test_the_step_inputs_and_plan_need_a_positive_finite_width(dt):
+    """dt = 0 divided by zero in the plan and the standalone solver (an unnamed ZeroDivisionError)."""
+    with pytest.raises(ValueError, match=r"dt must be finite and positive"):
+        _inputs(35.0, 35.0, dt=dt)
+    plan = dc.MakeupPlan("fill", target_level=1.0, rate=1e-3)
+    with pytest.raises(ValueError, match=r"dt must be finite and positive"):
+        plan.inflow(0.0, 0.5, 0.2, dt)
+    with pytest.raises(ValueError, match=r"dt must be finite and positive"):
+        plan.outflow_capacity(0.5, 0.1, 0.2, dt)
+
+
+class _NotedCollector(SolarThermalCollector):
+    """A collector that adds metadata and an unread NaN to its performance, or drops a key it must report."""
+
+    def __init__(self, *args: Any, drop: str | None = None, **kw: Any) -> None:
+        super().__init__(*args, **kw)
+        self.drop = drop
+
+    def calc_performance(self, *args: Any, **kw: Any) -> dict:
+        perf: dict = super().calc_performance(*args, **kw)
+        perf.update(note="catalog 2024", ksi_stc=math.nan)
+        if self.drop:
+            del perf[self.drop]
+        return perf
+
+
+def _stc(**kw: Any) -> EB_STC_tank:
+    return EB_STC_tank(stc=_NotedCollector(preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=1e-4, **kw), **BASE)
+
+
+def test_collector_metadata_the_adapter_does_not_read_is_left_alone():
+    """Every performance value was checked, so a text note or an unread NaN stopped a valid run."""
+    ref = EB_STC_tank(stc=SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=1e-4), **BASE)
+    assert one_step(_stc(), T_init=45.0).equals(one_step(ref, T_init=45.0))
+
+
+def test_a_collector_performance_without_a_read_value_is_named():
+    with pytest.raises(ValueError, match=r"collector performance lacks T_stc_K"):
+        one_step(_stc(drop="T_stc_K"), T_init=45.0)
+
+
+HUGE = 10**400
+
+
+def test_an_integer_beyond_the_float_range_is_a_named_error():
+    """10**400 raised an unnamed OverflowError from math.isfinite or float()."""
+    with pytest.raises(ValueError, match=r"subsystem 'load' returned Q_contribution"):
+        _run_load(Q_contribution=HUGE)()
+    with pytest.raises(ValueError, match=r"subsystem 'meter' declares its X_tot_add"):
+        one_step(_boiler(subsystems={"meter": _Ledger(1.0, "X_tot_add", HUGE)}), T_init=45.0)
+    with pytest.raises(ValueError, match=r"subsystem 'clock' returned a breakpoint"):
+        one_step(_boiler(subsystems={"clock": _Breaks([HUGE])}), T_init=45.0, dt=600)
+    with pytest.raises(ValueError, match=r"x must be a real number within the float range"):
+        dc.real_number("x", HUGE)
+    for values in ([20.0, HUGE], np.array([20.0, HUGE], dtype=object)):
+        with pytest.raises(ValueError, match=r"T0_schedule\[1\] must be a real number within the float range"):
+            dc.real_array("T0_schedule", values)
+
+
+@pytest.mark.parametrize("instants", [None, 300.0, "300"], ids=repr)
+def test_device_breakpoints_must_be_a_collection_of_instants(instants):
+    """None or a bare number raised an unnamed TypeError; a text was read character by character."""
+    with pytest.raises(ValueError, match=r"subsystem 'clock' returned"):
+        one_step(_boiler(subsystems={"clock": _Breaks(instants)}), T_init=45.0, dt=600)
+
+
+def test_the_first_offending_window_is_named():
+    """A NaN first window and a Boolean second window named the second (types were checked for all first)."""
+    with pytest.raises(ValueError, match=r"on_schedule\[0\] hours must be finite"):
+        _boiler(on_schedule={"winter": [(math.nan, 1.0), (True, 3.0)]})
