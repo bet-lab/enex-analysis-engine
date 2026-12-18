@@ -290,6 +290,53 @@ def test_restored_on_failure_puts_back_changed_attributes_and_removes_created_on
     assert owner.created == 4.0
 
 
+def test_a_failed_assignment_is_not_recorded_and_the_earlier_ones_are_put_back():
+    """Recording before assigning left a journal entry for an attribute a ``__slots__`` object cannot hold;
+    undoing it raised, and the earlier change (x = 2) was never put back."""
+
+    class Slotted:
+        __slots__ = ("x",)
+
+    owner = Slotted()
+    owner.x = 1
+    with pytest.raises(AttributeError), dc.restored_on_failure():
+        dc.set_restorable(owner, "x", 2)
+        dc.set_restorable(owner, "y", 3)
+    assert owner.x == 1
+
+
+def test_undoing_goes_on_past_an_entry_that_cannot_be_undone():
+    class Once:
+        """Accepts one assignment of ``p``, then refuses any other."""
+
+        def __init__(self) -> None:
+            self._p = 0.0
+            self.sets = 0
+
+        @property
+        def p(self) -> float:
+            return self._p
+
+        @p.setter
+        def p(self, value: float) -> None:
+            if self.sets:
+                raise TypeError("p is frozen")
+            self.sets += 1
+            self._p = value
+
+    first, frozen = Once(), Once()
+    first.x = 1.0  # type: ignore[attr-defined]
+    with pytest.raises(ValueError, match="rejected") as err, dc.restored_on_failure():
+        dc.set_restorable(first, "x", 2.0)
+        dc.set_restorable(frozen, "p", 5.0)
+        raise ValueError("rejected")
+    assert first.x == 1.0  # type: ignore[attr-defined]
+    assert frozen.p == 5.0
+    notes = getattr(err.value, "__notes__", None)
+    if hasattr(err.value, "add_note"):
+        assert notes == ["could not put back Once.p: TypeError('p is frozen')"]
+
+
 def test_a_direct_boiler_range_failure_leaves_its_numbers_as_they_were():
     g = GasBoiler()
     g.T_sup_w, g.eta_comb = np.float32(10.0), np.float32(1.5)
