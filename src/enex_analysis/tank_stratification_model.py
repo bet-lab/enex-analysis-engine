@@ -56,9 +56,12 @@ def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     conductances are then each evaluated in exact rational arithmetic and
     rounded once (π is ``math.pi``; a logarithm ``ln(1 + x/r)`` is accurate to a
     few ulps, also when ``x`` is far below ``r``). No resistance can vanish
-    because a product overflows or a radius ``r + x`` rounds back to ``r``,
-    which the pinned TMHP helper allows (it forms ``r + x`` before the
-    logarithm and multiplies film coefficients by areas before dividing).
+    because a product overflows or a radius ``r + x`` rounds back to ``r``.
+    The earlier model allowed both: it formed the radii ``r0 + x_shell`` and
+    ``r0 + x_shell + x_ins`` in floats and passed their diameters to the
+    pinned TMHP helper, which takes the logarithm of the supplied diameter
+    ratio, and it divided the end-disc resistances by products such as
+    ``k_shell · π r0²``.
 
     Parameters
     ----------

@@ -873,7 +873,8 @@ LOST_RESISTANCE_GEOMETRIES = [
         | {"h_w": 1.0, "h_o": 1.0},
         id="shell-ratio-rounds-to-zero",
     ),
-    # x_shell / r0 = 2^-41, between the two series cutoffs: ln(1 + q) differs from q by 2048 ulps of q.
+    # x_shell / r0 = 2^-41, between the two series cutoffs: ln(1 + q) differs from q by 1024 ulps of q
+    # (2048 ulps of log1p(q), since q = 2^-41 is a binade boundary).
     pytest.param(
         {"H": 3.0, "N": 3, "r0": 1.0, "x_shell": 2.0**-41, "x_ins": 0.0, "k_shell": 1e-10, "k_ins": 1.0}
         | {"h_w": 1e10, "h_o": 1e10},
