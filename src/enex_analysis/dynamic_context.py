@@ -310,15 +310,18 @@ class RefillPolicy:
         No makeup while water is drawn; otherwise refill at
         ``min(dV_refill, missing volume / dt)`` back to full.
     ``tank_always_full=False``
-        Level band: refilling starts below ``level_lower`` and continues up to
-        ``level_upper`` at ``min(dV_refill, missing volume / dt)``; with
+        Level band: refilling starts once the level is at or below
+        ``level_lower`` and continues up to ``level_upper`` at
+        ``min(dV_refill, missing volume / dt)``; with
         ``prevent_simultaneous_flow`` it pauses while water is drawn.
 
     Raises
     ------
     ValueError
-        If a delayed-makeup mode lacks a positive ``dV_refill`` or the level
-        band is not ``0 < level_lower < level_upper <= 1``.
+        If a delayed-makeup mode lacks a positive ``dV_refill``, the level
+        band is not ``0 < level_lower < level_upper <= 1``, or ``level_lower``
+        lies below ``level_min`` (withdrawal stops at ``level_min``, so such a
+        trigger could never be reached and the tank would never refill).
     """
 
     tank_always_full: bool
@@ -326,6 +329,7 @@ class RefillPolicy:
     dV_refill: float | None
     level_lower: float
     level_upper: float
+    level_min: float = 0.0
 
     def __post_init__(self) -> None:
         """Validate the policy as described on the class."""
@@ -340,6 +344,11 @@ class RefillPolicy:
             raise ValueError(
                 "tank level band must satisfy 0 < tank_level_lower_bound < tank_level_upper_bound <= 1, "
                 f"got ({self.level_lower}, {self.level_upper})"
+            )
+        if not self.tank_always_full and self.level_lower < self.level_min:
+            raise ValueError(
+                f"tank_level_lower_bound ({self.level_lower}) must not lie below "
+                f"tank_level_min ({self.level_min}); the tank could never refill"
             )
 
 
@@ -419,7 +428,7 @@ def determine_tank_refill_flow(
         if draw_requested or level0 >= 1.0 - LEVEL_TOL:
             return MakeupPlan("none"), False
         return MakeupPlan("fill", rate, 1.0), True
-    if not is_refilling and level0 < policy.level_lower - LEVEL_TOL:
+    if not is_refilling and level0 <= policy.level_lower + LEVEL_TOL:
         is_refilling = True
     if is_refilling and level0 >= policy.level_upper - LEVEL_TOL:
         is_refilling = False
@@ -1089,6 +1098,7 @@ class StorageTankModel:
             dV_refill=self.dV_tank_w_in_refill,
             level_lower=self.tank_level_lower_bound,
             level_upper=self.tank_level_upper_bound,
+            level_min=self.tank_level_min,
         )
 
     # -- hooks --------------------------------------------------------------

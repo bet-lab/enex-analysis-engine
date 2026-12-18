@@ -130,6 +130,22 @@ def test_level_band_refills_with_hysteresis():
     assert_closed(df, model)
 
 
+def test_level_band_refills_when_drained_to_lower_bound():
+    """A band whose lower bound equals the minimum level still refills once drained to it."""
+    model = boiler(tank_always_full=False, dV_tank_w_in_refill=5e-5, tank_level_lower_bound=0.05)
+    df = run(model, 4, 300, [("00:00", "01:00", 1.0)], T_init=60.0, tank_level_init=0.8)
+    level = df["tank_level [-]"].to_numpy()
+    assert level.min() == pytest.approx(model.tank_level_min)
+    assert level[-1] == pytest.approx(model.tank_level_upper_bound)
+    assert_closed(df, model)
+
+
+def test_level_band_below_minimum_level_rejected():
+    """A refill trigger the withdrawal limit can never reach is rejected at construction."""
+    with pytest.raises(ValueError, match="tank_level_min"):
+        boiler(tank_always_full=False, dV_tank_w_in_refill=5e-5, tank_level_lower_bound=0.02)
+
+
 def test_solver_residual_failure_raises(monkeypatch):
     """A root that does not close the unscaled energy balance stops the run."""
 
