@@ -382,13 +382,15 @@ def test_annual_file_removed_while_being_read_is_404(monkeypatch, tmp_path):
     """A file that disappears between the existence check and the read is reported as absent."""
     path = tmp_path / "annual_results.csv"
     path.write_text("time_h,E_tot [W]\n0,1000\n1,1000\n")
-    real_read_csv = router_mod.pd.read_csv
+    real_read_bytes = Path.read_bytes
 
-    def read_after_removal(source, *args, **kwargs):
-        os.unlink(source)
-        return real_read_csv(source, *args, **kwargs)
+    def read_after_removal(self):
+        """Remove the file just before the router reads it (the file is read once, as bytes)."""
+        if self.name == path.name:
+            os.unlink(self)
+        return real_read_bytes(self)
 
-    monkeypatch.setattr(router_mod.pd, "read_csv", read_after_removal)
+    monkeypatch.setattr(Path, "read_bytes", read_after_removal)
     error = annual_route_error(monkeypatch, path)
     assert error.status_code == 404
     assert "annual_results.csv" in error.detail and str(tmp_path) not in error.detail
@@ -523,3 +525,145 @@ def test_cycle_diagram_index_is_range_checked(monkeypatch, tmp_path):
     with pytest.raises(HTTPException) as caught:
         router_mod.generate_cycle_diagram(router_mod.CycleDiagramRequest(index=30))
     assert caught.value.status_code == 400
+
+
+# ------------------------------------------------------------------ table layout
+
+
+def season_error(monkeypatch, tmp_path: Path) -> HTTPException:
+    """Run a one-hour ``Mild`` simulation on the profiles in ``tmp_path`` and return its HTTP error."""
+    configure_data(monkeypatch, tmp_path)
+    with pytest.raises(HTTPException) as caught:
+        router_mod.simulate_ashpb(router_mod.ASHPBSimulationRequest(season_profile="Mild", simulation_period_hours=1))
+    return caught.value
+
+
+@pytest.mark.parametrize(
+    ("target", "content", "reason"),
+    [
+        (MILD_FILE, "temp\n" + "10,20\n" * 1440, "fields"),
+        (MILD_FILE, "temp,temp\n" + "10,20\n" * 1440, "repeats"),
+        (MILD_FILE, "temp\n" + "10,\n" * 1440, "fields"),
+        (MILD_FILE, "지점,기온(°C)\n" + "108\n" + "108,5\n" * 1439, "fields"),
+        (DHW_FILE, "Jan\n" + "0,1\n" * 1440, "fields"),
+        (DHW_FILE, "Jan,Jan\n" + "0,1\n" * 1440, "repeats"),
+        (DHW_FILE, "Jan\n" + "0,\n" * 1440, "fields"),
+    ],
+    ids=[
+        "temperature-wider-rows",
+        "temperature-repeated-name",
+        "temperature-empty-trailing-field",
+        "temperature-short-row",
+        "dhw-wider-rows",
+        "dhw-repeated-name",
+        "dhw-empty-trailing-field",
+    ],
+)
+def test_ambiguous_season_profile_is_a_422_naming_only_the_file(monkeypatch, tmp_path, target, content, reason):
+    """A profile whose rows do not match its header, or that repeats a column name, is not simulated.
+
+    Before, header ``temp`` over rows ``10,20`` made pandas use the first field
+    as the index and the run used 20 °C with HTTP 200; ``temp,temp`` used the
+    first column, also with 200.
+    """
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    encoding = "cp949" if target == MILD_FILE else "utf-8"
+    (tmp_path / target).write_bytes(content.encode(encoding))
+    error = season_error(monkeypatch, tmp_path)
+    assert error.status_code == 422
+    assert target in error.detail and reason in error.detail
+    assert str(tmp_path) not in error.detail
+
+
+def test_cp949_weather_profile_with_korean_names_is_read(monkeypatch, tmp_path):
+    """The real cp949 layout (station and temperature in Korean) passes the layout check and is used."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 7.5))
+    configure_data(monkeypatch, tmp_path)
+    t0, _ = router_mod.load_season_data("Mild", 24, 3600)
+    assert t0 == pytest.approx(np.full(24, 7.5))
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "time_h,E_tot [W]\n0,1000,\n1,2000,\n",
+        "time_h,E_tot [W]\n0,1000\n1,2000,\n",
+        "time_h,E_tot [W]\n0\n1,2000\n",
+        "time_h,E_tot [W],\n0,1000\n1,2000\n",
+    ],
+    ids=["empty-trailing-field-every-row", "empty-trailing-field-one-row", "short-row", "header-wider"],
+)
+def test_annual_row_width_must_equal_the_header_width(monkeypatch, tmp_path, content):
+    """Every record has exactly as many fields as the header, empty trailing ones included (io-guide contract).
+
+    Before, rows ``0,1000,`` and ``1,2000,`` under a two-field header gave 200
+    and 3 kWh, because pandas dropped the empty extra field without a warning.
+    """
+    path = tmp_path / "annual_results.csv"
+    path.write_text(content)
+    error = annual_route_error(monkeypatch, path)
+    assert error.status_code == 422
+    assert "annual_results.csv" in error.detail and "fields" in error.detail
+    assert str(tmp_path) not in error.detail
+
+
+@pytest.mark.parametrize("name", ["annual_results.csv.zst", "annual_results.csv.tar", "annual_results.tar.gz"])
+def test_annual_file_in_an_unsupported_compression_is_422(monkeypatch, tmp_path, name):
+    """A zstd or tar file is 422 naming the file, not a 500 from a missing optional decoder."""
+    path = tmp_path / name
+    path.write_bytes(b"not a table")
+    error = annual_route_error(monkeypatch, path)
+    assert error.status_code == 422
+    assert name in error.detail and "compression" in error.detail
+    assert str(tmp_path) not in error.detail
+
+
+def compressed(kind: str, data: bytes) -> bytes:
+    """Return ``data`` compressed as ``kind`` (gz, bz2, xz or zip with one member)."""
+    import bz2
+    import io
+    import lzma
+    import zipfile
+
+    if kind == "gz":
+        return gzip.compress(data)
+    if kind == "bz2":
+        return bz2.compress(data)
+    if kind == "xz":
+        return lzma.compress(data)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("annual_results.csv", data)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("kind", ["gz", "bz2", "xz", "zip"])
+def test_annual_file_in_a_supported_compression_is_read(monkeypatch, tmp_path, kind):
+    """Compressed annual tables are read like the plain one: 1000 W for 1 h then 0 W is 1 kWh."""
+    path = tmp_path / f"annual_results.csv.{kind}"
+    path.write_bytes(compressed(kind, b"time_h,E_tot [W]\n0,1000\n1,0\n2,0\n"))
+    monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
+    assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(1.0)
+
+
+def test_zip_with_two_members_is_422(monkeypatch, tmp_path):
+    """A zip archive must hold exactly one table; which one was meant is not guessed."""
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("a.csv", "time_h,E_tot [W]\n0,1000\n1,0\n")
+        archive.writestr("b.csv", "time_h,E_tot [W]\n0,0\n1,0\n")
+    path = tmp_path / "annual_results.zip"
+    path.write_bytes(buffer.getvalue())
+    error = annual_route_error(monkeypatch, path)
+    assert error.status_code == 422 and "annual_results.zip" in error.detail
+
+
+def test_annual_file_with_a_utf8_byte_order_mark_is_read(monkeypatch, tmp_path):
+    """A UTF-8 byte-order mark does not become part of the first column name."""
+    path = tmp_path / "annual_results.csv"
+    path.write_bytes(b"\xef\xbb\xbftime_h,E_tot [W]\n0,1000\n1,0\n2,0\n")
+    monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
+    assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(1.0)

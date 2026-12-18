@@ -8,8 +8,13 @@ Data files are configured explicitly:
 * ``ENEX_ANNUAL_DATA_PATH`` (or ``ANNUAL_DATA_PATH``) is the annual result table
   served by ``/annual-data`` and ``/cycle-diagram``. ``/annual-data`` requires a
   finite, strictly increasing ``time_h`` [h] column and a finite, numeric (not
-  boolean) ``E_tot [W]`` column; a repeated column name or a row with more
-  fields than the header is rejected as ambiguous.
+  boolean) ``E_tot [W]`` column.
+
+Every table (profiles and annual) must be unambiguous: each record has exactly
+as many fields as the header (empty trailing fields count), no column name
+repeats, and no column is taken as an index. Files may be plain or compressed
+as ``.gz``, ``.bz2``, ``.xz`` or a single-file ``.zip``; tar and zstd are
+refused.
 
 Nothing is assumed when a file is absent or unusable: the routes answer with an
 explicit HTTP error (503 not configured, 404 absent, 422 unreadable, unopenable
@@ -19,10 +24,12 @@ with placeholder weather and zero draw.
 
 from __future__ import annotations
 
+import bz2
+import csv
+import gzip
 import io
 import lzma
 import os
-import tarfile
 import warnings
 import zipfile
 import zlib
@@ -146,9 +153,16 @@ def _require_file(path: Path) -> Path:
     return path
 
 
-# Everything ``pandas.read_csv`` raises for content or access it cannot use:
-# parse errors, undecodable text, unopenable files (``PermissionError``), and
-# corrupt or truncated compressed files (``gzip.BadGzipFile`` is an ``OSError``).
+# Compressions decided by the file name, as pandas would infer them, and read
+# with the standard library. Other compressions pandas would try (tar, zstd)
+# need archives or optional decoders and are refused with a 422.
+_DECOMPRESS = {".gz": gzip.decompress, ".bz2": bz2.decompress, ".xz": lzma.decompress}
+_UNSUPPORTED_SUFFIXES = (".tar", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zst")
+
+# Everything reading, decompressing, decoding or parsing can raise for content
+# or access it cannot use: unopenable files (``PermissionError``), corrupt or
+# truncated compressed files (``gzip.BadGzipFile`` is an ``OSError``),
+# undecodable text, NUL bytes (``csv.Error``) and pandas parse errors.
 _READ_FAILURES: tuple[type[BaseException], ...] = (
     pd.errors.EmptyDataError,
     pd.errors.ParserError,
@@ -160,32 +174,102 @@ _READ_FAILURES: tuple[type[BaseException], ...] = (
     zlib.error,
     lzma.LZMAError,
     zipfile.BadZipFile,
-    tarfile.TarError,
+    csv.Error,
 )
 
 
-def _read_csv(path: Path, strict: bool = False, **kwargs) -> pd.DataFrame:
-    """Read ``path`` as CSV, or raise ``ProfileDataError`` naming its base name.
+class _UnsupportedCompression(Exception):
+    """The file name asks for a compression this router does not read."""
 
-    A file that disappeared since it was checked is 404. An empty file, a
-    malformed table, undecodable text, a file that cannot be opened, a corrupt
-    compressed file or any other read failure is 422, reported by file name and
-    exception class only; the server's directory is not disclosed. With
-    ``strict``, a pandas ``ParserWarning`` (e.g. rows with more fields than the
-    header under ``index_col=False``) is a failure too.
+
+def _unzip_single(data: bytes) -> bytes:
+    """Return the only file of a zip archive; raise ``ValueError`` unless there is exactly one."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        members = [info for info in archive.infolist() if not info.is_dir()]
+        if len(members) != 1:
+            raise ValueError("a zip archive must hold exactly one file")
+        return archive.read(members[0])
+
+
+def _decoded_text(path: Path, encoding: str) -> str:
+    """Return the text of ``path``, decompressed by its suffix and decoded strictly."""
+    name = path.name.lower()
+    if name.endswith(_UNSUPPORTED_SUFFIXES):
+        raise _UnsupportedCompression
+    data = path.read_bytes()
+    if name.endswith(".zip"):
+        data = _unzip_single(data)
+    else:
+        decompress = _DECOMPRESS.get(Path(name).suffix)
+        if decompress is not None:
+            data = decompress(data)
+    return data.decode(encoding)
+
+
+def _check_layout(text: str, name: str) -> None:
+    """Raise ``ProfileDataError`` (422) unless every record has the header's width and no name repeats.
+
+    Records are split with the ``csv`` module (pandas' quoting rules), so empty
+    trailing fields count: ``0,1000,`` under a two-field header is three fields.
+    Blank lines are skipped, as pandas skips them. An empty text passes, so
+    pandas reports it as ``EmptyDataError``.
+    """
+    reader = csv.reader(io.StringIO(text, newline=""))
+    header: list[str] | None = None
+    for record in reader:
+        if not record:
+            continue
+        if header is None:
+            header = record
+            repeated = sorted({field for field in header if header.count(field) > 1})
+            if repeated:
+                raise ProfileDataError(422, f"{name} repeats the column name(s) {repeated}; the table is ambiguous.")
+            continue
+        if len(record) != len(header):
+            raise ProfileDataError(
+                422,
+                f"{name} line {reader.line_num} has {len(record)} fields but the header has {len(header)}; "
+                "the table is ambiguous.",
+            )
+
+
+def _read_table(path: Path, encoding: str = "utf-8-sig") -> pd.DataFrame:
+    """Read ``path`` as an unambiguous CSV table, or raise ``ProfileDataError`` naming its base name.
+
+    The file is read once: decompressed by its suffix (none, ``.gz``,
+    ``.bz2``, ``.xz``, or a ``.zip`` holding one file) and decoded with
+    ``encoding`` (the default also drops a UTF-8 byte-order mark). Every record
+    must have as many fields as the header, and no column name may repeat (see
+    :func:`_check_layout`); the same text is then parsed by pandas with
+    ``index_col=False``, so no field is ever moved into the index.
+
+    A file that disappeared since it was checked is 404. A tar or zstd file,
+    an empty file, a malformed or ambiguous table, undecodable text, a file
+    that cannot be opened, a corrupt compressed file or any other read failure
+    is 422, reported by file name and a fixed reason or exception class only;
+    the server's directory is not disclosed.
     """
     failure: str | None = None
     try:
+        text = _decoded_text(path, encoding)
+        _check_layout(text, path.name)
         with warnings.catch_warnings():
-            if strict:
-                warnings.simplefilter("error", pd.errors.ParserWarning)
-            return pd.read_csv(path, **kwargs)
+            warnings.simplefilter("error", pd.errors.ParserWarning)
+            return pd.read_csv(io.StringIO(text), index_col=False)
     except FileNotFoundError:
         failure = None
+    except _UnsupportedCompression:
+        failure = "compression"
     except _READ_FAILURES as exc:
         failure = type(exc).__name__
     if failure is None:
         raise _not_found(path)
+    if failure == "compression":
+        raise ProfileDataError(
+            422,
+            f"{path.name} uses a compression that is not supported; use plain text, .gz, .bz2, .xz or a "
+            "single-file .zip.",
+        )
     raise ProfileDataError(422, f"{path.name} cannot be read as a CSV table ({failure}).")
 
 
@@ -269,18 +353,20 @@ def load_season_data(season: str, tN: int, dt_s: int):
     ------
     ProfileDataError
         If the data directory is unconfigured (503), a file is absent (404), or
-        a file cannot be read as CSV, is shorter than one day, lacks a
+        a file cannot be read as an unambiguous CSV table (a record whose
+        field count differs from the header's, a repeated column name, an
+        unsupported compression), is shorter than one day, lacks a
         temperature column, or has non-numeric or non-finite values (422).
     """
     data_dir = _data_dir()
 
-    df_dhw = _read_csv(_require_file(data_dir / DHW_FILE))
+    df_dhw = _read_table(_require_file(data_dir / DHW_FILE))
     dhw_column = df_dhw["Jan"] if "Jan" in df_dhw.columns else df_dhw.iloc[:, 0]
     dhw_lph = _one_day(dhw_column, DHW_FILE)  # L/h
     dhw_m3s_1day = dhw_lph / 3600.0 / 1000.0
 
     weather_name = SEASON_FILES[season]
-    t0_df = _read_csv(_require_file(data_dir / weather_name), encoding="cp949")
+    t0_df = _read_table(_require_file(data_dir / weather_name), encoding="cp949")
     loc_cols = [c for c in t0_df.columns if "지점" in c]
     if loc_cols:
         t0_df = t0_df[t0_df[loc_cols[0]] == 108]
@@ -376,21 +462,6 @@ def _annual_path() -> Path:
     return Path(configured)
 
 
-def _read_annual_table(path: Path) -> pd.DataFrame:
-    """Read the annual table, rejecting layouts pandas would read ambiguously.
-
-    Raises ``ProfileDataError`` (422) when a column name is repeated (pandas
-    would rename the second copy, e.g. to ``E_tot [W].1``), when a row has more
-    fields than the header (pandas would move the first field into the index),
-    or for any failure of :func:`_read_csv`; 404 if the file disappears.
-    """
-    names = _read_csv(path, header=None, nrows=1, dtype=str, keep_default_na=False).iloc[0].tolist()
-    repeated = sorted({name for name in names if names.count(name) > 1})
-    if repeated:
-        raise ProfileDataError(422, f"{path.name} repeats the column name(s) {repeated}; the table is ambiguous.")
-    return _read_csv(path, strict=True, index_col=False)
-
-
 def _load_annual_df() -> pd.DataFrame:
     """Read the annual table, cached per file identity (path, mtime, size).
 
@@ -412,7 +483,7 @@ def _load_annual_df() -> pd.DataFrame:
         raise ProfileDataError(422, f"{path.name} cannot be accessed ({failure}).")
     key = (str(path), stat.st_mtime_ns, stat.st_size)
     if key not in _ANNUAL_CACHE:
-        table = _read_annual_table(path)
+        table = _read_table(path)
         _ANNUAL_CACHE.clear()
         _ANNUAL_CACHE[key] = table
     return _ANNUAL_CACHE[key]
