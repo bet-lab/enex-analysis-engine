@@ -12,7 +12,9 @@ Data files are configured explicitly:
   strictly increasing ``time_h`` [h] column and a finite, numeric (not
   boolean) ``E_tot [W]`` column.
 * The outdoor temperature of a weather profile is the column named exactly
-  ``기온(°C)``; the station is the column named exactly ``지점``.
+  ``기온(°C)``; the station is the column named exactly ``지점``, whose
+  cells must be station numbers written as ASCII digits (read as text and
+  compared with 108 as integers; any other cell is 422 naming the rows).
 
 Every table (profiles and annual) must be unambiguous: each record has exactly
 as many fields as the header (empty trailing fields count), no column name
@@ -67,8 +69,8 @@ DHW_FILE = "Annex_42_DHW_1min_200L.csv"
 SEASON_FILES = {"Mild": "Seoul_251101_T0.csv", "Summer": "Seoul_250801_T0.csv", "Winter": "Seoul_250101_T0.csv"}
 POWER_COLUMN = "E_tot [W]"
 # Weather profile columns, matched by exact name; both are required. The station code
-# column is STATION_COLUMN (KMA downloads also carry "지점명", the station name), and only
-# the rows of STATION_ID are used; the outdoor temperature is TEMPERATURE_COLUMN, the KMA
+# column is STATION_COLUMN (KMA downloads also carry "지점명", the station name), read as
+# text: every cell must be ASCII digits, and only the rows whose integer is STATION_ID are used; the outdoor temperature is TEMPERATURE_COLUMN, the KMA
 # download header of the hourly air temperature in °C. Every other column (지점명, 일시,
 # 기온 QC플래그, ...) is ignored.
 STATION_COLUMN = "지점"
@@ -331,7 +333,7 @@ def _check_layout(text: str, name: str) -> None:
             )
 
 
-def _read_table(path: Path, encoding: str = "utf-8-sig") -> pd.DataFrame:
+def _read_table(path: Path, encoding: str = "utf-8-sig", text_columns: tuple[str, ...] = ()) -> pd.DataFrame:
     """Read ``path`` as an unambiguous CSV table, or raise ``ProfileDataError`` naming its base name.
 
     The file is read once: decompressed by its suffix (none, ``.gz``,
@@ -342,7 +344,10 @@ def _read_table(path: Path, encoding: str = "utf-8-sig") -> pd.DataFrame:
     outside quotes are dropped (:func:`_drop_blank_lines`). Every record must
     have as many fields as the header, and no column name may repeat (see
     :func:`_check_layout`); the same text is then parsed by pandas with
-    ``index_col=False``, so no field is ever moved into the index.
+    ``index_col=False``, so no field is ever moved into the index. The
+    columns named in ``text_columns`` are kept as the text written (no number
+    parsing, no space stripped; an empty cell is NaN), so a caller can check
+    them without the loss of a float conversion.
 
     A file that disappeared since it was checked is 404. A tar or zstd file,
     an empty file, a malformed or ambiguous table, undecodable text, a file
@@ -358,7 +363,7 @@ def _read_table(path: Path, encoding: str = "utf-8-sig") -> pd.DataFrame:
         _check_layout(text, path.name)
         with warnings.catch_warnings():
             warnings.simplefilter("error", pd.errors.ParserWarning)
-            return pd.read_csv(io.StringIO(text), index_col=False)
+            return pd.read_csv(io.StringIO(text), index_col=False, dtype=dict.fromkeys(text_columns, str))
     except FileNotFoundError:
         failure = None
     except _UnsupportedCompression:
@@ -374,6 +379,31 @@ def _read_table(path: Path, encoding: str = "utf-8-sig") -> pd.DataFrame:
             ".xz or an unencrypted single-file .zip (stored, deflate, bzip2 or lzma).",
         )
     raise ProfileDataError(422, f"{path.name} cannot be read as a CSV table ({failure}).")
+
+
+_STATION_CODE = re.compile(r"[0-9]+")
+
+
+def _station_codes(cells: pd.Series, name: str) -> np.ndarray:
+    """Return the station codes of ``cells`` (the ``지점`` text as written) as Python integers.
+
+    A code is a string of ASCII digits and nothing else; it is converted with
+    ``int``, so no digit is lost. Any other cell (``108.0``,
+    ``108.000000000000001``, empty, ``inf``, ``invalid``, a code with spaces)
+    raises ``ProfileDataError`` (422) naming the column and the 0-based data
+    rows (at most five, then a count of the rest); no row is dropped or read
+    as another station.
+    """
+    text = [cell if isinstance(cell, str) else None for cell in cells]
+    bad = [row for row, cell in enumerate(text) if cell is None or not _STATION_CODE.fullmatch(cell)]
+    if bad:
+        shown = ", ".join(str(row) for row in bad[:5]) + (f" and {len(bad) - 5} more" if len(bad) > 5 else "")
+        raise ProfileDataError(
+            422,
+            f"{name} column '{STATION_COLUMN}' holds a value that is not a station number written as digits at row "
+            f"{shown} (0-based data rows); the rows of station {STATION_ID} cannot be selected exactly.",
+        )
+    return np.array([int(cell) for cell in text if cell is not None], dtype=object)
 
 
 def _numeric(values, what: str) -> np.ndarray:
@@ -464,8 +494,12 @@ def load_season_data(season: str, tN: int, dt_s: int):
         (no other name, unit or spelling is taken for it) or no column named
         exactly ``지점`` (``지점명`` or ``지점 `` with a space is not it), has
         fewer than one day of rows for station 108, or has non-numeric or
-        non-finite values (422). Only the rows whose ``지점`` is 108 are used;
-        the rows of other stations are always left out.
+        non-finite values (422), or has a ``지점`` cell that is not a station
+        number written as ASCII digits (``108.0``, ``108.000000000000001``,
+        empty, ``inf``, text or a padded `` 108``; 422 naming the column and up
+        to five 0-based rows). Only the rows whose ``지점`` is the integer 108
+        are used (compared as an integer, read from the text without a float
+        conversion); the rows of other stations are always left out.
     """
     data_dir = _data_dir()
 
@@ -477,7 +511,7 @@ def load_season_data(season: str, tN: int, dt_s: int):
 
     weather_path = _profile_file(data_dir, SEASON_FILES[season])
     weather_name = weather_path.name
-    t0_df = _read_table(weather_path, encoding="cp949")
+    t0_df = _read_table(weather_path, encoding="cp949", text_columns=(STATION_COLUMN,))
     if TEMPERATURE_COLUMN not in t0_df.columns:
         raise ProfileDataError(
             422,
@@ -490,7 +524,7 @@ def load_season_data(season: str, tN: int, dt_s: int):
             f"{weather_name} has no column named exactly '{STATION_COLUMN}' (the KMA download header of the station "
             f"code); the rows of station {STATION_ID} cannot be selected, and no other column is taken for it.",
         )
-    t0_df = t0_df[t0_df[STATION_COLUMN] == STATION_ID]
+    t0_df = t0_df[_station_codes(t0_df[STATION_COLUMN], weather_name) == STATION_ID]
     t0_1day = _one_day(t0_df[TEMPERATURE_COLUMN], weather_name)
 
     return (

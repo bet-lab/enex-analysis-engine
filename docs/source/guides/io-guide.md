@@ -778,7 +778,14 @@ is parsed. No other name, spelling or unit is taken for it: `기온`, `기온(�
 `T0 [°C]`, `T0_K`, `temp [°F]` or a flag such as `T0_missing` is not a
 temperature, and a file without `기온(°C)` is 422 naming the expected header.
 The station is the column named exactly `지점`, and only the rows whose `지점`
-is 108 are used, whatever other stations the file holds. A file without it is
+is 108 are used, whatever other stations the file holds. `지점` is read as the
+text written, without converting it to a number: every cell must be a station
+number written as ASCII digits (`108`, `119`; `0108` is also 108), compared
+with 108 as an integer. Any other cell, such as `108.0`,
+`108.000000000000001` (which a float column would read as 108), an empty
+cell, `inf`, `invalid` or a code padded with spaces, is 422 naming `지점` and
+the 0-based data rows (at most five, then a count of the rest); such a row is
+never dropped or taken for another station. A file without the column is
 422 naming `지점`: `지점명` (the station name) or `지점 ` with a space is not
 taken for it, and the file is never read as if all its rows were one station.
 Header names are compared as written, so `기온(°C) ` with a trailing space is
@@ -789,8 +796,9 @@ A file is rejected with 422 when it exists but cannot be opened (for example no
 read permission, or a corrupt or truncated `.csv.gz`), uses an unsupported
 compression, is empty or not a parseable CSV table, is ambiguous as described
 above, holds a control character, is not decodable, lacks a required column
-(for a weather profile, `지점` and `기온(°C)`), has fewer than 1440 rows of
-station 108, or holds a non-numeric,
+(for a weather profile, `지점` and `기온(°C)`), has a `지점` cell that is not a
+station number written as digits, has fewer than 1440 rows of station 108, or
+holds a non-numeric,
 boolean (`True`/`False`), empty or non-finite (`inf`) value in a required
 column. The annual table is also rejected when its values are so large that the
 energy sum overflows (for example two rows of 1e307 W one hour apart), by

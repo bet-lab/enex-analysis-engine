@@ -1058,3 +1058,105 @@ def test_byte_order_mark_before_a_quoted_header_with_a_comma_is_read(monkeypatch
     path.write_text('"label,unit",time_h,E_tot [W]\nA,0,1000\nB,1,2000\n', encoding="utf-8-sig")
     monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
     assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(3.0)
+
+
+# ------------------------------------------------ station code is an exact integer
+
+
+def post_simulation(body: dict) -> tuple[int, dict]:
+    """Send ``POST /api/simulate/ashpb`` through the application's ASGI interface and return status and JSON."""
+    import asyncio
+    import json
+
+    from enex_analysis.api.fastapi_main import app
+
+    events: list[dict] = []
+
+    async def receive() -> dict:
+        return {"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}
+
+    async def send(message: dict) -> None:
+        events.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/simulate/ashpb",
+        "raw_path": b"/api/simulate/ashpb",
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json")],
+        "client": ("127.0.0.1", 1),
+        "server": ("testserver", 80),
+    }
+    asyncio.run(app(scope, receive, send))
+    status = next(event["status"] for event in events if event["type"] == "http.response.start")
+    payload = b"".join(event.get("body", b"") for event in events if event["type"] == "http.response.body")
+    return status, json.loads(payload)
+
+
+def write_station_rows(root: Path, first_code: str) -> None:
+    """Write the Mild profile in cp949: 1440 rows coded ``first_code`` at 27 °C, then 1440 rows of 108 at 7 °C."""
+    rows = f"{first_code},27\n" * 1440 + "108,7\n" * 1440
+    (root / MILD_FILE).write_bytes(("지점,기온(°C)\n" + rows).encode("cp949"))
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["108.000000000000001", "108.00000000000001", "108.0", "", "inf", "invalid", " 108", "108 ", "NaN", "１０８"],
+    ids=repr,
+)
+def test_station_code_that_is_not_written_as_digits_is_a_422_through_the_api(monkeypatch, tmp_path, code):
+    """Only ASCII digits are a station code: any other ``지점`` cell is refused naming the column and rows.
+
+    Before, the column was parsed as floats, so ``108.000000000000001`` was
+    read as 108.0 and its 27 °C day was simulated with HTTP 200 as Seoul's
+    (first power 2717.92 W instead of 4337.51 W); an empty cell or ``inf``
+    was silently left out.
+    """
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    write_station_rows(tmp_path, code)
+    configure_data(monkeypatch, tmp_path)
+    status, body = post_simulation({"season_profile": "Mild", "simulation_period_hours": 1, "dt_s": 180})
+    assert status == 422
+    assert f"{MILD_FILE} column '지점'" in body["detail"]
+    assert "at row 0, 1, 2, 3, 4 and 1435 more (0-based data rows)" in body["detail"]
+
+
+def test_one_invalid_station_code_among_valid_ones_is_named_by_its_row(monkeypatch, tmp_path):
+    """``invalid`` in one row of an otherwise valid file is a 422 naming that row, not "0 rows of station 108".
+
+    Before, the text turned the whole column into strings, no cell equalled
+    the integer 108, and the error said station 108 had 0 rows.
+    """
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    rows = "119,27\n" * 3 + "invalid,27\n" + "119,27\n" * 1436 + "108,7\n" * 1440
+    (tmp_path / MILD_FILE).write_bytes(("지점,기온(°C)\n" + rows).encode("cp949"))
+    error = season_error(monkeypatch, tmp_path)
+    assert error.status_code == 422
+    assert "column '지점' holds a value that is not a station number written as digits at row 3 (0-based" in (
+        error.detail
+    )
+
+
+def test_valid_station_codes_select_108_through_the_api(monkeypatch, tmp_path):
+    """Digit codes 119 then 108 select station 108's 7 °C day; the run succeeds through the API (HTTP 200)."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    write_station_rows(tmp_path, "119")
+    configure_data(monkeypatch, tmp_path)
+    t0, _ = router_mod.load_season_data("Mild", 24, 3600)
+    assert t0 == pytest.approx(np.full(24, 7.0))
+    status, body = post_simulation({"season_profile": "Mild", "simulation_period_hours": 1, "dt_s": 180})
+    assert status == 200 and len(body["results"]) == 20
+
+
+def test_station_code_with_leading_zero_is_the_integer_108(monkeypatch, tmp_path):
+    """``0108`` is ASCII digits for the integer 108, compared as an integer, so its rows are station 108's."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    rows = "119,27\n" * 1440 + "0108,7\n" * 1440
+    (tmp_path / MILD_FILE).write_bytes(("지점,기온(°C)\n" + rows).encode("cp949"))
+    configure_data(monkeypatch, tmp_path)
+    t0, _ = router_mod.load_season_data("Mild", 24, 3600)
+    assert t0 == pytest.approx(np.full(24, 7.0))
