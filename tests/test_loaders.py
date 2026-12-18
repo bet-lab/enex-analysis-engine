@@ -2259,6 +2259,7 @@ def test_kma_window_edges_are_the_same_on_both_pandas(kma_http, tmp_path, day, s
         ("0200-01-01", "2024-01-01", "start_date 0200-01-01"),
         ("0999-12-31", "2024-01-01", "start_date 0999-12-31"),
         ("0020-01-01", "2024-01-01", "start_date 0020-01-01"),
+        (np.datetime64("20000-01-01", "s"), "2024-01-01", "start_date 20000-01-01"),
     ],
 )
 def test_requested_day_outside_the_window_is_refused_before_any_request(service, tmp_path, start, end, named):
@@ -2269,6 +2270,8 @@ def test_requested_day_outside_the_window_is_refused_before_any_request(service,
     request, and the other way round as 1907-12-01 00:00:08. Years below 1000
     are refused and named with four digits on every platform: glibc's
     ``strftime("%Y")`` gives ``200``, which sorts between the two day texts.
+    Days are compared as numbers: the text ``20000-01-01`` (a NumPy datetime
+    pandas accepts) also sorts between them.
     """
     name, load, _page, install = service
     http = install([], strict=True)
