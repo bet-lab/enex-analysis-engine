@@ -653,3 +653,57 @@ def test_refinement_is_used_only_when_row_equilibration_rounded_a_coefficient():
     assert rounded.rounded
     ordinary = tdma._equilibrate_rows(np.full(3, -1.0), np.full(4, 4.0), np.full(3, -1.0), np.ones(4), (3, 0, 0.5))
     assert not ordinary.rounded
+
+
+# Refinement must not trade a right component for another. In both systems the row
+# scaling flushes a coefficient whose product is the largest term of its row, so the
+# unrefined solve gets one component badly wrong; the correction then passes through a
+# pivot row where it is the difference of large terms. 72b244a accepted it and returned
+# x0 = 4.2e-250 for 2.16e-253 (TDMA) and x0 = -7.1e-81 for -1.26e-280 (Sherman–Morrison).
+# Both solutions violate a row to order one; refinement is now kept only if it lowers the
+# componentwise backward error. Found by verify-C3/refine_regression_search.py.
+REFINEMENT_TRADES = [
+    pytest.param(
+        (
+            [2.8918237072238043e97, -2.674088351082347e-196, 0.0, 1.0669605e-316],
+            [
+                -6.114705752709164e50,
+                7.2838946901199974e87,
+                -9.870138444490236e31,
+                -1.1525978967393542e208,
+                2.6825149421115777e156,
+            ],
+            [-4.189037882570147e-279, -3.5965925119210444e-247, 0.0, 7.218188817870458e-147],
+            [
+                -1.3221872780141293e-202,
+                6.647890023806823e-181,
+                6.666729914440733e142,
+                1.2673931739809815e278,
+                -2.244748207794822e-11,
+            ],
+        ),
+        None,
+        0,
+        id="tdma",
+    ),
+    pytest.param(
+        (
+            [-3.7247153509806e-244, -2.7318572304798004e-18, -4.446961635586709e-27],
+            [-7.886783863342214e55, 2.5141082453525627e215, -1.0518342114220329e-194, 4.4266653080982555e-105],
+            [2.1386921931175064e-273, 5.842496437959794e-88, 1.8996740984087698e-31],
+            [9.936376476544554e-225, 1.5640773924573332e121, 9.385844633730381e246, 2.1784949904738854e106],
+        ),
+        (3, 0, 1.0822035931588002e-270),
+        0,
+        id="sherman-morrison",
+    ),
+]
+
+
+@pytest.mark.parametrize(("system", "entry", "component"), REFINEMENT_TRADES)
+def test_refinement_that_would_spoil_a_correct_component_is_rejected(system, entry, component):
+    expected = _exact_solution(*system, entry)
+    actual = TDMA(*system) if entry is None else solve_tridiagonal_with_entry(*system, *entry)
+    assert actual[component] == pytest.approx(expected[component], rel=1e-12, abs=0.0)
+    # still normwise accurate
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-13 * np.abs(expected).max())
