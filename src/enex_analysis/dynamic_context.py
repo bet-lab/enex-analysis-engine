@@ -68,7 +68,11 @@ differences.
 
 from __future__ import annotations
 
+import contextlib
 import math
+import os
+import stat
+import uuid
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -1300,6 +1304,32 @@ def _electricity_to_exergy(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _write_csv_replacing(frame: pd.DataFrame, path: str | os.PathLike[str]) -> None:
+    """Write ``frame`` to ``path`` as CSV; a file already there is replaced only by a whole CSV.
+
+    The rows go to a new file in the target's folder whose name ends like the
+    target's (so :meth:`pandas.DataFrame.to_csv` infers the same compression);
+    once it is written and synced, one rename puts it in the target's place.
+    A write that fails removes the new file and leaves the target as it was.
+    The new file takes the permission bits of a file it replaces; a symbolic
+    link at ``path`` is written through, as ``to_csv`` does.
+    Raises as :meth:`pandas.DataFrame.to_csv` and :func:`os.replace`.
+    """
+    target = os.path.realpath(os.fspath(path))
+    partial = os.path.join(os.path.dirname(target), f".{uuid.uuid4().hex}.{os.path.basename(target)}")
+    try:
+        frame.to_csv(partial, index=False)
+        with open(partial, "rb+") as handle:
+            os.fsync(handle.fileno())
+        with contextlib.suppress(FileNotFoundError):
+            os.chmod(partial, stat.S_IMODE(os.stat(target).st_mode))
+        os.replace(partial, target)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(partial)
+        raise
+
+
 # ------------------------------------------------------------------
 # Solar thermal collector adapters (TMHP SolarThermalCollector)
 # ------------------------------------------------------------------
@@ -2448,13 +2478,15 @@ class StorageTankModel:
         public attributes first (:meth:`validate_configuration`); the column
         owners are declared from the configured devices (:meth:`_declare_columns`).
         Effects: writes the step rows to ``result_save_csv_path`` when given,
-        as part of the run; only after the whole run succeeded (the CSV
-        included), sets ``pieces`` (a copy), ``time``, ``dt`` and
-        ``w_use_frac``; a run that raises (a failed CSV write too) leaves them
-        and the device state of :meth:`_save_run_state` as they were.
+        as part of the run, replacing a file there only with a whole CSV
+        (:func:`_write_csv_replacing`); only after the whole run succeeded
+        (the CSV included), sets ``pieces`` (a copy), ``time``, ``dt`` and
+        ``w_use_frac``; a run that raises (a failed CSV write too) leaves them,
+        the file at ``result_save_csv_path`` and the device state of
+        :meth:`_save_run_state` as they were.
         Raises as :meth:`validate_configuration` and :meth:`_simulate`,
         ``ValueError`` for a device that fails to supply a column it needs,
-        and as :meth:`pandas.DataFrame.to_csv` for the CSV.
+        and as :func:`_write_csv_replacing` for the CSV.
         """
         saved = self._save_run_state()
         try:
@@ -2465,7 +2497,7 @@ class StorageTankModel:
             pieces = self._ratio_columns(self._postprocess(raw, columns))
             steps = self._steps(pieces, float(dt_s), columns)
             if result_save_csv_path:
-                steps.to_csv(result_save_csv_path, index=False)
+                _write_csv_replacing(steps, result_save_csv_path)
         except BaseException:
             self._restore_run_state(saved)
             raise
