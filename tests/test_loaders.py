@@ -708,13 +708,33 @@ def test_total_count_that_is_not_a_small_whole_number_is_a_fixed_response_error(
 
 
 # JSON bodies, or envelopes, that are not the object the loader reads.
-NOT_OBJECTS: list[Any] = [None, [], [1, 2], "text", 3, {"response": []}, {"getRealTimeWaterQualityList": "x"}]
+NOT_OBJECTS: list[Any] = [
+    None,
+    [],
+    [1, 2],
+    "text",
+    3,
+    {"response": []},
+    {"getRealTimeWaterQualityList": "x"},
+    {"response": {"header": {"resultCode": "00"}, "body": "x"}},
+    {"getRealTimeWaterQualityList": {"header": "x"}},
+]
 
 
 @pytest.mark.parametrize(
     "body",
     NOT_OBJECTS,
-    ids=["null", "empty-array", "array", "string", "number", "envelope-array", "envelope-string"],
+    ids=[
+        "null",
+        "empty-array",
+        "array",
+        "string",
+        "number",
+        "envelope-array",
+        "envelope-string",
+        "kma-body-string",
+        "nier-header-string",
+    ],
 )
 def test_response_that_is_not_the_expected_object_is_a_fixed_response_error(loader, tmp_path, body):
     """JSON ``null``, an array or another non-object body is a response error, not an ``AttributeError``."""
