@@ -8,6 +8,7 @@ This module contains classes for modeling various energy systems including:
 """
 
 import math
+import sys
 import warnings
 from dataclasses import dataclass
 
@@ -128,6 +129,34 @@ def _correlation_cop(hp, mode):
 # float machine epsilon times the magnitude of the terms being balanced.
 _BALANCE_TOL_EPS = 16
 
+# Bracket tolerances of the air-flow root: relative only (the smallest positive normal float
+# as the absolute floor).  An absolute ``xtol`` of 1e-15 m3/s is 1.2e-11 W of residual at
+# c_a*rho_a*dT = 1.2e4 W/(m3/s), 17 times the documented bound at 100 W, and returned zero
+# flow for a 1e-12 W load whose balancing flow is 8e-17 m3/s.
+_FLOW_XTOL = sys.float_info.min
+_FLOW_RTOL = 4 * np.finfo(float).eps
+_FLOW_MAXITER = 5000
+
+
+def _polish_to_tolerance(imbalance, tolerance, lo, hi):
+    """Bisect ``[lo, hi]`` (``imbalance(lo) < 0 <= imbalance(hi)``) until ``|imbalance| <= tolerance``.
+
+    Returns the flow, or ``None`` when the bracket cannot be narrowed any further (adjacent floats)
+    without meeting the tolerance.
+    """
+    for _ in range(2200):  # enough halvings to go from 5 m3/s to the smallest subnormal
+        mid = 0.5 * (lo + hi)
+        if not lo < mid < hi:
+            return None
+        residual = imbalance(mid)
+        if abs(residual) <= tolerance(mid):
+            return mid
+        if residual < 0:
+            lo = mid
+        else:
+            hi = mid
+    return None
+
 
 def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
     """Air flow [m3/s] and fan power [W] of one unit with the fan's heat in the air stream.
@@ -174,6 +203,15 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
     of 1e-9 of the terms is rejected.
     No high-precision root certification is attempted.
 
+    The root inside a bracket is found with a relative-only bracket tolerance
+    (``rtol = 4 * eps``, absolute ``xtol`` the smallest positive normal float), so
+    an ordinary root meets the same bound ``|r(dV)| <= tol(dV)``: default heating at
+    100 W had a residual of 2.885e-12 W against the bound 7.105e-13 W when the
+    absolute ``xtol`` was 1e-15 m3/s.  A root that still exceeds the bound is
+    bisected within its bracket until it meets it; if no flow in the bracket does
+    (adjacent floats), :class:`ValueError` is raised.  The tangency policy above
+    is unchanged.
+
     A coil heat of exactly 0 (for example the outdoor coil at heating
     ``COP = 1``) balances at ``dV = 0`` with no fan power.  A NaN or infinite
     coil heat or air temperature change raises :class:`ValueError` (``-inf``
@@ -207,7 +245,19 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
         # Balanced at the breakpoint itself, within rounding (dV = 0 only for zero coil heat).
         dV = points[first]
     else:
-        dV = brentq(imbalance, points[first - 1], points[first], xtol=1e-15, rtol=4 * np.finfo(float).eps)
+        lo, hi = points[first - 1], points[first]
+        dV = brentq(imbalance, lo, hi, xtol=_FLOW_XTOL, rtol=_FLOW_RTOL, maxiter=_FLOW_MAXITER)
+        residual = imbalance(dV)
+        if abs(residual) > tolerance(dV):
+            # Brent's root is within the bracket tolerance; the residual bound is the contract, so bisect.
+            lo, hi = (dV, hi) if residual < 0 else (lo, dV)
+            polished = _polish_to_tolerance(imbalance, tolerance, lo, hi)
+            if polished is None:
+                raise ValueError(
+                    f"{unit}: the air-flow balance has a residual of {abs(residual):.3g} W at {dV} m3/s, above "
+                    f"its bound {tolerance(dV):.3g} W, and no flow in the bracket [{lo}, {hi}] m3/s meets it"
+                )
+            dV = polished
     E_fan = fan_model.get_power(fan, dV)
     return dV, E_fan
 

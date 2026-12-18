@@ -246,3 +246,102 @@ def test_a_non_finite_coil_heat_is_rejected(fan, bad):
         _air_flow_with_fan_heat(fan, bad, 10.0, "unit")
     with pytest.raises(ValueError, match="finite"):
         _air_flow_with_fan_heat(fan, 5000.0, bad, "unit")
+
+
+# --- Ordinary bracketed roots meet the documented residual bound --------------------------------
+
+EPS = float(np.finfo(float).eps)
+
+
+def _residual_and_bound(fan: dict, coil_heat: float, dT_air: float, dV: float) -> tuple[float, float]:
+    """``|c*rho*dT*dV - |Q + E_fan||`` and the documented ``16*eps*(|Q| + E_fan + c*rho*dT*dV)`` [W]."""
+    capacity = c_a * rho_a * dT_air
+    sign = 1.0 if coil_heat > 0 else -1.0
+    e_fan = FAN.get_power(fan, dV)
+    residual = capacity * dV - sign * (coil_heat + e_fan)
+    return abs(residual), 16 * EPS * (abs(coil_heat) + e_fan + capacity * dV)
+
+
+ORDINARY = [100.0, 1.0, 1e-3, 1e-12, 7.3, 1234.5, 6000.0, 12000.0]
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0], ids=["heating", "cooling"])
+@pytest.mark.parametrize("coil_heat", ORDINARY)
+@pytest.mark.parametrize("fan_name", ["fan1", "fan2"])
+def test_ordinary_roots_meet_the_documented_residual_bound(fan_name, coil_heat, sign):
+    """Default heating at 100 W had an indoor residual of 2.885e-12 W against the documented bound
+    7.105e-13 W (``xtol = 1e-15`` is an absolute flow tolerance, 1.2e-11 W of residual at 1.2e4 W/(m3/s)),
+    and 1e-12 W returned zero flow although the balancing flow is 8.123e-17 m3/s."""
+    fan = FAN.fan1 if fan_name == "fan1" else FAN.fan2
+    dV, e_fan = _air_flow_with_fan_heat(fan, sign * coil_heat, 10.0, "unit")
+    assert e_fan == FAN.get_power(fan, dV)
+    residual, bound = _residual_and_bound(fan, sign * coil_heat, 10.0, dV)
+    assert residual <= bound, (dV, residual, bound)
+    assert dV > 0.0
+
+
+@pytest.mark.parametrize("coil_heat", [1e-12, 1e-30, 1e-300])
+def test_a_tiny_coil_heat_gets_the_tiny_balancing_flow_not_zero(coil_heat):
+    """At 1e-12 W the old absolute ``xtol`` returned 0 flow; the balancing flow is 8.123e-17 m3/s.
+    The fan power at that flow is below 1e-40 W, so the flow is ``Q / (c_a*rho_a*dT)``."""
+    dV, e_fan = _air_flow_with_fan_heat(FAN.fan1, coil_heat, 10.0, "unit")
+    assert dV == pytest.approx(coil_heat / (c_a * rho_a * 10.0), rel=1e-9)
+    assert e_fan <= 1e-40
+
+
+def test_ordinary_roots_need_no_polishing(monkeypatch):
+    """The bracket tolerance is relative only, so Brent's root already meets the bound; the bisection
+    that rescues a loose root is never reached.  A loose absolute ``xtol`` (1e-13) makes it necessary."""
+    import enex_analysis.enex_engine as engine
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("an ordinary root needed polishing")
+
+    monkeypatch.setattr(engine, "_polish_to_tolerance", forbidden)
+    for coil_heat in ORDINARY:
+        _air_flow_with_fan_heat(FAN.fan1, coil_heat, 10.0, "unit")
+        _air_flow_with_fan_heat(FAN.fan2, -coil_heat, 10.0, "unit")
+
+
+@pytest.mark.parametrize("loose", [1e-6, 1e-3])
+@pytest.mark.parametrize("coil_heat", [100.0, 6000.0])
+def test_a_root_outside_the_bound_is_polished_to_it(loose, coil_heat, monkeypatch):
+    """With a root solver stopped at ``xtol = rtol = loose`` the result is bisected until the residual
+    meets the bound, and equals the flow of the accurate solver."""
+    import enex_analysis.enex_engine as engine
+
+    exact, _ = _air_flow_with_fan_heat(FAN.fan1, coil_heat, 10.0, "unit")
+    real_brentq = engine.brentq
+    monkeypatch.setattr(engine, "brentq", lambda f, a, b, **kw: real_brentq(f, a, b, xtol=loose, rtol=loose))
+    dV, _ = _air_flow_with_fan_heat(FAN.fan1, coil_heat, 10.0, "unit")
+    residual, bound = _residual_and_bound(FAN.fan1, coil_heat, 10.0, dV)
+    assert residual <= bound
+    assert dV == pytest.approx(exact, rel=1e-12)
+
+
+def test_polishing_bisects_a_monotone_bracket_to_the_tolerance():
+    import enex_analysis.enex_engine as engine
+
+    root = 0.3
+    flow = engine._polish_to_tolerance(lambda x: x - root, lambda x: 1e-9, 0.0, 2.0)
+    assert flow is not None
+    assert abs(flow - root) <= 1e-9
+
+
+def test_polishing_gives_up_when_the_imbalance_jumps_over_the_tolerance():
+    """A jump from -1 to +1 leaves no flow with a residual within 0.1: the bracket shrinks to adjacent floats."""
+    import enex_analysis.enex_engine as engine
+
+    jump = lambda x: -1.0 if x < 0.5 else 1.0  # noqa: E731
+    assert engine._polish_to_tolerance(jump, lambda x: 0.1, 0.0, 2.0) is None
+
+
+def test_a_root_that_cannot_be_brought_within_the_bound_raises(monkeypatch):
+    """A loose root whose bracket holds no flow within the bound is an error, not a returned flow."""
+    import enex_analysis.enex_engine as engine
+
+    real_brentq = engine.brentq
+    monkeypatch.setattr(engine, "brentq", lambda f, a, b, **kw: real_brentq(f, a, b, xtol=1e-3, rtol=1e-3))
+    monkeypatch.setattr(engine, "_polish_to_tolerance", lambda *args: None)
+    with pytest.raises(ValueError, match="residual"):
+        _air_flow_with_fan_heat(FAN.fan1, 100.0, 10.0, "internal unit")
