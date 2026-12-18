@@ -27,6 +27,9 @@ _HUGE = sys.float_info.max
 _RA_BAND = 2.0**-46
 _RA_LAMINAR_LO, _RA_LAMINAR_HI = 1e3 * (1.0 - _RA_BAND), 1e3 * (1.0 + _RA_BAND)
 _RA_TURBULENT_LO, _RA_TURBULENT_HI = 1e7 * (1.0 - _RA_BAND), 1e7 * (1.0 + _RA_BAND)
+# Below this the exact Ra rounds to a finite float; above it the floating Ra may be
+# finite while the exact value rounds to infinity, so the exact path decides.
+_RA_FINITE_HI = _HUGE * (1.0 - _RA_BAND)
 
 
 def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
@@ -567,13 +570,17 @@ class StratifiedTankTDMA:
         result is subnormal), so ``|Ra / Ra* - 1| ≤ (1+u)⁷/(1-u) - 1 < 2⁻⁴⁹``
         with ``Ra*`` the exact value. Outside the ``_RA_BAND`` (2⁻⁴⁶) bands
         around 1e3 and 1e7 the floating ``Ra`` is therefore on the same side
-        of every cutoff as ``Ra*``.
+        of every cutoff as ``Ra*``, and below ``maxfloat (1 - 2⁻⁴⁶)`` the
+        rounded ``Ra*`` is finite too. (At the bottom no band is needed: for
+        ``Ra*`` near ``2⁻¹⁰²²`` both branches give ``k_molecular``.)
 
         Exact path: when an intermediate is zero, subnormal or non-finite
         (``dh³`` overflowing for ``dh = 1e103``; vanishing for ``dh = 1e-108``;
-        ``g β dT`` underflowing for ``dT = 5e-324``), or an unstable pair falls
+        ``g β dT`` underflowing for ``dT = 5e-324``), when the floating ``Ra``
+        is within the band below the largest float, or an unstable pair falls
         in a band, ``Ra*`` is computed in rationals. The regime is decided on
-        ``Ra*`` and the correlation uses ``float(Ra*)``.
+        ``Ra*`` and the correlation uses ``float(Ra*)``; if that overflows, the
+        ValueError of ``effective_conductivity`` is raised.
         """
         k_molecular = self.k_molecular  # Molecular conductivity [W/m·K]
         dT = T_lower - T_upper  # Temperature difference [K]; zero exactly when the temperatures are equal
@@ -589,7 +596,7 @@ class StratifiedTankTDMA:
         den = self.nu * self.alpha
         normal = gb >= _TINY and abs(p) >= _TINY and L3 >= _TINY and num >= _TINY and den >= _TINY
         Ra = num / den if normal else 0.0  # 0.0: an intermediate is not normal, take the exact path
-        if not _TINY <= Ra <= _HUGE or (
+        if not _TINY <= Ra <= _RA_FINITE_HI or (
             dT > 0 and (_RA_LAMINAR_LO <= Ra <= _RA_LAMINAR_HI or _RA_TURBULENT_LO <= Ra <= _RA_TURBULENT_HI)
         ):
             regime = self._exact_rayleigh(T_upper, T_lower)  # exact Fraction decides the regime

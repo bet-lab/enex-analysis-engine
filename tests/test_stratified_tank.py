@@ -949,6 +949,24 @@ def test_unrepresentable_rayleigh_number_raises_value_error_naming_the_inputs():
     assert not hasattr(tank, "k_eff")
 
 
+def test_rayleigh_number_rounding_to_infinity_is_refused_even_when_its_floating_evaluation_is_finite():
+    """At T_upper = 365.9653630278274 K the floating Ra is 1.7976931348623155e308 but the exact Ra rounds to inf.
+
+    One float lower the exact Ra is 1.7976931348623143e308 and the stable correlation applies.
+    """
+    tank = make_tank(2, H=1.1583537593248565e99)
+    upper = 365.9653630278274
+    dT = 300.0 - upper
+    assert abs(tank.g * tank.beta * dT) * (tank.dh * tank.dh * tank.dh) / (tank.nu * tank.alpha) <= sys.float_info.max
+    with pytest.raises(ValueError, match=r"Rayleigh.*T_upper = 365\.9653630278274"):
+        tank.effective_conductivity(upper, 300.0)
+    lower_upper = math.nextafter(upper, 0.0)
+    ra = float(stored_rayleigh(tank, lower_upper, 300.0))
+    assert ra == 1.7976931348623143e308
+    k = tank.effective_conductivity(lower_upper, 300.0)
+    np.testing.assert_allclose(k, k_w * (1.0 + 0.1 * (ra / 1708) ** 0.25), rtol=1e-15)
+
+
 @pytest.mark.parametrize("stable", [False, True], ids=["unstable", "stable"])
 def test_rayleigh_number_is_evaluated_when_only_dh_cubed_overflows(stable):
     """dh = 1e103 m: dh³ overflows, Ra ≈ 8e305 does not, for either order of the pair (Ra uses |ΔT|).
