@@ -184,6 +184,34 @@ _FLOW_XTOL = sys.float_info.min
 _FLOW_RTOL = 4 * np.finfo(float).eps
 _FLOW_MAXITER = 5000
 
+# The bound's factor 16 * eps is 2**-48: scaling by a power of two is exact, so a bound whose terms add past
+# 1.8e308 W is formed from the scaled terms with the value the formula has without the float64 range limit.
+_TOL_SCALE = _BALANCE_TOL_EPS * float(np.finfo(float).eps)
+
+
+def _finite_bracket_end(imbalance, lo, hi, unit):
+    """Narrow ``[lo, hi]`` to an upper end with a finite, non-negative residual.
+
+    ``imbalance(lo)`` is finite and negative, ``imbalance(hi)`` is +inf: the heat the air carries at ``hi`` exceeds
+    the coil heat by more than float64 holds.  The residual is monotone in the bracket, so it is finite and positive
+    between its root and the flow where it passes 1.8e308 W; bisection finds such a flow, and Brent's method then
+    works on finite values only.  Returns ``(lo, hi)``.
+    """
+    while True:
+        mid = 0.5 * (lo + hi)
+        if not lo < mid < hi:
+            raise ValueError(
+                f"{unit}: the air-flow residual is not finite at {hi} m3/s and no flow in [{lo}, {hi}] m3/s gives a "
+                "finite upper end for the root"
+            )
+        residual = imbalance(mid)
+        if not math.isfinite(residual):
+            hi = mid
+        elif residual < 0:
+            lo = mid
+        else:
+            return lo, mid
+
 
 def _polish_to_tolerance(imbalance, tolerance, lo, hi):
     """Bisect ``[lo, hi]`` (``imbalance(lo) < 0 <= imbalance(hi)``) until ``|imbalance| <= tolerance``.
@@ -259,6 +287,20 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
     (adjacent floats), :class:`ValueError` is raised.  The tangency policy above
     is unchanged.
 
+    Terms near the float64 limit: when ``|coil_heat_to_air| + E_fan +
+    c_a*rho_a*dT_air*dV`` exceeds 1.8e308 W, each term is scaled by ``16 * eps``
+    (a power of two, so exactly) before they are added; the bound keeps its
+    value instead of becoming inf, which accepted any residual (cooling at
+    ``COP_ref = 4.2e-305`` with ``dT_a_ext = 1e304`` K returned 5 m3/s, 1.07e308
+    W short of the 1.686e308 W outdoor heat; the bound is 8.18e293 W).  A
+    residual whose carried heat ``c_a*rho_a*dT_air*dV`` overflows is +inf
+    (the coil heat and fan power are finite, so it cannot be -inf or NaN); it
+    only marks a bracket end whose air carries more than the coil heat, and
+    that end is bisected to a finite residual before Brent's method starts
+    (``dT_a_ext = 4e304`` K: 3.4237 m3/s, where the inf bound accepted 0.8
+    m3/s).  A non-finite residual or bound is never taken as a balance.  Where every term and the bound are finite (all ordinary loads)
+    the arithmetic is unchanged.
+
     A coil heat of exactly 0 (for example the outdoor coil at heating
     ``COP = 1``) balances at ``dV = 0`` with no fan power.  A NaN or infinite
     coil heat or air temperature change raises :class:`ValueError` (``-inf``
@@ -273,11 +315,16 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
 
     def imbalance(dV):
         # Air heat carried by the flow minus the heat the coil and fan supply.
+        # +inf when the carried heat overflows float64: only a bracket end, narrowed before Brent's method.
         return capacity * dV - sign * (coil_heat_to_air + fan_model.get_power(fan, dV))
 
     def tolerance(dV):
-        terms = abs(coil_heat_to_air) + fan_model.get_power(fan, dV) + capacity * dV
-        return _BALANCE_TOL_EPS * np.finfo(float).eps * terms
+        power = fan_model.get_power(fan, dV)
+        terms = abs(coil_heat_to_air) + power + capacity * dV
+        if math.isfinite(terms):
+            return _BALANCE_TOL_EPS * np.finfo(float).eps * terms
+        # The terms add past 1.8e308 W: scale each before adding, so the bound is finite and not inf.
+        return _TOL_SCALE * abs(coil_heat_to_air) + _TOL_SCALE * power + (_TOL_SCALE * capacity) * dV
 
     # imbalance' = capacity - sign * E_fan', monotone between these flows.
     points = fan_model.monotone_breakpoints(fan, sign * capacity)
@@ -293,6 +340,9 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
         dV = points[first]
     else:
         lo, hi = points[first - 1], points[first]
+        if not math.isfinite(residuals[first]):
+            # +inf: the air carries more than the coil heat by more than float64 holds; Brent's method needs finite ends.
+            lo, hi = _finite_bracket_end(imbalance, lo, hi, unit)
         dV = brentq(imbalance, lo, hi, xtol=_FLOW_XTOL, rtol=_FLOW_RTOL, maxiter=_FLOW_MAXITER)
         residual = imbalance(dV)
         if abs(residual) > tolerance(dV):

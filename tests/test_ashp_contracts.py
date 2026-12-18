@@ -7,7 +7,7 @@ pin idempotency and outdoor-temperature consistency.
 
 import math
 import re
-from decimal import Decimal, getcontext
+from decimal import Decimal, getcontext, localcontext
 from typing import Any
 
 import numpy as np
@@ -998,3 +998,66 @@ def test_each_result_is_named_when_it_is_the_first_that_is_not_finite(position):
     with pytest.raises(ValueError, match=re.escape(f"{name} = {_ASHP_RESULT_FORMULAS[name]} = inf is not a finite")):
         _require_finite_results(hp, results)
     _require_finite_results(hp, dict.fromkeys(names, 1.0))
+
+
+# --- The air-flow bound of terms near the float64 limit -------------------------------------------------------------
+
+
+def test_an_outdoor_load_beyond_the_fan_catalog_is_rejected_although_its_bound_overflows():
+    """Cooling at ``COP_ref = 4.2e-305`` with ``dT_a_ext = 1e304`` K and ``dT_r_ext = 1.1e304`` K needs 1.686e308 W of
+    outdoor heat, while the catalog maximum of 5 m3/s carries 6.156e307 W.  The bound
+    ``16*eps*(|Q_coil| + E_fan + c_a*rho_a*dT*dV)`` added the magnitudes before scaling, overflowed to inf and accepted
+    the 1.07e308 W deficit at 5 m3/s; scaled first it is 8.18e293 W."""
+    model = _model(AirSourceHeatPump_cooling, {"COP_ref": 4.2e-305, "dT_a_ext": 1e304, "dT_r_ext": 1.1e304})
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            "external unit: coil heat 1.686e+308 W with a 1e+304 K air temperature change cannot be carried by any "
+            "air flow in the fan catalog range [0, 5.0] m3/s"
+        ),
+    ):
+        model.system_update()
+    for name in ("dV_ext", "X_eff", "exergy_balance"):
+        assert not hasattr(model, name), name
+
+
+@pytest.mark.parametrize(
+    ("dT_a_ext", "flow"),
+    [(4e304, 3.4236978373438935), (6e304, 2.282465224895929)],
+    ids=["offsets 4e304 K", "offsets 6e304 K"],
+)
+def test_an_outdoor_load_near_the_float64_limit_meets_an_independently_scaled_bound(dT_a_ext, flow):
+    """With offsets of 4e304 and 4.4e304 K the same 1.686e308 W load needs about 3.4237 m3/s; the inf bound accepted
+    0.8 m3/s, 1.26e308 W short.  The air at 5 m3/s carries 2.4e308 W (3.6e308 W at 6e304 K), beyond float64, so that
+    bracket end is narrowed to a finite residual before Brent's method.  The flow meets the bound
+    ``16*eps*(|Q_coil| + E_fan + c_a*rho_a*dT*dV)`` computed exactly (60-digit Decimal), it is the load over the air
+    capacity, and every published value is finite."""
+    model = _model(AirSourceHeatPump_cooling, {"COP_ref": 4.2e-305, "dT_a_ext": dT_a_ext, "dT_r_ext": 1.1 * dT_a_ext})
+    model.system_update()
+    capacity = c_a * rho_a * model.dT_a_ext
+    assert model.Q_r_ext == 1.6860000000000003e308
+    assert model.dV_ext == pytest.approx(model.Q_r_ext / capacity, rel=1e-12)
+    assert model.dV_ext == pytest.approx(flow, rel=1e-12)
+    with localcontext() as context:
+        context.prec = 60
+        carried = Decimal(capacity) * Decimal(model.dV_ext)
+        supplied = Decimal(model.Q_r_ext) + Decimal(model.E_fan_ext)
+        bound = 16 * Decimal(np.finfo(float).eps) * (supplied + carried)
+        assert bound < Decimal("1.3e294")
+        assert abs(carried - supplied) <= bound
+    assert all(math.isfinite(value) for value in _scalars(model).values())
+    assert math.isfinite(model.X_eff)
+
+
+def test_a_bracket_end_beyond_float64_is_narrowed_to_a_finite_residual():
+    """The bisection keeps the lower end's negative residual and returns the first upper end with a finite,
+    non-negative one; adjacent floats with no such end are a named error."""
+    from enex_analysis.enex_engine import _finite_bracket_end
+
+    def residual(dV):
+        return math.inf if dV > 3.0 else dV - 2.0
+
+    lo, hi = _finite_bracket_end(residual, 0.8, 5.0, "external unit")
+    assert lo <= 2.0 <= hi <= 3.0 and residual(lo) < 0 <= residual(hi)
+    with pytest.raises(ValueError, match=re.escape("external unit: the air-flow residual is not finite at ")):
+        _finite_bracket_end(lambda dV: -1.0 if dV <= 1.0 else math.inf, 1.0, math.nextafter(1.0, 2.0), "external unit")
