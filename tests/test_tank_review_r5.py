@@ -419,8 +419,12 @@ class _BadPV(PhotovoltaicSystem):
 
 
 class _BadESS(EnergyStorageSystem):
+    def __init__(self, soc, **kwargs):
+        super().__init__(**kwargs)
+        self.bad_soc = soc
+
     def discharge(self, E_req_dis, dt, T0_K):
-        return {**super().discharge(E_req_dis, dt, T0_K), "SOC_ess": float("nan")}
+        return {**super().discharge(E_req_dis, dt, T0_K), "SOC_ess": self.bad_soc}
 
 
 @pytest.mark.parametrize(
@@ -428,9 +432,11 @@ class _BadESS(EnergyStorageSystem):
     [
         (lambda: EB_PV_ESS(pv=_BadPV("X_c_ctrl", -1.0), **BASE), "X_c_ctrl"),
         (lambda: EB_PV_ESS(pv=_BadPV("X_c_pv", float("nan")), **BASE), "X_c_pv"),
-        (lambda: pv_model(ess=_BadESS(SOC_init=0.8)), "SOC_ess"),
+        (lambda: pv_model(ess=_BadESS(float("nan"), SOC_init=0.8)), "SOC_ess"),
+        (lambda: pv_model(ess=_BadESS(1.2, SOC_init=0.8)), "SOC_ess"),
+        (lambda: pv_model(ess=_BadESS(0.05, SOC_init=0.8)), "SOC_ess"),
     ],
-    ids=["negative-ctrl", "nan-pv", "nan-soc"],
+    ids=["negative-ctrl", "nan-pv", "nan-soc", "soc-above-max", "soc-below-min"],
 )
 def test_invalid_ledger_outputs_are_not_published(make, name):
     """At night the load discharges the battery; in sun the PV ledger is published."""
