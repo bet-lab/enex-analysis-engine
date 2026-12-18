@@ -236,12 +236,34 @@ def _reject_control_characters(text: str, name: str) -> None:
         )
 
 
+def _drop_blank_lines(text: str) -> str:
+    """Return ``text`` without the lines that hold only spaces and tabs outside quoted fields.
+
+    Lines are split as the ``csv`` module splits records (CR, LF or CRLF), and
+    a line is removed only when it is a whole record by itself with nothing
+    but spaces and tabs in it, so a quoted cell (``"  "``) and the lines of a
+    quoted multi-line field are kept. pandas skips such lines too; removing
+    them here makes the layout check and pandas read the same records.
+    """
+    lines = io.StringIO(text, newline="").readlines()
+    reader = csv.reader(iter(lines))
+    keep = [True] * len(lines)
+    start = 0
+    for _record in reader:
+        end = reader.line_num
+        if end - start == 1 and lines[start].strip(" \t\r\n") == "":
+            keep[start] = False
+        start = end
+    return "".join(line for line, kept in zip(lines, keep, strict=True) if kept)
+
+
 def _check_layout(text: str, name: str) -> None:
     """Raise ``ProfileDataError`` (422) unless every record has the header's width and no name repeats.
 
     Records are split with the ``csv`` module (pandas' quoting rules), so empty
     trailing fields count: ``0,1000,`` under a two-field header is three fields.
-    Blank lines are skipped, as pandas skips them. An empty text passes, so
+    Blank lines (empty, or spaces and tabs only, outside quotes) are removed
+    before this check by :func:`_drop_blank_lines`. An empty text passes, so
     pandas reports it as ``EmptyDataError``.
     """
     reader = csv.reader(io.StringIO(text, newline=""))
@@ -270,8 +292,10 @@ def _read_table(path: Path, encoding: str = "utf-8-sig") -> pd.DataFrame:
     ``.bz2``, ``.xz``, or a ``.zip`` holding one file) and decoded with
     ``encoding`` (the default also drops a UTF-8 byte-order mark). A C0 control
     character other than tab, CR and LF is refused (see
-    :func:`_reject_control_characters`). Every record must have as many fields
-    as the header, and no column name may repeat (see :func:`_check_layout`); the same text is then parsed by pandas with
+    :func:`_reject_control_characters`); lines holding only spaces and tabs
+    outside quotes are dropped (:func:`_drop_blank_lines`). Every record must
+    have as many fields as the header, and no column name may repeat (see
+    :func:`_check_layout`); the same text is then parsed by pandas with
     ``index_col=False``, so no field is ever moved into the index.
 
     A file that disappeared since it was checked is 404. A tar or zstd file,
@@ -284,6 +308,7 @@ def _read_table(path: Path, encoding: str = "utf-8-sig") -> pd.DataFrame:
     try:
         text = _decoded_text(path, encoding)
         _reject_control_characters(text, path.name)
+        text = _drop_blank_lines(text)
         _check_layout(text, path.name)
         with warnings.catch_warnings():
             warnings.simplefilter("error", pd.errors.ParserWarning)

@@ -746,6 +746,27 @@ def test_tab_inside_a_quoted_cell_is_allowed(monkeypatch, tmp_path):
     assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(3.0)
 
 
+# --------------------------------------------------------------- blank lines
+
+
+@pytest.mark.parametrize("blank", ["  ", "\t", " \t ", ""], ids=["spaces", "tab", "mixed", "empty"])
+def test_whitespace_only_line_is_skipped_like_a_blank_line(monkeypatch, tmp_path, blank):
+    """A line of spaces or tabs outside quotes is a blank line, as the I/O guide says, not a one-field record."""
+    path = tmp_path / "annual_results.csv"
+    path.write_text(f"time_h,E_tot [W]\n0,1000\n{blank}\n1,2000\n{blank}\n")
+    monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
+    assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(3.0)
+
+
+def test_whitespace_lines_inside_quotes_are_kept(tmp_path):
+    """A quoted multi-line cell keeps its whitespace-only line, and a quoted blank cell stays a cell."""
+    path = tmp_path / "annual_results.csv"
+    path.write_text('time_h,E_tot [W],note\n0,1000,"a\n   \nb"\n1,2000,"  "\n')
+    table = router_mod._read_table(path)
+    assert table["note"].tolist() == ["a\n   \nb", "  "]
+    assert table["E_tot [W]"].tolist() == [1000, 2000]
+
+
 # ------------------------------------------------------------------ zip folders
 
 
