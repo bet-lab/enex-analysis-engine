@@ -2137,7 +2137,7 @@ def test_a_cop_above_a_subnormal_carnot_limit_is_rejected(inputs, cop, limit):
 
 
 def test_a_cop_below_a_subnormal_carnot_limit_is_accepted():
-    """The same smallest subnormal COP with the indoor refrigerant 8e-16 K above absolute zero (``dT_r_int`` 2e-17 K
+    """The same smallest subnormal COP with the indoor refrigerant 8e-16 K above absolute zero (``dT_r_int`` 4.2e-16 K
     smaller) is below the exact limit 5.33e-324 and runs, with a positive refrigerant-loop destruction."""
     inputs = {
         "T0": 1.5e308,
@@ -2255,8 +2255,9 @@ def test_a_stream_exergy_whose_per_flow_value_passes_float64_is_formed_scaled():
 @pytest.mark.parametrize(("dT_a_int", "load"), [(0.07, 100.0), (0.1, 50.0)])
 def test_a_coil_change_whose_per_flow_series_term_is_subnormal_is_rounded_once(dT_a_int, load):
     """Cooling at ``T0 = T_a_room = 1e306`` C: the indoor inlet is the dead state, so the change is the series term
-    ``c_a*rho_a*dV*T0_K*D**2/T_in_K**2*S(r)`` alone.  Per unit flow it is ``D**2/T0_K``, 4.9e-309 K for 0.07 K, a
-    subnormal, while the change is 1.3e-306 W.  Formed per unit flow first it carried the subnormal spacing (3.1e-16
+    ``c_a*rho_a*dV*T0_K*D**2/T_in_K**2*S(r)`` alone.  Per unit flow it is ``D**2/T0_K*S(r)``, 2.45e-309 K for 0.07 K
+    (``S(r)`` is about 0.5; the squared quotient ``D**2/T0_K`` is 4.9e-309 K), a subnormal, while the change is 1.3e-306
+    W.  Formed per unit flow first it carried the subnormal spacing (3.1e-16
     relative); taken with ``c_a*rho_a*dV`` as one product rounded once, the change matches the 700-digit Decimal at
     the model's flow and dead-state kelvin value to the float64 rounding."""
     from enex_analysis.tmhp.cop import calc_ASHP_cooling_COP
@@ -2282,7 +2283,7 @@ def test_a_coil_change_whose_per_flow_series_term_is_subnormal_is_rounded_once(d
         )
         outlet = _decimal_stream_exergy(model.dV_int, d, T0_K + d, T0_K)
     assert model.X_out_int == pytest.approx(float(want), rel=U, abs=0)
-    # The outlet flow exergy has the same subnormal per-flow value (T - T0)**2/T0_K and is rounded once as well.
+    # The outlet flow exergy has the same subnormal per-flow value (T - T0)**2/T0_K*S(x) and is rounded once as well.
     assert model.X_a_int_out == pytest.approx(outlet, rel=U, abs=0)
 
 
