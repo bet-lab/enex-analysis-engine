@@ -6,6 +6,7 @@ pin idempotency and outdoor-temperature consistency.
 """
 
 import math
+import re
 from decimal import Decimal, getcontext
 from typing import Any
 
@@ -864,3 +865,44 @@ def test_a_tiny_load_carries_the_air_exergy_of_its_tiny_flow():
     supplied = model.E_fan_int + model.E_cmp + model.E_fan_ext
     assert model.X_eff == pytest.approx((outlet - inlet) / supplied, rel=1e-9)
     assert model.X_eff == pytest.approx(0.31559131343629737, rel=1e-6)
+
+
+# --- A failed run before derivation keeps no output, whatever the previous run was ------------------------------
+
+
+@pytest.mark.parametrize("before", ["fresh", "after a run", "after Off"])
+@pytest.mark.parametrize("cls", MODELS)
+def test_a_run_that_fails_at_input_conversion_keeps_no_run_output(cls, before):
+    """The clearing must precede the conversion of the inputs: a run with ``T0 = None`` raises ``TypeError`` there, and
+    moving the clearing after it kept the previous ``X_eff`` (0.166 cooling, 0.318 heating) and exergy balance.  A new
+    model loses its constructor-derived temperatures as well, so a failed run never shows temperatures of other
+    inputs."""
+    from enex_analysis.enex_engine import _ASHP_RUN_OUTPUTS
+
+    model = cls()
+    if before == "after Off":
+        model.Q_r_int = 0.0
+    if before != "fresh":
+        model.system_update()
+        assert math.isfinite(model.X_eff)
+    else:
+        assert hasattr(model, "T_r_ext_K")
+    model.T0 = None
+    with pytest.raises(TypeError):
+        model.system_update()
+    assert [name for name in _ASHP_RUN_OUTPUTS if hasattr(model, name)] == []
+
+
+@pytest.mark.parametrize("cls", MODELS)
+def test_a_run_after_off_that_fails_before_derivation_keeps_no_run_output(cls):
+    """An Off run leaves ``hp_is_on = False``, ``X_eff = 0`` and the four-component Off balance.  Clearing only when the
+    previous run was On kept all of them beside the ``ValueError`` of a rerun with ``Q_r_max = -1``."""
+    from enex_analysis.enex_engine import _ASHP_RUN_OUTPUTS
+
+    model = _model(cls, {"Q_r_int": 0.0})
+    model.system_update()
+    assert model.hp_is_on is False and model.X_eff == 0.0 and len(model.exergy_balance) == 4
+    model.Q_r_max = -1.0
+    with pytest.raises(ValueError, match=re.escape("Q_r_max=-1.0 W must be a positive rated capacity")):
+        model.system_update()
+    assert [name for name in _ASHP_RUN_OUTPUTS if hasattr(model, name)] == []

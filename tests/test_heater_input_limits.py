@@ -642,3 +642,23 @@ def test_a_step_that_fails_midway_leaves_no_partial_sample(monkeypatch):
         heater.system_update()
     lengths = {len(getattr(heater, name)) for name in vars(heater) if name.endswith("_list")}
     assert lengths == {len(heater.time)} == {2}
+
+
+# --- A failed run before the march keeps no output, whatever the previous run was ---------------------------------
+
+
+@pytest.mark.parametrize("before", ["fresh", "after a run"])
+def test_a_run_that_fails_at_input_conversion_keeps_no_run_output(before):
+    """The clearing must precede the conversion of the inputs: a run with ``T0 = None`` raises ``TypeError`` there, and
+    moving the clearing after it kept the previous ``X_eff = 0.167`` and all three balances."""
+    from enex_analysis.components.electric_heater import _RUN_OUTPUTS
+
+    heater = ElectricHeater()
+    if before == "after a run":
+        heater.dt = 3600.0
+        heater.system_update()
+        assert math.isfinite(heater.X_eff)
+    heater.T0 = None
+    with pytest.raises(TypeError):
+        heater.system_update()
+    assert [name for name in _RUN_OUTPUTS if hasattr(heater, name)] == []
