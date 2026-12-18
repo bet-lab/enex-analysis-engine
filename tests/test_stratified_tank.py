@@ -1103,6 +1103,60 @@ def test_subnormal_reference_conductance_is_allowed():
     assert np.all(np.isfinite(T_next))
 
 
+# One node, H = r0 = 1e-102 m, bare wall with films 1e-104: A, dh, V, C·V ≈ 1.3e-299 J/K and
+# UA ≈ 6.3e-308 W/K are all normal floats.
+STORAGE_TANK = {"H": 1e-102, "r0": 1e-102, "x_shell": 0.0, "x_ins": 0.0, "k_shell": 1.0, "k_ins": 1.0}
+STORAGE_TANK |= {"h_w": 1e-104, "h_o": 1e-104}
+
+
+@pytest.mark.parametrize(
+    ("n", "overrides", "dt", "stored", "exact"),
+    [
+        # Formerly 290 K (the ambient) instead of the closed-form 310.93 K, with T = 1e18 K.
+        pytest.param(1, STORAGE_TANK, 1e25, "0.0", "1.31507e-324", id="rounds-to-zero"),
+        # Formerly 525.90 K instead of 499.30 K.
+        pytest.param(1, STORAGE_TANK, 1e24, "1.5e-323", "1.31507e-323", id="rounds-to-subnormal"),
+        pytest.param(2, {}, 5e-324, "inf", "5.32347e+328", id="overflows"),
+    ],
+)
+def test_storage_coefficient_that_is_not_a_normal_float_is_refused(n, overrides, dt, stored, exact):
+    """C·V/dt must be a positive normal float, like C·V; the message names the nodes, C·V/dt, C·V and dt."""
+    tank = make_tank(n, **overrides)
+    capacity = tank.C * tank.V
+    assert min(tank.A, tank.dh, tank.V, capacity, *tank.UA) >= sys.float_info.min
+    nodes = "node 1" if n == 1 else f"nodes 1 to {n}"
+    with pytest.raises(ValueError) as info:
+        tank.update_tank_temp([1e18] * n, dt, 290.0, 0.0, 290.0, 290.0)
+    message = str(info.value)
+    assert f"storage coefficient C*V/dt of {nodes} is {stored} W/K (exact value about {exact} W/K)" in message
+    assert f"C*V = {capacity!r} J/K and dt = {dt!r} s" in message
+    assert "positive normal float" in message
+    assert not hasattr(tank, "K_eff")  # nothing cached by the failed step
+
+
+def test_storage_coefficient_at_the_smallest_normal_float_matches_the_one_node_closed_form():
+    """At the largest dt with C·V/dt = 2⁻¹⁰²² the step solves (C·V/dt + UA) T' = C·V/dt · T + UA T_amb.
+
+    The reference is (C π r0² H T + dt UA T_amb) / (C π r0² H + dt UA) in exact
+    rationals; one representable dt later C·V/dt is subnormal and refused.
+    """
+    tank = make_tank(1, **STORAGE_TANK)
+    capacity = tank.C * tank.V
+    dt = 591023385.4776245
+    assert capacity / dt == sys.float_info.min
+    T, T_amb = 1e18, 290.0
+    T_next = tank.update_tank_temp([T], dt, 290.0, 0.0, T_amb, 290.0)
+    heat_capacity = Fraction(rho_w) * Fraction(c_w) * Fraction(math.pi) * Fraction(1e-102) ** 3
+    wall = Fraction(dt) * Fraction(tank.UA[0])
+    expected = (heat_capacity * Fraction(T) + wall * Fraction(T_amb)) / (heat_capacity + wall)
+    assert 2.6e17 < float(expected) < 2.7e17  # storage and wall terms of the same order
+    assert math.isclose(T_next[0], float(expected), rel_tol=1e-14)
+    past = math.nextafter(dt, math.inf)
+    assert capacity / past < sys.float_info.min
+    with pytest.raises(ValueError, match=r"C\*V/dt of node 1 is 2\.225073858507201e-308 W/K"):
+        tank.update_tank_temp([T], past, 290.0, 0.0, T_amb, 290.0)
+
+
 def test_smallest_scale_tank_stores_its_heater_power():
     """H = r0 = 1e-102 m: V = π r0² H ≈ 3.1e-306 m³ is normal and the stored power matches the heater.
 

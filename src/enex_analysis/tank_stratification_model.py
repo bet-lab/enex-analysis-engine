@@ -460,7 +460,8 @@ class StratifiedTankTDMA:
         operands, so none of the four underflows or overflows unless its
         complete value does. The message reports the exact value as well as
         its float. The reference conductance ``K`` is not used by the balance
-        and must only be finite and positive.
+        and must only be finite and positive. ``update_tank_temp`` applies the
+        same rule to the storage coefficient ``C·V/dt`` of each step.
 
         Raises
         ------
@@ -753,7 +754,17 @@ class StratifiedTankTDMA:
             integer or out of range (also when its flow is zero); loop nodes
             are missing or equal while ``dV_loop > 0``; or ``Q_loop`` is
             non-zero without loop flow. These inputs would otherwise drop,
-            move or corrupt a source or sink silently. Also raised by the
+            move or corrupt a source or sink silently. Also raised, before
+            any coefficient is assembled, when the storage coefficient
+            ``C·V/dt`` is not a positive normal float: the constructor's
+            supported domain extended to the step. A coefficient rounded to
+            zero or to a subnormal drops or distorts the stored heat
+            ``C·V·T/dt`` even where that term is a normal float. One node with
+            ``H = r0 = 1e-102`` m has a normal ``C·V ≈ 1.3e-299`` J/K; ``dt =
+            1e25`` s rounds ``C·V/dt`` to 0 and the step returned the ambient
+            temperature, ``dt = 1e24`` s rounds it to 1.5e-323 and the step was
+            5 % off. The message names the nodes, ``C·V/dt`` and its exact
+            value, ``C·V`` and ``dt``. Also raised by the
             solver (``enex_analysis.tdma``) when the assembled matrix fails
             its checks: strict row dominance with margins of at least 2⁻¹⁰²²,
             the conservative cutoffs for the error bound and for overflow.
@@ -775,7 +786,7 @@ class StratifiedTankTDMA:
             ``dt = 1e-300`` has a normal ``C·V/dt ≈ 5.26e305`` and a finite
             right-hand side, but its a priori solution bound exceeds the
             overflow cutoff. A single node without flow keeps its margin at
-            any large ``dt`` that keeps ``C·V/dt ≥ 2⁻¹⁰²²``.
+            every ``dt`` the step accepts, since ``C·V/dt ≥ 2⁻¹⁰²²`` there.
 
         Notes
         -----
@@ -800,6 +811,17 @@ class StratifiedTankTDMA:
             raise ValueError(f"dV_use must be non-negative, got {dV_use}")
         if dV_loop < 0.0:
             raise ValueError(f"dV_loop must be non-negative, got {dV_loop}")
+
+        # ---- Storage coefficient C·V/dt [W/K], the same for every node -------------
+        capacity = self.C * self.V
+        cap = capacity / dt
+        if not _TINY <= cap <= _HUGE:  # zero or subnormal: the stored heat C·V·T/dt would lose its bits
+            nodes = "node 1" if N == 1 else f"nodes 1 to {N}"
+            raise ValueError(
+                f"the storage coefficient C*V/dt of {nodes} is {cap!r} W/K (exact value about "
+                f"{_approximately(Fraction(capacity) / Fraction(dt))} W/K) for C*V = {capacity!r} J/K and "
+                f"dt = {dt!r} s; the model needs a positive normal float, between {_TINY!r} and {_HUGE!r}"
+            )
 
         # ---- Node numbers: validated whenever given, even with zero flow -----------
         heater_idx = None if heater_node is None else _node_index(heater_node, "heater_node", N)
@@ -833,7 +855,6 @@ class StratifiedTankTDMA:
             S[heater_idx] = heater
 
         # ---- Padded-N coefficients: a[i]·T'[i-1] + b[i]·T'[i] + c[i]·T'[i+1] = d[i] ----
-        cap = self.C * self.V / dt
         K_up = np.r_[0.0, K_eff]  # conduction to the node above (none for the top)
         K_dn = np.r_[K_eff, 0.0]  # conduction to the node below (none for the bottom)
         a = -K_up
