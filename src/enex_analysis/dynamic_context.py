@@ -559,12 +559,12 @@ class TankProperties:
 
     def __post_init__(self) -> None:
         """Validate the ranges documented on the class."""
-        if not self.V_full > 0:
-            raise ValueError(f"V_tank_full must be positive, got {self.V_full}")
-        if self.C_wall < 0:
-            raise ValueError(f"tank wall heat capacity must be >= 0, got {self.C_wall}")
-        if self.UA < 0:
-            raise ValueError(f"UA_tank must be >= 0, got {self.UA}")
+        if not (math.isfinite(self.V_full) and self.V_full > 0):
+            raise ValueError(f"V_tank_full must be positive and finite, got {self.V_full}")
+        if not (math.isfinite(self.C_wall) and self.C_wall >= 0):
+            raise ValueError(f"tank wall heat capacity must be finite and >= 0, got {self.C_wall}")
+        if not (math.isfinite(self.UA) and self.UA >= 0):
+            raise ValueError(f"UA_tank must be finite and >= 0, got {self.UA}")
         if not 0.0 < self.level_min < 1.0:
             raise ValueError(f"tank_level_min must be in (0, 1), got {self.level_min}")
 
@@ -1938,11 +1938,52 @@ class StorageTankModel:
             level_min=self.tank_level_min,
         )
 
+    def validate_configuration(self) -> None:
+        """Check the live configuration of the model.
+
+        Tank description, makeup policy, component temperatures
+        (:meth:`validate_temperatures`), the service flow and the model's own
+        parameters (:meth:`_validate_parameters`, e.g. heater power,
+        combustion efficiency).  Called at construction and again at every
+        dynamic run and steady snapshot, so a value changed after
+        construction is checked before it is used.
+
+        Raises
+        ------
+        ValueError
+            For any value outside its documented range.
+        """
+        self.tank_properties()
+        self.refill_policy()
+        self.validate_temperatures()
+        if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
+            raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
+        self._validate_parameters()
+
+    def _validate_parameters(self) -> None:
+        """Check the model's own non-temperature parameters (subclass hook; raises ValueError)."""
+
+    @staticmethod
+    def _check_steady_inputs(T_tank_w: float, T0: float, Q_heat_target: float) -> None:
+        """Reject a steady snapshot at a non-physical state.
+
+        Raises
+        ------
+        ValueError
+            If ``T_tank_w`` or ``T0`` [°C] is not finite and above 0 K, or
+            ``Q_heat_target`` [W] is not finite.
+        """
+        for name, T in (("T_tank_w", T_tank_w), ("T0", T0)):
+            if not (math.isfinite(T) and cu.C2K(T) > 0):
+                raise ValueError(f"{name} must be finite and above 0 K (-273.15 °C), got {T} °C")
+        if not math.isfinite(Q_heat_target):
+            raise ValueError(f"Q_heat_target must be finite, got {Q_heat_target} W")
+
     def validate_temperatures(self) -> None:
         """Check the component temperatures of :meth:`_temperatures_K` and the thermostat band.
 
-        Called at construction and again before every dynamic run and steady
-        snapshot, so a temperature changed after construction is checked too.
+        Part of :meth:`validate_configuration`, so a temperature changed after
+        construction is checked too.
 
         Raises
         ------
@@ -2187,11 +2228,11 @@ class StorageTankModel:
             PV routing), whose columns exist only in dynamic runs; for a frame
             lacking a column post-processing reads (:meth:`_input_columns`);
             for aggregated rows that lack their integrated exergy columns; or
-            for an invalid tank description.
+            for an invalid configuration (:meth:`validate_configuration`).
         """
         if df.empty:
             return df
-        self.tank_properties()
+        self.validate_configuration()
         if "T_tank_w_start [°C]" not in df.columns:
             reason = self._steady_postprocess_blocker()
             if reason is not None:
@@ -2331,15 +2372,13 @@ class StorageTankModel:
             raise ValueError(
                 f"simulation_period_sec ({simulation_period_sec}) must be positive and divisible by dt_s ({dt_s})"
             )
+        self.validate_configuration()
         tank = self.tank_properties()
         policy = self.refill_policy()
-        self.validate_temperatures()
         if not tank.level_min <= tank_level_init <= 1.0:
             raise ValueError(f"tank_level_init must be in [{tank.level_min}, 1], got {tank_level_init}")
         if policy.tank_always_full and not policy.prevent_simultaneous_flow and tank_level_init != 1.0:
             raise ValueError("an always-full tank with simultaneous makeup must start full (tank_level_init=1)")
-        if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
-            raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
         _require(
             math.isfinite(T_tank_w_init_C) and cu.C2K(T_tank_w_init_C) > 0,
             f"T_tank_w_init_C must be finite and above 0 K, got {T_tank_w_init_C}",

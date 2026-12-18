@@ -155,6 +155,23 @@ class EB_PV_ESS(ElectricBoiler):
         self.pv = pv
         super().__init__(**kwargs)
 
+    def _validate_parameters(self) -> None:
+        """Electric-boiler parameters plus inverter efficiency and initial state of charge.
+
+        Raises
+        ------
+        ValueError
+            For ``eta_inv`` outside (0, 1] or ``SOC_init`` outside [SOC_min, SOC_max].
+        """
+        super()._validate_parameters()
+        if not 0 < self._eta_inv <= 1:
+            raise ValueError(f"eta_inv must be in (0, 1], got {self._eta_inv}")
+        ess = self._ess
+        if not ess.SOC_min <= ess.SOC_init <= ess.SOC_max:
+            raise ValueError(
+                f"ESS SOC_init ({ess.SOC_init}) must lie in [SOC_min, SOC_max] = [{ess.SOC_min}, {ess.SOC_max}]"
+            )
+
     def _temperatures_K(self) -> dict[str, float]:
         """Electric-boiler temperatures plus the inverter loss temperature [K]."""
         return {**super()._temperatures_K(), "T_inv_K": self._T_inv_K}

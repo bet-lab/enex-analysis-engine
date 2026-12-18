@@ -124,7 +124,6 @@ class ElectricBoiler(StorageTankModel):
         self.heater_capacity: float = heater_capacity
         self.V_tank_full: float = V_tank_full
         self.T_sup_w: float = T_sup_w_C
-        self.T_sup_w_K: float = cu.C2K(T_sup_w_C)
         self.T_tank_w_lower_bound: float = T_tank_w_lower_bound_C
         self.T_tank_w_upper_bound: float = T_tank_w_upper_bound_C
         self.T_tank_w_in_K: float = cu.C2K(T_tank_w_in_C)
@@ -144,9 +143,27 @@ class ElectricBoiler(StorageTankModel):
             {name: adapt_subsystem(sub) for name, sub in (subsystems or {}).items()}
         )
         # Validate eagerly so that a bad configuration fails at construction.
-        self.tank_properties()
-        self.refill_policy()
-        self.validate_temperatures()
+        self.validate_configuration()
+
+    @property
+    def T_sup_w_K(self) -> float:
+        """Mains (valve bypass) temperature [K], derived from ``T_sup_w`` [°C]."""
+        return cu.C2K(self.T_sup_w)
+
+    @T_sup_w_K.setter
+    def T_sup_w_K(self, value: float) -> None:
+        self.T_sup_w = cu.K2C(value)
+
+    def _validate_parameters(self) -> None:
+        """Heater power must be finite and >= 0 (checked on every call).
+
+        Raises
+        ------
+        ValueError
+            For an invalid ``heater_capacity``.
+        """
+        if not (np.isfinite(self.heater_capacity) and self.heater_capacity >= 0):
+            raise ValueError(f"heater_capacity must be finite and >= 0, got {self.heater_capacity}")
 
     @staticmethod
     def _wall_capacity(M_empty: float, C_empty: float, c_wall: float | None) -> float:
@@ -214,9 +231,12 @@ class ElectricBoiler(StorageTankModel):
         Raises
         ------
         ValueError
-            If a component temperature is invalid (see ``validate_temperatures``).
+            If the configuration is invalid (see ``validate_configuration``),
+            ``T_tank_w`` or ``T0`` is not finite and above 0 K, or
+            ``Q_heat_target`` is not finite.
         """
-        self.validate_temperatures()
+        self.validate_configuration()
+        self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
         result: dict = self._calc_state(T_tank_w, T0, Q_heat_target > 0)
         result["Q_tank_loss [W]"] = 0.0
         result["tank_level [-]"] = 1.0

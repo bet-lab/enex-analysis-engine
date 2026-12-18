@@ -166,7 +166,6 @@ class GasBoilerTank(StorageTankModel):
             raise ValueError(f"burner_capacity must be finite and >= 0, got {burner_capacity}")
         self.eta_comb: float = eta_comb
         self.T_exh: float = T_exh
-        self.T_exh_K: float = cu.C2K(T_exh)
         self.burner_capacity: float = burner_capacity
 
         self.tank_physical: dict = {
@@ -185,10 +184,8 @@ class GasBoilerTank(StorageTankModel):
         self.T_tank_w_upper_bound: float = T_tank_w_upper_bound
         self.T_tank_w_lower_bound: float = T_tank_w_lower_bound
         self.T_sup_w: float = T_sup_w
-        self.T_sup_w_K: float = cu.C2K(T_sup_w)
-        self.T_tank_w_in_K: float = cu.C2K(T_sup_w)
+        self._T_makeup_K: float | None = None
         self.T_mix_w_out: float = T_mix_w_out
-        self.T_mix_w_out_K: float = cu.C2K(T_mix_w_out)
         self.dV_mix_w_out_max: float = dV_mix_w_out_max
 
         self.tank_always_full: bool = tank_always_full
@@ -214,9 +211,54 @@ class GasBoilerTank(StorageTankModel):
             subsystems["uv"] = adapt_subsystem(uv)
         self._subsystems: dict = register_subsystems(subsystems)
 
-        self.tank_properties()
-        self.refill_policy()
-        self.validate_temperatures()
+        self.validate_configuration()
+
+    # -- temperatures: Celsius attributes are the single source --------
+
+    @property
+    def T_exh_K(self) -> float:
+        """Exhaust temperature [K], derived from ``T_exh`` [°C]."""
+        return cu.C2K(self.T_exh)
+
+    @property
+    def T_sup_w_K(self) -> float:
+        """Mains temperature [K], derived from ``T_sup_w`` [°C]."""
+        return cu.C2K(self.T_sup_w)
+
+    @T_sup_w_K.setter
+    def T_sup_w_K(self, value: float) -> None:
+        self.T_sup_w = cu.K2C(value)
+
+    @property
+    def T_tank_w_in_K(self) -> float:
+        """Makeup inlet temperature [K]: the mains ``T_sup_w`` unless set explicitly."""
+        return cu.C2K(self.T_sup_w) if self._T_makeup_K is None else self._T_makeup_K
+
+    @T_tank_w_in_K.setter
+    def T_tank_w_in_K(self, value: float) -> None:
+        self._T_makeup_K = value
+
+    @property
+    def T_mix_w_out_K(self) -> float:
+        """Service target [K], derived from ``T_mix_w_out`` [°C]."""
+        return cu.C2K(self.T_mix_w_out)
+
+    @T_mix_w_out_K.setter
+    def T_mix_w_out_K(self, value: float) -> None:
+        self.T_mix_w_out = cu.K2C(value)
+
+    def _validate_parameters(self) -> None:
+        """Combustion efficiency in (0, 1] and a finite, non-negative burner capacity (checked on every call).
+
+        Raises
+        ------
+        ValueError
+            For an invalid ``eta_comb`` or ``burner_capacity``.
+        """
+        if not 0 < self.eta_comb <= 1:
+            raise ValueError(f"eta_comb must be in (0, 1], got {self.eta_comb}")
+        if not (math.isfinite(self.burner_capacity) and self.burner_capacity >= 0):
+            raise ValueError(f"burner_capacity must be finite and >= 0, got {self.burner_capacity}")
 
     # =============================================================
     # Steady snapshot
@@ -245,9 +287,12 @@ class GasBoilerTank(StorageTankModel):
         Raises
         ------
         ValueError
-            If a component temperature is invalid (see ``validate_temperatures``).
+            If the configuration is invalid (see ``validate_configuration``),
+            ``T_tank_w`` or ``T0`` is not finite and above 0 K, or
+            ``Q_heat_target`` is not finite.
         """
-        self.validate_temperatures()
+        self.validate_configuration()
+        self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
         on = Q_heat_target > 0
         result = {
             "burner_is_on": on,
@@ -282,8 +327,9 @@ class GasBoilerTank(StorageTankModel):
     def _temperatures_K(self) -> dict[str, float]:
         """Exhaust, mains, service target and thermostat bounds [K]."""
         return {
-            "T_exh": cu.C2K(self.T_exh),
+            "T_exh": self.T_exh_K,
             "T_sup_w": self.T_sup_w_K,
+            "T_tank_w_in_K": self.T_tank_w_in_K,
             "T_mix_w_out": self.T_mix_w_out_K,
             "T_tank_w_lower_bound": cu.C2K(self.T_tank_w_lower_bound),
             "T_tank_w_upper_bound": cu.C2K(self.T_tank_w_upper_bound),

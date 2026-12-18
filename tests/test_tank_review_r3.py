@@ -22,6 +22,7 @@ from enex_analysis.dynamic_context import SolarCollectorMainsPreheat, SubsystemE
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
 from enex_analysis.eb_stc_tank import EB_STC_tank
 from enex_analysis.electric_boiler import ElectricBoiler
+from enex_analysis.gas_boiler import GasBoiler
 from enex_analysis.gas_boiler_tank import GasBoilerTank
 from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
 from enex_analysis.tmhp.subsystems import EnergyStorageSystem, SolarThermalCollector, UVLamp
@@ -331,3 +332,106 @@ def test_tank_crossing_the_target_has_a_root_at_every_step(dt, T_init, T_sup):
     assert_closed(df, model)
     served = (df["dV_mix_w_out [m3/s]"] * df["dt [s]"]).sum()
     assert served == pytest.approx(120.0 * 1e-4, rel=1e-12)
+
+
+# -------------------------------------------------- T7 live configuration
+
+DIRECT_DRAW = (HOUR, HOUR, [("00:00", "01:00", 1.0)], [20.0])
+
+
+@pytest.mark.parametrize(
+    "T0, Q, match", [(np.nan, 200.0, "T0"), (-273.15, 200.0, "T0"), (20.0, np.nan, "Q_heat"), (20.0, np.inf, "Q_heat")]
+)
+def test_direct_boiler_steady_rejects_invalid_state(T0, Q, match):
+    """NaN dead state or heat target reported converged=True; 0 K raised ZeroDivisionError."""
+    with pytest.raises(ValueError, match=match):
+        GasBoiler().analyze_steady(T0, Q)
+
+
+@pytest.mark.parametrize(
+    "attr, value",
+    [("T_exh", np.nan), ("eta_comb", 1.1), ("eta_comb", np.nan), ("dV_w_serv_m3s", np.nan), ("T_comb_setpoint", 10.0)],
+)
+def test_direct_boiler_rechecks_configuration_on_every_call(attr, value):
+    model = GasBoiler()
+    setattr(model, attr, value)
+    with pytest.raises(ValueError, match=attr):
+        model.analyze_dynamic(*DIRECT_DRAW)
+    with pytest.raises(ValueError, match=attr):
+        model.analyze_steady(20.0, 5000.0)
+
+
+def test_direct_boiler_uses_the_current_mains_temperature():
+    """T_sup_w 15 → 25 °C kept the stale Kelvin copy: 12,558 W instead of 8,372 W for 0.1 L/s to 45 °C."""
+    model = GasBoiler()
+    model.T_sup_w = 25.0
+    r = model.analyze_dynamic(*DIRECT_DRAW).iloc[0]
+    assert r["T_sup_w [°C]"] == 25.0
+    assert r["Q_comb_load [W]"] == pytest.approx(RHO_C * 1e-4 * (45.0 - 25.0), rel=1e-12)
+    assert r["Q_w_serv_unmet [W]"] == 0.0
+
+
+def _gas():
+    return GasBoilerTank()
+
+
+def _electric():
+    return ElectricBoiler(**BASE)
+
+
+@pytest.mark.parametrize(
+    "make, attr, value",
+    [
+        (_gas, "burner_capacity", -1000.0),
+        (_gas, "burner_capacity", np.nan),
+        (_gas, "eta_comb", 1.1),
+        (_gas, "eta_comb", np.nan),
+        (_gas, "T_sup_w", np.nan),
+        (_gas, "T_tank_w_in_K", np.nan),
+        (_gas, "dV_mix_w_out_max", np.nan),
+        (_electric, "heater_capacity", -1.0),
+        (_electric, "heater_capacity", np.nan),
+        (_electric, "T_sup_w", np.nan),
+        (_electric, "UA_tank", np.nan),
+        (lambda: pv_model(), "_eta_inv", 1.5),
+    ],
+)
+def test_tank_models_recheck_configuration_on_every_call(make, attr, value):
+    """-1,000 W burner gave -1,034 W destruction and converged; NaN mains reached both snapshots."""
+    model = make()
+    df = model.analyze_dynamic(*SPLIT_RUN)
+    setattr(model, attr, value)
+    with pytest.raises(ValueError, match=attr.strip("_").split("_K")[0]):
+        model.analyze_dynamic(*SPLIT_RUN)
+    with pytest.raises(ValueError, match=attr.strip("_").split("_K")[0]):
+        model.analyze_steady(55.0, 20.0, 1000.0)
+    with pytest.raises(ValueError, match=attr.strip("_").split("_K")[0]):
+        model.postprocess_exergy(df)
+
+
+@pytest.mark.parametrize("make", [_gas, _electric])
+@pytest.mark.parametrize(
+    "args", [(np.nan, 20.0, 200.0), (55.0, np.nan, 200.0), (55.0, -273.15, 200.0), (55.0, 20.0, np.inf)]
+)
+def test_tank_steady_snapshot_rejects_invalid_state(make, args):
+    with pytest.raises(ValueError, match="T_tank_w|T0|Q_heat"):
+        make().analyze_steady(*args, return_dict=False)
+
+
+@pytest.mark.parametrize("make, mains", [(_gas, 10.0), (_electric, 15.0)])
+def test_tank_models_use_the_current_mains_temperature(make, mains):
+    """The dynamic run used the constructor's Kelvin copy after T_sup_w changed."""
+    model = make()
+    model.T_sup_w = mains + 5.0
+    r = model.analyze_dynamic(*SPLIT_RUN).iloc[0]
+    assert r["T_sup_w [°C]"] == mains + 5.0
+    if make is _gas:
+        assert r["T_tank_w_in [°C]"] == pytest.approx(mains + 5.0, abs=1e-12)
+    assert model.analyze_steady(55.0, 20.0, 1000.0)["T_sup_w [°C]"] == mains + 5.0
+
+
+def test_idle_streams_keep_their_undefined_temperatures():
+    """Validation does not touch the NaN temperature of a stream that does not flow."""
+    r = one_step(ElectricBoiler(**BASE), frac=0.0)
+    assert np.isnan(r["T_mix_w_out [°C]"])
+    assert r["solver_converged [-]"]

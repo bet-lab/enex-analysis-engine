@@ -33,6 +33,13 @@ class GasBoiler:
     service target delivers water at the setpoint; the missing heat is
     reported as unmet by :meth:`analyze_dynamic`.
 
+    The Celsius attributes (``T_serv_w``, ``T_sup_w``, ``T_exh``,
+    ``T_comb_setpoint``) are the single source of every temperature; the
+    Kelvin values are derived from them, and the configuration is checked
+    again at every :meth:`analyze_steady` and :meth:`analyze_dynamic` call
+    (:meth:`validate_configuration`), so a value changed after construction
+    is used and checked.
+
     Raises
     ------
     ValueError
@@ -50,37 +57,41 @@ class GasBoiler:
         T_comb_setpoint=60.0,  # Boiler outlet setpoint [°C]
         dV_w_serv_m3s=0.0001,  # Maximum service flow rate [m³/s]
     ):
-        if not 0 < eta_comb <= 1:
-            raise ValueError(f"eta_comb must be in (0, 1], got {eta_comb}")
-        for name, value in (
-            ("T_serv_w", T_serv_w),
-            ("T_sup_w", T_sup_w),
-            ("T_exh", T_exh),
-            ("T_comb_setpoint", T_comb_setpoint),
-        ):
-            if not (math.isfinite(value) and cu.C2K(value) > 0):
-                raise ValueError(f"{name} must be finite and above 0 K, got {value}")
-        if not (math.isfinite(dV_w_serv_m3s) and dV_w_serv_m3s >= 0):
-            raise ValueError(f"dV_w_serv_m3s must be finite and >= 0, got {dV_w_serv_m3s}")
-
         self.eta_comb = eta_comb
         self.T_serv_w = T_serv_w
         self.T_sup_w = T_sup_w
         self.T_exh = T_exh
         self.T_comb_setpoint = T_comb_setpoint
-
-        # Kelvin conversions
-        self.T_serv_w_K = cu.C2K(self.T_serv_w)
-        self.T_sup_w_K = cu.C2K(self.T_sup_w)
-        self.T_exh_K = cu.C2K(self.T_exh)
-        self.T_comb_setpoint_K = cu.C2K(self.T_comb_setpoint)
-        if not self.T_comb_setpoint_K > self.T_sup_w_K:
-            raise ValueError(
-                f"T_comb_setpoint ({T_comb_setpoint} °C) must exceed T_sup_w ({T_sup_w} °C)"
-            )
-
         self.dV_w_serv_m3s = dV_w_serv_m3s
         self.Q_comb_load_threshold = 100.0  # Minimum combustion load [W]
+        self.validate_configuration()
+
+    # Kelvin views of the Celsius attributes (the single source of truth).
+    T_serv_w_K = property(lambda self: cu.C2K(self.T_serv_w), doc="Service target [K].")
+    T_sup_w_K = property(lambda self: cu.C2K(self.T_sup_w), doc="Mains temperature [K].")
+    T_exh_K = property(lambda self: cu.C2K(self.T_exh), doc="Exhaust temperature [K].")
+    T_comb_setpoint_K = property(lambda self: cu.C2K(self.T_comb_setpoint), doc="Boiler outlet setpoint [K].")
+
+    def validate_configuration(self):
+        """Check the live configuration (called at construction and by every analysis).
+
+        Raises
+        ------
+        ValueError
+            If ``eta_comb`` is not in (0, 1], a temperature is not finite and
+            above 0 K, ``T_comb_setpoint`` does not exceed ``T_sup_w``, or the
+            service flow ``dV_w_serv_m3s`` is not finite and >= 0.
+        """
+        if not 0 < self.eta_comb <= 1:
+            raise ValueError(f"eta_comb must be in (0, 1], got {self.eta_comb}")
+        for name in ("T_serv_w", "T_sup_w", "T_exh", "T_comb_setpoint"):
+            value = getattr(self, name)
+            if not (math.isfinite(value) and cu.C2K(value) > 0):
+                raise ValueError(f"{name} must be finite and above 0 K, got {value}")
+        if not self.T_comb_setpoint_K > self.T_sup_w_K:
+            raise ValueError(f"T_comb_setpoint ({self.T_comb_setpoint} °C) must exceed T_sup_w ({self.T_sup_w} °C)")
+        if not (math.isfinite(self.dV_w_serv_m3s) and self.dV_w_serv_m3s >= 0):
+            raise ValueError(f"dV_w_serv_m3s must be finite and >= 0, got {self.dV_w_serv_m3s}")
 
     @staticmethod
     def _calc_mixing_flow_context(
@@ -382,8 +393,16 @@ class GasBoiler:
         Raises
         ------
         ValueError
-            If the setpoint or service temperature does not exceed the mains.
+            If the configuration is invalid (:meth:`validate_configuration`),
+            ``T0`` is not finite and above 0 K, ``Q_heat_target`` is not
+            finite, or the setpoint or service temperature does not exceed
+            the mains.
         """
+        self.validate_configuration()
+        if not (math.isfinite(T0) and cu.C2K(T0) > 0):
+            raise ValueError(f"T0 must be finite and above 0 K (-273.15 °C), got {T0} °C")
+        if not math.isfinite(Q_heat_target):
+            raise ValueError(f"Q_heat_target must be finite, got {Q_heat_target} W")
         if Q_heat_target <= self.Q_comb_load_threshold:
             result = self._calc_off_state(T0=T0)
         else:
@@ -441,16 +460,16 @@ class GasBoiler:
         Raises
         ------
         ValueError
-            For a non-divisible period, mismatched schedules, negative or
+            For an invalid configuration (:meth:`validate_configuration`), a
+            non-divisible period, mismatched schedules, negative or
             non-finite capacities or dead-state temperatures, or both
             capacity arguments at once.
         """
+        self.validate_configuration()
         if not (math.isfinite(dt_s) and dt_s > 0):
             raise ValueError(f"dt_s must be positive, got {dt_s}")
         if simulation_period_sec % dt_s != 0:
             raise ValueError("simulation_period_sec must be divisible by dt_s")
-        if self.dV_w_serv_m3s < 0:
-            raise ValueError("dV_w_serv_m3s must be greater than 0")
         if dhw_usage_schedule is None or len(dhw_usage_schedule) == 0:
             raise ValueError("dhw_usage_schedule must be provided")
         if heater_capacity_const is not None and heater_capacity_schedule is not None:
