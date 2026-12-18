@@ -278,13 +278,18 @@ def test_pump_power_at_zero_pressure_rise_is_zero():
 # --- F7: breakpoint slope ----------------------------------------------------------------------
 
 
+# A RuntimeWarning is an error here: without the finiteness guard an infinite slope reaches the polynomial
+# arithmetic ("invalid value encountered in divide") and the linear algebra failure that follows is translated into
+# another ValueError mentioning the slope, which would pass a check of the message alone.
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 @pytest.mark.parametrize("slope", [math.nan, math.inf, -math.inf, np.float32("nan"), np.float64("inf")], ids=repr)
 @pytest.mark.parametrize("name", ["fan1", "fan2", "fan3"])
 def test_a_non_finite_breakpoint_slope_is_a_value_error_naming_it(name, slope):
-    with pytest.raises(ValueError, match="slope"):
+    with pytest.raises(ValueError, match=r"slope must be finite"):
         FAN.monotone_breakpoints(getattr(FAN, name), slope)
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 @pytest.mark.parametrize("slope", [1.7e308, -1.7e308])
 def test_a_finite_slope_too_large_for_the_root_finder_is_a_value_error_naming_it(slope):
     """For fan 3 (a power curve) the breakpoints are the roots of ``P'(dV) - slope``; at ``|slope| = 1.7e308`` the
