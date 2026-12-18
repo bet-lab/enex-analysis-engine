@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.optimize import brentq
 from tank_checks import RHO_C
 from test_tank_review_fixes import one_step
 from test_tank_solar_pv import BASE, pv_model
@@ -272,9 +273,9 @@ def test_preheat_collector_makeup_heat_does_not_rise_with_tank_temperature(monke
 
 
 def test_makeup_heat_rising_with_tank_temperature_breaks_the_one_root_contract():
-    """Outside the documented contract: an override T_sup + 2 (T_tank - T_sup) never lies below the bypass,
-    yet its makeup heat grows with the tank temperature and the balance has two roots (10.57 and 121.67 °C).
-    The solver does not detect this; the contract is documented on :class:`Subsystem`."""
+    """Outside the documented contract: an override T_sup + 2 max(0, T_tank - T_sup) never lies below the
+    bypass, yet its makeup heat grows with the tank temperature and the balance has two roots (10.579358 and
+    121.677915 °C).  The solver does not detect this; the contract is documented on :class:`Subsystem`."""
 
     def inlet(T: float, _dV: float) -> float:
         return 283.15 + 2.0 * max(0.0, T - 283.15)
@@ -294,8 +295,9 @@ def test_makeup_heat_rising_with_tank_temperature_breaks_the_one_root_contract()
     )
     grid = np.linspace(283.15, 473.15, 2001)
     r = np.array([dc.tank_mass_energy_residual(T, inputs, 0.0).r_energy for T in grid])
-    crossings = grid[:-1][np.sign(r[1:]) != np.sign(r[:-1])] - 273.15
-    assert crossings == pytest.approx([10.57, 121.67], abs=0.15)
+    crossings = grid[:-1][np.sign(r[1:]) != np.sign(r[:-1])]
+    roots = [brentq(lambda T: dc.tank_mass_energy_residual(T, inputs, 0.0).r_energy, a, a + 0.1) for a in crossings]
+    assert np.array(roots) - 273.15 == pytest.approx([10.579358, 121.677915], abs=1e-6)
 
 
 # ----------------------- W3 source-off cutoff against a fine-step reference

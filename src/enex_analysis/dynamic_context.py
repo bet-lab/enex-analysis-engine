@@ -263,11 +263,14 @@ class Subsystem(Protocol):
       number, or a callable ``f(T_tank_K, dV_tank_w_in) -> W`` evaluated by
       the solver at the end-of-step tank temperature and makeup flow.  This
       heat enters the tank energy balance once.  It must not increase with
-      the tank temperature: the step solve relies on a balance that
-      increases in the end temperature to have one root (see
-      :func:`check_makeup_against_bypass`).  This is not checked; the UV lamp
+      the tank temperature: then the step balance strictly increases in the
+      end temperature and has at most one root (see
+      :func:`check_makeup_against_bypass`).  A root exists when the balance
+      is also continuous and changes sign over the solver's bracket; a heat
+      that jumps can step over zero, and the run then stops at the residual
+      check (``RuntimeError``).  Neither is checked in advance; the UV lamp
       (constant power) and the tank-loop collector (``G (T_out − T_tank)``,
-      falling as the tank warms) satisfy it.
+      continuous and falling as the tank warms) satisfy both.
     - ``"E_subsystem"``: purchased electricity [W], a number or a callable
       ``f(T_tank_K, dV_tank_w_in) -> W`` (e.g. a pump whose running time
       depends on the makeup flow).  It enters the input ledgers
@@ -286,7 +289,8 @@ class Subsystem(Protocol):
       ``Q_contribution``, the heat the override adds above the bypass,
       ``ρc · dV_tank_w_in · (T_in − T_sup)``, must not increase with the tank
       temperature, or the balance can fall and have several roots (a
-      callable ``T_sup + 2 (T_tank − T_sup)`` gives two).  This is not
+      callable ``T_sup + 2·max(0, T_tank − T_sup)`` gives two, 10.579358 and
+      121.677915 °C in ``tests/test_tank_review_r6.py``).  This is not
       checked.  The mains preheat collector satisfies both: it only runs
       when it warms the mains, its outlet ignores the tank temperature, and
       its heat does not fall as the makeup flow grows while that flow does
@@ -843,22 +847,32 @@ def check_makeup_against_bypass(
 ) -> None:
     """Reject makeup colder than the valve bypass while the valve can mix.
 
-    Why: the step balance (:func:`tank_mass_energy_residual`) has exactly one
-    end temperature only when it increases in that temperature.  On the
-    valve's mixing branch (bypass ``T_c`` below the target ``T_t`` below the
-    tank ``T``, hot fraction ``α = (T_t − T_c)/(T − T_c)``) with makeup ``T_in``
-    replacing the withdrawal ``α D``, its slope is::
+    Why: the step balance ``r(T)`` (:func:`tank_mass_energy_residual`) has at
+    most one end temperature when it strictly increases in that temperature.
+    Write the heat the makeup ``T_in`` brings above the bypass ``T_c`` as
+    ``P = ρc · dV_in · (T_in − T_c)``.  On the valve's mixing branch (``T_c``
+    below the target ``T_t`` below the tank ``T``, hot fraction
+    ``α = (T_t − T_c)/(T − T_c)``) with makeup replacing the withdrawal
+    ``α D``, the slope is::
 
-        C + dt UA − dt ∂Q_sub/∂T + ρ c dt D (T_t − T_c)(T_in − T_c)/(T − T_c)²
+        C + dt·UA − dt·d(Q_sub + P)/dT
 
-    positive whenever ``T_in ≥ T_c`` (and the devices' heat does not rise with
-    the tank temperature, see :class:`Subsystem`).  Below the target the valve
-    draws the full flow; without simultaneous makeup the withdrawal terms
-    cancel and a capped withdrawal is constant, so the balance increases on
-    every branch.  With makeup colder than the bypass the last term is
-    negative and the balance can cross zero three times: the same inputs
-    would admit several end states (e.g. 49.98 °C and 32.91 °C after an hour
-    from 50 °C with a 35 °C bypass and 10 °C makeup).  A valve whose bypass
+    With a constant inlet, ``P = ρc D (T_t − T_c)(T_in − T_c)/(T − T_c)`` and
+    ``−dt dP/dT = ρc dt D (T_t − T_c)(T_in − T_c)/(T − T_c)²``, positive
+    whenever ``T_in ≥ T_c``; a device inlet ``T_in(T)`` adds
+    ``−ρc dt dV_in dT_in/dT``, so its ``P`` must not rise with ``T`` either
+    (see :class:`Subsystem`).  A level-band refill adds a constant flow into
+    the missing volume, which adds a further nonnegative slope; with a fixed
+    makeup flow or without makeup the withdrawal terms cancel, and below the
+    target the valve draws the full (or capped, constant) flow, so the
+    balance increases on every branch.  Strict increase gives at most one
+    root; that one exists when the balance is continuous and changes sign
+    over the solver's bracket (not checked in advance: a device heat that
+    jumps can step over zero, and the residual check then stops the run).
+    With makeup colder than the bypass ``−dt dP/dT`` is negative and the
+    balance can cross zero three times: the same inputs would admit several
+    end states (e.g. 49.98 °C and 32.91 °C after an hour from 50 °C with a
+    35 °C bypass and 10 °C makeup).  A valve whose bypass
     is at or above the target never mixes (hot fraction 0), so any makeup is
     accepted there.  A supply schedule sets the makeup to the scheduled
     mains, which is the bypass.
