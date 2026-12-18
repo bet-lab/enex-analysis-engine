@@ -532,11 +532,27 @@ class StratifiedTankTDMA:
         values of every branch.
 
         ``Ra`` is the exact value of the formula for the stored doubles
-        ``g``, ``beta``, ``nu``, ``alpha``, ``dh`` and the two temperatures; the
-        regime (``Ra < 1e3``, ``Ra < 1e7``) is decided on that exact value and
-        the correlation is evaluated at it rounded once. A floating evaluation
-        is used where it provably decides the same: see
-        ``_effective_conductivity``.
+        ``g``, ``beta``, ``nu``, ``alpha``, ``dh`` and the two temperatures.
+        What is guaranteed is the regime: the branch of the correlation (for
+        an unstable pair ``Ra < 1e3``, ``Ra < 1e7`` or above) and whether
+        ``Ra`` fits in a float are always those of this exact value. The value
+        of ``k_eff`` then comes from one of two paths (details in
+        ``_effective_conductivity``):
+
+        - Fast path, wherever a floating evaluation of ``Ra`` provably selects
+          the same regime: the correlation is evaluated at that floating
+          ``Ra``, which is within a relative 2⁻⁴⁹ of the exact one. ``k_eff``
+          can therefore differ by a few ulps from the correlation at the exact
+          ``Ra`` rounded once (at ``H = 1``, ``N = 2``, ``[300, 318]`` K:
+          176.68172042838597 against 176.68172042838603).
+        - Exact path: for an unstable pair whose floating ``Ra`` lies within a
+          relative 2⁻⁴⁶ of 1e3 or 1e7, a floating ``Ra`` that is not a normal
+          float or lies above ``maxfloat (1 - 2⁻⁴⁶)``, and any zero, subnormal
+          or non-finite intermediate. The correlation is evaluated at the
+          exact ``Ra`` rounded once.
+
+        A stable pair has a single correlation, so the bands around 1e3 and
+        1e7 do not apply to it: there it stays on the fast path.
 
         Parameters
         ----------
@@ -572,24 +588,39 @@ class StratifiedTankTDMA:
 
         Fast path. ``dT = fl(T_lower - T_upper)``, ``gb = fl(g β)``,
         ``p = fl(gb dT)``, ``L3 = fl(fl(dh dh) dh)``, ``num = fl(|p| L3)``,
-        ``den = fl(ν α)``, ``Ra = fl(num / den)``. If ``gb``, ``p``, ``L3``,
+        ``den = fl(ν α)``, ``Ra = fl(num / den)``. Let ``Ra*`` be the exact
+        value, ``u = 2⁻⁵³`` and ``v = u / (1 - u)``. If ``gb``, ``p``, ``L3``,
         ``num``, ``den`` and ``Ra`` are all normal and finite (then so is
-        ``fl(dh dh)``), each of the eight operations is exact times
-        ``(1 + δ)``, ``|δ| ≤ u = 2⁻⁵³`` (the subtraction is exact if its
-        result is subnormal), so ``|Ra / Ra* - 1| ≤ (1+u)⁷/(1-u) - 1 < 2⁻⁴⁹``
-        with ``Ra*`` the exact value. Outside the ``_RA_BAND`` (2⁻⁴⁶) bands
-        around 1e3 and 1e7 the floating ``Ra`` is therefore on the same side
-        of every cutoff as ``Ra*``, and below ``maxfloat (1 - 2⁻⁴⁶)`` the
-        rounded ``Ra*`` is finite too. (At the bottom no band is needed: for
-        ``Ra*`` near ``2⁻¹⁰²²`` both branches give ``k_molecular``.)
+        ``fl(dh dh)``), each of the eight operations returns its exact result
+        times ``(1 + δ)`` with ``|δ| ≤ v``. Where the exact result is normal,
+        ``|δ| ≤ u``; an exact result just below 2⁻¹⁰²² can still round up to
+        2⁻¹⁰²², and then ``|δ|`` reaches ``v``: at ``dh = 0.5`` and ``dT =
+        8.765870805230593e-305`` K, ``p = 1.780059086805761e-307`` and the exact
+        ``|p| dh³`` lies halfway between the largest subnormal and 2⁻¹⁰²²,
+        which it rounds to with relative error exactly
+        ``v = 1/9007199254740991``. The subtraction is exact if its result is
+        subnormal. Seven factors multiply ``Ra`` and one (``den``) divides it,
+        so ``(1-v)⁷/(1+v) ≤ Ra / Ra* ≤ (1+v)⁷/(1-v)``, and both
+        ``1 - (1-v)⁷/(1+v)`` and ``(1+v)⁷/(1-v) - 1`` are below 2⁻⁴⁹ (the
+        tests compare them in exact rationals). Outside the ``_RA_BAND``
+        (2⁻⁴⁶) bands around 1e3 and 1e7 the floating ``Ra`` is therefore on
+        the same side of every cutoff as ``Ra*``, and up to
+        ``maxfloat (1 - 2⁻⁴⁶)`` inclusive the rounded ``Ra*`` is finite too.
+        (At the bottom no band is needed: for ``Ra*`` near ``2⁻¹⁰²²`` both
+        branches give ``k_molecular``.) This path guarantees the regime only:
+        the correlation is evaluated at the floating ``Ra``, so ``k_eff`` may
+        differ by a few ulps from its value at ``float(Ra*)``. Stable pairs
+        stay on this path inside the bands around 1e3 and 1e7, which concern
+        only the unstable branches.
 
         Exact path: when an intermediate is zero, subnormal or non-finite
         (``dh³`` overflowing for ``dh = 1e103``; vanishing for ``dh = 1e-108``;
         ``g β dT`` underflowing for ``dT = 5e-324``), when the floating ``Ra``
-        is within the band below the largest float, or an unstable pair falls
-        in a band, ``Ra*`` is computed in rationals. The regime is decided on
-        ``Ra*`` and the correlation uses ``float(Ra*)``; if that overflows, the
-        ValueError of ``effective_conductivity`` is raised.
+        is not normal or lies above ``maxfloat (1 - 2⁻⁴⁶)``, or an unstable
+        pair falls in a band, ``Ra*`` is computed in rationals. The regime is
+        decided on ``Ra*`` and the correlation uses ``float(Ra*)``, the exact
+        ``Ra`` rounded once; if that overflows, the ValueError of
+        ``effective_conductivity`` is raised.
         """
         k_molecular = self.k_molecular  # Molecular conductivity [W/m·K]
         dT = T_lower - T_upper  # Temperature difference [K]; zero exactly when the temperatures are equal
@@ -611,7 +642,7 @@ class StratifiedTankTDMA:
             regime = self._exact_rayleigh(T_upper, T_lower)  # exact Fraction decides the regime
             Ra = self._rounded_rayleigh(regime, T_upper, T_lower)
         else:
-            regime = Ra  # on the same side of every cutoff as the exact value
+            regime = Ra  # same side of every cutoff as the exact value; k may differ from the exact path by ulps
 
         # Stable stratification (upper warmer, dT < 0) — convection suppressed
         if dT < 0:

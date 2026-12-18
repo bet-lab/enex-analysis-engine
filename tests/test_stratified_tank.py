@@ -1244,6 +1244,52 @@ RA_CUTOFF_WITNESSES = [
 ]
 
 
+def test_fast_rayleigh_error_bound_holds_with_the_rounding_up_to_the_smallest_normal():
+    """The fast-path bound of ``_effective_conductivity``, checked in exact rationals.
+
+    An operation whose result rounds to a normal float errs by at most
+    v = u/(1-u), not u: an exact result halfway below 2⁻¹⁰²² rounds up to it.
+    Seven such factors multiply Ra and one divides it; both one-sided bounds
+    stay below 2⁻⁴⁹, eight times inside the 2⁻⁴⁶ band.
+    """
+    from enex_analysis.tank_stratification_model import _RA_BAND
+    from enex_analysis.tmhp.constants import beta, g
+
+    u = Fraction(1, 2**53)
+    v = u / (1 - u)
+    assert v == Fraction(1, 2**53 - 1)
+    assert (1 + v) ** 7 / (1 - v) - 1 < Fraction(1, 2**49)
+    assert 1 - (1 - v) ** 7 / (1 + v) < Fraction(1, 2**49)
+    assert Fraction(_RA_BAND) == 8 * Fraction(1, 2**49)
+    # dh = 0.5, ΔT = 8.765870805230593e-305 K: |p| dh³ is exactly halfway between the largest
+    # subnormal and 2⁻¹⁰²², and rounds up with relative error v.
+    tank = make_tank(2, H=1.0)
+    p = tank.g * tank.beta * 8.765870805230593e-305
+    assert tank.g * tank.beta == g * beta and p == 1.780059086805761e-307 and tank.dh == 0.5
+    exact = Fraction(p) * Fraction(tank.dh) ** 3
+    tiny = Fraction(sys.float_info.min)
+    assert exact == tiny - Fraction(1, 2**1075)
+    assert p * (tank.dh * tank.dh * tank.dh) == sys.float_info.min
+    assert (tiny - exact) / exact == v > u
+    doc = StratifiedTankTDMA._effective_conductivity.__doc__
+    assert "v = u / (1 - u)" in doc and "(1+v)⁷/(1-v) - 1" in doc and "1 - (1-v)⁷/(1+v)" in doc
+
+
+def test_fast_path_guarantees_the_regime_and_not_the_last_bits():
+    """At H = 1, N = 2, [300, 318] K the fast path selects the exact Ra's regime (turbulent).
+
+    Its k_eff is within a few ulps of the correlation at the exact Ra rounded
+    once, not necessarily equal: that is all the docstring promises there.
+    """
+    tank = make_tank(2)
+    ra = stored_rayleigh(tank, 300.0, 318.0)
+    assert ra > 10**7  # far from every band: the fast path decides
+    k = tank.effective_conductivity(300.0, 318.0)
+    reference = correlation(ra, stable=False)
+    assert abs(k - reference) <= 4 * math.ulp(reference)
+    np.testing.assert_allclose(k, k_w * 0.1 * float(ra) ** 0.33, rtol=1e-15)
+
+
 @pytest.mark.parametrize(("H", "T_lower", "cutoff", "below", "nusselt"), RA_CUTOFF_WITNESSES)
 def test_regime_at_a_cutoff_follows_the_exact_rayleigh_number(H, T_lower, cutoff, below, nusselt):
     """The regime is the exact Ra's; a step moves heat by the K_eff of that regime.
