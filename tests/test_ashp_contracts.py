@@ -577,3 +577,12 @@ def test_cooling_cop_of_exactly_zero_is_rejected():
     model.COP_ref = 0.0
     with pytest.raises(ValueError, match=r"cooling COP 0 .*not physical"):
         model.system_update()
+
+
+@pytest.mark.parametrize("cop_ref", [math.inf, -math.inf, math.nan])
+def test_non_finite_correlation_cop_is_rejected(cop_ref):
+    """A non-finite reference COP gives a non-finite correlation COP; NaN would pass ``cop > carnot``."""
+    model = AirSourceHeatPump_cooling()
+    model.COP_ref = cop_ref
+    with pytest.raises(ValueError, match="non-finite COP"):
+        model.system_update()

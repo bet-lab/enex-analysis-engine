@@ -128,3 +128,10 @@ def test_hour_of_an_error_row_is_a_python_int():
     assert "Error" in row
     assert row["Hour"] == 5
     assert type(row["Hour"]) is int
+
+
+@pytest.mark.parametrize("bad", ["20", None, True, 1j])
+def test_non_real_outdoor_temperature_is_rejected(bad):
+    """The model's own TypeError would be swallowed into an error row; the worker raises it first."""
+    with pytest.raises(TypeError, match="t0_val"):
+        simulate_ashp_step((0, 5000.0, bad))
