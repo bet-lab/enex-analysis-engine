@@ -280,10 +280,17 @@ class Subsystem(Protocol):
       non-``None`` override in a piece (``ValueError`` otherwise): each
       receives the mains temperature, not another device's outlet.  While
       the valve can mix (bypass below the service target) the override must
-      not lie below the bypass; the solver checks every value it evaluates
-      and stops with a ``ValueError`` naming the subsystem (the mains
-      preheat collector only runs when it warms the mains, so it satisfies
-      this whenever the configured makeup does).
+      not lie below the bypass at any tank temperature the solver evaluates
+      (bracket points included); the solver checks every value it evaluates
+      and stops with a ``ValueError`` naming the subsystem.  Like
+      ``Q_contribution``, the heat the override adds above the bypass,
+      ``ρc · dV_tank_w_in · (T_in − T_sup)``, must not increase with the tank
+      temperature, or the balance can fall and have several roots (a
+      callable ``T_sup + 2 (T_tank − T_sup)`` gives two).  This is not
+      checked.  The mains preheat collector satisfies both: it only runs
+      when it warms the mains, its outlet ignores the tank temperature, and
+      its heat does not fall as the makeup flow grows while that flow does
+      not grow as the tank warms.
 
     Before :meth:`assemble_results` the host stores the solved state under the
     key ``"solved"`` of the step dict (keys ``T_tank_K``, ``dV_tank_w_in``,

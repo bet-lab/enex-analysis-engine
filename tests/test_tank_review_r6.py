@@ -240,6 +240,64 @@ def test_step_balance_has_one_root_for_allowed_inputs(monkeypatch):
             assert (signs[1:] != signs[:-1]).sum() <= 1
 
 
+def _grid(target_K: float) -> np.ndarray:
+    grid: np.ndarray = np.unique(
+        np.concatenate([np.linspace(255.0, 420.0, 400), target_K + np.geomspace(1e-9, 30.0, 60)])
+    )
+    return grid
+
+
+@pytest.mark.parametrize(
+    "bypass, rated, flow, dt",
+    [(10.0, 1e-5, 3e-4, 3600), (15.0, 1e-4, 1e-4, 600), (35.0, 5e-5, 2e-4, 3600), (20.0, 2e-4, 3e-4, 21600)],
+)
+def test_preheat_collector_makeup_heat_does_not_rise_with_tank_temperature(monkeypatch, bypass, rated, flow, dt):
+    """The documented override contract holds for the mains preheat collector (below and above its rated flow):
+    on every step the heat its outlet adds above the bypass, rho_c dV_in (T_in - T_sup), does not rise with the
+    tank temperature, and the balance increases."""
+    from enex_analysis.eb_stc_preheat import EB_STC_preheat
+
+    seen = _record_steps(monkeypatch)
+    stc = SolarThermalCollector(dV_stc_w=rated, preheat_start_hour=0.0, preheat_end_hour=24.0)
+    m = EB_STC_preheat(**(BASE | dict(stc=stc, T_sup_w_C=bypass, T_tank_w_in_C=bypass, dV_mix_w_out_max=flow)))
+    m.analyze_dynamic(3 * dt, dt, 30.0, FULL_DAY, [20.0] * 3, I_DN_schedule=[800.0] * 3, I_dH_schedule=[200.0] * 3)
+    steps = [(i, q) for i, q in seen if any(s.get("T_tank_w_in_override_K") is not None for s in i.sub_states.values())]
+    assert len(steps) == 3
+    for inputs, q in steps:
+        states = [dc.tank_mass_energy_residual(T, inputs, q) for T in _grid(inputs.T_mix_target_K)]
+        P = np.array([RHO_C * s.dV_tank_in * (s.T_in_K - inputs.T_sup_K) for s in states])
+        assert (P >= 0).all() and (np.diff(P) <= 1e-9 * max(1.0, P.max())).all()
+        assert P.max() > 0
+        assert (np.diff([s.r_energy for s in states]) > 0).all()
+
+
+def test_makeup_heat_rising_with_tank_temperature_breaks_the_one_root_contract():
+    """Outside the documented contract: an override T_sup + 2 (T_tank - T_sup) never lies below the bypass,
+    yet its makeup heat grows with the tank temperature and the balance has two roots (10.57 and 121.67 °C).
+    The solver does not detect this; the contract is documented on :class:`Subsystem`."""
+
+    def inlet(T: float, _dV: float) -> float:
+        return 283.15 + 2.0 * max(0.0, T - 283.15)
+
+    inputs = dc.TankStepInputs(
+        tank=dc.TankProperties(0.2, 0.0, 100.0, 0.05),
+        T_start_K=285.15,
+        level_start=1.0,
+        dt=3600.0,
+        plan=dc.MakeupPlan("match_outflow"),
+        dV_mix_req=3e-4,
+        T_sup_K=283.15,
+        T_makeup_K=283.15,
+        T_mix_target_K=313.15,
+        T_amb_K=273.15,
+        sub_states={"dev": {"Q_contribution": 0.0, "E_subsystem": 0.0, "T_tank_w_in_override_K": inlet}},
+    )
+    grid = np.linspace(283.15, 473.15, 2001)
+    r = np.array([dc.tank_mass_energy_residual(T, inputs, 0.0).r_energy for T in grid])
+    crossings = grid[:-1][np.sign(r[1:]) != np.sign(r[:-1])] - 273.15
+    assert crossings == pytest.approx([10.57, 121.67], abs=0.15)
+
+
 # ----------------------- W3 source-off cutoff against a fine-step reference
 
 
