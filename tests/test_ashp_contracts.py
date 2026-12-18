@@ -8,6 +8,7 @@ pin idempotency and outdoor-temperature consistency.
 import math
 from typing import Any
 
+import numpy as np
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
@@ -17,6 +18,9 @@ from enex_analysis.enex_engine import AirSourceHeatPump_cooling, AirSourceHeatPu
 from enex_analysis.tmhp.constants import c_a, rho_a
 
 MODELS = (AirSourceHeatPump_cooling, AirSourceHeatPump_heating)
+# Lowest outdoor temperature [C] with a refrigerant lift in cooling at the
+# default room air (20 C) and approach offsets (15 K): -10 C gives none.
+COOLING_LIFT_FLOOR = -9.5
 
 
 def _scalars(model: object) -> dict[str, float]:
@@ -64,9 +68,10 @@ def test_outdoor_air_heat_direction_follows_mode(outdoor):
     """
     cooling = AirSourceHeatPump_cooling()
     cooling.system_update()
-    cooling.T0 = outdoor
+    # Cooling needs a refrigerant lift: T0 + 15 > T_a_room - 15, i.e. above -10 C.
+    cooling.T0 = cooling_outdoor = max(outdoor, COOLING_LIFT_FLOOR)
     cooling.system_update()
-    assert cooling.T_a_ext_out_K > cooling.T_a_ext_in_K == pytest.approx(outdoor + 273.15)
+    assert cooling.T_a_ext_out_K > cooling.T_a_ext_in_K == pytest.approx(cooling_outdoor + 273.15)
     assert cooling.T_r_ext_K > cooling.T_a_ext_out_K
 
     heating = AirSourceHeatPump_heating()
@@ -150,7 +155,7 @@ def _air_heat_gain(model: Any, unit: str) -> float:
 
 @settings(max_examples=60, derandomize=True, deadline=None)
 @given(
-    outdoor=st.floats(min_value=-10.0, max_value=40.0),
+    outdoor=st.floats(min_value=COOLING_LIFT_FLOOR, max_value=40.0),
     load=st.floats(min_value=100.0, max_value=20000.0),
     heating=st.booleans(),
 )
@@ -206,7 +211,7 @@ def _component_entropy_generation(model: Any, heating: bool) -> dict[str, float]
 
 @settings(max_examples=60, derandomize=True, deadline=None)
 @given(
-    outdoor=st.floats(min_value=-10.0, max_value=40.0),
+    outdoor=st.floats(min_value=COOLING_LIFT_FLOOR, max_value=40.0),
     load=st.floats(min_value=100.0, max_value=20000.0),
     heating=st.booleans(),
 )
@@ -373,3 +378,56 @@ def test_heating_cop_exactly_one_is_accepted(monkeypatch):
 
     monkeypatch.setattr(engine, "calc_ASHP_heating_COP", lambda *args, **kwargs: 1.0)
     _assert_cop_one_heating(_solved(AirSourceHeatPump_heating))
+
+
+@pytest.mark.parametrize("cls", MODELS)
+def test_cop_equal_to_the_carnot_limit_is_accepted(cls, monkeypatch):
+    """A reversible refrigerant loop: E_cmp = Q*lift/T_r_int and no destruction in the loop."""
+    import enex_analysis.enex_engine as engine
+
+    heating = cls is AirSourceHeatPump_heating
+    reference = cls()
+    lift = reference.T_r_int_K - reference.T_r_ext_K if heating else reference.T_r_ext_K - reference.T_r_int_K
+    cop_carnot = reference.T_r_int_K / lift
+    name = "calc_ASHP_heating_COP" if heating else "calc_ASHP_cooling_COP"
+    monkeypatch.setattr(engine, name, lambda *args, **kwargs: cop_carnot)
+    model = _solved(cls)
+    assert cop_carnot == model.COP
+    assert model.E_cmp == pytest.approx(model.Q_r_int * lift / model.T_r_int_K, rel=1e-12)
+    assert model.X_c_r == pytest.approx(0.0, abs=1e-9 * model.Q_r_int)
+    # Just above the limit is rejected.
+    monkeypatch.setattr(engine, name, lambda *args, **kwargs: math.nextafter(cop_carnot, math.inf))
+    with pytest.raises(ValueError, match="Carnot limit"):
+        _solved(cls)
+
+
+@pytest.mark.parametrize("outdoor", [-38.0, np.float64(-38.0)])
+def test_cooling_correlation_singularity_is_rejected(outdoor):
+    """EIR_by_T = 0.38 + 0.02*0 + 0.01*(-38) vanishes at a 0 C indoor outlet and -38 C outdoor air.
+
+    Python floats raised ZeroDivisionError; NumPy floats gave COP = inf and
+    E_cmp = 0.
+    """
+    model = AirSourceHeatPump_cooling()
+    model.T_a_room = 10.0
+    model.T0 = outdoor
+    with pytest.raises(ValueError, match="denominator vanishes"):
+        model.system_update()
+
+
+@pytest.mark.parametrize("cls", MODELS)
+def test_no_refrigerant_temperature_lift_is_rejected(cls, monkeypatch):
+    """Without lift the Carnot COP is undefined; a finite correlation COP is not enough.
+
+    Cooling at -58 C outdoor and 20 C room air used to give COP 2.7e16.
+    """
+    import enex_analysis.enex_engine as engine
+
+    model = cls()
+    if cls is AirSourceHeatPump_cooling:
+        model.T0 = np.float64(-58.0)  # outdoor refrigerant -43 C, indoor 5 C
+    else:
+        monkeypatch.setattr(engine, "calc_ASHP_heating_COP", lambda *args, **kwargs: 3.0)
+        model.T0 = 50.0  # outdoor refrigerant 35 C, indoor 35 C
+    with pytest.raises(ValueError, match="no (cooling|heating) temperature lift"):
+        model.system_update()

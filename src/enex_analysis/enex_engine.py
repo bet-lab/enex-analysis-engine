@@ -62,20 +62,41 @@ def _set_kelvin(hp):
         )
 
 
-def _check_cop(hp, mode):
-    """Reject a COP that no real heat pump can have at these refrigerant temperatures.
+def _correlation_cop(hp, mode):
+    """COP [-] of the ``tmhp.cop`` correlation for ``mode``, rejected unless physical.
 
-    The ``tmhp.cop`` correlations document no fitted temperature range (only
-    the part-load ratio is clamped to [0.2, 1]), so the guard uses physical
-    limits only: cooling COP must be positive, heating COP at least 1, and
-    neither may exceed the Carnot COP between the two refrigerant
-    temperatures (otherwise the refrigerant loop would destroy negative
-    exergy).
+    Heating and cooling share this guard.  The ``tmhp.cop`` correlations
+    document no fitted temperature range (only the part-load ratio is clamped
+    to [0.2, 1]), so the guard uses physical limits only, each raising
+    :class:`ValueError` with its reason and the inputs:
+
+    * the correlation's denominator vanishes (``ZeroDivisionError`` with
+      Python floats, ``inf``/``nan`` with NumPy floats), so the COP is not finite;
+    * cooling COP not positive, or heating COP below 1 (``COP = 1`` is
+      accepted: all compressor work becomes indoor heat, the outdoor coil
+      carries no heat);
+    * the refrigerant temperatures give no lift, i.e. the hot-side refrigerant
+      (indoor in heating, outdoor in cooling) is not warmer than the cold-side
+      one, so the Carnot COP ``T_r_int / lift`` is undefined;
+    * COP above the Carnot COP between the two refrigerant temperatures
+      (``COP`` equal to it is accepted: a reversible refrigerant loop).
+      Above it the refrigerant loop would destroy negative exergy.
     """
-    cop = hp.COP
     inputs = f"T0={hp.T0} °C, T_a_room={hp.T_a_room} °C, Q_r_int={hp.Q_r_int} W, Q_r_max={hp.Q_r_max} W" + (
         f", COP_ref={hp.COP_ref}" if mode == "cooling" else ""
     )
+    name = f"{type(hp).__name__}: calc_ASHP_{mode}_COP"
+    try:
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            if mode == "heating":
+                cop = calc_ASHP_heating_COP(T0=hp.T0_K, Q_r_int=hp.Q_r_int, Q_r_max=hp.Q_r_max)
+            else:
+                cop = calc_ASHP_cooling_COP(hp.T_a_int_out_K, hp.T_a_ext_in_K, hp.Q_r_int, hp.Q_r_max, hp.COP_ref)
+    except ZeroDivisionError as error:
+        raise ValueError(f"{name} divides by zero (its denominator vanishes) at {inputs}") from error
+    cop = float(cop)
+    if not math.isfinite(cop):
+        raise ValueError(f"{name} gave a non-finite COP {cop} (its denominator vanishes) at {inputs}")
     minimum, rule = (1.0, ">= 1") if mode == "heating" else (0.0, "> 0")
     if not (cop >= minimum if mode == "heating" else cop > minimum):
         raise ValueError(
@@ -86,12 +107,18 @@ def _check_cop(hp, mode):
     # Temperature lift from the cold to the hot refrigerant side; the indoor
     # refrigerant is the hot side in heating and the cold side in cooling.
     lift = (hp.T_r_int_K - hp.T_r_ext_K) if mode == "heating" else (hp.T_r_ext_K - hp.T_r_int_K)
-    cop_carnot = hp.T_r_int_K / lift if lift > 0 else math.inf
+    if not lift > 0:
+        raise ValueError(
+            f"{type(hp).__name__}: no {mode} temperature lift between refrigerant temperatures "
+            f"{hp.T_r_int} °C (indoor) and {hp.T_r_ext} °C (outdoor); the Carnot COP is undefined at {inputs}"
+        )
+    cop_carnot = hp.T_r_int_K / lift
     if cop > cop_carnot:
         raise ValueError(
             f"{type(hp).__name__}: {mode} COP {cop:.6g} exceeds the Carnot limit {cop_carnot:.6g} between "
             f"refrigerant temperatures {hp.T_r_int} °C and {hp.T_r_ext} °C at {inputs}."
         )
+    return cop
 
 
 # Relative tolerance factor of the air-flow energy balance, in units of the
@@ -346,14 +373,7 @@ class AirSourceHeatPump_cooling:
             return
 
         # others
-        self.COP = calc_ASHP_cooling_COP(
-            self.T_a_int_out_K,
-            self.T_a_ext_in_K,
-            self.Q_r_int,
-            self.Q_r_max,
-            self.COP_ref,
-        )  # COP [-]
-        _check_cop(self, "cooling")
+        self.COP = _correlation_cop(self, "cooling")  # COP [-]
         self.E_cmp = self.Q_r_int / self.COP  # compressor power input [W]
         self.Q_r_ext = self.Q_r_int + self.E_cmp  # heat transfer from external unit to refrigerant [W]
 
@@ -436,8 +456,7 @@ class AirSourceHeatPump_heating:
             return
 
         # others
-        self.COP = calc_ASHP_heating_COP(T0=self.T0_K, Q_r_int=self.Q_r_int, Q_r_max=self.Q_r_max)  # COP [-]
-        _check_cop(self, "heating")
+        self.COP = _correlation_cop(self, "heating")  # COP [-]
         self.E_cmp = self.Q_r_int / self.COP  # compressor power input [W]
         self.Q_r_ext = self.Q_r_int - self.E_cmp  # heat transfer from external unit to refrigerant [W]
 
