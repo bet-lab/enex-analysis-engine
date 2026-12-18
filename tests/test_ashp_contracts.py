@@ -6,6 +6,7 @@ pin idempotency and outdoor-temperature consistency.
 """
 
 import math
+from typing import Any
 
 import pytest
 from hypothesis import example, given, settings
@@ -20,7 +21,7 @@ def _scalars(model: object) -> dict[str, float]:
     return {k: v for k, v in vars(model).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
 
 
-def _solved(cls: type, *, T0: float | None = None, load: float | None = None) -> object:
+def _solved(cls: type, *, T0: float | None = None, load: float | None = None) -> Any:
     model = cls()
     if T0 is not None:
         model.T0 = T0
@@ -138,13 +139,13 @@ def test_accepted_operating_points_are_physical(outdoor, load, heating):
     assert model.X_c_r >= 0.0
 
 
-def _air_heat_gain(model: object, unit: str) -> float:
+def _air_heat_gain(model: Any, unit: str) -> float:
     """Sensible heat gained by the air stream of one unit [W] from its flow and temperatures."""
     from enex_analysis.tmhp.constants import c_a, rho_a
 
     flow = getattr(model, f"dV_{unit}")
     rise = getattr(model, f"T_a_{unit}_out_K") - getattr(model, f"T_a_{unit}_in_K")
-    return c_a * rho_a * flow * rise
+    return float(c_a * rho_a * flow * rise)
 
 
 @settings(max_examples=60, derandomize=True, deadline=None)
@@ -182,7 +183,7 @@ def test_unit_energy_balances_include_fan_heat(outdoor, load, heating):
         assert model.Q_a_ext == pytest.approx(model.Q_a_int + model.E_tot, rel=1e-9)
 
 
-def _component_entropy_generation(model: object, heating: bool) -> dict[str, float]:
+def _component_entropy_generation(model: Any, heating: bool) -> dict[str, float]:
     """Entropy generation [W/K] of each control volume from its boundary flows."""
     from enex_analysis.tmhp.constants import c_a, rho_a
 
