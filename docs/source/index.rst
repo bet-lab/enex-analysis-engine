@@ -118,7 +118,7 @@ between classes.
 **Heat Pump Systems**
 
 * :class:`~enex_analysis.enex_engine.AirSourceHeatPump_cooling` and ``AirSourceHeatPump_heating``
-* :class:`~enex_analysis.enex_engine.GroundSourceHeatPump_cooling` and ``GroundSourceHeatPump_heating``
+* ``enex_analysis.enex_engine.GroundSourceHeatPumpEmpirical`` - Ground-source heat pump, cooling and heating in one class (the class ``tmhp.gshp_empirical.GroundSourceHeatPumpEmpirical`` itself)
 
 **Dynamic System Models**
 

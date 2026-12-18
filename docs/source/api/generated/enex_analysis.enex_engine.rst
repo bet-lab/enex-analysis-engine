@@ -10,7 +10,6 @@
    
       AirSourceHeatPump_cooling
       AirSourceHeatPump_heating
+      GroundSourceHeatPumpEmpirical
       GroundSourceHeatPump
-      GroundSourceHeatPump_cooling
-      GroundSourceHeatPump_heating
    

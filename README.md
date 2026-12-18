@@ -57,10 +57,10 @@ The library provides models for a wide range of energy conversion systems, organ
 
 ### Heat Pump Systems
 
-- **`AirSourceHeatPump_cooling`**: Air-source heat pump in cooling mode
-- **`AirSourceHeatPump_heating`**: Air-source heat pump in heating mode
-- **`GroundSourceHeatPump_cooling`**: Ground-source heat pump in cooling mode
-- **`GroundSourceHeatPump_heating`**: Ground-source heat pump in heating mode
+- **`AirSourceHeatPump_cooling`** / **`AirSourceHeatPump_heating`** (`enex_analysis.enex_engine`): steady-state air-source heat pump with empirical COP correlations from `tmhp.cop`. `Q_r_int` is the refrigerant-side indoor coil heat; the net heat to or from room air, including the indoor fan's heat, is `Q_a_int`. `Q_r_int = 0` is Off: every power, flow, COP and exergy term is 0 (also at a large finite outdoor temperature such as 1e20 °C: a stream without flow carries no exergy, so no logarithm is evaluated), while the derived air-outlet and refrigerant temperatures keep their values (10 °C and 5 °C indoors for the default cooling unit). The rated capacity `Q_r_max` must be positive, and a COP outside its physical range (not finite, heating < 1, cooling <= 0, no refrigerant temperature lift, above Carnot) raises `ValueError`, as does a cooling `COP_ref` that is not positive while the unit runs.
+- **`GroundSourceHeatPumpEmpirical`** (`enex_analysis.enex_engine`, the same class as `tmhp.gshp_empirical.GroundSourceHeatPumpEmpirical`): combined cooling/heating ground-source heat pump with the EnergyPlus EquationFit COP and a g-function borehole model; `Q_r_iu > 0` cools and `Q_r_iu < 0` heats.
+  - The old name `enex_engine.GroundSourceHeatPump` still constructs the same model but emits `DeprecationWarning`. It is **not** the refrigerant-cycle model `tmhp.GroundSourceHeatPump`.
+  - `GroundSourceHeatPump_cooling` and `GroundSourceHeatPump_heating` were removed; they could not run against the pinned TMHP COP API.
 
 ### Renewable Energy Systems
 

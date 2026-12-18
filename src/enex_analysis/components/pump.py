@@ -1,4 +1,6 @@
+import math
 from dataclasses import dataclass
+from functools import cache
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -9,8 +11,16 @@ try:
 except ImportError:
     dm = None
 
+from .._inputs import as_float64, as_python_float
 from ..enex_functions import cubic_function
 from ..tmhp import calc_util as cu
+
+
+@cache
+def _fit_efficiency(flows: tuple[float, ...], values: tuple[float, ...]) -> tuple[float, ...]:
+    """Cubic least-squares fit of one immutable catalog curve, computed once."""
+    coeffs, _ = curve_fit(cubic_function, np.asarray(flows), np.asarray(values))
+    return tuple(float(c) for c in coeffs)
 
 
 @dataclass
@@ -19,6 +29,12 @@ class Pump:
 
     Stores flow-rate vs efficiency data for two reference pumps.
     Provides cubic curve-fit prediction of efficiency and power draw.
+
+    The fit is only valid inside the tabulated flow range of each pump.
+    Outside it the cubic extrapolates to negative efficiency (e.g. pump 1 at
+    8 m3/h), so :meth:`get_efficiency` and :meth:`get_power` raise
+    :class:`ValueError` for any flow outside the catalog range.  A flow of
+    exactly zero means the pump is off and :meth:`get_power` returns 0 W.
     """
 
     def __post_init__(self):
@@ -63,8 +79,21 @@ class Pump:
         dV_pmp : float
             Volume flow rate [m³/s].
         """
-        self.efficiency_coeffs, _ = curve_fit(cubic_function, pump["flow rate"], pump["efficiency"])
-        eff = cubic_function(dV_pmp, *self.efficiency_coeffs)
+        q_min, q_max = float(min(pump["flow rate"])), float(max(pump["flow rate"]))
+        # The cubic is evaluated with the same float64 value the domain check uses: a NumPy float16
+        # flow overflowed the polynomial (NaN efficiency).  An array is widened to float64 after its
+        # dtype is checked (``as_float64``): a complex array used to lose its imaginary part.
+        q = as_float64("dV_pmp", dV_pmp)
+        # Written so that NaN fails it too: get_efficiency(pump1, array([nan])) returned [nan].
+        if not np.all((q >= q_min) & (q <= q_max)):
+            raise ValueError(
+                f"pump flow {dV_pmp} m3/s is not a finite flow in the catalog flow range [{q_min}, {q_max}] m3/s; "
+                "the fitted efficiency curve is not valid there"
+            )
+        self.efficiency_coeffs = _fit_efficiency(
+            tuple(float(x) for x in pump["flow rate"]), tuple(float(x) for x in pump["efficiency"])
+        )
+        eff = cubic_function(q, *self.efficiency_coeffs)
         return eff
 
     def get_power(self, pump, V_pmp, dP_pmp):
@@ -82,9 +111,29 @@ class Pump:
         Returns
         -------
         float
-            Electrical power draw [W].
+            Electrical power draw [W]; 0 when ``V_pmp`` is 0.  Both operands are
+            converted to Python ``float`` first (any real number is accepted,
+            NumPy scalars included; anything else raises :class:`TypeError`), so
+            equal values give identical results whatever their NumPy type.
+
+        Raises
+        ------
+        ValueError
+            If ``V_pmp`` is not zero and not a finite flow in the catalog flow
+            range, or ``dP_pmp`` is not finite and non-negative.  The pressure
+            rise is checked before the zero-flow shortcut: ``get_power(pump1,
+            0.001, inf)`` returned inf and ``get_power(pump1, 0, nan)`` 0 W.  A
+            zero pressure rise is valid and gives 0 W.
         """
+        V_pmp = as_python_float("V_pmp", V_pmp)
+        dP_pmp = as_python_float("dP_pmp", dP_pmp)
+        if not (math.isfinite(dP_pmp) and dP_pmp >= 0):
+            raise ValueError(f"pump pressure rise {dP_pmp} Pa must be finite and non-negative")
+        if V_pmp == 0:
+            return 0.0
         efficiency = self.get_efficiency(pump, V_pmp)
+        if not efficiency > 0:
+            raise ValueError(f"pump efficiency fit gave {efficiency} at {V_pmp} m3/s")
         power = (V_pmp * dP_pmp) / efficiency
         return power
 

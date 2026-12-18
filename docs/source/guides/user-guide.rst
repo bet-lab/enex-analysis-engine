@@ -107,9 +107,13 @@ Heat Pump Systems
 ^^^^^^^^^^^^^^^^^
 
 * ``enex_analysis.enex_engine.AirSourceHeatPump_cooling`` and
-  ``AirSourceHeatPump_heating``
-* ``enex_analysis.enex_engine.GroundSourceHeatPump_cooling`` and
-  ``GroundSourceHeatPump_heating``
+  ``AirSourceHeatPump_heating``: air-source heat pump, cooling and heating
+  (empirical COP)
+* ``enex_analysis.enex_engine.GroundSourceHeatPumpEmpirical``: ground-source heat
+  pump, cooling and heating in one class (EquationFit COP, g-function borehole).
+  It is the class ``tmhp.gshp_empirical.GroundSourceHeatPumpEmpirical`` itself. The
+  old name ``enex_engine.GroundSourceHeatPump`` is deprecated and differs from the
+  refrigerant-cycle model ``tmhp.GroundSourceHeatPump``.
 
 Renewable and Storage Components
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

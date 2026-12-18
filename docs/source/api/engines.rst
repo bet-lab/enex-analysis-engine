@@ -5,6 +5,16 @@ Complete reference for all energy system classes.
 
 Heat Pump Systems
 -----------------
+Two different model families share the words "ground source heat pump":
+
+* ``enex_analysis.tmhp.ground_source_heat_pump.GroundSourceHeatPump`` and
+  ``enex_analysis.tmhp.air_source_heat_pump.AirSourceHeatPump`` (below) are
+  CoolProp refrigerant-cycle models.
+* ``enex_analysis.enex_engine.GroundSourceHeatPumpEmpirical`` (see
+  `Steady-State Empirical Engine`_) is the EquationFit-based empirical model.
+  ``enex_analysis.enex_engine.GroundSourceHeatPump`` is its deprecated old name,
+  not the cycle model.
+
 .. autosummary::
    :toctree: generated/
    :recursive:
@@ -49,8 +59,11 @@ Integrated Renewable Systems
    enex_analysis.tmhp.gshpb_stc_preheat
    enex_analysis.tmhp.gshpb_stc_tank
 
-Legacy Engine
--------------
+Steady-State Empirical Engine
+-----------------------------
+Air-source cooling/heating models with empirical COP correlations and the
+empirical ground-source model ``GroundSourceHeatPumpEmpirical``.
+
 .. autosummary::
    :toctree: generated/
    :recursive:
