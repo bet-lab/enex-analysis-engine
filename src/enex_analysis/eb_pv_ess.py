@@ -233,8 +233,8 @@ class EB_PV_ESS(ElectricBoiler):
             the device as its Python float (:func:`store_real_numbers` with
             ``device``), so the TMHP device computes with the floats, a
             device rejected by its own check is left as it was, and a later
-            failure leaves the numbers already stored as the floats of the
-            same values.
+            failure leaves the numbers already stored as their floats
+            (``float(value)``, the same value for every NumPy float).
         """
         super()._validate_parameters()
         if not isinstance(self.pv, PhotovoltaicSystem):

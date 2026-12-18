@@ -94,8 +94,8 @@ class GasBoiler:
         stored as a Python float (``store_real_numbers``), like the tank
         models; later code reads the stored floats.  Nothing is put back when
         a later check fails: a rejected configuration may leave these numbers
-        converted in place to the Python float of the same value (values never
-        change).
+        converted in place to ``float(value)`` (the same value for every NumPy
+        or Python float and for integers up to 2**53; ``store_real_numbers``).
 
         Raises
         ------

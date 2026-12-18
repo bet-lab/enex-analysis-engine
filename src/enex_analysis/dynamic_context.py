@@ -275,9 +275,11 @@ class Subsystem(Protocol):
       heat enters the tank energy balance once.  It must not increase with
       the tank temperature: then the step balance strictly increases in the
       end temperature and has at most one root (see
-      :func:`check_makeup_against_bypass`).  Continuity of the balance and
-      a sign change over the solver's bracket suffice for a root to exist;
-      continuity is not required and neither is checked in advance.  A heat
+      :func:`check_makeup_against_bypass`).  Continuity of the whole step
+      balance in the end temperature (every device heat and any inlet
+      override included) and a sign change over the solver's bracket
+      suffice for a root to exist; continuity is not required and neither
+      is checked in advance.  A heat
       that jumps can step over zero; the run then stops at the residual
       check (``RuntimeError``) only if the residual at the accepted end
       temperature exceeds the energy tolerance, so a small jump is accepted
@@ -312,7 +314,9 @@ class Subsystem(Protocol):
       checked.  The mains preheat collector satisfies both: it only runs
       when it warms the mains, its outlet ignores the tank temperature, and
       its heat does not fall as the makeup flow grows while that flow does
-      not grow as the tank warms.
+      not grow as the tank warms.  An override that jumps makes the
+      balance jump like a jumping heat (no root is promised; the residual
+      check decides).
 
     Before :meth:`assemble_results` the host stores the solved state under the
     key ``"solved"`` of the step dict (keys ``T_tank_K``, ``dV_tank_w_in``,
@@ -1044,11 +1048,12 @@ def check_makeup_against_bypass(
     makeup flow or without makeup the withdrawal terms cancel, and below the
     target the valve draws the full (or capped, constant) flow, so the
     balance increases on every branch.  Strict increase gives at most one
-    root.  Continuity and a sign change over the solver's bracket suffice
+    root.  Continuity of the whole balance (every device heat and the inlet
+    override included) and a sign change over the solver's bracket suffice
     for that root to exist; continuity is not required in advance and is
-    not checked: a device heat that jumps can step over zero, and the run
-    then stops only if the residual at the accepted end temperature exceeds
-    the energy tolerance (a jump of 2e-5 W, from +1e-5 to −1e-5 W at the
+    not checked: a device heat or override that jumps can step over zero,
+    and the run then stops only if the residual at the accepted end
+    temperature exceeds the energy tolerance (a jump of 2e-5 W, from +1e-5 to −1e-5 W at the
     start temperature of a lossless tank without draw, is accepted at
     −0.036 J within the 0.266 J tolerance; a 1 kW jump is rejected).
     With makeup colder than the bypass ``−dt dP/dT`` is negative and the
@@ -2682,7 +2687,10 @@ def store_real_numbers(
     value this call rejects leaves the attributes of ``owner`` as they were.
     Nothing is undone when a *later* check fails: a rejected configuration
     may leave numbers that an earlier call accepted converted in place to
-    the Python float of the same value (the value never changes).  An
+    ``float(value)``.  That is the same value for every NumPy or Python
+    float and for integers up to 2**53 in magnitude; a larger integer or
+    another exact number (a ``Fraction``) is rounded to the nearest float,
+    the value every accepted configuration computes with.  An
     attribute listed in ``optional`` may be ``None`` and is then kept.  This
     is the one place a model or device turns its numbers into floats: later
     code reads the stored attribute and never converts it again.
@@ -2950,12 +2958,13 @@ class StorageTankModel:
         construction is checked, and used, from the next call on.
         Effects: replaces the numbers of :meth:`_number_fields` by their
         Python floats, and a device number that is not a plain Python
-        ``float`` or ``int`` by its float (:func:`store_real_numbers`; equal
-        values), and, when every check passes, sets ``_subsystems`` to the
-        devices compiled from the current public attributes.  Nothing is put
-        back when a later check fails: a rejected configuration may leave
-        numbers it had already accepted converted in place to the Python
-        float of the same value (values never change), and a lamp adapter's
+        ``float`` or ``int`` by its float (:func:`store_real_numbers`), and,
+        when every check passes, sets ``_subsystems`` to the devices
+        compiled from the current public attributes.  Nothing is put back
+        when a later check fails: a rejected configuration may leave numbers
+        it had already accepted converted in place to ``float(value)`` (the
+        same value for every NumPy or Python float and for integers up to
+        2**53; :func:`store_real_numbers`), and a lamp adapter's
         switching schedule rebuilt from the lamp's current values
         (:meth:`UVLampAdapter.check_ratings`); every run validates again.
 
