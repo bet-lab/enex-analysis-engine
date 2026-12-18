@@ -582,17 +582,35 @@ def test_cooling_cop_of_exactly_zero_is_rejected():
 
 @pytest.mark.parametrize(
     ("room", "outdoor", "cop_ref"),
-    [(-15.0, 0.0, -0.5), (-25.0, 5.0, -1.0), (20.0, 32.0, 0.0), (20.0, 32.0, -4.0), (20.0, 32.0, -5e-324)],
+    [
+        (-15.0, 0.0, -0.5),
+        (-25.0, 5.0, -1.0),
+        (20.0, 32.0, 0.0),
+        (20.0, 32.0, -4.0),
+        (20.0, 32.0, -5e-324),
+        (10.0, -38.0, -1.0),  # the correlation's own denominator vanishes here
+    ],
 )
-def test_a_rated_cooling_cop_that_is_not_positive_is_rejected_by_name(room, outdoor, cop_ref):
+def test_a_rated_cooling_cop_that_is_not_positive_is_rejected_by_name(room, outdoor, cop_ref, monkeypatch):
     """The correlation is ``PLR * COP_ref / (EIR_by_T * EIR_by_PLR)`` and ``EIR_by_T`` is negative for a cold indoor
     outlet: a negative ``COP_ref`` and a negative temperature factor cancel.  Room -15 C, outdoor 0 C, 6000 W and
     ``COP_ref = -0.5`` returned COP 3.177 and 1888.32 W of compressor power, below the Carnot limit 5.40, and room
     -25 C, outdoor 5 C, ``COP_ref = -1`` returned COP 2.824, both as successes."""
+    import enex_analysis.enex_engine as engine
+
+    calls = []
+    correlation = engine.calc_ASHP_cooling_COP
+
+    def spy(*args, **kwargs):
+        calls.append(args)
+        return correlation(*args, **kwargs)
+
+    monkeypatch.setattr(engine, "calc_ASHP_cooling_COP", spy)
     model = _model(AirSourceHeatPump_cooling, {"T_a_room": room, "T0": outdoor, "Q_r_int": 6000.0, "COP_ref": cop_ref})
     with pytest.raises(ValueError, match=rf"COP_ref={cop_ref!r} is not a positive rated cooling COP"):
         model.system_update()
-    assert not hasattr(model, "COP")  # rejected before the correlation used it
+    assert calls == []  # rejected before the correlation used it
+    assert not hasattr(model, "COP")
 
 
 @pytest.mark.parametrize("cop_ref", [math.inf, -math.inf, math.nan])
@@ -680,6 +698,8 @@ def test_reference_cop_is_not_checked_while_the_unit_is_off(cop_ref):
     model.system_update()
     assert model.COP == 0.0
     assert model.X_c == 0.0
+    # Off neither uses nor resets the rated COP: -1 stays -1 and NaN stays NaN.
+    assert model.COP_ref == cop_ref or (math.isnan(cop_ref) and math.isnan(model.COP_ref))
 
 
 @pytest.mark.parametrize("cls", MODELS)
@@ -715,6 +735,8 @@ def test_the_runner_returns_an_off_row_at_a_large_finite_temperature(outdoor):
     [
         (AirSourceHeatPump_cooling, {"T0": 1e308, "dT_a_ext": 9e307, "dT_r_ext": 1e308}, "T_a_ext_out = inf"),
         (AirSourceHeatPump_cooling, {"T0": 1e308, "dT_r_ext": 1e308}, "T_r_ext = inf"),
+        # Heating subtracts the offset: a negative overflow, named before the absolute-zero check.
+        (AirSourceHeatPump_heating, {"T0": -1e308, "dT_r_ext": 1e308}, "T_r_ext = -inf"),
         (AirSourceHeatPump_heating, {"T_a_room": 1e308, "dT_a_int": 9e307, "dT_r_int": 1e308}, "T_a_int_out = inf"),
         (AirSourceHeatPump_heating, {"T_a_room": 1e308, "dT_r_int": 1e308}, "T_r_int = inf"),
     ],
@@ -726,6 +748,7 @@ def test_a_derived_temperature_that_overflows_is_rejected_naming_it(cls, params,
     model = _model(cls, {**params, "Q_r_int": load})
     with pytest.raises(ValueError, match=rf"derived temperature {derived} °C .* is not finite for ") as raised:
         model.system_update()
+    assert "absolute temperatures must be positive" not in str(raised.value)
     named = derived.split(" = ")[0]
     for item in {
         "T_a_int_out": ("T_a_room", "dT_a_int"),
@@ -764,8 +787,9 @@ def test_a_tiny_load_carries_the_air_exergy_of_its_tiny_flow():
     assert 0.0 < model.dV_int < 1e-12
     inlet = _decimal_air_exergy_destruction(model.dV_int, model.T_a_int_in - model.T0, model.T0)
     outlet = _decimal_air_exergy_destruction(model.dV_int, model.T_a_int_out - model.T0, model.T0)
-    assert model.X_a_int_in == pytest.approx(inlet, rel=1e-12)
-    assert model.X_a_int_out == pytest.approx(outlet, rel=1e-12)
+    # abs=0: the default absolute tolerance of 1e-12 W is larger than these 1e-10 W exergies' relative tolerance.
+    assert model.X_a_int_in == pytest.approx(inlet, rel=1e-12, abs=0)
+    assert model.X_a_int_out == pytest.approx(outlet, rel=1e-12, abs=0)
     assert model.X_a_int_out == pytest.approx(1.5359569187970352e-10, rel=1e-6)
     supplied = model.E_fan_int + model.E_cmp + model.E_fan_ext
     assert model.X_eff == pytest.approx((outlet - inlet) / supplied, rel=1e-9)
