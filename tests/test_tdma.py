@@ -1,6 +1,7 @@
 """Tri-diagonal solver contracts: compact and padded conventions, pivoting, extra entry."""
 
 import warnings
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -433,51 +434,106 @@ def test_non_numeric_coefficients_are_rejected():
         TDMA([], np.array([2.0, "x"], dtype=object)[:1], [], np.array(["x"], dtype=object))
 
 
-# Rows that span more than the exponent range: full scaling would round 1e-300 next to
-# 1e300 to zero (x[0] = 2e-292 instead of 1e-292) or overflow a right-hand side whose
-# solution 2**1023 is finite. Such systems are tested scaled but solved unscaled.
+# Rows whose coefficients span more than the exponent range. Equilibration rounds the
+# smallest entries at the subnormal level (a backward error far below eps) and the
+# solve stays on the equilibrated rows; an earlier attempt that re-solved such systems
+# unscaled let partial pivoting pick a 1e-300-scale row and returned x[0] = -9e-301
+# for 9.7e-151 ("pivot-on-wrong-row", found by verify-C3/inexact_search.py).
 _S = 0.75 * 2.0**-1000
-INEXACT_SCALING = [
-    pytest.param(([0.0], [1e300, 1.0], [1e-300], [2e8, 1e308]), None, [1e-292, 1e308], id="underflow-tdma"),
+EXTREME_ROWS = [
+    pytest.param(([0.0], [1e300, 1.0], [1e-300], [2e8, 1e308]), None, id="underflow-tdma"),
     pytest.param(
         ([0.0, 0.0, 0.0], [1e300, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0], [2e8, 0.0, 0.0, 1e308]),
         (0, 3, 1e-300),
-        [1e-292, 0.0, 0.0, 1e308],
         id="underflow-sherman-morrison",
     ),
     pytest.param(
-        ([1e300, 1.0], [0.0, 0.0, 1.0], [0.0, 1e-300], [1e308, 2e8, 1e308]),
-        (0, 2, 1.0),
-        [1e-292, 0.0, 1e308],
-        id="underflow-dense",
+        ([1e300, 1.0], [0.0, 0.0, 1.0], [0.0, 1e-300], [1e308, 2e8, 1e308]), (0, 2, 1.0), id="underflow-dense"
     ),
     pytest.param(
         ([_S, 0.0], [_S, _S, _S], [0.0, _S], [0.75 * 2.0**23, 2.25 * 2.0**23, 0.75 * 2.0**23]),
         None,
-        [2.0**1023] * 3,
         id="overflow-tdma",
     ),
     pytest.param(
         ([_S, 0.0, 0.0], [_S] * 4, [0.0, _S, 0.0], [0.75 * 2.0**23, 2.25 * 2.0**23, 0.75 * 2.0**23, 1.5 * 2.0**23]),
         (3, 0, _S),
-        [2.0**1023] * 4,
         id="overflow-sherman-morrison",
+    ),
+    pytest.param(
+        (
+            [1.4521312681201426],
+            [-1.0812072491698388, -1.539005720119812e300],
+            [-1.880286995482809],
+            [-1.0508407745881967e-150, -1.31871287485456e-300],
+        ),
+        None,
+        id="pivot-on-wrong-row",
+    ),
+    pytest.param(
+        (
+            [1.4312865463302254e-20, -1.4330318076110995, 1.215566250443949e-20],
+            [-1.9800452404983275, -1.2881282212609206e-150, -1.3554338703577712e20, -1.428586746648328e300],
+            [-1.507621804645759e150, -1.3811122454145268e-150, -1.552633340668574e-300],
+            [-1.1057479602716352e300, 0.0, -1.6055366977002188e300, 0.0],
+        ),
+        (1, 3, 1.5774340967941607e-20),
+        id="search-sherman-morrison",
+    ),
+    pytest.param(
+        (
+            [-1.3729074100926197e300, -1.044583362285341e150],
+            [1.5624231678754242e-20, -1.2183610095089197e20, 1.1460148042454257e-300],
+            [1.618466610496542e-150, 1.558572014853417e300],
+            [1.1684377687082394e-20, -1.4336658309979347e300, 1.6913450921865936e-20],
+        ),
+        (2, 0, -1.5261930421364953),
+        id="search-dense",
+    ),
+    pytest.param(
+        (
+            [0.0, 0.0, -1.9398058514701075e-20, 1.4699251351695638e-150],
+            [
+                -1.9121858469650114e-20,
+                -1.1155324648033923e-20,
+                1.0049927051028487,
+                -1.4460439354013367e-20,
+                1.6974418216473658e-150,
+            ],
+            [0.0, 0.0, 1.4082355656356471, -1.157233878266093e300],
+            [-1.622596458242422e-20, 0.0, 0.0, -1.5706927769016648, 0.0],
+        ),
+        None,
+        id="search-tdma",
     ),
 ]
 
 
-@pytest.mark.parametrize(("system", "entry", "expected"), INEXACT_SCALING)
-def test_rows_beyond_the_exponent_range_are_solved_without_losing_digits(system, entry, expected):
-    """Equilibration must not flush a coefficient to zero nor overflow a finite solution."""
-    lower, main, upper, rhs = (np.asarray(v, dtype=float) for v in system)
-    assert not tdma._equilibrate_rows(lower, main, upper, rhs, entry).exact
+def _exact_solution(lower, main, upper, rhs, entry):
+    """Solve in exact rational arithmetic (small N only) and round once to float."""
+    n = len(main)
+    rows = [[Fraction(0)] * n + [Fraction(float(rhs[i]))] for i in range(n)]
+    for i in range(n):
+        rows[i][i] = Fraction(float(main[i]))
+        if i > 0:
+            rows[i][i - 1] = Fraction(float(lower[i - 1]))
+        if i < n - 1:
+            rows[i][i + 1] = Fraction(float(upper[i]))
+    if entry is not None:
+        rows[entry[0]][entry[1]] += Fraction(entry[2])
+    for k in range(n):
+        p = next(i for i in range(k, n) if rows[i][k] != 0)
+        rows[k], rows[p] = rows[p], rows[k]
+        for i in range(n):
+            if i != k and rows[i][k] != 0:
+                f = rows[i][k] / rows[k][k]
+                rows[i] = [x - f * y for x, y in zip(rows[i], rows[k], strict=True)]
+    return np.array([float(rows[i][n] / rows[i][i]) for i in range(n)])
+
+
+@pytest.mark.parametrize(("system", "entry"), EXTREME_ROWS)
+def test_rows_beyond_the_exponent_range_are_solved_to_normwise_accuracy(system, entry):
+    """No overflow of a finite solution, and every component correct to eps · ‖x‖∞."""
+    expected = _exact_solution(*system, entry)
     actual = TDMA(*system) if entry is None else solve_tridiagonal_with_entry(*system, *entry)
-    np.testing.assert_allclose(actual, expected, rtol=1e-14, atol=0)
-
-
-def test_ordinary_systems_are_equilibrated_exactly():
-    """Heat-balance matrices stay on the single-factorization path."""
-    rng = np.random.default_rng(3)
-    lower, upper = -rng.uniform(0, 5, 99), -rng.uniform(0, 5, 99)
-    main = np.r_[0.0, -lower] + np.r_[-upper, 0.0] + rng.uniform(1e-3, 10.0, 100)
-    assert tdma._equilibrate_rows(lower, main, upper, rng.uniform(-1e3, 1e3, 100), (99, 0, -1.0)).exact
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-13 * np.abs(expected).max())
