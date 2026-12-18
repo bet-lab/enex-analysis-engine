@@ -1776,6 +1776,27 @@ CORE_DYNAMIC_INPUT_COLUMNS: tuple[str, ...] = (
 )
 """Further columns :func:`tank_core_exergy` reads from a dynamic row (the stored exergy)."""
 
+DYNAMIC_FRAME_COLUMNS: tuple[str, ...] = (
+    "time [s]",
+    "step [-]",
+    "n_pieces [-]",
+    "T_tank_w_start [°C]",
+    "tank_level_start [-]",
+    "dt [s]",
+)
+"""Columns only dynamic rows (pieces and steps) have; a steady snapshot has none of them."""
+
+
+def is_dynamic_frame(df: pd.DataFrame) -> bool:
+    """Whether ``df`` holds dynamic rows rather than a steady snapshot.
+
+    A frame with any of :data:`DYNAMIC_FRAME_COLUMNS` is dynamic, so a frame
+    that lost its start state is not mistaken for a snapshot (whose stored
+    exergy is 0).
+    """
+    return any(c in df.columns for c in DYNAMIC_FRAME_COLUMNS)
+
+
 CORE_AGGREGATION: dict = {
     "time [s]": "first",
     "dt [s]": "step_dt",
@@ -2147,7 +2168,7 @@ class StorageTankModel:
         :attr:`_INPUT_COLUMNS`.
         """
         cols = list(CORE_INPUT_COLUMNS)
-        if "T_tank_w_start [°C]" in df.columns:
+        if is_dynamic_frame(df):
             cols += list(CORE_DYNAMIC_INPUT_COLUMNS)
         return cols + list(self._INPUT_COLUMNS)
 
@@ -2226,14 +2247,16 @@ class StorageTankModel:
         ValueError
             For a steady snapshot of a model with dynamic devices (subsystems,
             PV routing), whose columns exist only in dynamic runs; for a frame
-            lacking a column post-processing reads (:meth:`_input_columns`);
+            lacking a column post-processing reads (:meth:`_input_columns`;
+            a frame with any dynamic column, :func:`is_dynamic_frame`, needs
+            the whole start state, so it is never taken for a snapshot);
             for aggregated rows that lack their integrated exergy columns; or
             for an invalid configuration (:meth:`validate_configuration`).
         """
         if df.empty:
             return df
         self.validate_configuration()
-        if "T_tank_w_start [°C]" not in df.columns:
+        if not is_dynamic_frame(df):
             reason = self._steady_postprocess_blocker()
             if reason is not None:
                 raise ValueError(f"postprocess_exergy does not support a steady snapshot of this model: {reason}")
@@ -2276,11 +2299,16 @@ class StorageTankModel:
         Raises
         ------
         ValueError
-            As :meth:`postprocess_exergy`, or without a step width.
+            As :meth:`postprocess_exergy`; without a step width; or for
+            pieces lacking ``step [-]`` or their start state
+            (:data:`CORE_DYNAMIC_INPUT_COLUMNS`).
         """
         dt = self.dt if dt_s is None else dt_s
         if dt is None:
             raise ValueError("dt_s is required before a dynamic run has set the step width")
+        missing = [c for c in ("step [-]", *CORE_DYNAMIC_INPUT_COLUMNS) if c not in pieces.columns]
+        if missing:
+            raise ValueError(f"steps_from_pieces needs the piece columns {missing}, which the frame lacks")
         return self._steps(self.postprocess_exergy(pieces), float(dt))
 
     def _steps(self, pieces: pd.DataFrame, dt_s: float) -> pd.DataFrame:

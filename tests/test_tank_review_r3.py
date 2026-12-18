@@ -295,6 +295,33 @@ def test_low_level_aggregation_leaves_split_ratios_undefined(name):
     pd.testing.assert_frame_equal(model.postprocess_exergy(low)[ratios], df[ratios])
 
 
+START_STATE = ["T_tank_w_start [°C]", "tank_level_start [-]", "dt [s]"]
+
+
+@pytest.mark.parametrize(
+    "dropped", [[c] for c in START_STATE] + [START_STATE[:2], START_STATE], ids=lambda c: "+".join(c)
+)
+def test_pieces_without_their_start_state_are_rejected(dropped):
+    """Pieces lacking T_tank_w_start were taken for a steady snapshot: stored exergy 103.1 W became 0."""
+    model = ElectricBoiler(**BASE)
+    df = model.analyze_dynamic(*SPLIT_RUN)
+    assert df["Xst_tank [W]"].iloc[0] > 100.0
+    pieces = model.pieces.drop(columns=dropped)
+    with pytest.raises(ValueError, match=re.escape(repr(dropped[0]))):
+        model.steps_from_pieces(pieces)
+    with pytest.raises(ValueError, match=re.escape(repr(dropped[0]))):
+        model.postprocess_exergy(pieces)
+    with pytest.raises(ValueError, match=re.escape(repr(dropped[0]))):
+        model.postprocess_exergy(df.drop(columns=dropped))
+
+
+def test_steady_snapshot_still_has_no_stored_exergy():
+    """Only frames without any dynamic column are steady snapshots."""
+    model = ElectricBoiler(**BASE)
+    snap = model.analyze_steady(50.0, 20.0, 200.0, return_dict=False)
+    assert (model.postprocess_exergy(snap)["Xst_tank [W]"] == 0.0).all()
+
+
 def test_steps_from_pieces_needs_a_step_width():
     with pytest.raises(ValueError, match="dt_s"):
         ElectricBoiler(**BASE).steps_from_pieces(pd.DataFrame({"step [-]": [0]}))
