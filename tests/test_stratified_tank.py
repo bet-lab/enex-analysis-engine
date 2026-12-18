@@ -798,6 +798,8 @@ def reference_node_ua(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     dz = Fraction(H) / N
 
     def ln_ratio(x, r):
+        if x / r > 2**1000:  # float(x / r) would overflow; ln(1 + q) = ln q to far below an ulp
+            return Fraction(math.log(float(x)) - math.log(float(r)))
         return Fraction(math.log1p(float(x / r)))
 
     r_side = (
@@ -829,6 +831,18 @@ LOST_RESISTANCE_GEOMETRIES = [
         {"H": 3.0, "N": 3, "r0": 1.0, "x_shell": 0.6 * 2.0**-52, "x_ins": 0.0, "k_shell": 1e-10, "k_ins": 1.0}
         | {"h_w": 1e9, "h_o": 1e9},
         id="thin-shell-rounds-up",
+    ),
+    # x_shell / r0 = 1e-20 < 2^-60: ln(1 + q) is q itself to far below an ulp.
+    pytest.param(
+        {"H": 3.0, "N": 3, "r0": 1.0, "x_shell": 1e-20, "x_ins": 0.0, "k_shell": 1e-10, "k_ins": 1.0}
+        | {"h_w": 1e10, "h_o": 1e10},
+        id="shell-ratio-below-2^-60",
+    ),
+    # x_shell / r0 = 1e302 > 2^1000: the ratio has no float, its logarithm does (and dominates).
+    pytest.param(
+        {"H": 1.0, "N": 3, "r0": 1e-150, "x_shell": 1e152, "x_ins": 0.0, "k_shell": 1e144, "k_ins": 1.0}
+        | {"h_w": 1e300, "h_o": 1e300},
+        id="shell-ratio-above-2^1000",
     ),
     # The same for the insulation over the shell.
     pytest.param(
