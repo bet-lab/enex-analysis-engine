@@ -27,7 +27,7 @@ from ._quality import (
     interpolate_limited,
     measurement_instants,
     missing_fraction,
-    normalize_day,
+    normalize_period,
     read_cached_frame,
     require_unique_times,
     require_within_days,
@@ -117,8 +117,9 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
     shown, and a service error is reported by its result code with a message
     written in this package, never with text from the response.
     """
-    start_dt = pd.Timestamp(normalize_day(start_date, "start_date")).strftime("%Y%m%d")
-    end_dt = pd.Timestamp(normalize_day(end_date, "end_date")).strftime("%Y%m%d")
+    start_day, end_day = normalize_period(start_date, end_date)
+    start_dt = pd.Timestamp(start_day).strftime("%Y%m%d")
+    end_dt = pd.Timestamp(end_day).strftime("%Y%m%d")
     # requests encodes parameters itself, so pass the key in decoded form.
     service_key = urllib.parse.unquote(api_key)
 
@@ -337,6 +338,10 @@ def get_kma_weather_data(
         differs between time-zone databases (pytz +08:28, zoneinfo
         +08:27:52), so pandas 2 and 3 would place its times apart; a day
         outside is a ``ValueError`` naming the argument, before any request.
+        ``start_date`` may be the same day as ``end_date`` but not a later
+        one (times of day are dropped first); a later start day is a
+        ``ValueError`` naming both days, before the cache lookup and any
+        request.
     stn_id:
         ASOS station number.
     api_key:
@@ -378,8 +383,7 @@ def get_kma_weather_data(
         ``ConnectionError`` and ``ValueError``; neither message nor chain holds
         the key).
     """
-    start_day = normalize_day(start_date, "start_date")
-    end_day = normalize_day(end_date, "end_date")
+    start_day, end_day = normalize_period(start_date, end_date)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     position = (
         "nopos" if latitude is None or longitude is None else f"pos{cache_token(latitude)}_{cache_token(longitude)}"

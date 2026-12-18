@@ -87,6 +87,29 @@ def normalize_day(value, label: str) -> str:
     return day
 
 
+def normalize_period(start_date, end_date) -> tuple[str, str]:
+    """Return the requested first and last days as ISO calendar days, in order.
+
+    Each value goes through :func:`normalize_day` (labelled ``start_date`` and
+    ``end_date``), and the two days are then compared: the first may equal the
+    last (one day is requested) but may not follow it. Times of day are
+    dropped before the comparison, so ``2024-01-01 23:00`` to
+    ``2024-01-01 01:00`` is the one day 2024-01-01. The loaders call this
+    before the cache lookup and before any request. Pure.
+
+    Raises ``ValueError`` as :func:`normalize_day` does, or naming both days
+    when the first follows the last.
+    """
+    start_day = normalize_day(start_date, "start_date")
+    end_day = normalize_day(end_date, "end_date")
+    if start_day > end_day:
+        raise ValueError(
+            f"start_date {start_day} is after end_date {end_day}: the first day must not follow the last; "
+            "nothing is requested."
+        )
+    return start_day, end_day
+
+
 def _iso_text(match: re.Match[str] | None) -> str:
     """Return the ISO 8601 spelling of a matched measurement time, or ``""`` when it did not match."""
     if match is None:

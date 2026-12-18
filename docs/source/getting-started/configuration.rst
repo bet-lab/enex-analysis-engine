@@ -208,7 +208,10 @@ unreadable row, named as above, on pandas 2 and 3 alike. The requested
 ``start_date`` and ``end_date`` must lie from 1908-04-01 to 2099-12-31; a day
 outside is a ``ValueError`` naming the argument, raised before any request or
 cache lookup, so the first months of the Seoul station's record (1907-10 to
-1908-03) can no longer be requested.
+1908-03) can no longer be requested. ``start_date`` may be the same day as
+``end_date`` (one day is requested) but not a later one; the days are compared
+after the time of day is dropped, and a later start day is a ``ValueError``
+naming both days, raised before any request or cache lookup.
 
 A local time that does not exist or is ambiguous where the Seoul offset changes
 (for example at the daylight-saving changes of 1987–1988, ``1987-05-10 02:30``

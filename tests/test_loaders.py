@@ -508,6 +508,65 @@ def test_unparseable_date_is_a_value_error(kma_http):
     assert http.calls == []
 
 
+@pytest.fixture(params=["kma", "nier"])
+def one_day_service(request, kma_http, nier_http):
+    """Each loader with a fake HTTP layer serving a valid two-row answer for 2024-01-01."""
+    if request.param == "kma":
+        http = kma_http([kma_page([kma_item(0, 0.0, 0), kma_item(1, 1.0, 0)])])
+        return request.param, kma_loader.get_kma_weather_data, http
+    http = nier_http([nier_page([nier_item(0, 10.0), nier_item(1, 11.0)])])
+    return request.param, nier_loader.get_nier_water_temp, http
+
+
+REVERSED_ORDER = r"start_date 2024-01-02 is after end_date 2024-01-01"
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [("2024-01-02", "2024-01-01"), ("2024/01/02", "20240101"), ("2024-01-02 00:00", "2024-01-01 23:59")],
+)
+def test_start_day_after_end_day_is_refused_before_any_request(one_day_service, tmp_path, start, end):
+    """A start day later than the end day names both days and sends nothing, whatever the spelling."""
+    name, load, http = one_day_service
+    with pytest.raises(ValueError, match=REVERSED_ORDER):
+        load(start, end)
+    assert http.calls == []
+    assert list(tmp_path.glob(f"{name}_*")) == []
+
+
+def test_start_day_after_end_day_is_refused_even_with_a_cache_file(one_day_service, tmp_path):
+    """A cache file under the reversed pair's name is not read: the order is checked before the cache."""
+    name, load, http = one_day_service
+    load("2024-01-01", "2024-01-01")
+    (written,) = tmp_path.glob(f"{name}_*")
+    reversed_name = written.name.replace("2024-01-01_2024-01-01", "2024-01-02_2024-01-01")
+    (tmp_path / reversed_name).write_bytes(written.read_bytes())
+    http.calls.clear()
+    with pytest.raises(ValueError, match=REVERSED_ORDER):
+        load("2024-01-02", "2024-01-01")
+    assert http.calls == []
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "sent"),
+    [
+        ("2024-01-01", "2024-01-01", ("20240101", "20240101")),
+        ("2024-01-01 23:00", "2024-01-01 01:00", ("20240101", "20240101")),
+        ("2024/01/01", "2024-01-02", ("20240101", "20240102")),
+    ],
+)
+def test_one_day_or_a_forward_period_is_requested(one_day_service, start, end, sent):
+    """The same day (even with a later time of day first) and a forward period are requested as before."""
+    name, load, http = one_day_service
+    load(start, end)
+    assert len(http.calls) == 1
+    params = http.calls[0]["params"]
+    if name == "kma":
+        assert (params["startDt"], params["endDt"]) == sent
+    else:
+        assert (params["startDate"], params["endDate"]) == (sent[0] + "000000", sent[1] + "235959")
+
+
 def test_nier_cache_with_no_valid_temperature_is_a_miss(nier_http, tmp_path):
     """A cache file whose Ts_C is all NaN is discarded and the data are fetched again (as on main)."""
     stale = tmp_path / "nier_v8_S04005_2024-01-01_2024-01-01_gap3.0.csv"
