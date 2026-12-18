@@ -94,6 +94,11 @@ def _check_cop(hp, mode):
         )
 
 
+# Relative tolerance factor of the air-flow energy balance, in units of the
+# float machine epsilon times the magnitude of the terms being balanced.
+_BALANCE_TOL_EPS = 16
+
+
 def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
     """Air flow [m3/s] and fan power [W] of one unit with the fan's heat in the air stream.
 
@@ -110,28 +115,48 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
     residual is monotone (:meth:`Fan.monotone_breakpoints`) and the lowest
     balancing flow (least fan power) is returned.  No flow in the range
     satisfying the balance raises :class:`ValueError`.
+
+    A breakpoint counts as balancing when the residual
+    ``r(dV) = c_a*rho_a*dT_air*dV - |coil_heat_to_air + E_fan(dV)|`` there is
+    at least ``-tol(dV)`` with
+    ``tol(dV) = 16 * eps * (|coil_heat_to_air| + E_fan(dV) + c_a*rho_a*dT_air*dV)``
+    (``eps`` the float64 machine epsilon).  At a tangency the residual's local
+    maximum is exactly 0 (a double root at a breakpoint), and rounding in the
+    three terms leaves it a few ulps below zero: up to ``0.53 * eps`` times
+    their magnitude in 366 constructed tangencies on all three fans (affinity
+    and fitted segments; a 72 W, 0.2557 K case gave -1.4e-14 W).  A strict
+    ``r >= 0`` skipped that piece and returned a larger flow or no flow.  The
+    factor 16 keeps a 30-fold margin, and the tolerance stays near 1e-12 W at
+    a few hundred watts, far below any physical meaning.
     """
     capacity = c_a * rho_a * dT_air
     sign = 1.0 if coil_heat_to_air > 0 else -1.0
     q_max = float(max(fan["flow rate"]))
+    fan_model = Fan()
 
     def imbalance(dV):
         # Air heat carried by the flow minus the heat the coil and fan supply.
-        return capacity * dV - sign * (coil_heat_to_air + Fan().get_power(fan, dV))
+        return capacity * dV - sign * (coil_heat_to_air + fan_model.get_power(fan, dV))
+
+    def tolerance(dV):
+        terms = abs(coil_heat_to_air) + fan_model.get_power(fan, dV) + capacity * dV
+        return _BALANCE_TOL_EPS * np.finfo(float).eps * terms
 
     # imbalance' = capacity - sign * E_fan', monotone between these flows.
-    points = Fan().monotone_breakpoints(fan, sign * capacity)
-    first = next((i for i, q in enumerate(points) if imbalance(q) >= 0), None)
+    points = fan_model.monotone_breakpoints(fan, sign * capacity)
+    residuals = [imbalance(q) for q in points]
+    first = next((i for i, (q, r) in enumerate(zip(points, residuals, strict=True)) if r >= -tolerance(q)), None)
     if first is None:
         raise ValueError(
             f"{unit}: coil heat {coil_heat_to_air:.6g} W with a {dT_air} K air temperature change "
             f"cannot be carried by any air flow in the fan catalog range [0, {q_max}] m3/s"
         )
-    if first == 0:
-        dV = 0.0
+    if first == 0 or residuals[first] < 0:
+        # Balanced at the breakpoint itself, within rounding.
+        dV = points[first]
     else:
         dV = brentq(imbalance, points[first - 1], points[first], xtol=1e-15, rtol=4 * np.finfo(float).eps)
-    E_fan = Fan().get_power(fan, dV)
+    E_fan = fan_model.get_power(fan, dV)
     if not sign * (coil_heat_to_air + E_fan) > 0:
         raise ValueError(
             f"{unit} fan heat {E_fan:.6g} W cancels the coil heat {coil_heat_to_air:.6g} W; "

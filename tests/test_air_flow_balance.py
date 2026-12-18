@@ -1,0 +1,189 @@
+"""Unit air flow with fan heat: the lowest balancing flow, tangencies included.
+
+``_air_flow_with_fan_heat`` solves ``c_a*rho_a*dT*dV = |Q_coil + E_fan(dV)|``.
+When the coil heats the air, the residual ``c_a*rho_a*dT*dV - Q - E_fan(dV)``
+can just touch zero at a local maximum (a double root).  Rounding left that
+maximum a few ulps below zero (-5.7e-14 W at 183 W), so the solver skipped the
+lowest flow: 1.4788 instead of 0.3434 m3/s, a ValueError instead of
+0.3909 m3/s, and 1.9871 m3/s with 959 W of fan power instead of 0.4775 m3/s
+with 91.5 W.  The references below are computed independently, in 60-digit
+Decimal arithmetic on the same fitted fan coefficients, or by a dense scan.
+"""
+
+import math
+from decimal import Decimal, getcontext
+
+import numpy as np
+import pytest
+
+from enex_analysis.components.fan import Fan
+from enex_analysis.enex_engine import _air_flow_with_fan_heat
+from enex_analysis.tmhp.constants import c_a, rho_a
+
+getcontext().prec = 60
+FAN = Fan()
+
+
+def _dec_power(fan: dict, q: Decimal) -> Decimal:
+    """Fan power [W] in Decimal from the same float coefficients ``Fan.get_power`` uses."""
+    q_min = Decimal(min(fan["flow rate"]))
+    if q == 0:
+        return Decimal(0)
+    if q_min > 0 and q < q_min:  # affinity law below the catalog
+        return Decimal(FAN.get_power(fan, float(q_min))) * (q / q_min) ** 3
+    if "power" in fan:
+        a, b, c, d, e = (Decimal(x) for x in FAN._fitted(fan, "power", "quartic"))
+        return max(a * q**4 + b * q**3 + c * q**2 + d * q + e, Decimal(0))
+    pa, pb, pc, pd = (Decimal(x) for x in FAN._fitted(fan, "pressure"))
+    ea, eb, ec, ed = (Decimal(x) for x in FAN._fitted(fan, "efficiency"))
+    return (pa * q**3 + pb * q**2 + pc * q + pd) * q / (ea * q**3 + eb * q**2 + ec * q + ed)
+
+
+def _dec_slope(fan: dict, q: Decimal) -> Decimal:
+    h = Decimal("1e-25")
+    return (_dec_power(fan, q + h) - _dec_power(fan, q - h)) / (2 * h)
+
+
+def _dec_tangent_flow(fan: dict, capacity: float, lo: float, hi: float) -> Decimal:
+    """Flow in (lo, hi) where dE_fan/ddV equals ``capacity`` (Decimal bisection)."""
+    a, b = Decimal(lo), Decimal(hi)
+    f_a = _dec_slope(fan, a) - Decimal(capacity)
+    assert (f_a > 0) != (_dec_slope(fan, b) - Decimal(capacity) > 0)
+    for _ in range(190):
+        mid = (a + b) / 2
+        f_mid = _dec_slope(fan, mid) - Decimal(capacity)
+        if (f_mid > 0) == (f_a > 0):
+            a, f_a = mid, f_mid
+        else:
+            b = mid
+    return (a + b) / 2
+
+
+def _assert_lowest_tangent(fan: dict, coil: float, dT: float, x_star: Decimal) -> None:
+    """The solver returns the tangent flow ``x_star`` and its balance holds."""
+    capacity = c_a * rho_a * dT
+    # Precondition: no balancing flow below the tangency (Decimal residual < 0).
+    below = [Decimal(q) for q in np.linspace(0.0, float(x_star) * 0.999, 80)]
+    assert all(Decimal(capacity) * q - Decimal(coil) - _dec_power(fan, q) < 0 for q in below)
+    dV, E_fan = _air_flow_with_fan_heat(fan, coil, dT, "unit")
+    # A tangency is ill-conditioned (sqrt of the rounding in the load); 1e-7 m3/s.
+    assert dV == pytest.approx(float(x_star), abs=1e-7)
+    assert E_fan == FAN.get_power(fan, dV)
+    assert capacity * dV == pytest.approx(coil + E_fan, rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("fan_name", "dT", "coil", "flow", "fan_power"),
+    [
+        ("fan1", 0.2557, 72.06289887451646, 0.343376, 36.03145),
+        ("fan2", 0.3129, 100.37931156640342, 0.390866, 50.18966),
+        ("fan2", 0.467, 183.02532594715754, 0.477511, 91.51266),
+    ],
+)
+def test_reported_tangencies_return_the_lowest_flow(fan_name, dT, coil, flow, fan_power):
+    """The three reported heating loads touch zero below the catalog (affinity segment)."""
+    fan = getattr(FAN, fan_name)
+    q_min = min(fan["flow rate"])
+    capacity = c_a * rho_a * dT
+    # Exact maximum of capacity*q - E_min*(q/q_min)**3: dE/dq = capacity.
+    x_star = (Decimal(capacity) * Decimal(q_min) ** 3 / (3 * Decimal(FAN.get_power(fan, q_min)))).sqrt()
+    _assert_lowest_tangent(fan, coil, dT, x_star)
+    dV, E_fan = _air_flow_with_fan_heat(fan, coil, dT, "unit")
+    assert dV == pytest.approx(flow, abs=1e-6)
+    assert E_fan == pytest.approx(fan_power, abs=1e-4)
+
+
+def _round_down(value: Decimal) -> float:
+    """Largest float not above ``value``: a load the tangent maximum can still carry."""
+    result = float(value)
+    return math.nextafter(result, 0.0) if Decimal(result) > value else result
+
+
+@pytest.mark.parametrize("fan_name", ["fan1", "fan2"])
+@pytest.mark.parametrize("fraction", [0.02, 0.15, 0.4, 0.7, 0.9, 0.99])
+@pytest.mark.parametrize("rounding", ["down", "nearest"])
+def test_affinity_segment_tangencies(fan_name, fraction, rounding):
+    """Maxima of the residual below the catalog minimum, where E_fan ~ dV**3."""
+    fan = getattr(FAN, fan_name)
+    q_min = min(fan["flow rate"])
+    E_min = FAN.get_power(fan, q_min)
+    capacity_limit = 3 * E_min / q_min  # tangency reaches q_min at this capacity
+    dT = fraction * capacity_limit / (c_a * rho_a)
+    capacity = c_a * rho_a * dT
+    x_star = (Decimal(capacity) * Decimal(q_min) ** 3 / (3 * Decimal(E_min))).sqrt()
+    load = Decimal(capacity) * x_star - _dec_power(fan, x_star)
+    coil = _round_down(load) if rounding == "down" else float(load)
+    _assert_lowest_tangent(fan, coil, dT, x_star)
+
+
+@pytest.mark.parametrize(
+    ("fan_name", "near"),
+    [
+        ("fan1", 1.6656),
+        ("fan1", 2.0148),
+        ("fan1", 2.3640),
+        ("fan1", 2.7131),
+        ("fan2", 2.4611),
+        ("fan2", 3.0722),
+        ("fan2", 3.6833),
+        ("fan2", 4.2943),
+        ("fan3", 0.3900),
+        ("fan3", 0.8697),
+        ("fan3", 1.3495),
+        ("fan3", 2.5000),
+    ],
+)
+@pytest.mark.parametrize("rounding", ["down", "nearest"])
+def test_fitted_segment_tangencies(fan_name, near, rounding):
+    """Maxima of the residual on the fitted catalog curves (E_fan'' > 0 there)."""
+    fan = getattr(FAN, fan_name)
+    capacity = float(_dec_slope(fan, Decimal(near)))
+    dT = capacity / (c_a * rho_a)
+    capacity = c_a * rho_a * dT  # the float capacity the solver forms
+    x_star = _dec_tangent_flow(fan, capacity, near - 0.05, near + 0.05)
+    load = Decimal(capacity) * x_star - _dec_power(fan, x_star)
+    assert load > 0
+    coil = _round_down(load) if rounding == "down" else float(load)
+    _assert_lowest_tangent(fan, coil, dT, x_star)
+
+
+def test_power_floor_kink_tangency():
+    """The quartic power fit is floored at 0 W; the residual peaks at that kink."""
+    fan = FAN.fan3
+    kink = next(q for q in FAN.monotone_breakpoints(fan, 1.0) if 0.2 < q < 0.21)
+    assert FAN.get_power(fan, kink) == pytest.approx(0.0, abs=1e-9)
+    dT = 50.0 / (c_a * rho_a)
+    capacity = c_a * rho_a * dT
+    x_star = Decimal(kink)
+    coil = _round_down(Decimal(capacity) * x_star - _dec_power(fan, x_star))
+    _assert_lowest_tangent(fan, coil, dT, x_star)
+
+
+@pytest.mark.parametrize("fan_index", [0, 1, 2])
+def test_lowest_flow_matches_an_independent_dense_scan(fan_index):
+    """Random loads and air temperature changes against a 20 001-point scan."""
+    fan = FAN.fan_list[fan_index]
+    q_max = float(max(fan["flow rate"]))
+    grid = np.linspace(0.0, q_max, 20_001)
+    power = np.array([FAN.get_power(fan, q) for q in grid])
+    rng = np.random.default_rng(20261218 + fan_index)
+    solved = rejected = 0
+    for _ in range(80):
+        dT = float(rng.choice([rng.uniform(0.1, 1.5), rng.uniform(1.5, 15.0)]))
+        coil = float(rng.uniform(-30000.0, 30000.0) * rng.choice([1.0, 1e-2]))
+        sign = 1.0 if coil > 0 else -1.0
+        residual = c_a * rho_a * dT * grid - sign * (coil + power)
+        feasible = np.flatnonzero(residual >= 0)
+        try:
+            dV, E_fan = _air_flow_with_fan_heat(fan, coil, dT, "unit")
+        except ValueError:
+            # The scan must agree that no flow balances (up to grid resolution).
+            assert not feasible.size or residual[feasible[0]] <= 1e-6 * max(1.0, abs(coil))
+            rejected += 1
+            continue
+        solved += 1
+        assert feasible.size
+        assert dV <= grid[feasible[0]] + 1e-9 * q_max
+        assert dV >= grid[max(feasible[0] - 1, 0)] - 1e-9 * q_max
+        assert c_a * rho_a * dT * dV == pytest.approx(sign * (coil + E_fan), rel=1e-12, abs=1e-9)
+    assert solved and rejected
