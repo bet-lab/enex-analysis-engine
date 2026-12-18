@@ -1830,6 +1830,20 @@ Those of :data:`COLLECTOR_RANGES` are also range-checked; ``A_stc``,
 ``stc_tilt`` and ``stc_azimuth`` are not read by the TMHP performance
 calculation and are only type-checked."""
 
+COLLECTOR_PERFORMANCE_KEYS: tuple[str, ...] = (
+    "Q_sol_stc",
+    "S_sol_stc",
+    "X_sol_stc",
+    "Q_stc_w_in",
+    "Q_stc_w_out",
+    "Q_stc_pump_w_out",
+    "Q_l_stc",
+    "T_stc_w_out_K",
+    "T_stc_pump_w_out_K",
+    "T_stc_K",
+)
+"""The collector performance values the adapter reads (each checked finite and used as a float)."""
+
 COLLECTOR_RANGES: dict[str, tuple[str, Callable[[float], bool]]] = {
     "A_stc_pipe": ("finite and > 0 m2", lambda v: math.isfinite(v) and v > 0),
     "alpha_stc": ("finite and in (0, 1]", lambda v: 0 < v <= 1),
@@ -1996,19 +2010,31 @@ class _SolarCollectorAdapter:
         return perf["Q_sol_stc"] > 0 and perf["T_stc_w_out_K"] > T_in_K
 
     def _performance(self, ctx: StepContext, T_in_K: float, dV: float) -> dict:
-        """Collector performance while the pump runs at ``dV``.
+        """Collector performance while the pump runs at ``dV``: the values the adapter reads, as floats.
+
+        Only the keys of :data:`COLLECTOR_PERFORMANCE_KEYS` are read and
+        checked; anything else the collector reports (metadata, unread
+        terms) is left alone.
 
         Raises
         ------
         ValueError
-            If a number the collector returns is not a finite real number
-            (``collector performance Q_sol_stc is not finite``).
+            If a read value is missing or is not a finite real number
+            (``collector performance Q_sol_stc is not finite``,
+            ``collector performance lacks T_stc_K``).
         """
         perf: dict = self.collector.calc_performance(ctx.I_DN, ctx.I_dH, T_in_K, ctx.T0_K, dV_stc=dV, is_active=True)
-        for key, value in perf.items():
-            if not (is_real_number(value) and math.isfinite(value)):
-                raise ValueError(f"collector performance {key} is not finite: {value!r} ({type(value).__name__})")
-        return perf
+        out = {}
+        for key in COLLECTOR_PERFORMANCE_KEYS:
+            if key not in perf:
+                raise ValueError(f"collector performance lacks {key}")
+            value = finite_float(perf[key])
+            if value is None:
+                raise ValueError(
+                    f"collector performance {key} is not finite: {perf[key]!r} ({type(perf[key]).__name__})"
+                )
+            out[key] = value
+        return out
 
     def _check_temperature(self, perf: dict) -> None:
         """Reject a collector outlet above the maximum operating temperature.

@@ -267,7 +267,7 @@ class EB_PV_ESS(ElectricBoiler):
 
     def _reset_run_state(self) -> None:
         """Restore the battery to its initial state of charge before a run."""
-        self.ess.SOC_ess = self.ess.SOC_init
+        self.ess.SOC_ess = float(self.ess.SOC_init)
 
     def _save_run_state(self) -> Any:
         """The battery and its state of charge before the run (``None`` for a device that is no battery)."""
@@ -337,7 +337,7 @@ class EB_PV_ESS(ElectricBoiler):
                 "X_l_ctrl [W]": pv_r["X_l_ctrl"],
                 "E_ess_chg [W]": ess_r["E_ess_chg"],
                 "E_ess_dis [W]": ess_r["E_ess_dis"],
-                "SOC_ess [-]": ess_r["SOC_ess"],
+                "SOC_ess [-]": float(ess_r["SOC_ess"]),
                 "X_c_ess [W]": ess_r["X_c_ess"],
                 "X_l_ess [W]": ess_r["X_l_ess"],
                 "E_dc_to_inv [W]": E_dc_to_inv,
