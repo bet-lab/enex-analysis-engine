@@ -62,3 +62,9 @@ def test_gas_boiler_daily_draw_repeats_every_day():
     vol = df["dV_w_serv [m3/s]"].to_numpy().reshape(2, -1).sum(axis=1)
     assert vol[0] > 0
     np.testing.assert_allclose(vol, vol[0])
+
+
+def test_gas_boiler_rejects_period_not_divisible_by_step():
+    """A period that is not a whole number of steps raises instead of truncating."""
+    with pytest.raises(ValueError, match="divisible"):
+        GasBoiler().analyze_dynamic(90, 60, [("00:00", "24:00", 1.0)], [20.0, 20.0])
