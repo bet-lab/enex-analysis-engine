@@ -677,6 +677,19 @@ def test_a_power_that_raises_in_a_step_sample_is_named_like_an_infinite_value(in
     assert not hasattr(heater, "X_eff")
 
 
+def test_an_earlier_infinite_field_is_named_before_a_power_that_raises():
+    """With a 3.2e228 J/(kg K) body and dt = 1e227 s the stored power ``Q_st`` is already inf when ``T_hs**4`` raises.
+    The sample names its first non-finite field in computing order, so ``Q_st`` is reported, not the radiation."""
+    heater = ElectricHeater()
+    for name, value in {"epsilon_hs": 0.0, "E_heater": 1e84, "c": 3.2e228, "dt": 1e227}.items():
+        setattr(heater, name, value)
+    with pytest.raises(
+        ValueError, match=re.escape("ElectricHeater: Q_st = C*V * (T_hb - T_hb_old) / dt = inf is not a finite float64")
+    ):
+        heater.system_update()
+    _assert_complete_samples(heater, 0)
+
+
 @pytest.mark.parametrize("name", ["T0", "T_mr"])
 def test_a_room_radiation_whose_power_raises_is_named_before_the_first_step(name):
     """``Q_rad_rs`` is computed once before the march; at 1e100 °C its fourth power raised ``OverflowError`` and the

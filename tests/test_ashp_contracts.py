@@ -950,13 +950,20 @@ def test_an_air_exergy_that_overflows_is_named_and_a_rerun_keeps_no_x_eff():
             "X_out_ext = X_a_ext_out - X_a_ext_in = inf",
         ),
         (AirSourceHeatPump_heating, 1e-9, {"indoor-unit outlet": 1e300}, "X_eff = X_out / X_in = inf"),
+        (
+            AirSourceHeatPump_cooling,
+            6000.0,
+            {"indoor-unit inlet": math.inf},
+            "X_a_int_in = c_a*rho_a*dV_int*T0_K*(x - log1p(x)) at T_a_int_in = inf",
+        ),
     ],
-    ids=["indoor product", "outdoor product", "efficiency"],
+    ids=["indoor product", "outdoor product", "efficiency", "air exergy itself"],
 )
 def test_an_exergy_result_that_is_not_finite_is_named_before_the_run_succeeds(monkeypatch, cls, load, exergies, named):
     """Finite air exergies can still combine past float64 (differences of two near 1.8e308 W, or a 1e300 W product
     over the 3e-10 W input of a 1e-9 W load).  The first result that is not finite is named, and the run publishes no
-    exergy term, ``X_eff`` or balance."""
+    exergy term, ``X_eff`` or balance.  The air exergies are checked again with the results, so an infinite one that
+    passes its own evaluation is still named as itself."""
     import enex_analysis.enex_engine as module
 
     evaluate = module._air_exergy
@@ -1055,14 +1062,25 @@ def test_an_outdoor_load_beyond_the_fan_catalog_is_rejected_although_its_bound_o
     [(4e304, 3.4236978373438935), (6e304, 2.282465224895929)],
     ids=["offsets 4e304 K", "offsets 6e304 K"],
 )
-def test_an_outdoor_load_near_the_float64_limit_meets_an_independently_scaled_bound(dT_a_ext, flow):
+def test_an_outdoor_load_near_the_float64_limit_meets_an_independently_scaled_bound(monkeypatch, dT_a_ext, flow):
     """With offsets of 4e304 and 4.4e304 K the same 1.686e308 W load needs about 3.4237 m3/s; the inf bound accepted
     0.8 m3/s, 1.26e308 W short.  The air at 5 m3/s carries 2.4e308 W (3.6e308 W at 6e304 K), beyond float64, so that
     bracket end is narrowed to a finite residual before Brent's method.  The flow meets the bound
     ``16*eps*(|Q_coil| + E_fan + c_a*rho_a*dT*dV)`` computed exactly (60-digit Decimal), it is the load over the air
-    capacity, and every published value is finite."""
+    capacity, and every published value is finite.  Brent's method is given finite residuals at both ends."""
+    import enex_analysis.enex_engine as module
+
+    solve = module.brentq
+    ends = []
+
+    def recording(f, a, b, **kwargs):
+        ends.append((f(a), f(b)))
+        return solve(f, a, b, **kwargs)
+
+    monkeypatch.setattr(module, "brentq", recording)
     model = _model(AirSourceHeatPump_cooling, {"COP_ref": 4.2e-305, "dT_a_ext": dT_a_ext, "dT_r_ext": 1.1 * dT_a_ext})
     model.system_update()
+    assert ends and all(math.isfinite(end) for pair in ends for end in pair), ends
     capacity = c_a * rho_a * model.dT_a_ext
     assert model.Q_r_ext == 1.6860000000000003e308
     assert model.dV_ext == pytest.approx(model.Q_r_ext / capacity, rel=1e-12)
