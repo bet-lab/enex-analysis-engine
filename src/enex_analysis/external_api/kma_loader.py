@@ -39,7 +39,9 @@ CACHE_DIR = Path("00_data/.api_cache")
 # us/ms/s were measured as if in ns) and a fixed-offset index; they are never read.
 # v5: files written by v4 may hold non-finite readings reported as observed, and frames
 # built after a row with a missing or off-grid time was dropped; they are never read.
-CACHE_VERSION = "v5"
+# v6: files written by v5 may hold a partial answer cached as complete, boolean readings
+# counted as values, or (NIER) a row with a blank hour read as midnight; they are never read.
+CACHE_VERSION = "v6"
 PAGE_SIZE = 999
 REQUEST_TIMEOUT_S = 30
 URL = "https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList"
