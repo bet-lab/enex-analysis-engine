@@ -7,9 +7,9 @@
    .. rubric:: Functions
 
    .. autosummary::
-   
+
       calc_node_UA_arr
-   
+
    .. rubric:: Classes
 
    .. autosummary::
