@@ -184,10 +184,11 @@ position instead of being dropped. A message lists at most five rows and counts
 the rest (``..., row 4 (2023-12-31) and 1 more``); a row outside the requested
 days is shown with its local date, and an off-hour KMA time with all its
 fractional seconds, for example ``01:00:00.500``. A time also cannot be read
-when it lies outside the nanosecond range of pandas (1677-09-21 to 2262-04-11)
-either in UTC or as an Asia/Seoul wall-clock time; this is checked with exact
-integer arithmetic before pandas converts it, so no date is wrapped to the
-other end of the range. A local time that does not exist or is ambiguous at the
+when it lies outside the nanosecond range of pandas (1677-09-21
+00:12:43.145224193 to 2262-04-11 23:47:16.854775807) as written, in UTC or as
+an Asia/Seoul wall-clock time; this is checked with exact integer arithmetic
+before pandas converts it, so no date is wrapped to the other end of the range
+and pandas 2 and 3 refuse the same rows. A local time that does not exist or is ambiguous at the
 1987–1988 daylight-saving changes (``1987-05-10 02:30``, ``1987-10-11 02:00``)
 raises ``ValueError`` naming the row position with that local time. KMA hours
 are placed on an hourly grid counted from the earliest row; a KMA time on the

@@ -2115,8 +2115,18 @@ def test_kma_v8_and_nier_v10_caches_are_not_reused(kma_http, nier_http, tmp_path
         "2262-04-11 23:00Z",
         "1677-09-21 01:00",
         "1677-09-21 01:00+09:00",
+        "1677-09-21 00:00-09:00",
+        "1677-09-21 00:12:43.145224192Z",
     ],
-    ids=["utc-past-the-end-by-ns", "utc-past-the-end", "seoul-past-the-end", "local-before-the-start", "utc-before"],
+    ids=[
+        "utc-past-the-end-by-ns",
+        "utc-past-the-end",
+        "seoul-past-the-end",
+        "local-before-the-start",
+        "utc-before",
+        "written-before-the-start",
+        "one-ns-before-the-start",
+    ],
 )
 def test_time_outside_the_nanosecond_range_is_an_unreadable_row_on_both_pandas(service, tmp_path, stamp):
     """A time whose UTC instant or Seoul wall clock leaves the pandas range is refused naming row 0, never wrapped.
@@ -2126,7 +2136,10 @@ def test_time_outside_the_nanosecond_range_is_an_unreadable_row_on_both_pandas(s
     the UTC conversion; the range check after it passed, and the reading was
     returned and cached under 1677. ``2262-04-11 23:00Z`` and
     ``1677-09-21 01:00`` raised ``OutOfBoundsDatetime`` without a row on
-    pandas 3. The range is now checked with integers before any conversion.
+    pandas 3. ``1677-09-21 00:00-09:00`` is 09:00 UTC, inside the range, but
+    is written before it: pandas 2 reads it as no time and pandas 3 as
+    09:00 UTC, so it is refused on both. The range is now checked with
+    integers before any conversion.
     """
     name, load, page, install = service
     http = install([page(time_rows(name, [stamp]), total=1)], strict=True)
@@ -2137,10 +2150,23 @@ def test_time_outside_the_nanosecond_range_is_an_unreadable_row_on_both_pandas(s
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("stamp", ["1677-09-22 00:00", "2262-04-10 00:00", "2262-04-11 08:00+09:00"])
+@pytest.mark.parametrize(
+    "stamp", ["1677-09-22 00:00", "2262-04-10 00:00", "2262-04-11 08:00+09:00", "1677-09-21 00:12:43.145224193Z"]
+)
 def test_times_inside_the_nanosecond_range_near_its_ends_still_load(service, stamp):
-    """The range check refuses only what pandas cannot hold: a day inside either end loads and caches."""
+    """The range check refuses only what pandas cannot hold: a day inside either end loads and caches.
+
+    ``1677-09-21 00:12:43.145224193Z`` is the first instant pandas holds
+    (``Timestamp.min``); KMA refuses it only because it is not on the hour
+    (08:40:35 local in pandas 3, 08:40:43 in pandas 2, whose Seoul local mean
+    time is +08:28).
+    """
     name, load, page, install = service
+    if name == "kma" and stamp.endswith("Z"):
+        install([page(time_rows(name, [stamp]))])
+        with pytest.raises(ValueError, match=r"not on the hour at row 0 \(1677-09-21T08:40:\d\d\.145224193"):
+            load(stamp[:10], stamp[:10])
+        return
     install([page(time_rows(name, [stamp]))])
     fresh = load(stamp[:10], stamp[:10])
     cached = load(stamp[:10], stamp[:10])
