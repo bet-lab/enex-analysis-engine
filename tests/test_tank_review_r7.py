@@ -248,6 +248,21 @@ def test_a_failing_lamp_leaves_the_collector_as_it_was():
     assert type(lamp.lamp_watts) is np.float32
 
 
+def test_a_failing_configuration_keeps_a_lamp_adapters_last_accepted_schedule():
+    """An adapter given by the user is re-checked at every configuration check and rebuilds its switching
+    schedule; when a later device fails, the adapter must keep the schedule of the accepted configuration."""
+    lamp = UVLamp(lamp_watts=100.0, period_sec=HOUR, exposure_sec=600.0, num_switching=1)
+    adapter = dc.UVLampAdapter(lamp)
+    m = EB_STC_tank(stc=SolarThermalCollector(), subsystems={"uv": adapter}, **_kw())
+    accepted = adapter._schedule
+    lamp.lamp_watts = np.float32(200.0)
+    m.subsystems = {"uv": adapter, "bad": UVLamp(lamp_watts=-1.0, period_sec=HOUR, exposure_sec=600.0)}
+    with pytest.raises(ValueError, match="lamp_watts"):
+        m.validate_configuration()
+    assert adapter._schedule is accepted
+    assert type(lamp.lamp_watts) is np.float32
+
+
 def test_a_direct_boiler_range_failure_leaves_its_numbers_as_they_were():
     g = GasBoiler()
     g.T_sup_w, g.eta_comb = np.float32(10.0), np.float32(1.5)
