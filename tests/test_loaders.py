@@ -863,3 +863,40 @@ def test_column_of_only_booleans_is_entirely_missing(nier_http, tmp_path):
     with pytest.raises(ValueError, match="NaN"):
         nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
     assert list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------------------------------- cache precision
+
+
+def test_nier_subsecond_times_survive_the_cache_round_trip(nier_http, monkeypatch):
+    """Times with and without fractional seconds are written and read back unchanged.
+
+    pandas 2.2 writes 00:00:00 without a fraction and 00:01:00.500000 with one;
+    reading the file back inferred one format from the first row and failed.
+    """
+    rows = [{"msrDate": "2024-01-01 00:00:00.000", "M38": "1"}, {"msrDate": "2024-01-01 00:01:00.500", "M38": "2"}]
+    http = nier_http([nier_page(rows)])
+    first = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    monkeypatch.setattr(nier_loader.requests, "get", lambda *a, **k: pytest.fail("cache must be used"))
+    second = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert len(http.calls) == 1
+    assert_same_frame(second, first)
+    assert second.index[1] == pd.Timestamp("2024-01-01 00:01:00.500", tz="Asia/Seoul")
+    assert second["Ts_C"].tolist() == [1.0, 2.0]
+
+
+def test_cache_reader_accepts_mixed_fractional_second_text(tmp_path):
+    """The cache reader parses each ISO 8601 time on its own, whatever the first row looks like."""
+    from enex_analysis.external_api._quality import read_cached_frame
+
+    path = tmp_path / "cache.csv"
+    path.write_text(
+        "datetime,Ts_C,Ts_missing\n"
+        "2024-01-01 00:00:00+09:00,1.0,False\n"
+        "2024-01-01 00:01:00.500000+09:00,2.0,True\n"
+        "2024-01-01 00:02:00.25+09:00,3.0,False\n"
+    )
+    frame = read_cached_frame(path, "Asia/Seoul", ("Ts_missing",))
+    assert [t.microsecond for t in frame.index] == [0, 500000, 250000]
+    assert str(frame.index.dtype) == "datetime64[ns, Asia/Seoul]"
+    assert frame["Ts_missing"].tolist() == [False, True, False]

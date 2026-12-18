@@ -129,13 +129,17 @@ def finite_readings(values: pd.Series) -> pd.Series:
 def read_cached_frame(path, timezone: str, flag_columns) -> pd.DataFrame:
     """Read a loader cache file back into the frame that was written.
 
-    The ``datetime`` index is parsed through UTC and converted to ``timezone``,
-    so it has the original dtype, zone and instants even when the file holds
+    The ``datetime`` index is parsed as ISO 8601 entry by entry (times with
+    and without fractional seconds may alternate) through UTC and converted to
+    ``timezone``, so it has the original dtype, zone and instants even when the file holds
     rows on both sides of a daylight-saving change (mixed offsets). Columns in
     ``flag_columns`` are restored to ``bool``. Reads ``path`` only.
     """
     cached = pd.read_csv(path, index_col="datetime")
-    index = pd.DatetimeIndex(pd.to_datetime(cached.index, utc=True)).tz_convert(timezone).as_unit("ns")
+    # ISO 8601 per entry: pandas 2.2 writes 00:00:00 without a fraction and 00:01:00.5 with one,
+    # and inferring a single format from the first row would reject the second.
+    index = pd.DatetimeIndex(pd.to_datetime(cached.index, format="ISO8601", utc=True))
+    index = index.tz_convert(timezone).as_unit("ns")
     cached.index = index.rename("datetime")
     return cached.astype({c: bool for c in flag_columns if c in cached.columns})
 
