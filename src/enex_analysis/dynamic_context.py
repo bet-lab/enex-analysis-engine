@@ -1033,22 +1033,33 @@ def tank_core_exergy(df: pd.DataFrame, tank_wall_C: float, V_full: float) -> pd.
 
 
 def aggregate_subsystem_exergy(
-    df: pd.DataFrame, subsystems: dict, T0_K: pd.Series, reserved: frozenset[str] = frozenset()
+    df: pd.DataFrame,
+    subsystems: dict,
+    T0_K: pd.Series,
+    reserved: frozenset[str] = frozenset(),
+    result_owners: dict[str, str] | None = None,
+    exergy_owners: dict[str, str] | None = None,
 ) -> tuple[pd.Series, pd.Series, pd.Series]:
     """Merge subsystem exergy columns into ``df`` and sum their ledger contributions.
 
+    ``result_owners`` maps each result column a subsystem reported from
+    ``assemble_results`` to that subsystem's name.
+
     Result: ``(X_tot_add, X_in_tank_add, X_out_tank_add)`` as Series [W].
-    Effects: subsystem columns are written into ``df``.
+    Effects: subsystem columns are written into ``df``; ``exergy_owners``
+    (if given) receives ``{exergy column: subsystem name}``.
 
     Raises
     ------
     ValueError
         If a subsystem without its own exergy model reports heat different from
         its electricity (the default in-tank electrical-load rule cannot apply),
-        if a subsystem exergy column is one of the host's ``reserved`` columns,
-        or if two subsystems report the same exergy column (one would
-        silently replace the other).
+        if a subsystem exergy column is one of the host's ``reserved`` columns
+        or a result column of any subsystem (``result_owners``), or if two
+        subsystems report the same exergy column (one would silently replace
+        the other).
     """
+    result_owners = result_owners or {}
     zero = pd.Series(0.0, index=df.index)
     tot, xin, xout = zero.copy(), zero.copy(), zero.copy()
     written: dict[str, str] = {}
@@ -1070,6 +1081,12 @@ def aggregate_subsystem_exergy(
                 f"subsystem {name!r} reports exergy columns {shadow} that are reserved for the host model; "
                 "give the subsystem its own column names"
             )
+        overwrite = sorted(c for c in ex.columns if c in result_owners)
+        if overwrite:
+            raise ValueError(
+                f"subsystem {name!r} reports exergy columns {overwrite} that would overwrite the result column "
+                f"of subsystem {result_owners[overwrite[0]]!r}; give the exergy columns their own names"
+            )
         clash = sorted(c for c in ex.columns if c in written)
         if clash:
             raise ValueError(
@@ -1082,6 +1099,8 @@ def aggregate_subsystem_exergy(
         tot = tot + ex.X_tot_add
         xin = xin + ex.X_in_tank_add
         xout = xout + ex.X_out_tank_add
+    if exergy_owners is not None:
+        exergy_owners.update(written)
     return tot, xin, xout
 
 
@@ -1853,12 +1872,54 @@ class StorageTankModel:
         return frozenset(names)
 
     def _aggregation_rules(self) -> dict:
-        """Aggregation rules of the core, the model and its subsystems (see :func:`aggregate_pieces`)."""
+        """Aggregation rules of the core, the model and its subsystems (see :func:`aggregate_pieces`).
+
+        A subsystem's ``aggregation`` may only set rules for its own columns.
+
+        Raises
+        ------
+        ValueError
+            If a subsystem sets the rule of a host column, of a column another
+            subsystem reports (result or exergy column, as far as known from
+            the current run), or of a column another subsystem also sets.
+        """
         rules = dict(CORE_AGGREGATION)
         rules.update(self._AGGREGATION)
-        for sub in self._subsystems.values():
-            rules.update(getattr(sub, "aggregation", None) or {})
+        host = self._host_columns() | set(rules)
+        reported = {**getattr(self, "_result_owners", {}), **getattr(self, "_exergy_owners", {})}
+        setter: dict[str, str] = {}
+        for name, sub in self._subsystems.items():
+            sub_rules = getattr(sub, "aggregation", None) or {}
+            for col in sub_rules:
+                if col in host:
+                    raise ValueError(
+                        f"subsystem {name!r} sets the aggregation of the host column {col!r}; "
+                        "a subsystem may only set rules for its own columns"
+                    )
+                other = setter.get(col) or reported.get(col)
+                if other is not None and other != name:
+                    raise ValueError(
+                        f"subsystem {name!r} sets the aggregation of column {col!r}, which belongs to "
+                        f"subsystem {other!r}; a subsystem may only set rules for its own columns"
+                    )
+                setter[col] = name
+            rules.update(sub_rules)
         return rules
+
+    def _subsystem_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> tuple[pd.Series, pd.Series, pd.Series]:
+        """:func:`aggregate_subsystem_exergy` with the host's reserved columns and the run's column owners.
+
+        Effects: records the exergy column owners for :meth:`_aggregation_rules`.
+        """
+        self._exergy_owners: dict[str, str] = {}
+        return aggregate_subsystem_exergy(
+            df,
+            self._subsystems,
+            T0_K,
+            self._host_columns(),
+            getattr(self, "_result_owners", {}),
+            self._exergy_owners,
+        )
 
     # -- hooks --------------------------------------------------------------
 
@@ -1979,6 +2040,9 @@ class StorageTankModel:
         Effects: sets ``self.pieces`` (see :meth:`_simulate` for the rest).
         Raises as :meth:`_simulate` and :meth:`postprocess_exergy`.
         """
+        self._result_owners: dict[str, str] = {}
+        self._exergy_owners = {}
+        self._aggregation_rules()  # host-column and duplicate rules fail before the run
         raw = self._simulate(simulation_period_sec, dt_s, *args, **kwargs)
         pieces = self._ratio_columns(self._postprocess(raw))
         self.pieces = pieces
@@ -2216,14 +2280,16 @@ class StorageTankModel:
                         f"subsystem {name!r} reports result columns {shadow} that are reserved for the host "
                         "model; give the subsystem its own column names"
                     )
-                clash = sorted(c for c in cols if c in written)
+                owners = {**self._result_owners, **written}
+                clash = sorted(c for c in cols if owners.get(c, name) != name)
                 if clash:
                     raise ValueError(
-                        f"subsystems {written[clash[0]]!r} and {name!r} both report {clash}; "
+                        f"subsystems {owners[clash[0]]!r} and {name!r} both report {clash}; "
                         "give each subsystem distinct result columns"
                     )
                 written.update(dict.fromkeys(cols, name))
                 row.update(cols)
+        self._result_owners.update(written)
         row = self._augment_results(row, ctx, state)
         row["_is_refilling"] = is_refilling
         return row, state, is_on

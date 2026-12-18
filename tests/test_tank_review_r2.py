@@ -317,6 +317,81 @@ def test_subsystem_exergy_column_that_shadows_a_host_column_is_rejected(column):
         model.analyze_dynamic(60, 60, 45.0, [], [20.0])
 
 
+class _Rule(_Column):
+    """Custom subsystem reporting one column and an aggregation rule of its choice."""
+
+    def __init__(self, column: str, aggregation: dict) -> None:
+        self.column, self.aggregation = column, aggregation
+
+
+SPLIT_RUN = (HOUR, HOUR, 45.0, [("00:10", "00:20", 1.0)], [20.0])
+
+
+@pytest.mark.parametrize("rule", [{"dt [s]": "first"}, {"T_tank_w [°C]": "mean"}, {"E_heater [W]": "last"}])
+def test_subsystem_aggregation_of_a_host_column_is_rejected(rule):
+    """A subsystem may not change how the host's columns are aggregated (dt would become 3,000 s)."""
+    model = ElectricBoiler(**BASE, subsystems={"c": _Rule("x [-]", rule)})
+    with pytest.raises(ValueError, match="aggregation"):
+        model.analyze_dynamic(*SPLIT_RUN)
+
+
+def test_subsystem_aggregation_of_another_subsystems_column_is_rejected():
+    """Subsystem b may not set the rule of the column that subsystem a reports."""
+    model = ElectricBoiler(**BASE, subsystems={"a": _Rule("x [-]", {}), "b": _Rule("y [-]", {"x [-]": "first"})})
+    with pytest.raises(ValueError, match="aggregation"):
+        model.analyze_dynamic(*SPLIT_RUN)
+
+
+def test_two_subsystem_aggregations_of_one_column_are_rejected():
+    model = ElectricBoiler(
+        **BASE, subsystems={"a": _Rule("x [-]", {"z [-]": "last"}), "b": _Rule("y [-]", {"z [-]": "first"})}
+    )
+    with pytest.raises(ValueError, match="aggregation"):
+        model.analyze_dynamic(*SPLIT_RUN)
+
+
+def test_subsystem_aggregation_of_its_own_column_is_used():
+    """A subsystem's rule for its own column applies to split steps."""
+    model = ElectricBoiler(**BASE, subsystems={"a": _Rule("x [-]", {"x [-]": "sum"})})
+    df = model.analyze_dynamic(*SPLIT_RUN)
+    assert df["n_pieces [-]"].iloc[0] == 3
+    assert df["x [-]"].iloc[0] == 3.0
+
+
+def test_subsystem_exergy_column_that_overwrites_another_subsystems_result_is_rejected():
+    """b's exergy column must not replace the result column a reported (1 silently became 2)."""
+    model = ElectricBoiler(**BASE, subsystems={"a": _Column("X_custom [W]"), "b": _Exergy("X_custom [W]", 2.0)})
+    with pytest.raises(ValueError, match="result column"):
+        model.analyze_dynamic(60, 60, 45.0, [], [20.0])
+
+
+def test_subsystem_exergy_column_that_overwrites_its_own_result_is_rejected():
+    class _Both(_Exergy):
+        def assemble_results(self, ctx, ctrl, state, T):
+            return {self.column: 1.0}
+
+    model = ElectricBoiler(**BASE, subsystems={"a": _Both("X_custom [W]", 2.0)})
+    with pytest.raises(ValueError, match="result column"):
+        model.analyze_dynamic(60, 60, 45.0, [], [20.0])
+
+
+class _When(_Column):
+    """Reports its column only in pieces starting before or after ``t_split``."""
+
+    def __init__(self, column: str, early: bool) -> None:
+        self.column, self.early = column, early
+
+    def assemble_results(self, ctx, ctrl, state, T):
+        return {self.column: 1.0} if (ctx.current_time_s < 60) == self.early else {}
+
+
+def test_two_subsystems_reporting_one_column_in_different_steps_are_rejected():
+    """A column written by a in step 1 and by b in step 2 would mix two devices in one column."""
+    model = ElectricBoiler(**BASE, subsystems={"a": _When("x [-]", True), "b": _When("x [-]", False)})
+    with pytest.raises(ValueError, match="both report"):
+        model.analyze_dynamic(120, 60, 45.0, [], [20.0, 20.0])
+
+
 # ------------------------------------------- S6 steady post-processing rule
 
 
