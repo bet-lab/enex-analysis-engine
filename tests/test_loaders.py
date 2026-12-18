@@ -2344,6 +2344,16 @@ def test_nier_time_outside_the_window_names_the_fields_of_the_scheme(nier_http, 
     assert list(tmp_path.iterdir()) == []
 
 
+def test_supported_window_is_defined_for_asia_seoul_only():
+    """The window's wall-clock bounds are Seoul's; another zone is refused rather than checked with them."""
+    from enex_analysis.external_api._quality import measurement_instants, to_local_index
+
+    with pytest.raises(ValueError, match="supported window is defined for Asia/Seoul, not UTC"):
+        to_local_index(["2024-01-01 00:00"], "UTC", "a field")
+    with pytest.raises(ValueError, match="supported window is defined for Asia/Seoul, not UTC"):
+        measurement_instants(["2024-01-01 00:00"], "UTC")
+
+
 def test_kma_v9_and_nier_v11_caches_are_not_reused(kma_http, nier_http, tmp_path):
     """KMA v9 and NIER v11 files may hold a pre-1908 time placed by another time-zone database; never read."""
     (tmp_path / "kma_v9_108_2024-01-01_2024-01-01_gap3.0_nopos.csv").write_text(
