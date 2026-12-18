@@ -774,3 +774,14 @@ def test_non_finite_lower_diagonal_is_rejected_by_name():
     """A used NaN in a is a bad argument, not a row whose sum overflows."""
     with pytest.raises(ValueError, match="TDMA argument a contains non-finite coefficients"):
         TDMA([np.nan], [1.0, 1.0], [0.0], [1.0, 1.0])
+
+
+def test_an_integer_too_long_to_display_is_refused_by_name():
+    """10**5000 exceeds Python's int-to-str digit limit: the message names ``b`` and the size in bits."""
+    limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)  # CPython's default, whatever the environment set
+    try:
+        with pytest.raises(ValueError, match=r"argument b holds an integer of 16610 bits \(too long to display\)"):
+            TDMA([], [10**5000], [], [1.0])
+    finally:
+        sys.set_int_max_str_digits(limit)

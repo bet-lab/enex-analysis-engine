@@ -1121,6 +1121,8 @@ STORAGE_TANK |= {"h_w": 1e-104, "h_o": 1e-104}
         pytest.param(1, STORAGE_TANK, 1e25, "0.0", "1.31507e-324", id="rounds-to-zero"),
         # Formerly 525.90 K instead of 499.30 K.
         pytest.param(1, STORAGE_TANK, 1e24, "1.5e-323", "1.31507e-323", id="rounds-to-subnormal"),
+        # Every node is checked, not only a single one.
+        pytest.param(2, STORAGE_TANK, 1e25, "0.0", "6.57535e-325", id="two-nodes-round-to-zero"),
         pytest.param(2, {}, 5e-324, "inf", "5.32347e+328", id="overflows"),
     ],
 )
@@ -1137,6 +1139,33 @@ def test_storage_coefficient_that_is_not_a_normal_float_is_refused(n, overrides,
     assert f"C*V = {capacity!r} J/K and dt = {dt!r} s" in message
     assert "positive normal float" in message
     assert not hasattr(tank, "K_eff")  # nothing cached by the failed step
+
+
+@pytest.mark.parametrize("where", ["T", "T0"])
+def test_an_integer_too_long_to_display_is_refused_by_name(where):
+    """10**4500 exceeds Python's int-to-str digit limit: the message still names the argument."""
+    huge = 10**4500
+    T, T0 = ([huge], 290.0) if where == "T" else ([300.0], huge)
+    limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)  # CPython's default, whatever the environment set
+    try:
+        with pytest.raises(ValueError, match=rf"^{where} .*an integer of 14949 bits \(too long to display\)"):
+            make_tank(1).update_tank_temp(T, 600.0, 290.0, 0.0, 290.0, T0)
+    finally:
+        sys.set_int_max_str_digits(limit)
+
+
+def test_refused_step_after_a_successful_one_keeps_the_cached_state():
+    """A step refused for its storage coefficient leaves T0, G_use, G_loop, k_eff and K_eff of the last good step."""
+    tank = make_tank(1, **STORAGE_TANK)
+    tank.update_tank_temp([300.0], 3600.0, 290.0, 0.0, 290.0, 280.0)
+    names = ("T0", "G_use", "G_loop", "k_eff", "K_eff")
+    cached = {name: np.copy(getattr(tank, name)) for name in names}
+    with pytest.raises(ValueError, match=r"storage coefficient C\*V/dt of node 1"):
+        tank.update_tank_temp([300.0], 1e25, 290.0, 1e-310, 290.0, 290.0)
+    for name in names:
+        np.testing.assert_array_equal(getattr(tank, name), cached[name], err_msg=name)
+    assert tank.T0 == 280.0
 
 
 def test_storage_coefficient_at_the_smallest_normal_float_matches_the_one_node_closed_form():
@@ -1408,6 +1437,30 @@ def test_mixed_pairs_keep_their_own_conduction_coefficients_when_one_overflows()
     a, b = (Fraction(x) for x in K)
     x = solve_exactly([-a, -b], [cap + a, cap + a + b, cap + b], [-a, -b], [cap * Fraction(t) for t in T])
     np.testing.assert_allclose(float(x[1]), 1.5458666582e19, rtol=1e-10)
+    np.testing.assert_allclose(T_next, [float(v) for v in x], rtol=1e-14)
+
+
+def test_mixed_pairs_in_descending_order_keep_their_own_conduction_coefficients():
+    """T = [300, 1e26, 1e26] K: now pair (1, 2) takes the exact quotient and pair (2, 3) the floating K.
+
+    The coefficients must stay with their pairs in this order too: with the
+    pairs sorted by coefficient the top node stayed at 300 K instead of rising
+    to 1.5459e19 K.
+    """
+    tank = make_tank(3, H=3e90, r0=2e105, x_shell=0.0, x_ins=0.0)
+    tank.UA = np.zeros(3)
+    T, dt = [300.0, 1e26, 1e26], 1e80
+    k = correlation(stored_rayleigh(tank, T[0], T[1]), stable=False)
+    K = [float(Fraction(k) * Fraction(tank.A) / Fraction(tank.dh)), k_w * tank.A / tank.dh]
+    np.testing.assert_allclose(K, [8.1316982135e220, 7.6152205923e120], rtol=1e-10)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        T_next = tank.update_tank_temp(T, dt, 300.0, 0.0, 300.0, 300.0)
+    assert tank.K_eff.tolist() == K
+    cap = Fraction(rho_w * c_w) * Fraction(math.pi) * Fraction(2e105) ** 2 * Fraction(3e90) / 3 / Fraction(dt)
+    a, b = (Fraction(x) for x in K)
+    x = solve_exactly([-a, -b], [cap + a, cap + a + b, cap + b], [-a, -b], [cap * Fraction(t) for t in T])
+    np.testing.assert_allclose(float(x[0]), 1.5458666582e19, rtol=1e-10)
     np.testing.assert_allclose(T_next, [float(v) for v in x], rtol=1e-14)
 
 
