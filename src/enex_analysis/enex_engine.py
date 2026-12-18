@@ -154,9 +154,16 @@ def _correlation_cop(hp, mode):
     * the refrigerant temperatures give no lift, i.e. the hot-side refrigerant
       (indoor in heating, outdoor in cooling) is not warmer than the cold-side
       one, so the Carnot COP ``T_r_int / lift`` is undefined;
-    * COP above the Carnot COP between the two refrigerant temperatures
-      (``COP`` equal to it is accepted: a reversible refrigerant loop).
-      Above it the refrigerant loop would destroy negative exergy.
+    * COP above the exact Carnot COP ``T_r_int_K / lift`` of the inputs: the
+      lift and the indoor refrigerant's kelvin value are the exact sums of the
+      inputs (with the constant 273.15 of ``C2K``), and ``COP * lift >
+      T_r_int_K`` is decided on exact rationals, without rounding the quotient
+      (a COP at or below it is accepted; equal to it is a reversible
+      refrigerant loop).  Above it the refrigerant loop would destroy negative
+      exergy.  The rounded quotient admitted COPs above the limit where it is
+      subnormal: cooling a room at -273.1499999999999 °C with ``T0 = 1.7e308``
+      °C has an exact limit of 3.3437e-322, which rounds to the stored COP
+      3.36e-322 (0.48% above it), and ran at ``X_eff = 1.00476``.
     """
     inputs = f"T0={hp.T0} °C, T_a_room={hp.T_a_room} °C, Q_r_int={hp.Q_r_int} W, Q_r_max={hp.Q_r_max} W" + (
         f", COP_ref={hp.COP_ref}" if mode == "cooling" else ""
@@ -210,13 +217,44 @@ def _correlation_cop(hp, mode):
             f"{type(hp).__name__}: no {mode} temperature lift between refrigerant temperatures "
             f"{hp.T_r_int} °C (indoor) and {hp.T_r_ext} °C (outdoor); the Carnot COP is undefined at {inputs}"
         )
-    cop_carnot = hp.T_r_int_K / lift
-    if cop > cop_carnot:
+    # The Carnot COP T_r_int_K/lift, compared without rounding: the quotient rounds, and where it is subnormal it
+    # rounds by up to half the subnormal spacing (an exact limit of 3.3437e-322 rounds to 3.36e-322, 0.48% above it,
+    # and one of 2.53e-324 to 4.94e-324).  The lift and the indoor refrigerant's kelvin value are the exact sums of
+    # the inputs (with the constant 273.15 of C2K), so COP*lift > T_r_int_K is decided on exact rationals: integers
+    # in units of 2**-1074, the spacing every finite float64 is a multiple of.
+    lift_exact = _scaled_exact_sum(
+        (hp.T_a_room, -hp.T0, hp.dT_r_int, hp.dT_r_ext)
+        if mode == "heating"
+        else (hp.T0, -hp.T_a_room, hp.dT_r_int, hp.dT_r_ext)
+    )
+    base, signed = _signed_offset(hp, "T_r_int")
+    kelvin_exact = _scaled_exact_sum((getattr(hp, base), signed, _KELVIN_OFFSET))
+    if _scaled_exact_sum((cop,)) * lift_exact > kelvin_exact << _SUBNORMAL_EXPONENT:
+        try:
+            limit = kelvin_exact / lift_exact
+        except OverflowError:
+            limit = math.inf
         raise ValueError(
-            f"{type(hp).__name__}: {mode} COP {cop:.6g} exceeds the Carnot limit {cop_carnot:.6g} between "
-            f"refrigerant temperatures {hp.T_r_int} °C and {hp.T_r_ext} °C at {inputs}."
+            f"{type(hp).__name__}: {mode} COP {cop!r} exceeds the Carnot limit T_r_int_K/lift = {limit!r} (the exact "
+            f"quotient of the inputs' refrigerant kelvin value {hp.T_r_int_K!r} K and lift {lift!r} K, rounded to "
+            f"float64; the comparison COP*lift > T_r_int_K is exact) between refrigerant temperatures {hp.T_r_int} °C "
+            f"and {hp.T_r_ext} °C at {inputs}."
         )
     return cop
+
+
+# Every finite float64 is an integer multiple of 2**-1074, the smallest subnormal.
+_SUBNORMAL_EXPONENT = 1074
+
+
+def _scaled_exact_sum(terms):
+    """The exact sum of float ``terms`` times 2**1074, an :class:`int` (no rounding: each float is an integer
+    multiple of 2**-1074, and :meth:`float.as_integer_ratio` gives its denominator as a power of two)."""
+    total = 0
+    for value in terms:
+        top, bottom = value.as_integer_ratio()
+        total += top << (_SUBNORMAL_EXPONENT - bottom.bit_length() + 1)
+    return total
 
 
 # Relative tolerance factor of the air-flow energy balance, in units of the

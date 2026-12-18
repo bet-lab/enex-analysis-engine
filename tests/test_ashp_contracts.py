@@ -8,6 +8,7 @@ pin idempotency and outdoor-temperature consistency.
 import math
 import re
 from decimal import Decimal, getcontext, localcontext
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -382,25 +383,45 @@ def test_heating_cop_exactly_one_is_accepted(monkeypatch):
     _assert_cop_one_heating(_solved(AirSourceHeatPump_heating))
 
 
+def _exact_carnot(model: Any) -> Fraction:
+    """The exact Carnot COP of the inputs: the indoor refrigerant's kelvin value over the lift, each the exact sum of
+    the inputs (with the float64 constant 273.15 of ``C2K``)."""
+    heating = isinstance(model, AirSourceHeatPump_heating)
+    room, T0 = Fraction(model.T_a_room), Fraction(model.T0)
+    offset = Fraction(model.dT_r_int) if heating else -Fraction(model.dT_r_int)
+    lift = (room - T0 if heating else T0 - room) + Fraction(model.dT_r_int) + Fraction(model.dT_r_ext)
+    return (room + offset + Fraction(273.15)) / lift
+
+
 @pytest.mark.parametrize("cls", MODELS)
-def test_cop_equal_to_the_carnot_limit_is_accepted(cls, monkeypatch):
-    """A reversible refrigerant loop: E_cmp = Q*lift/T_r_int and no destruction in the loop."""
+@pytest.mark.parametrize("exact", [True, False], ids=["limit is a float64", "limit between two floats"])
+def test_a_cop_at_or_below_the_exact_carnot_cop_is_accepted(cls, exact, monkeypatch):
+    """A COP equal to the exact Carnot COP of the inputs is a reversible refrigerant loop, ``E_cmp = Q*lift/T_r_int``
+    with no destruction in the loop.  With a lift of 64 K (``dT_r_ext`` 37 K in cooling, 29 K in heating) the exact
+    limit is a float64 and that COP is accepted; with the default offsets it lies between two floats, the lower is
+    accepted.  The next float above is rejected either way: the comparison is exact, not of a rounded quotient."""
     import enex_analysis.enex_engine as engine
 
     heating = cls is AirSourceHeatPump_heating
-    reference = cls()
-    lift = reference.T_r_int_K - reference.T_r_ext_K if heating else reference.T_r_ext_K - reference.T_r_int_K
-    cop_carnot = reference.T_r_int_K / lift
+    inputs = {"dT_r_ext": 29.0 if heating else 37.0} if exact else {}
+    limit = _exact_carnot(_model(cls, inputs))
+    cop = float(limit)
+    if not exact:
+        assert Fraction(cop) != limit
+        cop = cop if Fraction(cop) < limit else math.nextafter(cop, 0.0)
+    assert (Fraction(cop) == limit) is exact
     name = "calc_ASHP_heating_COP" if heating else "calc_ASHP_cooling_COP"
-    monkeypatch.setattr(engine, name, lambda *args, **kwargs: cop_carnot)
-    model = _solved(cls)
-    assert cop_carnot == model.COP
+    monkeypatch.setattr(engine, name, lambda *args, **kwargs: cop)
+    model = _model(cls, inputs)
+    model.system_update()
+    assert cop == model.COP
+    lift = (model.T_r_int_K - model.T_r_ext_K) if heating else (model.T_r_ext_K - model.T_r_int_K)
     assert model.E_cmp == pytest.approx(model.Q_r_int * lift / model.T_r_int_K, rel=1e-12)
     assert model.X_c_r == pytest.approx(0.0, abs=1e-9 * model.Q_r_int)
-    # Just above the limit is rejected.
-    monkeypatch.setattr(engine, name, lambda *args, **kwargs: math.nextafter(cop_carnot, math.inf))
-    with pytest.raises(ValueError, match="Carnot limit"):
-        _solved(cls)
+    above = math.nextafter(cop, math.inf)
+    monkeypatch.setattr(engine, name, lambda *args, **kwargs: above)
+    with pytest.raises(ValueError, match=re.escape(f"{'heating' if heating else 'cooling'} COP {above!r} exceeds")):
+        _model(cls, inputs).system_update()
 
 
 @pytest.mark.parametrize("outdoor", [-38.0, np.float64(-38.0)])
@@ -1751,7 +1772,10 @@ def test_the_carnot_limit_takes_the_refrigerant_lift_from_the_inputs():
     exergies are, so that COP is rejected and half the Carnot COP runs with a non-negative loop destruction."""
     inputs = _STORED_LIFT | {"dT_r_int": 8191.0, "dT_r_ext": 24575.0}
     model = _model(AirSourceHeatPump_cooling, inputs | {"COP_ref": 1.8009522065555763e34})
-    with pytest.raises(ValueError, match=r"cooling COP 4\.57792e\+15 exceeds the Carnot limit 3\.05194e\+15"):
+    with pytest.raises(
+        ValueError,
+        match=re.escape("cooling COP 4577916132576452.0 exceeds the Carnot limit T_r_int_K/lift = 3051944088384300.5"),
+    ):
         model.system_update()
     model = _model(AirSourceHeatPump_cooling, inputs | {"COP_ref": 6.00317402185192e33})
     model.system_update()
@@ -1813,7 +1837,12 @@ def test_the_kelvin_values_of_a_room_just_above_absolute_zero_are_summed_from_th
         "dT_r_ext": 1.8934941143170345e-14,
         "Q_r_int": 2.2877144088656855e-49,
     }
-    with pytest.raises(ValueError, match="cooling COP 6.3828e-15 exceeds the Carnot limit 6.3828e-15"):
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            "cooling COP 6.382803897065474e-15 exceeds the Carnot limit T_r_int_K/lift = 6.382803246529111e-15"
+        ),
+    ):
         _model(AirSourceHeatPump_cooling, inputs | {"COP_ref": 4.538002710596607e-13}).system_update()
     model = _model(AirSourceHeatPump_cooling, inputs | {"COP_ref": 4.538002710596607e-13 * (1 - 1e-6)})
     model.system_update()
@@ -1833,6 +1862,64 @@ def test_the_kelvin_values_of_a_room_just_above_absolute_zero_are_summed_from_th
     assert model.X_eff <= 1.0
     for name in _DESTRUCTIONS:
         assert getattr(model, name) >= 0.0, name
+
+
+_SUBNORMAL_CARNOT = {"T_a_room": -273.1499999999999, "Q_r_int": 2.2250738585072014e-308, "dT_a_int": 1e-20}
+
+
+@pytest.mark.parametrize(
+    ("inputs", "cop", "limit"),
+    [
+        (
+            {"T0": 1.7e308, "dT_r_int": 2e-20, "dT_a_ext": 1e16, "dT_r_ext": 2e16, "COP_ref": 9.390529491805485e-16},
+            3.36e-322,
+            3.36e-322,
+        ),
+        (
+            {
+                "T0": 1.5e308,
+                "dT_r_int": 5.6463418860808014e-14,
+                "dT_a_ext": 1e17,
+                "dT_r_ext": 2e17,
+                "COP_ref": 6.2776000000000004e-18,
+            },
+            5e-324,
+            5e-324,
+        ),
+    ],
+    ids=["0.48 percent above", "95 percent above"],
+)
+def test_a_cop_above_a_subnormal_carnot_limit_is_rejected(inputs, cop, limit):
+    """Cooling a room at -273.1499999999999 C against ``T0`` beyond 1e308 C has a Carnot COP below the smallest
+    normal float64.  The exact limits 3.3437e-322 and 2.5333e-324 round to the float64 values 3.36e-322 and 5e-324,
+    which the correlation's COP also rounds to; the rounded quotient admitted them, and the runs returned ``X_eff =
+    1.00476`` and a refrigerant-loop destruction of -0.95 of the electric input.  ``COP*lift > T_r_int_K`` is decided
+    on the exact sums of the inputs, so both are rejected; the message gives the COP and the rounded limit."""
+    model = _model(AirSourceHeatPump_cooling, _SUBNORMAL_CARNOT | inputs)
+    assert Fraction(cop) > _exact_carnot(model)
+    with pytest.raises(
+        ValueError, match=re.escape(f"cooling COP {cop!r} exceeds the Carnot limit T_r_int_K/lift = {limit!r}")
+    ):
+        model.system_update()
+    for name in ("COP", *_EXERGY_RESULTS):
+        assert not hasattr(model, name), name
+
+
+def test_a_cop_below_a_subnormal_carnot_limit_is_accepted():
+    """The same smallest subnormal COP with the indoor refrigerant 8e-16 K above absolute zero (``dT_r_int`` 2e-17 K
+    smaller) is below the exact limit 5.33e-324 and runs, with a positive refrigerant-loop destruction."""
+    inputs = {
+        "T0": 1.5e308,
+        "dT_r_int": 5.6043418860808014e-14,
+        "dT_a_ext": 1e17,
+        "dT_r_ext": 2e17,
+        "COP_ref": 1.3216e-17,
+    }
+    model = _model(AirSourceHeatPump_cooling, _SUBNORMAL_CARNOT | inputs)
+    model.system_update()
+    assert model.COP == 5e-324
+    assert Fraction(model.COP) <= _exact_carnot(model)
+    assert model.X_c_r > 0.0
 
 
 def _decimal_stream_exergy(dV: float, offset: Decimal, T_K: Decimal, T0_K: Decimal) -> float:
