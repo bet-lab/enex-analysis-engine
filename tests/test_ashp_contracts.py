@@ -933,31 +933,31 @@ def test_heating_air_near_absolute_zero_takes_the_log_of_the_temperature_ratio()
         assert getattr(model, name) >= 0.0, name
 
 
-@pytest.mark.parametrize(
-    ("delta", "expected"),
-    [
-        (
-            7 * 2**-44,
-            {"X_out": 31.983632388306713, "X_eff": 0.7744214967456948, "X_c_int": 3.9681921667894606},
-        ),
-        (
-            2**-44,
-            {"X_out": 10.22892671082344, "X_eff": 0.24767357995253922, "X_c_int": 25.722897844272733},
-        ),
-    ],
-    ids=["7 spacings", "1 spacing"],
-)
-def test_a_coil_change_far_from_the_dead_state_is_computed_from_the_temperature_change(delta, expected):
+@pytest.mark.parametrize("delta", [7 * 2**-44, 2**-44], ids=["7 spacings", "1 spacing"])
+def test_a_coil_change_far_from_the_dead_state_is_computed_from_the_temperature_change(delta):
     """Cooling at ``T0 = 1e20`` C and ``Q_r_int = 1e-16`` W cools room air by a few float64 spacings at 293.15 K.  Each
     air stream then carries about 9.3e17 W, whose float64 spacing is 128 W: the difference of the outlet and inlet
     exergies returned ``X_out = 128`` W, ``X_eff = 3.099`` and ``X_c = -86.7`` W for 7 spacings, and ``X_out = 0`` for
     one.  The change of the stream, ``c_a*rho_a*dV*(D - T0_K*ln(T_out_K/T_in_K))`` with the offset ``D = -dT_a_int``
     (here a whole number of spacings, so the stored outlet is exact), is computed directly.  The expected values are
-    that expression in 90-digit Decimals at the model's flow, stored temperatures and powers."""
+    that expression in 90-digit Decimals at the model's flow, stored temperatures and powers (the flow follows the
+    fitted fan curve, whose coefficients differ between platforms in about the ninth digit, so they are formed at run
+    time: on macOS 31.983632388306713 W and 10.22892671082344 W)."""
     model = _model(AirSourceHeatPump_cooling, {"T0": 1e20, "Q_r_int": 1e-16, "dT_a_int": delta})
     model.system_update()
     assert model.T_a_int_in_K - model.T_a_int_out_K == delta
     assert model.X_out_int == model.X_out
+    with localcontext() as context:
+        context.prec = 90
+        d = -Decimal(delta)
+        change = (d - (Decimal(model.T0) + Decimal(273.15)) * (1 + d / Decimal(model.T_a_int_in_K)).ln()) * Decimal(c_a)
+        X_out = change * Decimal(rho_a) * Decimal(model.dV_int)
+        X_in = Decimal(model.E_fan_int) + Decimal(model.E_cmp) + Decimal(model.E_fan_ext)
+        expected = {
+            "X_out": float(X_out),
+            "X_eff": float(X_out / X_in),
+            "X_c_int": float(Decimal(model.X_in_int) - X_out),
+        }
     for name, value in expected.items():
         assert getattr(model, name) == pytest.approx(value, rel=1e-12), name
     assert model.X_c == pytest.approx(model.X_in - expected["X_out"], rel=1e-12)
