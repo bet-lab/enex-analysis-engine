@@ -1158,3 +1158,31 @@ def test_gap_limit_of_infinity_or_huge_value_bridges_every_interior_gap():
         assert filled.tolist() == [False, True, True, False]
     _values, filled = interpolate_limited(series, max_gap_hours=float("nan"))
     assert not filled.any()
+
+
+# ---------------------------------------------------------------- count bounds
+
+
+def test_total_count_accepts_the_documented_largest_value_and_rejects_the_next():
+    """Ten million rows (as a number or as text) is the largest accepted count; one more is refused."""
+    from enex_analysis.external_api._response import total_count
+
+    assert total_count("KMA", 10_000_000) == 10_000_000
+    assert total_count("KMA", "10000000") == 10_000_000
+    for value in (10_000_001, "10000001"):
+        with pytest.raises(ServiceResponseError, match="total count"):
+            total_count("KMA", value)
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_boolean_total_count_with_a_matching_number_of_rows_is_refused(loader, tmp_path, flag):
+    """``true`` is not a count even when one row arrives (``True == 1``), and ``false`` with no rows is not zero."""
+    load, page, item, install = loader
+    key = random_key()
+    body = page([item(0, 1.0)] if flag else [])
+    page_envelope(body)["totalCount"] = flag
+    install([body])
+    with pytest.raises(ServiceResponseError, match="total count") as caught:
+        load("2024-01-01", "2024-01-01", api_key=key)
+    assert_fixed_response_error(caught, key)
+    assert list(tmp_path.iterdir()) == []

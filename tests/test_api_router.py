@@ -718,3 +718,22 @@ def test_zip_member_in_a_standard_method_is_read(monkeypatch, tmp_path, method):
     path.write_bytes(buffer.getvalue())
     monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
     assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(1.0)
+
+
+# ------------------------------------------------------------------ zip folders
+
+
+def test_zip_whose_only_file_is_inside_a_folder_is_read(monkeypatch, tmp_path):
+    """A folder entry does not count as a file: the one table in ``folder/`` is read (1000 W for 1 h is 1 kWh)."""
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("folder/", b"")
+        archive.writestr("folder/nested/연간.csv", "time_h,E_tot [W]\n0,1000\n1,0\n2,0\n")
+    path = tmp_path / "annual_results.zip"
+    path.write_bytes(buffer.getvalue())
+    monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
+    assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(1.0)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["annual_results.zip"]
