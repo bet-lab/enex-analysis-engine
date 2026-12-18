@@ -149,11 +149,11 @@ class Pump:
         """
         if dm is None:
             raise ImportError("dartwork_mpl is required for show_graph(). Install it with: pip install dartwork-mpl")
-        fig, ax = plt.subplots(figsize=(dm.cm2in(10), dm.cm2in(5)))
+        fig, ax = plt.subplots(figsize=(10 / 2.54, 5 / 2.54))  # 10 cm x 5 cm
 
         # 그래프 색상 설정
-        scatter_colors = ["dm.red3", "dm.blue3", "dm.green3", "dm.orange3"]
-        plot_colors = ["dm.red6", "dm.blue6", "dm.green6", "dm.orange6"]
+        scatter_colors = ["oc.red3", "oc.blue3", "oc.green3", "oc.orange3"]
+        plot_colors = ["oc.red6", "oc.blue6", "oc.green6", "oc.orange6"]
 
         for i, pump in enumerate(self.pump_list):
             # 원본 데이터 (dot 형태)
@@ -185,10 +185,5 @@ class Pump:
         ax.set_ylabel("Efficiency [-]", fontsize=dm.fs(0.5))
         ax.legend()
 
-        dm.simple_layout(
-            fig,
-            margins=(0.05, 0.05, 0.05, 0.05),
-            bbox=(0, 1, 0, 1),
-            verbose=False,
-        )
-        dm.save_and_show(fig)
+        dm.simple_layout(fig)
+        plt.show()

@@ -288,9 +288,11 @@ class Fan:
         return sorted(q for q in points if 0.0 <= q <= q_max)
 
     def show_graph(self):
-        """Plot flow-rate vs pressure and efficiency curves for all fans.
+        """Plot flow-rate vs pressure and efficiency curves of the catalog fans.
 
-        Raw datapoints are shown as dots; cubic curve fits as lines.
+        Raw datapoints are shown as dots; cubic curve fits as lines.  Each panel
+        shows the fans that tabulate its quantity; a fan given only as a power
+        curve (``fan3``) has neither and appears in neither panel.
 
         Raises
         ------
@@ -299,11 +301,11 @@ class Fan:
         """
         if dm is None:
             raise ImportError("dartwork_mpl is required for show_graph(). Install it with: pip install dartwork-mpl")
-        fig, axes = plt.subplots(1, 2, figsize=(dm.cm2in(15), dm.cm2in(5)))
+        fig, axes = plt.subplots(1, 2, figsize=(15 / 2.54, 5 / 2.54))  # 15 cm x 5 cm
 
         # 그래프 색상 설정
-        scatter_colors = ["dm.red3", "dm.blue3", "dm.green3", "dm.orange3"]
-        plot_colors = ["dm.red6", "dm.blue6", "dm.green6", "dm.orange6"]
+        scatter_colors = ["oc.red3", "oc.blue3", "oc.green3", "oc.orange3"]
+        plot_colors = ["oc.red6", "oc.blue6", "oc.green6", "oc.orange6"]
 
         data_pairs = [
             ("pressure", "Pressure [Pa]", "Flow Rate vs Pressure"),
@@ -313,6 +315,8 @@ class Fan:
         for ax, (key, ylabel, title) in zip(axes, data_pairs, strict=False):
             print(f"\n{'=' * 10} {title} {'=' * 10}")
             for i, fan in enumerate(self.fan_list):
+                if key not in fan:
+                    continue
                 # 원본 데이터 (dot 형태)
                 ax.scatter(
                     fan["flow rate"],
@@ -344,10 +348,5 @@ class Fan:
             ax.legend()
 
         plt.subplots_adjust(wspace=0.3)
-        dm.simple_layout(
-            fig,
-            margins=(0.05, 0.05, 0.05, 0.05),
-            bbox=(0, 1, 0, 1),
-            verbose=False,
-        )
-        dm.save_and_show(fig)
+        dm.simple_layout(fig)
+        plt.show()

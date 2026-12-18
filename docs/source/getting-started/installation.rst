@@ -4,6 +4,8 @@ Installation
 Installing the Package
 ----------------------
 
+The package requires Python 3.11 or later.
+
 The package vendors the TMHP heat-pump library as a git submodule at
 ``src/enex_analysis/tmhp``. Clone with submodules, or initialize them in an
 existing checkout, before installing:
@@ -40,7 +42,7 @@ Dependencies
 Core dependencies (installed by default):
 
 * `CoolProp <https://pypi.org/project/CoolProp/>`_ (>=7.2.0)
-* `dartwork-mpl <https://pypi.org/project/dartwork-mpl/>`_ (>=0.5.2)
+* `dartwork-mpl <https://pypi.org/project/dartwork-mpl/>`_ (>=0.10.2)
 * `matplotlib <https://pypi.org/project/matplotlib/>`_ (>=3.10.0)
 * `numpy <https://pypi.org/project/numpy/>`_ (>=2.2.3)
 * `pandas <https://pypi.org/project/pandas/>`_ (>=2.2.3)

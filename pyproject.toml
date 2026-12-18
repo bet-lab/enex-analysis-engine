@@ -6,10 +6,10 @@ readme = "README.md"
 authors = [
     { name = "Habin Jo", email = "habinjo0608@gmail.com" }
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "coolprop>=7.2.0",
-    "dartwork-mpl>=0.5.2",
+    "dartwork-mpl>=0.10.2",
     "matplotlib>=3.10.0",
     "numpy>=2.2.3",
     "pandas>=2.2.3",
@@ -37,9 +37,6 @@ cache-keys = [
     { file = "src/**/*.py" },
     { file = "src/**/*.pyi" },
 ]
-
-[tool.uv.sources]
-dartwork-mpl = { git = "https://github.com/dartworklabs/dartwork-mpl.git"}
 
 [project.optional-dependencies]
 # Jupyter front end for the example notebooks.
@@ -90,7 +87,7 @@ docs = [
 # ---------------------------------------------------------------------------
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 120
 src = ["src"]
 
@@ -118,7 +115,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true
