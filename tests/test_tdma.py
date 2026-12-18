@@ -537,3 +537,78 @@ def test_rows_beyond_the_exponent_range_are_solved_to_normwise_accuracy(system, 
     expected = _exact_solution(*system, entry)
     actual = TDMA(*system) if entry is None else solve_tridiagonal_with_entry(*system, *entry)
     np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-13 * np.abs(expected).max())
+
+
+# Right-hand sides whose entries span the exponent range while the solution stays finite.
+# cf184ac scaled every right-hand side so that its largest entry lay in [0.5, 1), which
+# flushed 1e-30 and 1e-300 next to 1e300 to zero: TDMA(I, [1e300, 1e-30, 1e-300]) returned
+# [1e300, 0, 0]. The right-hand side is now scaled only where it would otherwise overflow.
+REPRESENTABLE_RHS = [
+    [1e300, 1e-30, 1e-300],
+    [1.7e308, 1e-300, 3.0],
+    [1e-300, 1e-320, 5e-324],
+    [-np.finfo(float).max, 5e-324, 1.0],
+]
+
+
+@pytest.mark.parametrize("path", ["tdma", "sherman-morrison", "dense"])
+@pytest.mark.parametrize("rhs", REPRESENTABLE_RHS)
+def test_representable_solution_components_are_not_lost_to_rhs_scaling(monkeypatch, rhs, path):
+    """Powers of two on the diagonal make ``x = d / b`` exact; every path must return it bit for bit."""
+    main = np.array([1.0, 0.5, 1.0])
+    expected = np.array(rhs) / main
+    zeros = [0.0, 0.0]
+    if path == "tdma":
+        actual = TDMA(zeros, main, zeros, rhs)
+    else:
+        if path == "dense":
+            monkeypatch.setattr(tdma, "_sherman_morrison", lambda *args: None)
+        actual = solve_tridiagonal_with_entry(zeros, main, zeros, rhs, 0, 2, 0.0)
+    np.testing.assert_array_equal(actual, expected)
+
+
+_RETRY_A = ([-0.99], [0.99, 0.9], [0.9], [1.5e308, 1.5e308])
+_RETRY_B = ([-0.99, 0.0, 0.0], [0.99, 0.9, 0.99, 0.99], [0.9, 0.0, 0.0], [1.5e308, 1.5e308, 1.0, -1e-300])
+
+
+@pytest.mark.parametrize(
+    ("system", "entry", "dense"),
+    [
+        pytest.param(_RETRY_A, None, False, id="tdma"),
+        pytest.param(_RETRY_B, (0, 3, 1e-300), False, id="sherman-morrison"),
+        pytest.param(_RETRY_B, (3, 0, 0.5), False, id="sherman-morrison-coupled"),
+        pytest.param(_RETRY_B, (3, 0, 0.5), True, id="dense"),
+    ],
+)
+def test_solve_that_overflows_with_the_rhs_as_given_is_repeated_normalized(monkeypatch, system, entry, dense):
+    """Elimination adds the two equations (1.5e308 + 1.5e308 overflows) although ``x`` is finite."""
+    calls = []
+    real = tdma._normalized_rhs
+
+    def spy(eq, rhs):
+        calls.append(eq.rhs_exponent)
+        return real(eq, rhs)
+
+    monkeypatch.setattr(tdma, "_normalized_rhs", spy)
+    dense_calls = []
+    real_dense = tdma._dense_factor
+
+    def dense_spy(matrix):
+        dense_calls.append(matrix.shape)
+        return real_dense(matrix)
+
+    monkeypatch.setattr(tdma, "_dense_factor", dense_spy)
+    if dense:
+        monkeypatch.setattr(tdma, "_sherman_morrison", lambda *args: None)
+    expected = _exact_solution(*system, entry)
+    actual = TDMA(*system) if entry is None else solve_tridiagonal_with_entry(*system, *entry)
+    assert calls == [0]
+    # The overflow is retried on the same path: Sherman–Morrison stays O(N) (no dense LU).
+    if entry is not None:
+        assert bool(dense_calls) == dense
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-13 * np.abs(expected).max())
+
+
+def test_overflowing_solution_still_raises():
+    with pytest.raises(np.linalg.LinAlgError, match="exceeds the floating-point range"):
+        TDMA([0.0], [0.5, 1.0], [0.0], [1.5e308, 1.0])
