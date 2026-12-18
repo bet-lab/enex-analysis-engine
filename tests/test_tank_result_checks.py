@@ -6,15 +6,17 @@ of charge bounds and the row; D2 the standalone step solve and the thermostat
 take only finite temperatures, hours and windows (absolute temperatures also
 above 0 K), naming the first bad window; D3 the public helpers
 ``TankProperties.heat_capacity`` and ``valve_hot_fraction`` compute with the
-Python floats of their arguments; D4 a power, heat, exergy or destruction
-column that a sum or time average carried beyond the float range rejects the
-run before anything is published; D5 a masked schedule entry is reported
+Python floats of their arguments, and the step solve uses a subclass's
+``heat_capacity``; D4 a power, heat, exergy or destruction column (a name
+ending in ``[W]``) that a sum or time average carried beyond the float range
+rejects the run before anything is published; D5 a masked schedule entry is reported
 before a type error of an earlier element.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import replace
 from typing import Any
 
@@ -235,6 +237,22 @@ def test_valve_hot_fraction_rejects_a_temperature_that_is_no_finite_absolute_rea
         dc.valve_hot_fraction(*args)
 
 
+class _InsulatedTank(dc.TankProperties):
+    """A tank whose ``heat_capacity`` adds 100,000 J/K to the default."""
+
+    def heat_capacity(self, level):
+        return super().heat_capacity(level) + 100000.0
+
+
+def test_the_step_solve_stores_energy_with_an_overridden_heat_capacity():
+    """200 L, 45 °C, no loss or draw, 3 kW for 3,600 s: the solve read the default heat capacity, not the
+    override, and rose 12.900 K instead of 11.524 K, storing 1.29 MJ more than the 10.8 MJ supplied."""
+    inputs = replace(_inputs(15.0, 15.0), tank=_InsulatedTank(0.2, 0.0, 0.0, 0.05), dV_mix_req=0.0)
+    state = dc.solve_tank_step(inputs, 3000.0)
+    stored = inputs.tank.heat_capacity(inputs.level_start) * (state.T_end_K - inputs.T_start_K)
+    assert stored == pytest.approx(3000.0 * inputs.dt, abs=1e-3)
+
+
 # ------------------------------------------------- D4 sums and time averages
 
 
@@ -282,6 +300,70 @@ def test_a_ledger_beyond_the_float_range_is_not_published(meters, message, tmp_p
     assert not csv.exists()
     pd.testing.assert_frame_equal(model.pieces, pieces, check_exact=True)
     assert model.time is time
+
+
+class _Diagnostic:
+    """A device reporting one column ``name`` of ``values`` (one per piece, split at 300 s) and no destruction."""
+
+    def __init__(self, name: Any, values: list, dtype: Any = float, rule: str | None = None) -> None:
+        self.name, self.values, self.dtype = name, values, dtype
+        self.aggregation = {name: rule} if rule else {}
+
+    def breakpoints(self, t0, t1):
+        return [300.0]
+
+    def step(self, *args):
+        return {}
+
+    def calc_exergy(self, df, T0_K):
+        column = pd.Series(self.values, index=df.index, dtype=self.dtype)
+        return dc.SubsystemExergy(columns={self.name: column}, Xc=0.0)
+
+
+@pytest.mark.parametrize(
+    "name, dtype, rule",
+    [("meter[W]", float, None), ("meter [W]", object, "mean")],
+    ids=["no-space-before-the-unit", "object-column-averaged-by-its-rule"],
+)
+@pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
+def test_a_device_column_averaged_beyond_the_float_range_is_not_published(name, dtype, rule, tmp_path):
+    """1e306 W and 5e305 W over two 300 s pieces: both forms published inf in the row and the CSV."""
+    model = _boiler(subsystems={"meter": _Diagnostic(name, [1e306, 5e305], dtype, rule)})
+    csv = tmp_path / "steps.csv"
+    with pytest.raises(ValueError, match=re.escape(f"'{name}' is inf in step 0")):
+        model.analyze_dynamic(600, 600, 45.0, [], [20.0], result_save_csv_path=str(csv))
+    assert not csv.exists()
+
+
+@pytest.mark.parametrize(
+    "values, rule",
+    [([math.nan, 5.0], None), ([1.0, 2.0], "ratio")],
+    ids=["missing-piece", "ratio-rule"],
+)
+def test_a_device_column_that_is_nan_by_its_pieces_or_rule_is_kept(values, rule):
+    """NaN in a piece, or NaN by the ``"ratio"`` rule, is not an overflow and is published as NaN."""
+    model = _boiler(subsystems={"meter": _Diagnostic("meter [W]", values, float, rule)})
+    df = model.analyze_dynamic(600, 600, 45.0, [], [20.0])
+    assert df["meter [W]"].isna().all()
+
+
+class _IntegerDiagnostic:
+    """A device whose result column is named by an integer (``assemble_results`` returns a dict)."""
+
+    def breakpoints(self, t0, t1):
+        return [300.0]
+
+    def step(self, *args):
+        return {}
+
+    def assemble_results(self, ctx, *args):
+        return {123: 1.0 if ctx.current_time_s < 300 else 2.0}
+
+
+def test_a_column_name_that_is_not_text_is_not_a_power_column():
+    """A diagnostic named 123 raised AttributeError ('int' object has no attribute 'endswith')."""
+    df = _boiler(subsystems={"meter": _IntegerDiagnostic()}).analyze_dynamic(600, 600, 45.0, [], [20.0])
+    assert df[123].tolist() == [1.5]
 
 
 def test_a_split_ledger_within_the_float_range_is_published():

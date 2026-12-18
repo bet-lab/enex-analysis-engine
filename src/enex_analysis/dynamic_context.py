@@ -773,18 +773,16 @@ class TankProperties:
 
         ``level`` is checked as given and only its Python float is used
         (:func:`finite_number`): a NumPy ``float16`` level would compute the
-        product at its own precision and overflow.
+        product at its own precision and overflow.  The step solver calls
+        this method for the stored energy and its tolerance, so a subclass
+        that overrides it sets the heat capacity of the balance.
 
         Raises
         ------
         ValueError
             If ``level`` is not a finite real number.
         """
-        return self._heat_capacity(finite_number("level", level))
-
-    def _heat_capacity(self, level: float) -> float:
-        """:meth:`heat_capacity` for a Python float (the solvers' inner loop)."""
-        return self.C_wall + RHO_C_W * self.V_full * level
+        return self.C_wall + RHO_C_W * self.V_full * finite_number("level", level)
 
 
 @dataclass(frozen=True)
@@ -1337,9 +1335,7 @@ def _tank_residual(T_end_K: float, inputs: TankStepInputs, Q_source: float, alp:
     Q_loss = tank.UA * (T_end_K - inputs.T_amb_K)
     heat = Q_source + sum(Q_sub.values()) + RHO_C_W * (dV_in * T_in - dV_out * T_end_K) - Q_loss
     r_energy = (
-        tank._heat_capacity(level_end) * T_end_K
-        - tank._heat_capacity(inputs.level_start) * inputs.T_start_K
-        - dt * heat
+        tank.heat_capacity(level_end) * T_end_K - tank.heat_capacity(inputs.level_start) * inputs.T_start_K - dt * heat
     )
     r_mass = (level_end - inputs.level_start) * tank.V_full - (dV_in - dV_out) * dt
     return TankStepState(
@@ -1416,7 +1412,7 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     if not getattr(info, "converged", False):
         raise RuntimeError(f"tank solver did not converge: {info}")
     tank = inputs.tank
-    tol_e = 1e-9 * tank._heat_capacity(inputs.level_start) * inputs.T_start_K + 1e-6
+    tol_e = 1e-9 * tank.heat_capacity(inputs.level_start) * inputs.T_start_K + 1e-6
     state = _tank_residual(float(T_end), inputs, Q_source)
     if not abs(state.r_energy) <= tol_e:
         state = _solve_on_valve_fraction(inputs, Q_source, hi, lo) or state
@@ -2953,8 +2949,25 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     return out
 
 
-POWER_UNIT = " [W]"
-"""Unit suffix of the power, heat, exergy and destruction columns that :func:`_check_finite_ledger` checks."""
+POWER_UNIT = "[W]"
+"""Unit at the end of the names of the power, heat, exergy and destruction columns that :func:`_check_finite_ledger`
+checks (``E_tot [W]``, also ``meter[W]``)."""
+
+
+def _is_power_column(name: Any) -> bool:
+    """Whether ``name`` is a column name that ends in the unit ``[W]``; a name that is not a string is not."""
+    return isinstance(name, str) and name.rstrip().endswith(POWER_UNIT)
+
+
+def _as_floats(frame: pd.DataFrame, names: list) -> np.ndarray:
+    """The columns ``names`` of ``frame`` as a float array; a value that is not a number reads as NaN.
+
+    An ``object`` column of Python floats (a device that asks for ``"mean"``) and a nullable ``Float64`` column
+    are read as the numbers they hold, so they are checked like a ``float64`` column.
+    """
+    return np.column_stack(
+        [pd.to_numeric(frame[name], errors="coerce").to_numpy(dtype=float, na_value=np.nan) for name in names]
+    )
 
 
 def _check_finite_ledger(pieces: pd.DataFrame, steps: pd.DataFrame, columns: _RunColumns) -> None:
@@ -2966,10 +2979,14 @@ def _check_finite_ledger(pieces: pd.DataFrame, steps: pd.DataFrame, columns: _Ru
     can still exceed the float range; the arithmetic is unchanged, so such a
     run is rejected instead of published with a converged solver.
 
-    Checked: every float column whose unit is ``[W]``.  In the piece rows
-    the host's columns (those no subsystem reports, :class:`_RunColumns`
+    Checked: every column whose name ends in ``[W]`` (with or without a
+    space before it), read as numbers (:func:`_as_floats`).  In the piece
+    rows the host's columns (those no subsystem reports, :class:`_RunColumns`
     ``result`` and ``exergy``) must be finite; in the step rows a ``[W]``
-    column must be finite wherever all pieces of that step were.  Columns
+    column must not be infinite wherever all pieces of that step were
+    finite.  A step value that is NaN by its aggregation rule (``"ratio"``)
+    is not an overflow and is kept.  A column whose name is not a string is
+    not checked.  Columns
     in other units are not checked here: they are NaN where they are
     undefined, namely the service temperature ``T_mix_w_out [°C]`` without
     draw, the collector temperatures (``T_stc [°C]``, ``T_stc_w_in [°C]``,
@@ -2985,12 +3002,12 @@ def _check_finite_ledger(pieces: pd.DataFrame, steps: pd.DataFrame, columns: _Ru
         Naming the first offending column, its value and the step (and for
         a piece row the piece's start time).
     """
-    watts = [c for c in pieces.columns if c.endswith(POWER_UNIT) and pieces[c].dtype.kind == "f"]
+    watts = [c for c in pieces.columns if _is_power_column(c)]
     if not watts or pieces.empty:
         return
     step = pieces["step [-]"].to_numpy()
     time = pieces["time [s]"].to_numpy()
-    values = pieces[watts].to_numpy(dtype=float)
+    values = _as_floats(pieces, watts)
     finite = np.isfinite(values)
     device = {*columns.result, *columns.exergy}
     for j, col in enumerate(watts):
@@ -3002,8 +3019,8 @@ def _check_finite_ledger(pieces: pd.DataFrame, steps: pd.DataFrame, columns: _Ru
             )
     starts = np.flatnonzero(np.r_[True, step[1:] != step[:-1]])
     pieces_finite = np.logical_and.reduceat(finite, starts, axis=0)
-    aggregated = steps[watts].to_numpy(dtype=float)
-    bad = pieces_finite & ~np.isfinite(aggregated)
+    aggregated = _as_floats(steps, watts)
+    bad = pieces_finite & np.isinf(aggregated)
     if bad.any():
         i, j = (int(k[0]) for k in np.nonzero(bad))
         raise ValueError(
