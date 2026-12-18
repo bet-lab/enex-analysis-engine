@@ -213,35 +213,68 @@ def test_converged_temperature_with_an_unclosed_body_energy_balance_is_not_accep
     monkeypatch.setattr(module, "_MAX_STEPS", 1000)  # the stored power is below the threshold after 950 steps
     heater = _BiasedConduction()
     heater.bias = 0.01  # 100 times the 0.1 mW allowance of the default heater
-    with pytest.raises(RuntimeError, match=r"stored power is negligible but the body energy balance"):
+    with pytest.raises(RuntimeError, match=r"body energy balance does not close"):
         heater.system_update()
 
 
 # --- Steady state is decided from the storage rate, not from the step size -------------------
 
 
-def _steady_body_temperature(heater: ElectricHeater) -> float:
-    """Independent steady state [K]: surface balance by bisection, then the conduction drop.
+def _surface_loss(heater: ElectricHeater, t_s: float) -> float:
+    """Steady heat loss of a surface at ``t_s`` [W]: ``A*(h(t_s)*(t_s - T_air) + sigma*eps*eps*(t_s**4 - T_mr**4))``.
 
-    At steady state ``E = A*(h*(T_s - T_air) + sigma*eps*eps*(T_s**4 - T_mr**4))`` and the body is
-    ``E/(A*K_cond)`` warmer than the surface.  The convection coefficient is the model's own
-    correlation; everything else is written out here.
+    The convection coefficient is the model's own correlation evaluated at ``t_s``; everything else is
+    written out here.
     """
     from enex_analysis.tmhp.heat_transfer import calc_h_vertical_plate
 
     area = 2 * heater.H * heater.W
-    k_cond = heater.k / (heater.D / 2)
     air, wall = heater.T_a_room_K, heater.T_mr_K
+    h = float(calc_h_vertical_plate(t_s, air, heater.H))
+    return float(area * (h * (t_s - air) + 5.67e-8 * heater.epsilon_hs * heater.epsilon_rs * (t_s**4 - wall**4)))
 
-    def loss(t_s: float) -> float:
-        h = float(calc_h_vertical_plate(t_s, air, heater.H))
-        return float(area * (h * (t_s - air) + 5.67e-8 * heater.epsilon_hs * heater.epsilon_rs * (t_s**4 - wall**4)))
 
-    low, high = 250.0, 600.0
+def _steady_body_temperature(heater: ElectricHeater, low: float = 250.0, high: float = 600.0) -> float:
+    """Independent steady state [K] in the surface bracket ``[low, high]``: surface balance by bisection, then
+    the conduction drop.
+
+    At steady state ``E = _surface_loss(T_s)`` and the body is ``E/(A*K_cond)`` warmer than the surface.
+    """
+    area = 2 * heater.H * heater.W
+    k_cond = heater.k / (heater.D / 2)
     for _ in range(200):
         mid = 0.5 * (low + high)
-        low, high = (mid, high) if loss(mid) < heater.E_heater else (low, mid)
+        low, high = (mid, high) if _surface_loss(heater, mid) < heater.E_heater else (low, mid)
     return float(0.5 * (low + high) + heater.E_heater / (area * k_cond))
+
+
+def _steady_surface_residual(heater: ElectricHeater) -> float:
+    """``E_heater`` minus the steady surface loss at the returned surface temperature [W]."""
+    return float(heater.E_heater - _surface_loss(heater, heater.T_hs))
+
+
+def _convection_switch(heater: ElectricHeater) -> tuple[float, float]:
+    """Adjacent surface temperatures [K] around the drop of the convection coefficient (Ra = 1e9).
+
+    Found from the correlation itself: the coefficient grows with the surface temperature except at the
+    branch switch, where it falls by about 0.16 W/m2K.
+    """
+    from enex_analysis.tmhp.heat_transfer import calc_h_vertical_plate
+
+    air = heater.T_a_room_K
+
+    def h(t_s: float) -> float:
+        return float(calc_h_vertical_plate(t_s, air, heater.H))
+
+    low = min((air + i / 10 for i in range(50, 450)), key=lambda t: h(t + 0.1) - h(t))
+    high = low + 0.1
+    for _ in range(60):
+        mid = 0.5 * (low + high)
+        if mid in (low, high):
+            break
+        low, high = (mid, high) if h(mid) > h(high) + 0.05 else (low, mid)
+    assert h(low) - h(high) > 0.1
+    return low, high
 
 
 @pytest.mark.parametrize("dt", [1e-5, 1e-4, 1e-3])
@@ -397,56 +430,152 @@ def test_a_light_body_is_not_reported_as_steady_while_the_surface_still_moves(po
     """A thin plate (c = 50 J/kgK, D = 0.5 mm) with a long step stores little power at every step, so
     ``|Q_st| <= 1e-6 * E_heater`` held after 3 or 4 steps while the surface was still changing by 4 to 23 mK
     per step.  The convection coefficient of a step comes from the previous surface temperature, so the
-    returned state was 0.35 and 1.7 mK away from the steady state.  The surface must have stopped as well.
+    returned state was 0.35 and 1.7 mK away from the steady state.  The steady surface balance, with the
+    coefficient re-evaluated at the returned surface temperature, must close as well.
     """
     heater = _heater(E_heater=power, dt=dt, T_init=t_init, c=50.0, D=0.0005)
     assert abs(heater.T_hb - _steady_body_temperature(heater)) < 1e-4
-    assert abs(heater.T_hs_list[-1] - heater.T_hs_list[-2]) <= 1e-6
+    assert abs(_steady_surface_residual(heater)) <= 1e-6 * power
     assert len(heater.time) > 3
 
 
-def test_surface_threshold_is_what_ends_the_march(monkeypatch):
-    """A tighter surface threshold ends the march later: the threshold is in use (the default heater, where
-    the stored power is what binds, is checked by ``test_storage_threshold_is_what_ends_the_march``)."""
-    import enex_analysis.components.electric_heater as module
-
-    steps = {}
-    for atol in (1e-2, 1e-6, 1e-10):
-        monkeypatch.setattr(module, "_SURFACE_ATOL", atol)
-        steps[atol] = len(_heater(E_heater=564.8, dt=8576.0, T_init=51.7, c=50.0, D=0.0005).time)
-    assert steps[1e-2] < steps[1e-6] < steps[1e-10]
+# --- The convection coefficient drops by 4.7 % at Ra = 1e9 (bet-lab/TMHP#343) --------------------
 
 
-# --- A body temperature too coarse for the step is rejected, not frozen ----------------------
-
-
-@pytest.mark.parametrize("dt", [1e-13, 1e-12, 1e-8])
-def test_a_step_whose_body_temperature_change_float64_cannot_resolve_is_rejected(dt):
-    """At ``dt = 1e-13`` s the full-power body temperature change ``E*dt/(C*V)`` is 6.4e-15 K, below the 5.7e-14 K
-    spacing of float64 at 293.15 K.  The body temperature never moved, ``Q_st`` was 0, and the march returned
-    after 2 steps at 293.15 K (steady state 344.412 K) with 955 W missing from the body energy balance.
+def test_a_step_across_the_convection_switch_is_not_reported_as_steady():
+    """At 398.244777 W (everything else default) the step that crossed the Ra = 1e9 switch moved the surface by
+    0.25 uK and balanced its ledger with the coefficient of the previous surface temperature (3.502 W/m2K).
+    The march stopped after 1196 steps at 315.4739650 K, 0.319 K below the steady state; at the returned
+    surface the coefficient is 3.338 W/m2K and 5.86 W (1.47 %) of the input is missing from the surface loss.
+    Above 398.244 W the only steady state is on the upper branch.
     """
-    heater = ElectricHeater()
-    heater.dt = dt
-    with pytest.raises(ValueError, match=r"time step dt = .* too short"):
-        heater.system_update()
+    heater = _heater(E_heater=398.244777)
+    assert heater.T_hs > _convection_switch(heater)[1]
+    assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-4)
+    assert abs(_steady_surface_residual(heater)) <= 1e-6 * heater.E_heater
+
+
+def test_one_long_step_that_lands_across_the_convection_switch_is_not_reported_as_steady():
+    """Start 0.3 uK below the switch and choose the power so that one step of 1e6 s with the coefficient of the
+    start lands 0.3 uK above it: that step stored 0.19 mW (5e-7 of the power), closed the body balance and
+    moved the surface by 0.6 uK, so the march returned it after one step with 5.86 W of the input missing."""
+    from enex_analysis.tmhp.heat_transfer import calc_h_vertical_plate
+
+    probe = ElectricHeater()
+    probe.system_update()
+    air, wall = probe.T_a_room_K, probe.T_mr_K
+    switch = _convection_switch(probe)[0]
+    start, end, dt = switch - 3e-7, switch + 3e-7, 1e6
+    coefficient = float(calc_h_vertical_plate(start, air, probe.H))  # the coefficient the first step uses
+    target = 1.6 * (coefficient * (end - air) + 5.67e-8 * (end**4 - wall**4))  # surface loss after the step
+    capacity, conductance = 500 * 7800 * 0.8 * 1.0 * 0.005, 1.6 * 50 / 0.0025  # C*V [J/K], A*K_cond [W/K]
+    power = target + capacity / dt * (end + target / conductance - start)
+    heater = _heater(T_init=start - 273.15, E_heater=power, dt=dt)
+    assert len(heater.time) > 1
+    assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-4)
+    assert abs(_steady_surface_residual(heater)) <= 1e-6 * heater.E_heater
+
+
+def test_a_power_with_two_steady_states_returns_the_one_reached_from_the_start():
+    """Between about 392.38 and 398.244 W the steady surface loss equals the input on both sides of the switch.
+    At 395 W the march from 20 C ends on the lower branch (surface 315.2968 K) and from 80 C on the upper
+    branch (315.6164 K); each is a steady state of the correlation."""
+    cold = _heater(E_heater=395.0)
+    hot = _heater(E_heater=395.0, T_init=80.0)
+    low, high = _convection_switch(cold)
+    assert cold.T_hs < low < high < hot.T_hs
+    assert cold.T_hs == pytest.approx(315.2968, abs=1e-4)
+    assert hot.T_hs == pytest.approx(315.6164, abs=1e-4)
+    assert cold.T_hb == pytest.approx(_steady_body_temperature(cold, high=low), abs=1e-4)
+    assert hot.T_hb == pytest.approx(_steady_body_temperature(hot, low=high), abs=1e-4)
+    for heater in (cold, hot):
+        assert abs(_steady_surface_residual(heater)) <= 1e-6 * heater.E_heater
+
+
+_GRID = [
+    {"E_heater": power, "dt": dt, **body}
+    for power in (10.0, 1000.0, 3000.0)
+    for dt in (30.0, 3600.0)
+    for body in ({}, {"c": 50.0, "D": 0.0005})
+] + [{"E_heater": 1000.0, "dt": 30.0, "T_init": 150.0}, {"E_heater": 600.0, "dt": 3600.0, "T_init": 150.0}]
+
+
+@pytest.mark.parametrize("inputs", _GRID, ids=lambda inputs: ",".join(f"{k}={v:g}" for k, v in inputs.items()))
+def test_returned_state_meets_the_three_criteria_by_hand_and_is_the_steady_state(inputs):
+    """Recomputed here from the returned temperatures: the stored power of the last step is at most 1e-6 of
+    the input, the body balance closes to 1e-7 of it, the steady surface balance at the returned surface
+    temperature closes to 1e-6 of it, and the body is within 1 mK of the independent steady state."""
+    heater = _heater(**inputs)
+    power, dt = heater.E_heater, heater.dt
+    capacity = heater.c * heater.rho * heater.H * heater.W * heater.D
+    conductance = 2 * heater.H * heater.W * heater.k / (heater.D / 2)
+    previous = heater.T_hb_list[-2] if len(heater.T_hb_list) > 1 else heater.T_init_K
+    stored = capacity * (heater.T_hb - previous) / dt
+    assert abs(stored) <= 1e-6 * power
+    assert abs(power - stored - conductance * (heater.T_hb - heater.T_hs)) <= 1e-7 * power
+    assert abs(_steady_surface_residual(heater)) <= 1e-6 * power
+    assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-3)
+
+
+# --- The body balance closes to a fraction of the electric power --------------------------------
 
 
 @pytest.mark.parametrize("power", [1.0, 1000.0])
-def test_body_balance_tolerance_is_a_fraction_of_the_electric_power(power):
+def test_body_balance_tolerance_is_a_fraction_of_the_electric_power(power, monkeypatch):
     """The allowance used to be ``1000 eps`` times ``C*V/dt * T``: 20.3 MW at ``dt = 1e-13`` s.  It is now
-    ``_BODY_RTOL * E_heater``, whatever the step: a ledger error of 3 times that is rejected, 0.3 times accepted."""
+    1e-7 of the power, whatever the step: a ledger error of 3e-7 of the power runs to the step limit and is
+    rejected, one of 3e-8 is accepted."""
     import enex_analysis.components.electric_heater as module
 
+    monkeypatch.setattr(module, "_MAX_STEPS", 1500)
     heater = _BiasedConduction()
     heater.E_heater = power
     heater.dt = 30.0
-    heater.bias = 3 * module._BODY_RTOL * power
-    with pytest.raises(RuntimeError, match=r"body energy balance"):
+    heater.bias = 3e-7 * power
+    with pytest.raises(RuntimeError, match=r"body energy balance does not close"):
         heater.system_update()
-    heater.bias = 0.3 * module._BODY_RTOL * power
+    assert len(heater.time) == 1500
+    heater.bias = 3e-8 * power
     heater.system_update()
-    assert abs(heater.E_heater - heater.Q_st - heater.Q_cond) <= module._BODY_RTOL * power
+    assert len(heater.time) < 1500
+    assert abs(heater.E_heater - heater.Q_st - heater.Q_cond) <= 1e-7 * power
+
+
+@pytest.mark.parametrize(("dt", "steps"), [(10.0, 2633), (3600.0, 15), (1e12, 12)])
+def test_a_power_whose_conduction_term_alone_is_near_the_body_tolerance_solves(dt, steps):
+    """At 0.01 W one float64 spacing of the body temperature times the body-to-surface conductance alone,
+    ``A*K_cond*ulp(T_hb) = 1.8e-9`` W, exceeds the 1e-9 W body tolerance, and a check before each step rejected
+    every ``dt`` with "use a longer time step".  The returned balance is what is checked now, and it closes."""
+    heater = _heater(E_heater=0.01, dt=dt)
+    assert len(heater.time) == steps
+    assert abs(heater.E_heater - heater.Q_st - heater.Q_cond) <= 1e-9
+    assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-3)
+
+
+def test_a_step_whose_body_temperature_change_float64_cannot_resolve_is_not_reported_as_steady():
+    """At ``dt = 1e-13`` s the full-power body temperature change ``E*dt/(C*V)`` is 6.4e-15 K, below the 5.7e-14 K
+    spacing of float64 at 293.15 K.  The body temperature never moves and ``Q_st`` is 0, so 955 W are missing
+    from the body balance at every step; the march runs to the step limit and says so."""
+    heater = ElectricHeater()
+    heater.dt = 1e-13
+    with pytest.raises(RuntimeError, match=r"cannot resolve the body energy balance.*longer time step reduces"):
+        heater.system_update()
+    assert len(heater.time) == 10000
+    assert heater.T_hb == heater.T_init_K
+
+
+def test_a_power_below_what_float64_resolves_in_the_body_balance_says_a_longer_step_will_not_help(monkeypatch):
+    """At 1 mW the body tolerance is 1e-10 W, and the conduction term alone moves by
+    ``A*K_cond*ulp(T_hb) = 1.8e-9`` W per float64 spacing of the body temperature, whatever the step."""
+    import enex_analysis.components.electric_heater as module
+
+    monkeypatch.setattr(module, "_MAX_STEPS", 500)
+    heater = ElectricHeater()
+    heater.E_heater = 0.001
+    heater.dt = 3600.0
+    with pytest.raises(RuntimeError, match=r"cannot resolve the body energy balance.*will not help"):
+        heater.system_update()
+    assert len(heater.time) == 500
 
 
 @pytest.mark.parametrize(("dt", "steps"), [(10.0, 950), (1.0, 9439)])
