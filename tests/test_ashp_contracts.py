@@ -1247,6 +1247,26 @@ def test_air_heated_far_above_its_kelvin_temperature_takes_the_log_of_the_kelvin
     assert -Fraction(model.X_c) <= bound * Fraction(model.X_in)
 
 
+def test_a_coil_change_whose_ratio_overflows_takes_the_difference_of_the_logs():
+    """``r = D/T_in_K`` is inf for air warmed by 1e300 K from 5.7e-14 K.  In a run the dead-state term ``T0_K*ln(1 + r)``
+    is then far below ``D`` (a heating COP of at least 1 needs ``T0`` below 804 °C; cooling has ``T_in = T0``), so the
+    log is called directly with a dead state at 1e297 K, where it is 72% of ``D``: the change is
+    ``c_a*rho_a*dV*(D - T0_K*(ln(T_out_K) - ln(T_in_K)))`` and matches the 100-digit Decimal of
+    ``D - T0_K*ln(1 + r)``."""
+    from types import SimpleNamespace
+
+    from enex_analysis.enex_engine import _air_exergy_change
+
+    T_in, D, T0 = -273.1499999999999, 1e300, 1e297
+    T_in_K = T_in + 273.15
+    assert D / T_in_K == math.inf
+    got = _air_exergy_change(1.0, T_in, D, D, T0, T0, "indoor-unit", SimpleNamespace(Q_r_int=1.0))
+    with localcontext() as context:
+        context.prec = 100
+        want = Decimal(c_a) * Decimal(rho_a) * (Decimal(D) - Decimal(T0) * (1 + Decimal(D) / Decimal(T_in_K)).ln())
+    assert got == pytest.approx(float(want), rel=4 * U, abs=0)
+
+
 def test_a_coil_change_whose_ratio_and_value_overflow_is_named():
     """Where ``r = D/T_in_K`` is inf and the change itself passes float64 (1e300 m3/s of air warmed by 1e300 K from
     5.7e-14 K), the change is inf and is named with its stream, flow and ``r``, as a :class:`ValueError`, not an
@@ -2446,6 +2466,8 @@ _BOUND_CASES = {
             "Q_r_int": 1.3242433907577825e-306,
         },
     ),
+    # Heating with the indoor fan's heat (275 W) above the load (100 W): Q_a_int = Q_r_int + E_fan_int.
+    "heating with fan heat above the load": (AirSourceHeatPump_heating, {"Q_r_int": 100.0, "dT_a_int": 0.3}),
     # Heating near its exact Carnot COP at ordinary temperatures with a normal flow.
     "heating at ordinary temperatures": (
         AirSourceHeatPump_heating,
