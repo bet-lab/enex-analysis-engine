@@ -339,6 +339,28 @@ def test_undoing_goes_on_past_an_entry_that_cannot_be_undone():
         assert notes == ["could not put back Once.p: TypeError('p is frozen')"]
 
 
+def test_outside_a_restoring_block_the_old_value_is_not_read():
+    class Unreadable:
+        """``p`` can be set but reading it fails until it has been set."""
+
+        def __init__(self) -> None:
+            self.reads = 0
+
+        @property
+        def p(self) -> float:
+            self.reads += 1
+            raise RuntimeError("p is not ready")
+
+        @p.setter
+        def p(self, value: float) -> None:
+            self._p = value
+
+    u = Unreadable()
+    dc.set_restorable(u, "p", 3.0)
+    assert u._p == 3.0
+    assert u.reads == 0
+
+
 def test_a_direct_boiler_range_failure_leaves_its_numbers_as_they_were():
     g = GasBoiler()
     g.T_sup_w, g.eta_comb = np.float32(10.0), np.float32(1.5)

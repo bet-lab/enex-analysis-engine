@@ -2293,16 +2293,19 @@ def restored_on_failure() -> Iterator[None]:
 def set_restorable(owner: Any, attr: str, value: Any) -> None:
     """``setattr(owner, attr, value)``, undone if the enclosing :func:`restored_on_failure` block raises.
 
-    Outside such a block it is a plain assignment.  Every state a
-    configuration check changes goes through here; an attribute that did not
-    exist before is removed again.  The change is recorded only once the
-    assignment has succeeded, so a failed assignment leaves nothing to undo.
+    Outside such a block it is a plain assignment: the old value is not even
+    read.  Every state a configuration check changes goes through here; an
+    attribute that did not exist before is removed again.  The change is
+    recorded only once the assignment has succeeded, so a failed assignment
+    leaves nothing to undo.
     """
+    journal = _STORE_JOURNAL.get()
+    if journal is None:
+        setattr(owner, attr, value)
+        return
     old = getattr(owner, attr, _ABSENT)
     setattr(owner, attr, value)
-    journal = _STORE_JOURNAL.get()
-    if journal is not None:
-        journal.append((owner, attr, old))
+    journal.append((owner, attr, old))
 
 
 def store_real_numbers(
