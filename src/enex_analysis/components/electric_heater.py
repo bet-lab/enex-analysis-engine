@@ -479,7 +479,8 @@ class ElectricHeater:
         body_tolerance = _BODY_RTOL * self.E_heater
         steady_tolerance = _STORAGE_RTOL * self.E_heater
         head = f"ElectricHeater: did not reach steady state within {_MAX_STEPS} steps of dt = {self.dt} s: "
-        # |Q_st| / E_heater overflows for a power near the smallest float64 (5e-11 W stored of 1e-315 W).
+        # |Q_st| / E_heater overflows for a power near the smallest float64 while the body still stores watts
+        # (E_heater = 1e-315 W stores 30.5 W at step 50).
         stored = (
             f"{storage_ratio:.3g} of E_heater"
             if math.isfinite(storage_ratio)
