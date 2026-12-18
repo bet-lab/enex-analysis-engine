@@ -17,12 +17,13 @@ denominator lies within that tolerance are NaN.
 from __future__ import annotations
 
 import math
+from functools import partial
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from .dynamic_context import DESTRUCTION_TOL_W, StepContext, TankStepState, _RunColumns, real_number
+from .dynamic_context import DESTRUCTION_TOL_W, StepContext, TankStepState, _RunColumns, store_real_numbers
 from .electric_boiler import ElectricBoiler
 from .tmhp import calc_util as cu
 from .tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
@@ -61,6 +62,44 @@ ESS_SOC: tuple[str, ...] = ("SOC_min", "SOC_max", "SOC_init")
 def grid_tolerance(load: Any) -> Any:
     """Grid-import tolerance [W]: ``GRID_REL_TOL · max(load, 1 W)``."""
     return GRID_REL_TOL * np.maximum(load, 1.0)
+
+
+def _check_device(
+    prefix: str,
+    fractions: tuple[str, ...],
+    positive: tuple[str, ...],
+    finite: tuple[str, ...],
+    values: dict[str, float],
+) -> None:
+    """Range checks of a PV or battery's numbers, on the floats :func:`store_real_numbers` checked.
+
+    Raises
+    ------
+    ValueError
+        For a value outside its range (the message names ``prefix.field``) or,
+        for the battery, ``SOC_init`` outside [SOC_min, SOC_max].
+    """
+    for name in fractions:
+        value = values[name]
+        if not (math.isfinite(value) and 0.0 < value <= 1.0):
+            raise ValueError(f"{prefix}.{name} must be finite and in (0, 1], got {value}")
+    for name in positive:
+        value = values[name]
+        if not (math.isfinite(value) and value > 0.0):
+            raise ValueError(f"{prefix}.{name} must be finite and > 0, got {value}")
+    for name in finite:
+        value = values[name]
+        if not math.isfinite(value):
+            raise ValueError(f"{prefix}.{name} must be finite, got {value}")
+    if prefix != "ess":
+        return
+    soc_min, soc_max, soc_init = (values[n] for n in ESS_SOC)
+    if not 0.0 <= soc_min < soc_max <= 1.0:
+        raise ValueError(
+            f"ess.SOC_min and ess.SOC_max must satisfy 0 <= SOC_min < SOC_max <= 1, got ({soc_min}, {soc_max})"
+        )
+    if not soc_min <= soc_init <= soc_max:
+        raise ValueError(f"ess.SOC_init ({soc_init}) must lie in [SOC_min, SOC_max] = [{soc_min}, {soc_max}]")
 
 
 class EB_PV_ESS(ElectricBoiler):
@@ -185,42 +224,33 @@ class EB_PV_ESS(ElectricBoiler):
             If ``pv`` is not a ``PhotovoltaicSystem`` or ``ess`` not an
             ``EnergyStorageSystem``.
         ValueError
-            For a PV or battery rating outside its range (see the class
-            docstring; the message names the field), ``eta_inv`` outside
-            (0, 1] or ``SOC_init`` outside [SOC_min, SOC_max].
+            For a PV or battery number that is not a real number or lies
+            outside its range (see the class docstring; the message names the
+            field), ``eta_inv`` outside (0, 1] or ``SOC_init`` outside
+            [SOC_min, SOC_max].  The device's numbers are checked as given,
+            then range-checked as floats, and only then stored back on the
+            device as Python floats (:func:`store_real_numbers`), so the TMHP
+            device computes with the floats and a rejected device is left
+            as it was.
         """
         super()._validate_parameters()
         if not isinstance(self.pv, PhotovoltaicSystem):
             raise TypeError(f"pv must be a PhotovoltaicSystem instance, got {type(self.pv)!r}")
         if not isinstance(self.ess, EnergyStorageSystem):
             raise TypeError(f"ess must be an EnergyStorageSystem instance, got {type(self.ess)!r}")
-        eta_inv = real_number("eta_inv", self.eta_inv)
-        if not 0 < eta_inv <= 1:
-            raise ValueError(f"eta_inv must be in (0, 1], got {eta_inv}")
-        ess = self.ess
+        if not 0 < self.eta_inv <= 1:
+            raise ValueError(f"eta_inv must be in (0, 1], got {self.eta_inv}")
         for prefix, device, fractions, positive, finite in (
             ("pv", self.pv, PV_FRACTIONS, PV_POSITIVE, PV_FINITE),
-            ("ess", ess, ESS_FRACTIONS, ESS_POSITIVE, ()),
+            ("ess", self.ess, ESS_FRACTIONS, ESS_POSITIVE, ()),
         ):
-            for name in fractions:
-                value = real_number(f"{prefix}.{name}", getattr(device, name))
-                if not (math.isfinite(value) and 0.0 < value <= 1.0):
-                    raise ValueError(f"{prefix}.{name} must be finite and in (0, 1], got {value}")
-            for name in positive:
-                value = real_number(f"{prefix}.{name}", getattr(device, name))
-                if not (math.isfinite(value) and value > 0.0):
-                    raise ValueError(f"{prefix}.{name} must be finite and > 0, got {value}")
-            for name in finite:
-                value = real_number(f"{prefix}.{name}", getattr(device, name))
-                if not math.isfinite(value):
-                    raise ValueError(f"{prefix}.{name} must be finite, got {value}")
-        soc_min, soc_max, soc_init = (real_number(f"ess.{n}", getattr(ess, n)) for n in ESS_SOC)
-        if not 0.0 <= soc_min < soc_max <= 1.0:
-            raise ValueError(
-                f"ess.SOC_min and ess.SOC_max must satisfy 0 <= SOC_min < SOC_max <= 1, got ({soc_min}, {soc_max})"
-            )
-        if not soc_min <= soc_init <= soc_max:
-            raise ValueError(f"ess.SOC_init ({soc_init}) must lie in [SOC_min, SOC_max] = [{soc_min}, {soc_max}]")
+            names = (*fractions, *positive, *finite, *(ESS_SOC if prefix == "ess" else ()))
+            check = partial(_check_device, prefix, fractions, positive, finite)
+            store_real_numbers(device, {name: f"{prefix}.{name}" for name in names}, check=check)
+
+    def _number_fields(self) -> dict[str, str]:
+        """Electric-boiler numbers plus the inverter efficiency and loss temperature."""
+        return {**super()._number_fields(), "eta_inv": "eta_inv", "T_inv_K": "T_inv_K"}
 
     def _temperatures_K(self) -> dict[str, float]:
         """Electric-boiler temperatures plus the inverter loss temperature [K]."""

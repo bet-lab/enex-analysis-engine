@@ -152,8 +152,8 @@ class ElectricBoiler(StorageTankModel):
         self.tank_level_upper_bound: float = tank_level_upper_bound
         self.prevent_simultaneous_flow: bool = prevent_simultaneous_flow
         self.tank_level_min: float = tank_level_min
-        self.M_tank_empty: float = M_tank_empty
         self.C_tank_wall: float = self._wall_capacity(M_tank_empty, C_tank_empty, c_tank_wall)
+        self.M_tank_empty: float = real_number("M_tank_empty", M_tank_empty)
         self.subsystems: dict = dict(subsystems or {})
         # Validate eagerly so that a bad configuration fails at construction.
         self.validate_configuration()
@@ -170,21 +170,40 @@ class ElectricBoiler(StorageTankModel):
 
     @T_sup_w_K.setter
     def T_sup_w_K(self, value: float) -> None:
-        self.T_sup_w = cu.K2C(value)
+        """Set the mains from a K value, checked as given before it is converted (:func:`real_number`).
+
+        Raises
+        ------
+        ValueError
+            If ``value`` is not a real number; ``T_sup_w`` is then unchanged.
+        """
+        self.T_sup_w = cu.K2C(real_number("T_sup_w_K", value))
+
+    def _number_fields(self) -> dict[str, str]:
+        """Tank numbers plus heater power, mains, makeup, service target and thermostat bounds."""
+        return {
+            **super()._number_fields(),
+            "heater_capacity": "heater_capacity",
+            "T_sup_w": "T_sup_w_C",
+            "T_tank_w_in_K": "T_tank_w_in_K",
+            "T_mix_w_out_K": "T_mix_w_out_K",
+            "T_tank_w_lower_bound": "T_tank_w_lower_bound_C",
+            "T_tank_w_upper_bound": "T_tank_w_upper_bound_C",
+        }
 
     def _configured_subsystems(self) -> dict:
         """The devices of ``subsystems`` (``{name: device}``, read at every run)."""
         return dict(self.subsystems)
 
     def _validate_parameters(self) -> None:
-        """Heater power must be finite and >= 0 (checked on every call).
+        """Heater power must be finite and >= 0 (checked on every call, on the stored float).
 
         Raises
         ------
         ValueError
             For an invalid ``heater_capacity``.
         """
-        power = real_number("heater_capacity", self.heater_capacity)
+        power = self.heater_capacity
         if not (math.isfinite(power) and power >= 0):
             raise ValueError(f"heater_capacity must be finite and >= 0, got {power}")
 
@@ -199,9 +218,13 @@ class ElectricBoiler(StorageTankModel):
         Raises
         ------
         ValueError
-            For negative inputs, or a wall mass without ``c_tank_wall`` and
-            without ``C_tank_empty``.
+            For inputs that are not real numbers (checked as given), negative
+            inputs, or a wall mass without ``c_tank_wall`` and without
+            ``C_tank_empty``.
         """
+        M_empty = real_number("M_tank_empty", M_empty)
+        C_empty = real_number("C_tank_empty", C_empty)
+        c_wall = None if c_wall is None else real_number("c_tank_wall", c_wall)
         if M_empty < 0 or C_empty < 0 or (c_wall is not None and c_wall < 0):
             raise ValueError("tank wall mass, heat capacity and specific heat must be >= 0")
         if c_wall is not None:
@@ -247,7 +270,8 @@ class ElectricBoiler(StorageTankModel):
     ) -> dict | pd.DataFrame:
         """Fixed-capacity steady snapshot.
 
-        Result: the heater is on at full capacity iff ``Q_heat_target > 0``
+        Result: computed from the arguments and ratings as Python floats (the
+        arguments are checked as given, then converted); the heater is on at full capacity iff ``Q_heat_target > 0``
         (no modulation); no tank balance is solved and the loss is reported as 0.
         The exergy columns of the snapshot follow its state columns
         (``Xst_tank = 0``: a snapshot has no start state; flow terms are NaN
@@ -264,7 +288,7 @@ class ElectricBoiler(StorageTankModel):
             ``Q_heat_target`` is not finite.
         """
         self.validate_configuration()
-        self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
+        T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
         result: dict = self._calc_state(T_tank_w, T0, Q_heat_target > 0)
         result["Q_tank_loss [W]"] = 0.0
         result["tank_level [-]"] = 1.0

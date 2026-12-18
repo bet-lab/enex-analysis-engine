@@ -52,6 +52,10 @@ class EB_STC_preheat(ElectricBoiler):
         self.T_stc_w_max_C: float = T_stc_w_max_C
         super().__init__(**kwargs)
 
+    def _number_fields(self) -> dict[str, str]:
+        """Electric-boiler numbers plus the collector temperature limit ``T_stc_w_max_C``."""
+        return {**super()._number_fields(), "T_stc_w_max_C": "T_stc_w_max_C"}
+
     def _configured_subsystems(self) -> dict:
         """``subsystems`` plus the collector ``stc`` as subsystem ``"stc"`` (read at every run).
 

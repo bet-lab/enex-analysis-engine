@@ -177,7 +177,7 @@ class GasBoilerTank(StorageTankModel):
         self.T_exh: float = T_exh
         self.burner_capacity: float = burner_capacity
 
-        self.tank_physical: dict = {
+        geometry = {
             "r0": r0,
             "H": H,
             "x_shell": x_shell,
@@ -186,8 +186,9 @@ class GasBoilerTank(StorageTankModel):
             "k_ins": k_ins,
             "h_o": h_o,
         }
+        self.tank_physical: dict = {name: real_number(name, value) for name, value in geometry.items()}
         self.UA_tank: float = calc_simple_tank_UA(**self.tank_physical)
-        self.V_tank_full: float = math.pi * r0**2 * H
+        self.V_tank_full: float = math.pi * self.tank_physical["r0"] ** 2 * self.tank_physical["H"]
         self.C_tank_wall: float = C_tank_wall
 
         self.T_tank_w_upper_bound: float = T_tank_w_upper_bound
@@ -250,7 +251,8 @@ class GasBoilerTank(StorageTankModel):
 
     @T_sup_w_K.setter
     def T_sup_w_K(self, value: float) -> None:
-        self.T_sup_w = cu.K2C(value)
+        """Set the mains from a K value, checked as given before it is converted (``ValueError`` otherwise)."""
+        self.T_sup_w = cu.K2C(real_number("T_sup_w_K", value))
 
     @property
     def T_tank_w_in_K(self) -> float:
@@ -264,7 +266,8 @@ class GasBoilerTank(StorageTankModel):
 
     @T_tank_w_in_K.setter
     def T_tank_w_in_K(self, value: float) -> None:
-        self._T_makeup_K = value
+        """Set the makeup [K], checked as given and stored as a Python float (``ValueError`` otherwise)."""
+        self._T_makeup_K = real_number("T_tank_w_in_K", value)
 
     @property
     def T_mix_w_out_K(self) -> float:
@@ -273,7 +276,16 @@ class GasBoilerTank(StorageTankModel):
 
     @T_mix_w_out_K.setter
     def T_mix_w_out_K(self, value: float) -> None:
-        self.T_mix_w_out = cu.K2C(value)
+        """Set the service target from a K value, checked as given before it is converted (``ValueError`` otherwise)."""
+        self.T_mix_w_out = cu.K2C(real_number("T_mix_w_out_K", value))
+
+    def _number_fields(self) -> dict[str, str]:
+        """Tank numbers plus burner, exhaust, mains, service target, thermostat bounds and collector limit."""
+        names = (
+            *("eta_comb", "burner_capacity", "T_exh", "T_sup_w", "T_mix_w_out"),
+            *("T_tank_w_lower_bound", "T_tank_w_upper_bound", "T_stc_w_max_C"),
+        )
+        return {**super()._number_fields(), **{name: name for name in names}}
 
     def _validate_parameters(self) -> None:
         """Combustion efficiency in (0, 1] and a finite, non-negative burner capacity (checked on every call).
@@ -285,10 +297,10 @@ class GasBoilerTank(StorageTankModel):
         """
         if self.stc_mode not in STC_MODES:
             raise ValueError(f"stc_mode must be one of {STC_MODES}, got {self.stc_mode!r}")
-        eta_comb = real_number("eta_comb", self.eta_comb)
+        eta_comb = self.eta_comb
         if not 0 < eta_comb <= 1:
             raise ValueError(f"eta_comb must be in (0, 1], got {eta_comb}")
-        burner = real_number("burner_capacity", self.burner_capacity)
+        burner = self.burner_capacity
         if not (math.isfinite(burner) and burner >= 0):
             raise ValueError(f"burner_capacity must be finite and >= 0, got {burner}")
 
@@ -328,7 +340,7 @@ class GasBoilerTank(StorageTankModel):
             ``Q_heat_target`` is not finite.
         """
         self.validate_configuration()
-        self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
+        T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
         on = Q_heat_target > 0
         result = {
             "burner_is_on": on,

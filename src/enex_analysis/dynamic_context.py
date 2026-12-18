@@ -83,7 +83,7 @@ from .tmhp.constants import c_w, rho_w
 from .tmhp.subsystems import UVLamp
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
 RHO_C_W: float = rho_w * c_w
 """Volumetric heat capacity of water [J/(m³·K)]."""
@@ -481,9 +481,13 @@ def dhw_schedule(entries: Sequence[tuple[str, str, float]] | None) -> PeriodicSc
     Raises
     ------
     ValueError
-        For malformed times or negative / non-finite fractions.
+        For malformed times, a fraction that is not a real number (checked
+        before it is converted) or a negative / non-finite fraction.
     """
-    windows = [(clock_seconds(a), clock_seconds(b), float(frac)) for a, b, frac in (entries or [])]
+    windows = [
+        (clock_seconds(a), clock_seconds(b), real_number(f"dhw_usage_schedule[{i}] fraction", frac))
+        for i, (a, b, frac) in enumerate(entries or [])
+    ]
     for _, _, frac in windows:
         if not (math.isfinite(frac) and frac >= 0.0):
             raise ValueError(f"DHW usage fractions must be finite and >= 0, got {frac}")
@@ -518,10 +522,11 @@ def check_hour_windows(name: str, windows: Sequence[tuple[float, float]]) -> Non
     Raises
     ------
     ValueError
-        If a window is not a pair of finite hours; the message names ``name``.
+        If a window is not a pair of finite real hours (the type is checked
+        before the conversion, :func:`real_number`); the message names ``name``.
     """
     try:
-        hour_window_schedule([(float(a), float(b)) for a, b in windows])
+        hour_window_schedule([(real_number("start hour", a), real_number("end hour", b)) for a, b in windows])
     except (TypeError, ValueError) as err:
         raise ValueError(f"{name}: {err}") from None
 
@@ -1358,10 +1363,12 @@ def _declared_destruction(name: str, value: Any, df: pd.DataFrame) -> pd.Series:
     Raises
     ------
     ValueError
-        If ``Xc`` is neither a real number nor a Series of real numbers on the
-        rows' index (a Boolean, complex, date/time or object Series is
-        rejected before any conversion, which would drop an imaginary part or
-        turn a timestamp into a number), is not finite, or is negative beyond
+        If ``Xc`` is neither a real number (:func:`is_real_number`: a Boolean
+        or a NumPy time span such as ``np.timedelta64(5, 'ns')`` is not) nor a
+        Series of real numbers on the rows' index (a Boolean, complex,
+        date/time or object Series is rejected before any conversion, which
+        would drop an imaginary part or turn a timestamp into a number), is
+        not finite, or is negative beyond
         :data:`DESTRUCTION_TOL_W` (the message names the subsystem).
     """
     if isinstance(value, pd.Series):
@@ -1383,7 +1390,7 @@ def _declared_destruction(name: str, value: Any, df: pd.DataFrame) -> pd.Series:
             arr = value.to_numpy(dtype=float)
         except (TypeError, ValueError):
             raise ValueError(f"subsystem {name!r} declares a non-numeric destruction Xc") from None
-    elif isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, (bool, np.bool_)):
+    elif is_real_number(value):
         arr = np.full(len(df), float(value))
     else:
         raise ValueError(
@@ -1521,6 +1528,21 @@ state the model describes, so the run stops with an error instead of
 reporting it.  Pass ``T_stc_w_max_C`` to the model to change the bound."""
 
 
+COLLECTOR_NUMBERS: tuple[str, ...] = (
+    "A_stc",
+    "stc_tilt",
+    "stc_azimuth",
+    "A_stc_pipe",
+    "alpha_stc",
+    "h_o_stc",
+    "h_r_stc",
+    "k_ins_stc",
+    "x_air_stc",
+    "x_ins_stc",
+)
+"""TMHP collector coefficients that the adapter checks as real numbers and stores as floats (no range check)."""
+
+
 def is_solar_collector(obj: object) -> bool:
     """Whether ``obj`` offers the TMHP ``SolarThermalCollector`` interface used here."""
     return all(hasattr(obj, a) for a in ("calc_performance", "is_preheat_on", "E_stc_pump", "dV_stc_w"))
@@ -1593,7 +1615,7 @@ class _SolarCollectorAdapter:
             raise TypeError(f"stc must be a SolarThermalCollector, got {type(collector)!r}")
         self.collector = collector
         self.schedule = list(schedule) if schedule is not None else None
-        self.T_max_C = float(T_max_C)
+        self.T_max_C = real_number("T_stc_w_max_C", T_max_C)
         self.check_ratings()
 
     def check_ratings(self) -> None:
@@ -1601,28 +1623,39 @@ class _SolarCollectorAdapter:
 
         The adapter reads ``dV_stc_w`` and ``E_stc_pump`` from the collector
         itself, so a rating changed after construction is checked before it
-        is used.
+        is used.  The loop flow, pump power and the TMHP collector
+        coefficients (:data:`COLLECTOR_NUMBERS`, those the collector has) are
+        checked as given and stored back on the collector as Python floats
+        (:func:`store_real_numbers`), so the collector's own performance
+        calculation uses the floats too.
 
         Raises
         ------
         ValueError
-            If the rated loop flow ``dV_stc_w`` is not positive and finite, the
-            operating window (``stc_schedule``, else the collector's preheat
-            hours) holds a non-finite hour, the pump power ``E_stc_pump`` is
+            If one of these numbers is not a real number, the rated loop flow
+            ``dV_stc_w`` is not positive and finite, the operating window
+            (``stc_schedule``, else the collector's preheat hours) holds a
+            non-finite or non-real hour, the pump power ``E_stc_pump`` is
             negative or not finite, or ``T_max_C`` is not finite.
         """
-        dV = float(self.collector.dV_stc_w)
-        if not (math.isfinite(dV) and dV > 0):
-            raise ValueError(f"collector loop flow dV_stc_w must be positive and finite, got {dV}")
-        check_hour_windows(
-            "stc_schedule" if self.schedule is not None else "collector preheat_start_hour/preheat_end_hour",
-            self._windows(),
-        )
-        E = float(self.collector.E_stc_pump)
-        if not (math.isfinite(E) and E >= 0):
-            raise ValueError(f"collector pump power E_stc_pump must be finite and >= 0, got {E}")
-        if not math.isfinite(self.T_max_C):
-            raise ValueError(f"T_stc_w_max_C must be finite, got {self.T_max_C}")
+        collector = self.collector
+        fields = {"dV_stc_w": "collector loop flow dV_stc_w", "E_stc_pump": "collector pump power E_stc_pump"}
+        fields |= {name: f"collector {name}" for name in COLLECTOR_NUMBERS if hasattr(collector, name)}
+
+        def check(values: dict[str, float]) -> None:
+            dV, E = values["dV_stc_w"], values["E_stc_pump"]
+            if not (math.isfinite(dV) and dV > 0):
+                raise ValueError(f"collector loop flow dV_stc_w must be positive and finite, got {dV}")
+            check_hour_windows(
+                "stc_schedule" if self.schedule is not None else "collector preheat_start_hour/preheat_end_hour",
+                self._windows(),
+            )
+            if not (math.isfinite(E) and E >= 0):
+                raise ValueError(f"collector pump power E_stc_pump must be finite and >= 0, got {E}")
+            if not math.isfinite(self.T_max_C):
+                raise ValueError(f"T_stc_w_max_C must be finite, got {self.T_max_C}")
+
+        store_real_numbers(collector, fields, check=check)
 
     def _windows(self) -> list[tuple[float, float]]:
         """The pump's operating hour windows."""
@@ -1705,7 +1738,7 @@ class _SolarCollectorAdapter:
                 "T_stc_w_out [°C]": cu.K2C(perf["T_stc_w_out_K"]),
                 "T_stc_pump_w_out [°C]": cu.K2C(perf["T_stc_pump_w_out_K"]),
                 "T_stc [°C]": cu.K2C(perf["T_stc_K"]),
-                "E_stc_pump [W]": duty * float(self.collector.E_stc_pump),
+                "E_stc_pump [W]": duty * self.collector.E_stc_pump,
             }
         )
         return cols
@@ -1747,7 +1780,7 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
 
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
         """Decide the pump duty and return the coupling terms (see :class:`Subsystem`)."""
-        dV = float(self.collector.dV_stc_w)
+        dV = self.collector.dV_stc_w
         duty = 1.0
         if not (self._window_open(ctx) and self._gains(ctx, ctx.T_tank_w_K, dV)):
             return dict(_IDLE_STEP)
@@ -1761,7 +1794,7 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
             "stc_active": True,
             "stc_duty": duty,
             "Q_contribution": heat,
-            "E_subsystem": duty * float(self.collector.E_stc_pump),
+            "E_subsystem": duty * self.collector.E_stc_pump,
             "T_tank_w_in_override_K": None,
         }
 
@@ -1773,7 +1806,7 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
         RuntimeError
             If the collector outlet exceeds the maximum operating temperature.
         """
-        dV = float(self.collector.dV_stc_w)
+        dV = self.collector.dV_stc_w
         if not step_state.get("stc_active", False):
             return self._columns(ctx, 0.0, None, dV, T_solved_K)
         perf = self._performance(ctx, T_solved_K, dV)
@@ -1820,7 +1853,7 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
     def _operation(self, ctx: StepContext, T_mains_K: float, dV_in: float) -> tuple[float, float, dict]:
         """``(duty, running flow, performance)`` for a makeup flow ``dV_in`` > 0."""
-        rated = float(self.collector.dV_stc_w)
+        rated = self.collector.dV_stc_w
         if dV_in < rated:
             duty, dV_op = dV_in / rated, rated
         else:
@@ -1829,7 +1862,7 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
         """Decide whether the pump may run and return the flow-dependent coupling (see :class:`Subsystem`)."""
-        rated = float(self.collector.dV_stc_w)
+        rated = self.collector.dV_stc_w
         if not (self._window_open(ctx) and self._gains(ctx, T_tank_w_in_K, rated)):
             return dict(_IDLE_STEP, T_mains_K=T_tank_w_in_K)
         T_mains = T_tank_w_in_K
@@ -1844,7 +1877,8 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
             if not dV_in > 0:
                 return 0.0
             duty, _, _ = self._operation(ctx, T_mains, dV_in)
-            return duty * float(self.collector.E_stc_pump)
+            power: float = duty * self.collector.E_stc_pump
+            return power
 
         return {
             "stc_active": True,
@@ -1933,26 +1967,30 @@ class UVLampAdapter:
         Raises
         ------
         ValueError
-            For non-finite or negative ratings, a switching count
-            ``num_switching`` that is not a finite non-negative integer (checked
-            before it is converted), a non-positive period or more on-time per
-            period than the period holds.
+            For ratings that are not real numbers (checked as given, then
+            stored back on the lamp as Python floats), non-finite or negative
+            ratings, a switching count ``num_switching`` that is not a finite
+            non-negative integer (checked before it is converted), a
+            non-positive period or more on-time per period than the period holds.
         """
         lamp = self.lamp
-        P = float(lamp.period_sec)
         n_raw = lamp.num_switching
-        integral = isinstance(n_raw, (int, float, np.integer, np.floating)) and not isinstance(n_raw, (bool, np.bool_))
-        if not (integral and math.isfinite(n_raw) and n_raw >= 0 and n_raw == int(n_raw)):
+        if not (is_real_number(n_raw) and math.isfinite(n_raw) and n_raw >= 0 and n_raw == int(n_raw)):
             raise ValueError(f"UV lamp num_switching must be a finite non-negative integer, got {n_raw!r}")
         n = int(n_raw)
-        exposure = float(lamp.exposure_sec)
-        watts = float(lamp.lamp_watts)
-        if not (math.isfinite(P) and P > 0):
-            raise ValueError(f"UV lamp period_sec must be positive and finite, got {P}")
-        if not (math.isfinite(watts) and watts >= 0 and math.isfinite(exposure) and exposure >= 0):
-            raise ValueError("UV lamp lamp_watts and exposure_sec must be finite and >= 0")
-        if n > 0 and n * exposure > P:
-            raise ValueError(f"UV lamp on-time {n} x {exposure} s exceeds its period {P} s")
+
+        def check(values: dict[str, float]) -> None:
+            P, watts, exposure = values["period_sec"], values["lamp_watts"], values["exposure_sec"]
+            if not (math.isfinite(P) and P > 0):
+                raise ValueError(f"UV lamp period_sec must be positive and finite, got {P}")
+            if not (math.isfinite(watts) and watts >= 0 and math.isfinite(exposure) and exposure >= 0):
+                raise ValueError("UV lamp lamp_watts and exposure_sec must be finite and >= 0")
+            if n > 0 and n * exposure > P:
+                raise ValueError(f"UV lamp on-time {n} x {exposure} s exceeds its period {P} s")
+
+        fields = {name: f"UV lamp {name}" for name in ("period_sec", "lamp_watts", "exposure_sec")}
+        values = store_real_numbers(lamp, fields, check=check)
+        P, watts, exposure = values["period_sec"], values["lamp_watts"], values["exposure_sec"]
         windows: list[tuple[float, float, float]] = []
         if n > 0 and watts > 0:
             interval = (P - n * exposure) / (n + 1)
@@ -2081,14 +2119,15 @@ def _schedule(values: Any, n: int, name: str, default: float | None = None) -> n
     Raises
     ------
     ValueError
-        If the schedule length differs from the number of steps or a value is
-        not finite.
+        If an element is not a real number (:func:`real_array`, checked
+        before the cast), the schedule length differs from the number of
+        steps or a value is not finite.
     """
     if values is None:
         if default is None:
             raise ValueError(f"{name} is required")
         return np.full(n, float(default))
-    arr = np.asarray(values, dtype=float).reshape(-1)
+    arr = real_array(name, values)
     if arr.size != n:
         raise ValueError(f"{name} length ({arr.size}) != number of time steps ({n})")
     if not np.isfinite(arr).all():
@@ -2096,23 +2135,73 @@ def _schedule(values: Any, n: int, name: str, default: float | None = None) -> n
     return arr
 
 
+TEMPORAL_TYPES: tuple[type, ...] = (np.timedelta64, np.datetime64)
+"""NumPy temporal scalars.  ``np.timedelta64`` is a NumPy integer and so a
+:class:`numbers.Real`, but its value is a count of time units, not a rating."""
+
+_NON_REAL_KINDS = frozenset("bcmMUSV")
+"""NumPy dtype kinds that hold no real numbers: Boolean, complex, time span,
+date, text and raw bytes (object arrays are checked element by element)."""
+
+
+def is_real_number(value: Any) -> bool:
+    """Whether ``value`` is a real number: not ``bool``, temporal, complex, text, ``None`` or another object."""
+    return (
+        isinstance(value, numbers.Real)
+        and not isinstance(value, (bool, np.bool_))
+        and not isinstance(value, TEMPORAL_TYPES)
+    )
+
+
 def real_number(name: str, value: Any) -> float:
     """``float(value)`` for a real number, else a ``ValueError`` naming ``name``.
 
-    A rating is used in arithmetic long after it is validated, so its type is
-    checked before its range: a string such as ``'0.9'`` would pass a range
-    check after conversion and fail later with an unnamed ``TypeError``.
+    The type is checked on the value as given, before any conversion or range
+    check: a string such as ``'0.9'`` would pass a range check after
+    conversion and fail later with an unnamed ``TypeError``, ``True`` would
+    count as 1 and ``np.timedelta64(5, 'ns')`` as 5.  Callers keep and use
+    the returned Python float, never the original value: a NumPy ``float16``
+    or ``float32`` in a comparison or sum rounds the other operand to its own
+    precision.
 
     Raises
     ------
     ValueError
         If ``value`` is not a real number (``bool``, ``str``, ``None``,
-        complex and other objects are rejected; ``int``, ``float`` and the
-        NumPy integer and floating types are accepted).
+        complex, NumPy time spans and dates and other objects are rejected;
+        ``int``, ``float`` and the NumPy integer and floating types are
+        accepted).
     """
-    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
+    if not is_real_number(value):
         raise ValueError(f"{name} must be a real number, got {value!r} ({type(value).__name__})")
     return float(value)
+
+
+def real_array(name: str, values: Any) -> np.ndarray:
+    """A flat float64 array of ``values`` whose elements are all real numbers.
+
+    The element types are checked on the input as given, before the cast:
+    ``np.asarray([True, 20.0], dtype=float)`` reads ``True`` as 1, and a cast
+    of ``complex(20, nan)`` drops the imaginary part.  An array whose dtype
+    holds no real numbers (Boolean, complex, time span, date, text) is
+    rejected as a whole; an object array or a Python sequence is checked
+    element by element (:func:`real_number`).  No range or finiteness check.
+
+    Raises
+    ------
+    ValueError
+        Naming ``name`` and the first offending index.
+    """
+    typed = isinstance(values, (np.ndarray, pd.Series, pd.Index))
+    raw = (np.asarray(values) if typed else np.asarray(values, dtype=object)).reshape(-1)
+    if raw.dtype.kind in _NON_REAL_KINDS:
+        bad = raw[0] if raw.size else None
+        raise ValueError(f"{name} must hold real numbers, got dtype {raw.dtype} ({name}[0] = {bad!r})")
+    if raw.dtype.kind == "O":
+        for i, v in enumerate(raw):
+            if not is_real_number(v):
+                raise ValueError(f"{name}[{i}] must be a real number, got {v!r} ({type(v).__name__})")
+    return raw.astype(float)
 
 
 def celsius_K(name: str, value: Any) -> float:
@@ -2127,6 +2216,42 @@ def celsius_K(name: str, value: Any) -> float:
         If ``value`` is not a real number (the message names ``name``).
     """
     return float(cu.C2K(real_number(name, value)))
+
+
+def store_real_numbers(
+    owner: Any,
+    fields: dict[str, str],
+    *,
+    optional: Sequence[str] = (),
+    check: Callable[[dict[str, float]], None] | None = None,
+) -> dict[str, float]:
+    """Check the attributes ``fields`` (``{attribute: name in messages}``) of ``owner`` and store them as floats.
+
+    Every value is checked as given (:func:`real_number`), then ``check``
+    (the caller's range checks, raising ``ValueError``) runs on the floats;
+    only when both pass is each attribute replaced by its Python float, so a
+    rejected value leaves every attribute as it was.  An attribute listed in
+    ``optional`` may be ``None`` and is then kept.  This is the one place a
+    model or device turns its numbers into floats: later code reads the
+    stored attribute and never converts it again.
+    Result: ``{attribute: float}`` of the stored values.
+
+    Raises
+    ------
+    ValueError
+        For the first attribute that is not a real number (the message names
+        it), or from ``check``.
+    """
+    values = {
+        attr: real_number(name, getattr(owner, attr))
+        for attr, name in fields.items()
+        if not (attr in optional and getattr(owner, attr) is None)
+    }
+    if check is not None:
+        check(values)
+    for attr, value in values.items():
+        setattr(owner, attr, value)
+    return values
 
 
 def _require(condition: Any, message: str) -> None:
@@ -2355,7 +2480,10 @@ class StorageTankModel:
     def validate_configuration(self) -> None:
         """Check the live configuration of the model and compile its devices.
 
-        Tank description, makeup policy, component temperatures
+        First every number of :meth:`_number_fields` is checked as given and
+        stored as a Python float (:func:`store_real_numbers`), so every later
+        check and every computation of the run reads the float.  Then the
+        tank description, makeup policy, component temperatures
         (:meth:`validate_temperatures`), the service flow, the heat-source
         operating windows (``on_schedule``), the model's own parameters
         (:meth:`_validate_parameters`, e.g. heater power, combustion
@@ -2364,16 +2492,20 @@ class StorageTankModel:
         lamp switching, subsystem names and kinds).  Called at construction and again at every
         dynamic run and steady snapshot, so a value changed after
         construction is checked, and used, from the next call on.
-        Effects: sets ``_subsystems`` to the devices compiled from the
-        current public attributes.
+        Effects: replaces the numbers of :meth:`_number_fields` by their
+        Python floats (equal values) and sets ``_subsystems`` to the devices
+        compiled from the current public attributes.
 
         Raises
         ------
         ValueError
-            For any value outside its documented range.
+            For a number that is not a real number (``bool``, ``str``,
+            ``None``, complex, NumPy time spans; the message names it) or any
+            value outside its documented range.
         TypeError
             For a device that implements no supported interface.
         """
+        store_real_numbers(self, self._number_fields(), optional=("dV_tank_w_in_refill",))
         self.tank_properties()
         self.refill_policy()
         self.validate_temperatures()
@@ -2382,6 +2514,24 @@ class StorageTankModel:
         check_hour_windows("on_schedule", self._source_windows())
         self._validate_parameters()
         self._subsystems = self._build_subsystems()
+
+    def _number_fields(self) -> dict[str, str]:
+        """``{attribute: name in messages}`` of the model's numbers checked and stored as floats.
+
+        The tank description, makeup band and service flow; subclasses add
+        their ratings, efficiencies, capacities, temperatures and thermostat
+        bounds.  ``dV_tank_w_in_refill`` may be ``None``.
+        """
+        return {
+            "V_tank_full": "V_tank_full",
+            "C_tank_wall": "C_tank_wall",
+            "UA_tank": "UA_tank",
+            "dV_mix_w_out_max": "dV_mix_w_out_max",
+            "dV_tank_w_in_refill": "dV_tank_w_in_refill",
+            "tank_level_lower_bound": "tank_level_lower_bound",
+            "tank_level_upper_bound": "tank_level_upper_bound",
+            "tank_level_min": "tank_level_min",
+        }
 
     def _validate_parameters(self) -> None:
         """Check the model's own non-temperature parameters (subclass hook; raises ValueError)."""
@@ -2421,8 +2571,11 @@ class StorageTankModel:
         return register_subsystems(built)
 
     @staticmethod
-    def _check_steady_inputs(T_tank_w: float, T0: float, Q_heat_target: float) -> None:
+    def _check_steady_inputs(T_tank_w: float, T0: float, Q_heat_target: float) -> tuple[float, float, float]:
         """Reject a steady snapshot at a non-physical state.
+
+        Result: ``(T_tank_w, T0, Q_heat_target)`` as Python floats, which the
+        snapshot uses instead of the arguments.
 
         Raises
         ------
@@ -2430,12 +2583,16 @@ class StorageTankModel:
             If ``T_tank_w`` or ``T0`` [°C] is not finite and above 0 K, or
             ``Q_heat_target`` [W] is not finite.
         """
+        values = []
         for name, T in (("T_tank_w", T_tank_w), ("T0", T0)):
             T = real_number(name, T)
             if not (math.isfinite(T) and cu.C2K(T) > 0):
                 raise ValueError(f"{name} must be finite and above 0 K (-273.15 °C), got {T} °C")
-        if not math.isfinite(real_number("Q_heat_target", Q_heat_target)):
+            values.append(T)
+        Q = real_number("Q_heat_target", Q_heat_target)
+        if not math.isfinite(Q):
             raise ValueError(f"Q_heat_target must be finite, got {Q_heat_target} W")
+        return values[0], values[1], Q
 
     def validate_temperatures(self) -> None:
         """Check the component temperatures of :meth:`_temperatures_K` and the thermostat band.
@@ -2461,7 +2618,7 @@ class StorageTankModel:
                 f"T_tank_w_upper_bound ({self.T_tank_w_upper_bound} °C)"
             )
         T_sup_K, T_makeup_K = self._mains_K()
-        check_makeup_against_bypass(float(T_sup_K), float(T_makeup_K), float(self.T_mix_w_out_K))
+        check_makeup_against_bypass(T_sup_K, T_makeup_K, self.T_mix_w_out_K)
 
     def _host_columns(self) -> frozenset[str]:
         """Every result column the host model writes itself (reserved for it)."""
@@ -2681,7 +2838,8 @@ class StorageTankModel:
         when the thermostat (bounds ``T_tank_w_lower_bound``/``T_tank_w_upper_bound``
         [°C]) asks for heat and the piece lies inside ``windows`` (hour
         windows, whose edges split the step into pieces); it then offers its
-        full ``capacity``.  No side effects.
+        full ``capacity``.  Bounds and ``capacity`` are the Python floats
+        stored by :meth:`validate_configuration`.  No side effects.
         """
         demand = determine_heat_source_on_off(
             T_tank_w_C=cu.K2C(ctx.T_tank_w_K),
@@ -2692,7 +2850,7 @@ class StorageTankModel:
             on_schedule=[(0.0, 24.0)],
         )
         is_on = demand and window_open(windows, ctx)
-        return is_on, (capacity if is_on else 0.0), cu.C2K(self.T_tank_w_upper_bound)
+        return is_on, (capacity if is_on else 0.0), celsius_K("T_tank_w_upper_bound", self.T_tank_w_upper_bound)
 
     # -- run ----------------------------------------------------------------
 
@@ -2817,6 +2975,7 @@ class StorageTankModel:
             )
         tank = self.tank_properties()
         policy = self.refill_policy()
+        tank_level_init = real_number("tank_level_init", tank_level_init)
         if not tank.level_min <= tank_level_init <= 1.0:
             raise ValueError(f"tank_level_init must be in [{tank.level_min}, 1], got {tank_level_init}")
         if policy.tank_always_full and not policy.prevent_simultaneous_flow and tank_level_init != 1.0:
@@ -2958,7 +3117,7 @@ class StorageTankModel:
             dV_mix_req=D,
             T_sup_K=T_sup_K,
             T_makeup_K=T_makeup_K,
-            T_mix_target_K=float(self.T_mix_w_out_K),
+            T_mix_target_K=self.T_mix_w_out_K,
             T_amb_K=ctx.T0_K,
             sub_states=sub_states,
         )
