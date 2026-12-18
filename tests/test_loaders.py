@@ -1592,3 +1592,20 @@ def test_kma_answer_with_no_tm_in_any_row_says_so(kma_http, tmp_path):
     with pytest.raises(ValueError, match=r"none of the 2 rows .*'tm'"):
         kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_times_a_few_seconds_apart_are_not_repeats(nier_http):
+    """Instants are compared exactly: 00:00:00 and 00:00:30 are two measurements, not a repeat."""
+    rows = [{"msrDate": "2024-01-01 00:00:00", "M38": "1"}, {"msrDate": "2024-01-01 00:00:30", "M38": "2"}]
+    nier_http([nier_page(rows)])
+    df = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert df["Ts_C"].tolist() == [1.0, 2.0]
+
+
+def test_interpolation_never_fills_with_a_non_finite_value():
+    """Called directly with an ``inf`` observation, the helper leaves the gap missing and unfilled, never ``inf``."""
+    from enex_analysis.external_api._quality import interpolate_limited
+
+    index = pd.date_range("2024-01-01", periods=3, freq="h", tz="Asia/Seoul")
+    values, filled = interpolate_limited(pd.Series([np.inf, np.nan, 1.0], index=index), 3.0)
+    assert np.isnan(values.iloc[1]) and filled.tolist() == [False, False, False]

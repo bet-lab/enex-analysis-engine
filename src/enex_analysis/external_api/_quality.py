@@ -328,7 +328,8 @@ def interpolate_limited(series: pd.Series, max_gap_hours: float) -> tuple[pd.Ser
         with ``0 < w < 1``, so it lies between the two finite observations
         and is itself finite (the midpoint of -1e308 and 1e308 is 0, not
         the ``inf`` that ``right - left`` would give). A reconstructed
-        value that is not finite is left missing and not flagged as filled.
+        value that is not finite (a caller passed an ``inf`` observation;
+        the loaders never do) is left missing and not flagged as filled.
 
     Raises
     ------
