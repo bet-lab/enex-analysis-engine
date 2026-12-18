@@ -383,3 +383,34 @@ def test_radiation_exergy_of_the_room_surfaces_by_hand():
     t, t0 = 288.15, 273.15
     by_hand = 1.6 * 5.67e-8 * ((t**4 - t0**4) - 4.0 / 3.0 * t0 * (t**3 - t0**3))
     assert heater.X_rad_rs == pytest.approx(by_hand, rel=1e-9)
+
+
+# --- A light body can store little power while the surface is still moving ---------------------
+
+
+@pytest.mark.parametrize(
+    ("power", "dt", "t_init"),
+    [(564.8, 8576.0, 51.7), (1356.0, 24390.0, 148.3), (300.0, 5000.0, 30.0)],
+)
+def test_a_light_body_is_not_reported_as_steady_while_the_surface_still_moves(power, dt, t_init):
+    """A thin plate (c = 50 J/kgK, D = 0.5 mm) with a long step stores little power at every step, so
+    ``|Q_st| <= 1e-6 * E_heater`` held after 3 or 4 steps while the surface was still changing by 4 to 23 mK
+    per step.  The convection coefficient of a step comes from the previous surface temperature, so the
+    returned state was 0.35 and 1.7 mK away from the steady state.  The surface must have stopped as well.
+    """
+    heater = _heater(E_heater=power, dt=dt, T_init=t_init, c=50.0, D=0.0005)
+    assert abs(heater.T_hb - _steady_body_temperature(heater)) < 1e-4
+    assert abs(heater.T_hs_list[-1] - heater.T_hs_list[-2]) <= 1e-6
+    assert len(heater.time) > 3
+
+
+def test_surface_threshold_is_what_ends_the_march(monkeypatch):
+    """A tighter surface threshold ends the march later: the threshold is in use (the default heater, where
+    the stored power is what binds, is checked by ``test_storage_threshold_is_what_ends_the_march``)."""
+    import enex_analysis.components.electric_heater as module
+
+    steps = {}
+    for atol in (1e-2, 1e-6, 1e-10):
+        monkeypatch.setattr(module, "_SURFACE_ATOL", atol)
+        steps[atol] = len(_heater(E_heater=564.8, dt=8576.0, T_init=51.7, c=50.0, D=0.0005).time)
+    assert steps[1e-2] < steps[1e-6] < steps[1e-10]

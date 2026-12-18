@@ -14,6 +14,10 @@ from ..tmhp.heat_transfer import calc_h_vertical_plate
 # ``system_update``).  A storage *rate* does not shrink with the time step, unlike
 # the temperature change per step.
 _STORAGE_RTOL = 1e-6
+# The surface temperature must also have stopped: it changes by less than this per step [K].
+# A light body (small ``c*rho*D``) stores little power while the surface still moves, and the
+# convection coefficient of a step comes from the previous surface temperature.
+_SURFACE_ATOL = 1e-6
 _MAX_STEPS = 10000
 # Body energy residual allowed, in float64 machine epsilons times the size of the
 # terms it is formed from, ``E + a*T_hb_old + b*T_hs`` and ``(a + b)*T_hb`` [W].
@@ -99,13 +103,18 @@ class ElectricHeater:
 
         Steady state is decided from the power the body still stores, which
         does not depend on ``dt``: the march ends when
-        ``|Q_st| <= _STORAGE_RTOL * E_heater`` (``_STORAGE_RTOL = 1e-6``) **and**
+        ``|Q_st| <= _STORAGE_RTOL * E_heater`` (``_STORAGE_RTOL = 1e-6``), the surface
+        temperature changes by at most ``_SURFACE_ATOL = 1e-6`` K in the step (a light
+        body stores little power while the surface still moves, and the convection
+        coefficient of a step comes from the previous surface temperature: with
+        ``c = 50`` J/kgK, ``D = 0.5`` mm and a long step the march used to stop after
+        3 or 4 steps 0.35 to 1.7 mK from the steady state) **and**
         the body energy balance ``E_heater = Q_st + Q_cond`` closes within
         ``_BODY_RESIDUAL_EPS = 1000`` float machine epsilons times the size of
         the terms it is formed from.  The old test, a body temperature change
         below 1e-8 relative per step, shrinks with ``dt``: at ``dt = 1e-5`` s the
         march stopped after one step at 293.150001 K with 955 W of 1000 W still
-        stored (steady state 344.412 K).  A march that does not meet both within
+        stored (steady state 344.412 K).  A march that does not meet all three within
         ``_MAX_STEPS`` steps raises :class:`RuntimeError`; a time step too short
         to reach steady state in that many steps raises it as well.
         """
@@ -171,6 +180,7 @@ class ElectricHeater:
             # Heat transfer coefficient between surface and room air [W/m²K]
             self.h_cp = calc_h_vertical_plate(self.T_hs, self.T_a_room_K, self.H)
             T_hb_old = self.T_hb
+            T_hs_old = self.T_hs
 
             # Body balance is linear in T_hb: T_hb = (E + a*T_hb_old + b*T_hs) / (a + b).
             a = self.C * self.V / self.dt
@@ -255,11 +265,12 @@ class ElectricHeater:
             term_size = abs(self.E_heater) + a * (self.T_hb + T_hb_old) + b * (self.T_hb + self.T_hs)
             body_closes = body_residual <= _BODY_RESIDUAL_EPS * np.finfo(float).eps * term_size
             storage_ratio = abs(self.Q_st) / self.E_heater
-            if storage_ratio <= _STORAGE_RTOL and body_closes:
+            surface_change = abs(self.T_hs - T_hs_old)
+            if storage_ratio <= _STORAGE_RTOL and surface_change <= _SURFACE_ATOL and body_closes:
                 break
 
             if index >= _MAX_STEPS:
-                if storage_ratio <= _STORAGE_RTOL:
+                if storage_ratio <= _STORAGE_RTOL and surface_change <= _SURFACE_ATOL:
                     raise RuntimeError(
                         f"ElectricHeater: the stored power is negligible but the body energy balance "
                         f"does not close within {_MAX_STEPS} steps: |E_heater - Q_st - Q_cond| = "
@@ -267,7 +278,8 @@ class ElectricHeater:
                     )
                 raise RuntimeError(
                     f"ElectricHeater: did not reach steady state within {_MAX_STEPS} steps of dt = {self.dt} s "
-                    f"(still storing {storage_ratio:.3g} of E_heater, limit {_STORAGE_RTOL}); "
+                    f"(still storing {storage_ratio:.3g} of E_heater, limit {_STORAGE_RTOL}; surface changing "
+                    f"{surface_change:.3g} K per step, limit {_SURFACE_ATOL}); "
                     f"use a longer time step"
                 )
 
