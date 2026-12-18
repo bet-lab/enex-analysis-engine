@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from enex_analysis.gas_boiler import GasBoiler
+from enex_analysis.tmhp.constants import c_w, rho_w
 
 
 def balance_residuals(result: dict) -> list[float]:
@@ -68,3 +69,20 @@ def test_gas_boiler_rejects_period_not_divisible_by_step():
     """A period that is not a whole number of steps raises instead of truncating."""
     with pytest.raises(ValueError, match="divisible"):
         GasBoiler().analyze_dynamic(90, 60, [("00:00", "24:00", 1.0)], [20.0, 20.0])
+
+
+def test_gas_boiler_low_setpoint_reports_temperature_shortfall():
+    """A setpoint below the service target delivers colder water and reports the missing heat."""
+    model = GasBoiler(T_comb_setpoint=40.0, T_serv_w=45.0, T_sup_w=15.0, dV_w_serv_m3s=1e-4)
+    df = model.analyze_dynamic(60, 60, [("00:00", "24:00", 1.0)], [20.0])
+    row = df.iloc[0]
+    assert row["dV_w_serv_unmet [m3/s]"] == 0.0
+    assert row["T_serv_w [°C]"] == pytest.approx(40.0)
+    expected = c_w * rho_w * 1e-4 * (45.0 - 40.0)
+    assert row["Q_w_serv_unmet [W]"] == pytest.approx(expected, rel=1e-12)
+
+
+def test_gas_boiler_setpoint_not_above_mains_rejected():
+    """A boiler that cannot heat above the mains temperature is rejected at construction."""
+    with pytest.raises(ValueError, match="T_comb_setpoint"):
+        GasBoiler(T_comb_setpoint=15.0, T_sup_w=15.0)

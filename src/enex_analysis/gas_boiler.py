@@ -29,7 +29,15 @@ class GasBoiler:
 
     The boiler heats mains water to ``T_comb_setpoint`` and mixes it with
     bypass water through a mixing valve to deliver service water at
-    ``T_serv_w``.  No thermal storage tank is used.
+    ``T_serv_w``.  No thermal storage tank is used.  A setpoint below the
+    service target delivers water at the setpoint; the missing heat is
+    reported as unmet by :meth:`analyze_dynamic`.
+
+    Raises
+    ------
+    ValueError
+        If ``T_comb_setpoint`` does not exceed ``T_sup_w`` (the boiler could
+        not heat the mains water).
     """
 
     def __init__(
@@ -53,6 +61,10 @@ class GasBoiler:
         self.T_sup_w_K = cu.C2K(self.T_sup_w)
         self.T_exh_K = cu.C2K(self.T_exh)
         self.T_comb_setpoint_K = cu.C2K(self.T_comb_setpoint)
+        if not self.T_comb_setpoint_K > self.T_sup_w_K:
+            raise ValueError(
+                f"T_comb_setpoint ({T_comb_setpoint} °C) must exceed T_sup_w ({T_sup_w} °C)"
+            )
 
         self.dV_w_serv_m3s = dV_w_serv_m3s
         self.Q_comb_load_threshold = 100.0  # Minimum combustion load [W]
@@ -369,7 +381,10 @@ class GasBoiler:
             Per-timestep results.  When the capacity limits the heat, the
             setpoint and service temperature are kept and the service flow is
             reduced; the shortfall is reported in ``dV_w_serv_unmet [m3/s]``
-            and ``Q_w_serv_unmet [W]`` (service heat relative to the mains).
+            and ``Q_w_serv_unmet [W]``.  ``Q_w_serv_unmet`` is the requested
+            service heat ``ρ c dV_req (T_serv − T_sup)`` minus the heat
+            actually delivered above the mains, so a setpoint below the
+            service target also counts as unmet heat.
 
         Raises
         ------
@@ -422,10 +437,14 @@ class GasBoiler:
 
             result = self._calc_on_state(Q_comb_load=Q_comb_load, T0=T0, flow_state=flow_state)
             unmet = dV_w_serv_req - flow_state["dV_w_serv"]
+            # Unmet heat = target service heat - heat actually delivered above
+            # the mains, so a setpoint below the target counts as a shortfall.
+            Q_target = c_w * rho_w * dV_w_serv_req * (self.T_serv_w_K - self.T_sup_w_K)
+            Q_served = c_w * rho_w * flow_state["dV_w_serv"] * (flow_state["T_serv_w_actual_K"] - self.T_sup_w_K)
             result["is_on"] = is_on
             result["dV_w_serv_req [m3/s]"] = dV_w_serv_req
             result["dV_w_serv_unmet [m3/s]"] = unmet
-            result["Q_w_serv_unmet [W]"] = c_w * rho_w * unmet * (self.T_serv_w_K - self.T_sup_w_K)
+            result["Q_w_serv_unmet [W]"] = max(0.0, Q_target - Q_served)
             result["time [s]"] = time[n]
             results_data.append(result)
 
