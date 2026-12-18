@@ -92,10 +92,13 @@ committed.
 A missing key raises ``MissingApiKeyError`` before any request is sent. Both
 services take the key in the request URL, so a failed request is reported as
 ``ServiceConnectionError`` (transport failure or non-200 status; a
-``ConnectionError``) or ``ServiceResponseError`` (service error code or
-unreadable body; a ``ValueError``). Their messages name only the service, the
-exception class, the HTTP status, or the service's result code with a fixed
-description written in this package (for example ``KMA API error 30: service
+``ConnectionError``) or ``ServiceResponseError`` (a ``ValueError``: a service
+error code, an unreadable body, a body that is not the expected JSON object, a
+``totalCount`` that is not a whole number from 0 to 10,000,000, or a partial
+answer whose rows do not add up to the ``totalCount`` of the first page; a
+partial answer is never returned or cached). Their messages name only the
+service, the exception class, the HTTP status, or the service's result code
+with a fixed description written in this package (for example ``KMA API error 30: service
 key is not registered``); text the service sends back is never shown, and no
 exception is chained. While a request runs, ``urllib3`` log records are
 rewritten with the key, in every URL spelling, masked as ``***``. Setting
@@ -106,17 +109,24 @@ with a real key.
 The API
 answers a missing data file with an explicit HTTP error (503 not configured,
 404 file not found, 422 a file that cannot be opened or unusable content such
-as an empty, malformed or ambiguous CSV, a missing required column, or a
+as an empty, malformed or ambiguous CSV (a record with more or fewer fields
+than the header, empty trailing fields included, or a repeated column name),
+an unsupported compression (tar, zstd), a missing required column, or a
 non-numeric, boolean or non-finite value) instead of simulating with
 placeholder weather. Error messages name only the file's base name, never its
 directory. The file formats are listed in the
 :doc:`I/O guide <../guides/io-guide>`.
 
-Loader output keeps missing readings visible: values the service did not report,
-and non-finite values such as ``inf``, are NaN and flagged in ``*_missing`` columns, and only short interior gaps
-(``max_gap_hours``, default 3 h) are interpolated and flagged ``*_filled``.
-A row whose measurement time is missing or cannot be read, or a KMA time that
-is not on the hour, raises ``ValueError`` naming the row instead of being
-dropped.
+Loader output keeps missing readings visible: values the service did not
+report, and values that are not finite numbers (``inf``, text, and the
+booleans ``true``/``false``), are NaN and flagged in ``*_missing`` columns, and
+only short interior gaps (``max_gap_hours``, default 3 h) are interpolated and
+flagged ``*_filled``. A row whose measurement time is missing or cannot be
+read, a NIER row whose date or hour field is blank (each is checked before they
+are joined, so a blank hour is never read as midnight), or a KMA time that is
+not on the hour, raises ``ValueError`` naming the row instead of being dropped;
+so does a KMA answer in which no row has a ``tm`` time field. Nothing is cached
+when a loader raises. Cache files are read back with their times parsed as
+ISO 8601 entry by entry, so fractional seconds survive the round trip.
 
 See the :doc:`../guides/user-guide` for the models and their results.

@@ -739,17 +739,26 @@ never padded, coerced to zero or silently skipped.
 |------|----------|------------------|
 | `Annex_42_DHW_1min_200L.csv` | `ENEX_DATA_DIR` | At least 1440 one-minute rows of hot-water draw in L/h, in a `Jan` column (else the first column). |
 | `Seoul_250101_T0.csv`, `Seoul_250801_T0.csv`, `Seoul_251101_T0.csv` | `ENEX_DATA_DIR` | cp949 text; a temperature column (`기온`, `temp` or `T0` in its name); at least 1440 one-minute rows for station 108 when a `지점` column is present. |
-| annual result table | `ENEX_ANNUAL_DATA_PATH` | `time_h` [h], finite and strictly increasing, and `E_tot [W]`, a finite number (not `True`/`False`), in every row; at least two rows; each column name once; no row wider than the header. |
+| annual result table | `ENEX_ANNUAL_DATA_PATH` | `time_h` [h], finite and strictly increasing, and `E_tot [W]`, a finite number (not `True`/`False`), in every row; at least two rows. |
+
+Every file must be an unambiguous table: each column name appears once, and
+every record has exactly as many fields as the header. Empty trailing fields
+count, so the row `0,1000,` under the header `time_h,E_tot [W]` has three
+fields and is rejected; pandas would otherwise drop the empty field, rename a
+repeated column, or move the first field into the index. Blank lines are
+skipped. Files may be plain text or compressed as `.gz`, `.bz2`, `.xz` or a
+`.zip` holding exactly one file; a tar archive (`.tar`, `.tar.gz`, ...) or a
+zstd file (`.zst`) is rejected. The weather profiles are read as cp949, the
+other files as UTF-8 (a byte-order mark is allowed).
 
 A file is rejected with 422 when it exists but cannot be opened (for example no
-read permission, or a corrupt or truncated `.csv.gz`), is empty or not a
-parseable CSV table, is not decodable, lacks a required column, or holds a
-non-numeric, boolean (`True`/`False`), empty or non-finite (`inf`) value in a
-required column. The annual table is also rejected when a column name is
-repeated or a row has more fields than the header (pandas would rename the copy
-or shift the first field into the index), and when its values are so large that
-the energy sum overflows. A file that is absent, or removed while it is being
-read, is 404.
+read permission, or a corrupt or truncated `.csv.gz`), uses an unsupported
+compression, is empty or not a parseable CSV table, is ambiguous as described
+above, is not decodable, lacks a required column, or holds a non-numeric,
+boolean (`True`/`False`), empty or non-finite (`inf`) value in a required
+column. The annual table is also rejected when its values are so large that the
+energy sum overflows. A file that is absent, or removed while it is being read,
+is 404.
 
 `GET /api/annual-data` returns every 15th row with `original_idx` (row position),
 `time_end_h`, `cumulative_energy [kWh]` (energy up to the end of that row's
