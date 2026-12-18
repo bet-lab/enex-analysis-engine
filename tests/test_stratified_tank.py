@@ -1185,14 +1185,58 @@ def test_an_integer_too_long_to_display_is_refused_by_name(where):
         sys.set_int_max_str_digits(limit)
 
 
-def test_refused_step_after_a_successful_one_keeps_the_cached_state():
+class _LoudInt(int):
+    """An ``int`` whose own ``repr`` raises."""
+
+    def __repr__(self):
+        raise RuntimeError("repr unavailable")
+
+
+def test_an_int_subclass_whose_repr_fails_is_refused_by_name():
+    """Beyond the digit limit the size is still reported; otherwise the type, never a leaked RuntimeError."""
+    limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    try:
+        with pytest.raises(ValueError, match=r"^T0 must be a finite real number, got an integer of 14949 bits"):
+            make_tank(1).update_tank_temp([300.0], 600.0, 290.0, 0.0, 290.0, _LoudInt(10**4500))
+    finally:
+        sys.set_int_max_str_digits(limit)
+    shown = r"a _LoudInt value that cannot be displayed \(repr raised RuntimeError\)"
+    with pytest.raises(ValueError, match=rf"^x_shell must be a non-negative finite number, got {shown}$"):
+        make_tank(1, x_shell=_LoudInt(-1))
+
+
+# Each step sets all five cached fields; the refused step changes T0 and the flows.
+CACHE_CASES = {
+    # One node at the storage underflow: both flows 0 and no node pairs.
+    "one-node-underflow": (
+        STORAGE_TANK,
+        ([300.0], 3600.0, 290.0, 0.0, 290.0, 280.0),
+        ([300.0], 1e25, 290.0, 1e-310, 290.0, 290.0),
+    ),
+    # Two ordinary nodes with a draw and a loop from node 1 to node 2: every field is non-zero.
+    "two-nodes-with-flows": (
+        {},
+        ([340.0, 300.0], 60.0, 290.0, 1e-4, 290.0, 280.0, None, None, 1, 2, 2e-4),
+        ([340.0, 300.0], 5e-324, 290.0, 0.0, 290.0, 290.0),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", CACHE_CASES)
+def test_refused_step_after_a_successful_one_keeps_the_cached_state(case):
     """A step refused for its storage coefficient leaves T0, G_use, G_loop, k_eff and K_eff of the last good step."""
-    tank = make_tank(1, **STORAGE_TANK)
-    tank.update_tank_temp([300.0], 3600.0, 290.0, 0.0, 290.0, 280.0)
+    overrides, good, refused = CACHE_CASES[case]
+    n = len(good[0])
+    tank = make_tank(n, **overrides)
+    tank.update_tank_temp(*good)
     names = ("T0", "G_use", "G_loop", "k_eff", "K_eff")
     cached = {name: np.copy(getattr(tank, name)) for name in names}
-    with pytest.raises(ValueError, match=r"storage coefficient C\*V/dt of node 1"):
-        tank.update_tank_temp([300.0], 1e25, 290.0, 1e-310, 290.0, 290.0)
+    if n == 2:
+        assert tank.G_use > 0.0 and tank.G_loop > 0.0
+        assert np.all(tank.k_eff > 0.0) and np.all(tank.K_eff > 0.0)
+    with pytest.raises(ValueError, match=r"storage coefficient C\*V/dt of node"):
+        tank.update_tank_temp(*refused)
     for name in names:
         np.testing.assert_array_equal(getattr(tank, name), cached[name], err_msg=name)
     assert tank.T0 == 280.0

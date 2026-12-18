@@ -785,3 +785,52 @@ def test_an_integer_too_long_to_display_is_refused_by_name():
             TDMA([], [10**5000], [], [1.0])
     finally:
         sys.set_int_max_str_digits(limit)
+
+
+@pytest.mark.parametrize(
+    ("row", "col", "shown"),
+    [
+        (10**5000, 0, r"row an integer of 16610 bits \(too long to display\), col 0"),
+        (0, -(10**5000), r"row 0, col an integer of 16610 bits \(too long to display\)"),
+    ],
+    ids=["row", "col"],
+)
+def test_a_position_too_long_to_display_is_refused_by_name(row, col, shown):
+    """An out-of-range position beyond the digit limit is reported by coordinate and size, not by a conversion error."""
+    limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    try:
+        with pytest.raises(ValueError, match=rf"^extra coefficient position \({shown}\) lies outside a 1x1 matrix$"):
+            solve_tridiagonal_with_entry([], [1.0], [], [1.0], row, col, 0.0)
+    finally:
+        sys.set_int_max_str_digits(limit)
+
+
+class _ReprFails:
+    """A non-number whose ``repr`` raises the given exception."""
+
+    def __init__(self, exc):
+        self.exc = exc
+
+    def __repr__(self):
+        raise self.exc
+
+
+@pytest.mark.parametrize("exc", [ValueError("not initialized"), RuntimeError("repr unavailable")], ids=type)
+def test_a_value_whose_repr_fails_is_refused_by_name(exc):
+    """The message names ``b`` and the type; a ValueError from ``repr`` is not taken for a long integer."""
+    kind = type(exc).__name__
+    with pytest.raises(ValueError) as info:
+        TDMA([], [_ReprFails(exc)], [], [1.0])
+    message = str(info.value)
+    assert (
+        f"argument b must hold real numbers, got a _ReprFails value that cannot be displayed (repr raised {kind})"
+        in message
+    )
+    assert "integer" not in message
+
+
+def test_an_interrupt_while_formatting_a_message_propagates():
+    """Only ordinary exceptions from ``repr`` are absorbed; ``KeyboardInterrupt`` still stops the call."""
+    with pytest.raises(KeyboardInterrupt):
+        TDMA([], [_ReprFails(KeyboardInterrupt())], [], [1.0])

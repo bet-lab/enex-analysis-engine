@@ -160,19 +160,38 @@ def _integer_value(value, name):
 
 
 def _shown(value):
-    """``repr(value)`` for an error message, or a description when the value cannot be displayed.
+    """``repr(value)`` for an error message, or a description when ``repr`` fails.
 
-    ``repr`` of an integer beyond Python's limit for int-to-str conversion
-    (4300 digits by default) raises ValueError, also inside a list or array, and
-    that error would replace the message naming the argument. The size in bits
-    is reported instead; the limit itself is left as configured.
+    The message must name the argument even then. The usual failure is an
+    integer beyond Python's limit for int-to-str conversion (4300 digits by
+    default), also inside a list or array; for an ``int`` its size in bits is
+    reported, and the limit is left as configured. Any other failure (an
+    object's own ``__repr__`` raising, a container holding such an integer)
+    gives the type and the exception's class. No conversion method of
+    ``value`` is called, and exceptions that are not ``Exception`` subclasses,
+    such as ``KeyboardInterrupt``, propagate.
     """
     try:
         return repr(value)
-    except ValueError:
-        if isinstance(value, numbers.Integral):
-            return f"an integer of {int(value).bit_length()} bits (too long to display)"
-        return f"a {type(value).__name__} holding an integer too long to display"
+    except Exception as exc:
+        failure = _type_name(type(exc))
+    if issubclass(type(value), int):
+        try:
+            int.__repr__(value)
+        except ValueError:  # int's own repr fails only beyond the digit limit
+            return f"an integer of {int.bit_length(value)} bits (too long to display)"
+        except Exception:
+            pass
+    return f"a {_type_name(type(value))} value that cannot be displayed (repr raised {failure})"
+
+
+def _type_name(kind):
+    """The name of the class ``kind``, or ``'object'`` if it has none that can be read."""
+    try:
+        name = kind.__name__
+    except Exception:
+        return "object"
+    return name if isinstance(name, str) else "object"
 
 
 def _exact_float(name, item):
@@ -486,7 +505,9 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     n = main.size
     row, col = _integer_value(row, "row"), _integer_value(col, "col")
     if not (0 <= row < n and 0 <= col < n):
-        raise ValueError(f"extra coefficient position ({row}, {col}) lies outside a {n}x{n} matrix")
+        raise ValueError(
+            f"extra coefficient position (row {_shown(row)}, col {_shown(col)}) lies outside a {n}x{n} matrix"
+        )
     value = _real_array("extra coefficient value", value)
     if value.ndim != 0:
         raise ValueError(f"extra coefficient value must be a scalar, got shape {value.shape}")
