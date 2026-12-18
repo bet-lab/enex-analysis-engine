@@ -109,11 +109,10 @@ INVALID_GEOMETRY = [
     pytest.param("r0", -0.2, "r0 must be a positive", id="negative-r0"),
     pytest.param("x_shell", -0.001, "x_shell must be a non-negative", id="negative-x_shell"),
     pytest.param("x_ins", -0.001, "x_ins must be a non-negative", id="negative-x_ins"),
-    pytest.param("k_shell", 0.0, "k_shell must be at least 1e-10", id="zero-k_shell"),
-    pytest.param("k_ins", -0.03, "k_ins must be at least 1e-10", id="negative-k_ins"),
-    pytest.param("k_ins", 1e-13, "floor tmhp", id="k_ins-below-tmhp-floor"),
-    pytest.param("h_w", 1e-11, "h_w must be at least 1e-10", id="h_w-below-tmhp-floor"),
-    pytest.param("h_o", 0.0, "h_o must be at least 1e-10", id="zero-h_o"),
+    pytest.param("k_shell", 0.0, "k_shell must be a positive", id="zero-k_shell"),
+    pytest.param("k_ins", -0.03, "k_ins must be a positive", id="negative-k_ins"),
+    pytest.param("h_w", -1e-11, "h_w must be a positive", id="negative-h_w"),
+    pytest.param("h_o", 0.0, "h_o must be a positive", id="zero-h_o"),
     pytest.param("r0", 1e-200, "a_in = 0.0", id="radius-area-underflows"),
     pytest.param("r0", 1e200, "no finite wall conductance", id="radius-area-overflows"),
 ]
@@ -124,8 +123,7 @@ def test_invalid_geometry_is_rejected_by_both_entry_points(name, value, match):
     """Dimensions, conductivities and films are normalized to positive finite floats first.
 
     Formerly np.complex128 kept its real part with a warning, 1 + 2j leaked a
-    TypeError, r0 = 1e-200 a ZeroDivisionError, and k_ins = 1e-13 gave a side wall
-    floored by TMHP at 1e-10 next to unfloored end discs.
+    TypeError, and r0 = 1e-200 a ZeroDivisionError.
     """
     geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
     with pytest.raises(ValueError, match=match):
@@ -154,11 +152,16 @@ def test_constructor_rejects_a_tank_whose_capacity_overflows(r0, match):
         make_tank(3, r0=r0)
 
 
-def test_tmhp_floor_itself_is_accepted():
-    """1e-10, the floor itself, gives the same coefficients to side wall and end discs."""
+@pytest.mark.parametrize("small", [1e-10, 1e-13])
+def test_small_conductivity_and_film_reach_side_wall_and_end_discs_alike(small):
+    """A tiny insulation conductivity and outer film enter side wall and end discs unchanged.
+
+    The pinned TMHP side-wall helper, no longer called here, replaced values below
+    1e-10 by 1e-10 on the side wall only; 1e-13 checks that no such floor remains.
+    """
     geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
-    tank = make_tank(3, k_ins=1e-10, h_o=1e-10)
-    expected, _ = analytic_total_ua(**{**geometry, "k_ins": 1e-10, "h_o": 1e-10})
+    tank = make_tank(3, k_ins=small, h_o=small)
+    expected, _ = analytic_total_ua(**{**geometry, "k_ins": small, "h_o": small})
     np.testing.assert_allclose(tank.UA.sum(), expected, rtol=1e-12)
 
 

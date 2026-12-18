@@ -50,12 +50,9 @@ def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     x_shell, x_ins : float
         Shell and insulation thickness [m], ≥ 0.
     k_shell, k_ins : float
-        Shell and insulation conductivity [W/(m·K)], ≥ 1e-10.
+        Shell and insulation conductivity [W/(m·K)], > 0.
     h_w, h_o : float
-        Water-side and ambient-side film coefficients [W/(m²·K)], ≥ 1e-10.
-        1e-10 is the floor the pinned TMHP side-wall helper applies to
-        conductivities and films; smaller values are refused rather than
-        silently replaced, so the model keeps the helper's domain.
+        Water-side and ambient-side film coefficients [W/(m²·K)], > 0.
 
     Returns
     -------
@@ -203,42 +200,31 @@ def _validate_layer_count(N):
     return N
 
 
-# ``tmhp.heat_transfer.calc_UA_tank_arr`` replaces conductivities and film
-# coefficients below this value by it; this model refuses them instead.
-_TMHP_FLOOR = 1e-10
-
-
 def _tank_inputs(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     """Return ``N`` as an int and the other tank inputs as Python floats, or raise ValueError.
 
     Each must be a real number that float64 represents exactly (``_finite_real``),
-    not a ``bool``: ``H`` and ``r0`` positive, ``x_shell`` and ``x_ins``
-    non-negative, ``k_shell``, ``k_ins``, ``h_w`` and ``h_o`` at least 1e-10, the
-    floor that the pinned TMHP side-wall helper applies (values below it are
-    refused, not replaced). Arithmetic then runs in Python floats or exact
-    rationals, whatever the input type (a float16 dimension no longer overflows).
+    not a ``bool``: ``H``, ``r0``, ``k_shell``, ``k_ins``, ``h_w`` and ``h_o``
+    positive, ``x_shell`` and ``x_ins`` non-negative. Arithmetic then runs in
+    Python floats or exact rationals, whatever the input type (a float16
+    dimension no longer overflows).
     """
     values = [_validate_layer_count(N)]
-    for name, value, low in (
-        ("H", H, 0.0),
-        ("r0", r0, 0.0),
-        ("x_shell", x_shell, None),
-        ("x_ins", x_ins, None),
-        ("k_shell", k_shell, _TMHP_FLOOR),
-        ("k_ins", k_ins, _TMHP_FLOOR),
-        ("h_w", h_w, _TMHP_FLOOR),
-        ("h_o", h_o, _TMHP_FLOOR),
+    for name, value, positive in (
+        ("H", H, True),
+        ("r0", r0, True),
+        ("x_shell", x_shell, False),
+        ("x_ins", x_ins, False),
+        ("k_shell", k_shell, True),
+        ("k_ins", k_ins, True),
+        ("h_w", h_w, True),
+        ("h_o", h_o, True),
     ):
         x = _finite_real(name, value)
-        if low is None and not x >= 0.0:
+        if not positive and not x >= 0.0:
             raise ValueError(f"{name} must be a non-negative finite number, got {value!r}")
-        if low == 0.0 and not x > 0.0:
+        if positive and not x > 0.0:
             raise ValueError(f"{name} must be a positive finite number, got {value!r}")
-        if low == _TMHP_FLOOR and not x >= low:
-            raise ValueError(
-                f"{name} must be at least 1e-10, the floor tmhp.heat_transfer.calc_UA_tank_arr "
-                f"applies to conductivities and film coefficients, got {value!r}"
-            )
         values.append(x)
     return values
 
