@@ -6,10 +6,14 @@ Data files are configured explicitly:
   one-minute DHW and outdoor-temperature profiles used by the ``Mild``,
   ``Summer`` and ``Winter`` season profiles.
 * ``ENEX_ANNUAL_DATA_PATH`` (or ``ANNUAL_DATA_PATH``) is the annual result table
-  served by ``/annual-data`` and ``/cycle-diagram``.
+  served by ``/annual-data`` and ``/cycle-diagram``. ``/annual-data`` requires a
+  finite, strictly increasing ``time_h`` [h] column and a finite ``E_tot [W]``
+  column.
 
-Nothing is assumed when a file is absent: the routes answer with an explicit
-HTTP error instead of simulating with placeholder weather and zero draw.
+Nothing is assumed when a file is absent or unusable: the routes answer with an
+explicit HTTP error (503 not configured, 404 absent, 422 unreadable or invalid
+content, naming only the file's base name) instead of simulating with
+placeholder weather and zero draw.
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ ANNUAL_DATA_PATH: Path | None = None
 
 DHW_FILE = "Annex_42_DHW_1min_200L.csv"
 SEASON_FILES = {"Mild": "Seoul_251101_T0.csv", "Summer": "Seoul_250801_T0.csv", "Winter": "Seoul_250101_T0.csv"}
+POWER_COLUMN = "E_tot [W]"
 PROFILE_DT_S = 60
 PROFILE_ROWS = 1440
 ANNUAL_THIN_STEP = 15
@@ -119,19 +124,43 @@ def _require_file(path: Path) -> Path:
     return path
 
 
-def _one_day(values: np.ndarray, what: str) -> np.ndarray:
+def _read_csv(path: Path, **kwargs) -> pd.DataFrame:
+    """Read ``path`` as CSV, or raise ``ProfileDataError`` (422) naming its base name.
+
+    An empty file, a malformed table, undecodable text or any other parse
+    failure is reported by file name and exception class only; the server's
+    directory is not disclosed.
+    """
+    failure: str | None = None
+    try:
+        return pd.read_csv(path, **kwargs)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError, ValueError) as exc:
+        failure = type(exc).__name__
+    raise ProfileDataError(422, f"{path.name} cannot be read as a CSV table ({failure}).")
+
+
+def _numeric(values, what: str) -> np.ndarray:
+    """Return ``values`` as finite floats, or raise ``ProfileDataError`` (422).
+
+    Text that is not a number, an empty cell (NaN) and ±inf are all errors; no
+    value is coerced to zero or dropped.
+    """
+    numbers = pd.to_numeric(pd.Series(values), errors="coerce").to_numpy(dtype=float)
+    if not np.isfinite(numbers).all():
+        raise ProfileDataError(422, f"{what} contains missing, non-numeric or non-finite values.")
+    return numbers
+
+
+def _one_day(values, what: str) -> np.ndarray:
     """Return the first ``PROFILE_ROWS`` one-minute values, or raise ``ProfileDataError`` (422).
 
-    Fewer rows than one day, or any non-finite value, is an error; the series is
-    never padded or filled.
+    Fewer rows than one day, or any non-numeric or non-finite value, is an
+    error; the series is never padded or filled.
     """
-    values = np.asarray(values, dtype=float)
+    values = pd.Series(values)
     if len(values) < PROFILE_ROWS:
         raise ProfileDataError(422, f"{what} has {len(values)} rows; {PROFILE_ROWS} one-minute rows are required.")
-    day = values[:PROFILE_ROWS]
-    if not np.isfinite(day).all():
-        raise ProfileDataError(422, f"{what} contains missing or non-finite values.")
-    return day
+    return _numeric(values.iloc[:PROFILE_ROWS], what)
 
 
 def rebin_mean(values_per_period: np.ndarray, period_s: float, dt_s: float, n_steps: int) -> np.ndarray:
@@ -185,25 +214,25 @@ def load_season_data(season: str, tN: int, dt_s: int):
     ------
     ProfileDataError
         If the data directory is unconfigured (503), a file is absent (404), or
-        a file is shorter than one day, lacks a temperature column, or has
-        non-finite values (422).
+        a file cannot be read as CSV, is shorter than one day, lacks a
+        temperature column, or has non-numeric or non-finite values (422).
     """
     data_dir = _data_dir()
 
-    df_dhw = pd.read_csv(_require_file(data_dir / DHW_FILE))
+    df_dhw = _read_csv(_require_file(data_dir / DHW_FILE))
     dhw_column = df_dhw["Jan"] if "Jan" in df_dhw.columns else df_dhw.iloc[:, 0]
-    dhw_lph = _one_day(dhw_column.to_numpy(), DHW_FILE)  # L/h
+    dhw_lph = _one_day(dhw_column, DHW_FILE)  # L/h
     dhw_m3s_1day = dhw_lph / 3600.0 / 1000.0
 
     weather_name = SEASON_FILES[season]
-    t0_df = pd.read_csv(_require_file(data_dir / weather_name), encoding="cp949")
+    t0_df = _read_csv(_require_file(data_dir / weather_name), encoding="cp949")
     loc_cols = [c for c in t0_df.columns if "지점" in c]
     if loc_cols:
         t0_df = t0_df[t0_df[loc_cols[0]] == 108]
     temp_cols = [c for c in t0_df.columns if "기온" in c or "temp" in c.lower() or "t0" in c.lower()]
     if not temp_cols:
         raise ProfileDataError(422, f"{weather_name} has no temperature column.")
-    t0_1day = _one_day(t0_df[temp_cols[0]].to_numpy(), weather_name)
+    t0_1day = _one_day(t0_df[temp_cols[0]], weather_name)
 
     return (
         rebin_mean(t0_1day, PROFILE_DT_S, dt_s, tN),
@@ -295,39 +324,42 @@ def _annual_path() -> Path:
 def _load_annual_df() -> pd.DataFrame:
     """Read the annual table, cached per file identity (path, mtime, size).
 
-    Raises ``ProfileDataError`` when the file is unconfigured (503) or absent
-    (404).
+    Raises ``ProfileDataError`` when the file is unconfigured (503), absent
+    (404) or cannot be read as CSV (422).
     """
     path = _require_file(_annual_path())
     stat = path.stat()
     key = (str(path), stat.st_mtime_ns, stat.st_size)
     if key not in _ANNUAL_CACHE:
         _ANNUAL_CACHE.clear()
-        _ANNUAL_CACHE[key] = pd.read_csv(path)
+        _ANNUAL_CACHE[key] = _read_csv(path)
     return _ANNUAL_CACHE[key]
 
 
-def _row_widths_s(df: pd.DataFrame) -> np.ndarray:
-    """Return each row's interval width [s] from the ``time_h`` column.
+def _annual_series(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return ``(time_h, power_w, widths_s)`` of the annual table as validated arrays.
 
     Row ``i`` spans ``time_h[i]`` to ``time_h[i+1]``; the last row repeats the
-    previous width.
+    previous width. ``power_w`` is the ``E_tot [W]`` column.
 
     Raises
     ------
     ProfileDataError
-        (422) if ``time_h`` is missing, the table has fewer than two rows, or
-        the times are not strictly increasing.
+        (422) if ``time_h`` or ``E_tot [W]`` is missing, either holds a
+        non-numeric, missing or non-finite value, the table has fewer than two
+        rows, or the times are not strictly increasing.
     """
-    if "time_h" not in df.columns:
-        raise ProfileDataError(422, "Annual table has no time_h column; row widths cannot be determined.")
-    time_h = df["time_h"].to_numpy(dtype=float)
-    if len(time_h) < 2:
+    for column in ("time_h", POWER_COLUMN):
+        if column not in df.columns:
+            raise ProfileDataError(422, f"Annual table has no {column} column; energy cannot be determined.")
+    if len(df) < 2:
         raise ProfileDataError(422, "Annual table needs at least two rows.")
+    time_h = _numeric(df["time_h"], "Annual table column time_h")
+    power_w = _numeric(df[POWER_COLUMN], f"Annual table column {POWER_COLUMN}")
     steps = np.diff(time_h) * 3600.0
-    if not (np.isfinite(steps).all() and (steps > 0).all()):
-        raise ProfileDataError(422, "Annual table time_h must be finite and strictly increasing.")
-    return np.append(steps, steps[-1])
+    if not (steps > 0).all():
+        raise ProfileDataError(422, "Annual table time_h must be strictly increasing.")
+    return time_h, power_w, np.append(steps, steps[-1])
 
 
 def summarize_annual(df: pd.DataFrame, step: int = ANNUAL_THIN_STEP) -> dict:
@@ -340,42 +372,41 @@ def summarize_annual(df: pd.DataFrame, step: int = ANNUAL_THIN_STEP) -> dict:
     Parameters
     ----------
     df:
-        Annual results with ``time_h`` and, for energy, ``E_tot [W]``.
+        Annual results with ``time_h`` [h] and ``E_tot [W]`` (both required).
+        Rows are used by position; the index labels are ignored.
     step:
         Keep every ``step``-th row, starting with row 0.
 
     Returns
     -------
     dict
-        ``results``: list of records with ``original_idx``, ``time_end_h``,
-        ``cumulative_energy [kWh]`` and ``E_tot_block_mean [W]`` (mean power of
-        the ``step`` rows starting at that row, which keeps short pulses
-        visible); ``total_energy_kWh``: exact total over all rows.
+        ``results``: list of records with ``original_idx`` (row position in the
+        table), ``time_end_h``, ``cumulative_energy [kWh]`` and
+        ``E_tot_block_mean [W]`` (time-weighted mean power of the ``step`` rows
+        starting at that row, i.e. their energy divided by their duration,
+        which keeps short pulses visible); ``total_energy_kWh``: exact total
+        over all rows. Missing or non-finite values in the other columns are
+        reported as ``null``.
 
     Raises
     ------
     ProfileDataError
-        See ``_row_widths_s``.
+        See ``_annual_series``.
     """
-    widths = _row_widths_s(df)
-    cols_to_keep = ["time_h", "T_tank_w [°C]", "E_tot [W]", "E_cmp [W]", "cop_sys [-]", "hp_is_on"]
+    time_h, power, widths = _annual_series(df)
+    positions = np.arange(0, len(df), step)
+    cols_to_keep = ["time_h", "T_tank_w [°C]", POWER_COLUMN, "E_cmp [W]", "cop_sys [-]", "hp_is_on"]
     kept = [c for c in cols_to_keep if c in df.columns]
-    out = df[kept].iloc[::step].copy()
-    out["original_idx"] = out.index
-    out["time_end_h"] = df["time_h"].to_numpy(dtype=float)[out.index.to_numpy()] + widths[out.index.to_numpy()] / 3600.0
+    out = df[kept].iloc[positions].reset_index(drop=True)
+    out["original_idx"] = positions
+    out["time_end_h"] = time_h[positions] + widths[positions] / 3600.0
 
-    total = 0.0
-    if "E_tot [W]" in df.columns:
-        power = df["E_tot [W]"].to_numpy(dtype=float)
-        cumulative = _cumulative_kwh(power, widths)
-        out["cumulative_energy [kWh]"] = cumulative[out.index.to_numpy()]
-        out["E_tot_block_mean [W]"] = (
-            pd.Series(np.nan_to_num(power)).groupby(np.arange(len(power)) // step).mean().to_numpy()[: len(out)]
-        )
-        total = float(cumulative[-1])
+    cumulative = _cumulative_kwh(power, widths)
+    out["cumulative_energy [kWh]"] = cumulative[positions]
+    out["E_tot_block_mean [W]"] = np.add.reduceat(power * widths, positions) / np.add.reduceat(widths, positions)
 
-    out = out.replace({np.nan: None})
-    return {"results": out.to_dict(orient="records"), "total_energy_kWh": total}
+    out = out.replace({np.nan: None, np.inf: None, -np.inf: None})
+    return {"results": out.to_dict(orient="records"), "total_energy_kWh": float(cumulative[-1])}
 
 
 @router.get("/annual-data", operation_id="get_annual_data")

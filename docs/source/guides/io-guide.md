@@ -8,6 +8,7 @@ This document provides detailed specifications for all components, functions, an
 2. [Component Models](#component-models)
 3. [Balance Dictionary Structure](#balance-dictionary-structure)
 4. [Utility Functions](#utility-functions)
+5. [HTTP Service Data Files](#http-service-data-files)
 
 ---
 
@@ -724,6 +725,33 @@ The following physical constants are defined in the module:
 | `k_D` | 0.000462 | - | Direct solar entropy coefficient |
 | `k_d` | 0.0014 | - | Diffuse solar entropy coefficient |
 | `ex_eff_NG` | 0.93 | - | Exergy efficiency of natural gas |
+
+---
+
+## HTTP Service Data Files
+
+The ASHPB routes in `enex_analysis.api` read CSV files configured by
+environment variables (see the configuration page). A file that cannot be used
+is answered with HTTP 422 whose message names only the file's base name; it is
+never padded, coerced to zero or silently skipped.
+
+| File | Variable | Required content |
+|------|----------|------------------|
+| `Annex_42_DHW_1min_200L.csv` | `ENEX_DATA_DIR` | At least 1440 one-minute rows of hot-water draw in L/h, in a `Jan` column (else the first column). |
+| `Seoul_250101_T0.csv`, `Seoul_250801_T0.csv`, `Seoul_251101_T0.csv` | `ENEX_DATA_DIR` | cp949 text; a temperature column (`기온`, `temp` or `T0` in its name); at least 1440 one-minute rows for station 108 when a `지점` column is present. |
+| annual result table | `ENEX_ANNUAL_DATA_PATH` | `time_h` [h], finite and strictly increasing, and `E_tot [W]`, finite, in every row; at least two rows. |
+
+A file is rejected with 422 when it is empty or not a parseable CSV table, is
+not decodable, lacks a required column, or holds a non-numeric, empty or
+non-finite (`inf`) value in a required column.
+
+`GET /api/annual-data` returns every 15th row with `original_idx` (row position),
+`time_end_h`, `cumulative_energy [kWh]` (energy up to the end of that row's
+interval, integrated over all rows) and `E_tot_block_mean [W]` (the energy of the
+15 rows starting there divided by their duration), plus `total_energy_kWh`. Row
+`i` lasts `time_h[i+1] - time_h[i]`; the last row repeats the previous width. For
+`time_h = 0, 1, 3` and `E_tot [W] = 1000, 0, 0` the total is 1 kWh and the block
+mean is 1 kWh / 5 h = 200 W.
 
 ---
 

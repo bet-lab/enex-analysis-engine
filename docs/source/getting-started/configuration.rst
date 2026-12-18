@@ -72,7 +72,8 @@ environment. No credentials or data paths are built into the package.
      - Directory with the one-day DHW and outdoor-temperature profile files used by the
        ``Mild``, ``Summer`` and ``Winter`` API profiles.
    * - ``ENEX_ANNUAL_DATA_PATH``
-     - Annual result table served by the ``/annual-data`` and ``/cycle-diagram`` routes.
+     - Annual result table served by the ``/annual-data`` and ``/cycle-diagram`` routes. It must
+       have a finite, strictly increasing ``time_h`` [h] column and a finite ``E_tot [W]`` column.
 
 Keep the values in a local ``.env`` file at the repository root. The file is
 git-ignored; ``.env.example`` lists the variables. The package does not read
@@ -102,8 +103,11 @@ with a real key.
 
 The API
 answers a missing data file with an explicit HTTP error (503 not configured,
-404 file not found, 422 unusable content) instead of simulating with
-placeholder weather.
+404 file not found, 422 unusable content such as an empty or malformed CSV, a
+missing required column, or a non-numeric or non-finite value) instead of
+simulating with placeholder weather. Error messages name the file, not its
+directory. The file formats are listed in the
+:doc:`I/O guide <../guides/io-guide>`.
 
 Loader output keeps missing readings visible: values the service did not report
 are NaN and flagged in ``*_missing`` columns, and only short interior gaps

@@ -23,12 +23,23 @@ MILD_FILE = "Seoul_251101_T0.csv"
 
 @pytest.fixture(autouse=True)
 def _isolated_config(monkeypatch):
-    """Start every test with no data directory, annual file, or cache configured."""
+    """Start every test with no data directory or annual file in the environment and an empty cache.
+
+    The module-level overrides are *not* reset here: the package must ship with
+    them unset, which ``test_module_ships_without_a_configured_data_path``
+    asserts, so a built-in path would fail a test instead of being masked.
+    """
     monkeypatch.delenv("ENEX_DATA_DIR", raising=False)
     monkeypatch.delenv("ENEX_ANNUAL_DATA_PATH", raising=False)
-    monkeypatch.setattr(router_mod, "DATA_DIR", None)
-    monkeypatch.setattr(router_mod, "ANNUAL_DATA_PATH", None)
     router_mod._ANNUAL_CACHE.clear()
+    yield
+    router_mod._ANNUAL_CACHE.clear()
+
+
+def test_module_ships_without_a_configured_data_path():
+    """No data directory or annual file is built in; only the environment configures them."""
+    assert router_mod.DATA_DIR is None
+    assert router_mod.ANNUAL_DATA_PATH is None
 
 
 def write_profiles(root: Path, dhw_lph: np.ndarray, temp_c: np.ndarray) -> Path:
@@ -119,14 +130,68 @@ def test_temperature_is_the_mean_over_each_step_not_a_point_sample(monkeypatch, 
     assert t0[-1] == pytest.approx(1437.0)
 
 
-def test_profile_repeats_daily_for_multi_day_runs(monkeypatch, tmp_path):
-    """The second day repeats the first on the same grid, including a step that does not divide a day."""
-    temp = np.arange(1440, dtype=float)
-    write_profiles(tmp_path, np.zeros(1440), temp)
+def per_second_step_means(per_minute: np.ndarray, dt_s: int, n_steps: int) -> np.ndarray:
+    """Independent oracle: expand to one value per second, repeat daily, and average each step."""
+    per_second = np.repeat(per_minute, 60)
+    covered = np.resize(per_second, n_steps * dt_s)
+    return covered.reshape(n_steps, dt_s).mean(axis=1)
+
+
+@pytest.mark.parametrize(
+    ("dt_s", "n_steps"),
+    [(25200, 24), (7000, 36), (90, 1920), (45, 3840), (600, 288)],
+    ids=["25200s-7days", "7000s-70h", "90s-2days", "45s-2days", "600s-2days-control"],
+)
+def test_profile_repeats_daily_on_steps_that_do_not_divide_a_day(monkeypatch, tmp_path, dt_s, n_steps):
+    """Steps that straddle midnight (25 200 s, 7 000 s) or split minutes (90 s, 45 s) equal the per-second mean.
+
+    The expected values come from an independent one-second expansion of the
+    one-minute profile; 600 s is a control that divides both a minute grid and a day.
+    """
+    temp = (np.arange(1440) % 97).astype(float)
+    dhw_lph = np.zeros(1440)
+    dhw_lph[[1, 700, 1439]] = [360.0, 120.0, 60.0]
+    write_profiles(tmp_path, dhw_lph, temp)
     configure_data(monkeypatch, tmp_path)
-    t0, _ = router_mod.load_season_data("Mild", 6, 28800)
-    assert t0[0] == pytest.approx(temp[:480].mean())
-    assert t0[3] == pytest.approx(temp[:480].mean())
+    t0, flow = router_mod.load_season_data("Mild", n_steps, dt_s)
+    np.testing.assert_allclose(t0, per_second_step_means(temp, dt_s, n_steps), rtol=1e-12, atol=1e-9)
+    np.testing.assert_allclose(flow, per_second_step_means(dhw_lph / 3.6e6, dt_s, n_steps), rtol=1e-12, atol=1e-18)
+    volume_l = flow.sum() * dt_s * 1000.0
+    expected_l = np.resize(np.repeat(dhw_lph / 3600.0, 60), n_steps * dt_s).sum()
+    assert volume_l == pytest.approx(expected_l, rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (b"", "EmptyDataError"),
+        (b"Jan\nbad\n" + b"0\n" * 1439, "non-numeric"),
+        (b"Jan\ninf\n" + b"0\n" * 1439, "non-finite"),
+        (b'Jan\n"0\n1\n' + b"0\n" * 1439, "ParserError"),
+    ],
+    ids=["empty", "text-value", "inf", "unterminated-quote"],
+)
+def test_unusable_dhw_file_is_a_422_naming_only_the_file(monkeypatch, tmp_path, content, reason):
+    """An empty, malformed or non-numeric DHW profile is HTTP 422 with the base name, not a 500 or a path."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    (tmp_path / DHW_FILE).write_bytes(content)
+    configure_data(monkeypatch, tmp_path)
+    with pytest.raises(HTTPException) as caught:
+        router_mod.simulate_ashpb(router_mod.ASHPBSimulationRequest(season_profile="Mild"))
+    assert caught.value.status_code == 422
+    assert DHW_FILE in caught.value.detail and reason in caught.value.detail
+    assert str(tmp_path) not in caught.value.detail
+
+
+def test_weather_file_in_the_wrong_encoding_is_a_422(monkeypatch, tmp_path):
+    """Bytes that are not cp949 give 422 naming the weather file."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    (tmp_path / MILD_FILE).write_bytes(b"\xff\xfe\xfa\n" * 1500)
+    configure_data(monkeypatch, tmp_path)
+    with pytest.raises(HTTPException) as caught:
+        router_mod.simulate_ashpb(router_mod.ASHPBSimulationRequest(season_profile="Mild"))
+    assert caught.value.status_code == 422
+    assert MILD_FILE in caught.value.detail and str(tmp_path) not in caught.value.detail
 
 
 # ------------------------------------------------------------------------ request
@@ -245,6 +310,74 @@ def test_annual_table_without_time_column_is_rejected(monkeypatch, tmp_path):
     with pytest.raises(HTTPException) as caught:
         router_mod.get_annual_data()
     assert caught.value.status_code == 422
+
+
+def test_annual_table_without_power_column_is_rejected(monkeypatch, tmp_path):
+    """No ``E_tot [W]`` column: 422 instead of a total energy of 0 kWh."""
+    path = tmp_path / "annual_results.csv"
+    path.write_text("time_h\n0\n1\n")
+    monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
+    with pytest.raises(HTTPException) as caught:
+        router_mod.get_annual_data()
+    assert caught.value.status_code == 422
+    assert "E_tot [W]" in caught.value.detail
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        "time_h,E_tot [W]\n0,1000\nfoo,1000\n",
+        "time_h,E_tot [W]\n0,inf\n1,1000\n",
+        "time_h,E_tot [W]\n0,1000\n1,\n",
+        "time_h,E_tot [W]\n0,1000\n1,abc\n",
+        "time_h,E_tot [W]\n0,1000\n0,1000\n",
+        "time_h,E_tot [W]\n1,1000\n0,1000\n",
+        "time_h,E_tot [W]\n0,1000\ninf,1000\n",
+        'time_h,E_tot [W]\n0,"1000\n1,0\n',
+    ],
+    ids=[
+        "empty",
+        "text-time",
+        "inf-power",
+        "empty-power",
+        "text-power",
+        "repeated-time",
+        "decreasing",
+        "inf-time",
+        "quote",
+    ],
+)
+def test_unusable_annual_file_is_a_422_naming_only_the_file(monkeypatch, tmp_path, content):
+    """Unreadable CSV, non-numeric or non-finite values, and non-increasing time are 422, never 500."""
+    path = tmp_path / "annual_results.csv"
+    path.write_text(content)
+    monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
+    with pytest.raises(HTTPException) as caught:
+        router_mod.get_annual_data()
+    assert caught.value.status_code == 422
+    assert str(tmp_path) not in caught.value.detail
+
+
+def test_annual_block_mean_is_time_weighted_and_repeats_the_last_width(monkeypatch, tmp_path):
+    """Times 0, 1, 3 h with 1000, 0, 0 W: 1 kWh in total, block mean 1 kWh / 5 h = 200 W."""
+    path = tmp_path / "annual_results.csv"
+    path.write_text("time_h,E_tot [W]\n0,1000\n1,0\n3,0\n")
+    monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
+    out = router_mod.get_annual_data()
+    assert out["total_energy_kWh"] == pytest.approx(1.0)
+    assert out["results"][0]["E_tot_block_mean [W]"] == pytest.approx(200.0)
+
+
+def test_annual_summary_uses_row_positions_not_index_labels():
+    """A table whose index labels are not 0..n-1 is thinned and integrated by position."""
+    frame = pd.DataFrame({"time_h": [0.0, 1.0, 2.0], "E_tot [W]": [1000.0, 2000.0, 0.0]}, index=[7, 3, 5])
+    out = router_mod.summarize_annual(frame, step=2)
+    assert [r["original_idx"] for r in out["results"]] == [0, 2]
+    assert [r["time_end_h"] for r in out["results"]] == pytest.approx([1.0, 3.0])
+    assert [r["cumulative_energy [kWh]"] for r in out["results"]] == pytest.approx([1.0, 3.0])
+    assert [r["E_tot_block_mean [W]"] for r in out["results"]] == pytest.approx([1500.0, 0.0])
+    assert out["total_energy_kWh"] == pytest.approx(3.0)
 
 
 def test_cycle_diagram_index_is_range_checked(monkeypatch, tmp_path):
