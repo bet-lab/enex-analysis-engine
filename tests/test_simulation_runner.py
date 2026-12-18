@@ -190,9 +190,16 @@ def test_a_negative_step_is_rejected(bad):
 # --- A non-finite load is reported as the caller gave it ------------------------------------
 
 
-@pytest.mark.parametrize(("load", "shown"), [(-math.inf, "-inf"), (math.inf, "inf"), (math.nan, "nan")])
-def test_a_non_finite_load_error_names_the_signed_request(load, shown):
-    """``q_load = -inf`` was reported as ``Q_r_int ... got inf``: the magnitude, not the caller's value."""
+@pytest.mark.parametrize(
+    ("load", "shown", "mode"), [(-math.inf, "-inf", "Heating"), (math.inf, "inf", "Cooling"), (math.nan, "nan", "Off")]
+)
+def test_a_non_finite_load_error_names_the_signed_request(load, shown, mode):
+    """``q_load = -inf`` was reported as ``Q_r_int ... got inf``: the magnitude, not the caller's value.
+
+    An infinite load keeps the direction its sign requests; NaN has no sign, so its row is ``Off``
+    (it used to fall through every comparison and report ``Heating``).
+    """
     row = simulate_ashp_step((0, load, 20.0))
     assert f"q_load must be finite, got {shown}" in row["Error"]
     assert row["E_tot"] == 0
+    assert row["Mode"] == mode

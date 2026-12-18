@@ -72,6 +72,8 @@ def simulate_ashp_step(args):
     a COP outside its physical range) returns an error row with ``Error`` and
     ``E_tot = 0``; a NaN or infinite ``q_load`` returns one whose ``Error``
     names the caller's signed value (``q_load must be finite, got -inf W``).
+    That row's ``Mode`` follows the sign of an infinite load and is ``"Off"``
+    for NaN, which requests no direction.
     """
     step, q_load, t0_val = args
     # NumPy scalars (np.float32, np.int64, ...) are not Python floats; normalise
@@ -80,8 +82,9 @@ def simulate_ashp_step(args):
     q_load = _real("q_load", q_load)
     t0_val = _real("t0_val", t0_val)
 
-    # Identify mode and instantiate model
-    if abs(q_load) < OFF_DEADBAND_W:
+    # Identify mode and instantiate model. NaN has no sign, so its error row
+    # below reports "Off"; an infinite load keeps the direction it requests.
+    if math.isnan(q_load) or abs(q_load) < OFF_DEADBAND_W:
         mode = "Off"
         model = AirSourceHeatPump_cooling()  # Off state: no heat pump evaluation
         model.Q_r_int = 0
