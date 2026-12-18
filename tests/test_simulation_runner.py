@@ -135,3 +135,32 @@ def test_non_real_outdoor_temperature_is_rejected(bad):
     """The model's own TypeError would be swallowed into an error row; the worker raises it first."""
     with pytest.raises(TypeError, match="t0_val"):
         simulate_ashp_step((0, 5000.0, bad))
+
+
+@pytest.mark.parametrize(
+    ("load", "outdoor"),
+    [
+        (0.0, math.inf),
+        (0.0, -math.inf),
+        (0.0, math.nan),
+        (math.inf, 20.0),
+        (-math.inf, 20.0),
+        (math.nan, 20.0),
+        (5000.0, math.inf),
+        (-5000.0, math.nan),
+    ],
+)
+def test_a_non_finite_operating_point_returns_an_error_row(load, outdoor):
+    """``(0, 0, inf)`` returned an Off row with NaN exergy; ``(0, inf, 20)`` a Cooling row with infinite
+    electricity and zero indoor flow, both without an ``Error``.  They now return the usual error row."""
+    row = simulate_ashp_step((3, load, outdoor))
+    assert row["Hour"] == 4
+    assert "finite" in row["Error"]
+    assert row["E_tot"] == 0
+    assert "X_c" not in row and "X_out_tot" not in row
+
+
+@pytest.mark.parametrize("kind", [np.float32, np.float64], ids=lambda kind: kind.__name__)
+def test_a_numpy_non_finite_operating_point_returns_an_error_row(kind):
+    assert "finite" in simulate_ashp_step((0, kind("inf"), kind(20)))["Error"]
+    assert "finite" in simulate_ashp_step((0, kind(0), kind("nan")))["Error"]

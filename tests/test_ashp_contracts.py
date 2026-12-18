@@ -586,3 +586,44 @@ def test_non_finite_correlation_cop_is_rejected(cop_ref):
     model.COP_ref = cop_ref
     with pytest.raises(ValueError, match="non-finite COP"):
         model.system_update()
+
+
+# --- Non-finite operating points are rejected, never returned as successful rows --------------
+
+NON_FINITE = [math.inf, -math.inf, math.nan]
+# COP_ref is checked by the COP guard (test_non_finite_correlation_cop_is_rejected), with its own message.
+_SCALAR_NAMES = sorted(
+    (set(AirSourceHeatPump_cooling._SCALAR_INPUTS) | set(AirSourceHeatPump_heating._SCALAR_INPUTS)) - {"COP_ref"}
+)
+
+
+@pytest.mark.parametrize("cls", MODELS)
+@pytest.mark.parametrize("load", [0.0, 6000.0], ids=["off", "on"])
+@pytest.mark.parametrize("bad", NON_FINITE, ids=repr)
+@pytest.mark.parametrize("name", _SCALAR_NAMES)
+def test_a_non_finite_input_raises_value_error_naming_it(cls, name, bad, load):
+    """``(0, 0, inf)`` returned an Off row with NaN ``X_c``, and ``Q_r_int = inf`` a Cooling row with infinite
+    electricity and zero indoor flow, both without an error.  The check comes before the Off branch."""
+    model = cls()
+    model.Q_r_int = load
+    setattr(model, name, bad)
+    with pytest.raises(ValueError, match=rf"{name} must be finite"):
+        model.system_update()
+
+
+@pytest.mark.parametrize("cls", MODELS)
+def test_a_non_finite_input_is_rejected_before_any_state_is_written(cls):
+    model = cls()
+    model.T0 = math.inf
+    with pytest.raises(ValueError, match="finite"):
+        model.system_update()
+    assert not hasattr(model, "X_c")
+    assert not hasattr(model, "E_tot")
+
+
+@pytest.mark.parametrize("cls", MODELS)
+def test_a_numpy_non_finite_input_is_rejected_too(cls):
+    model = cls()
+    model.Q_r_int = np.float32("inf")
+    with pytest.raises(ValueError, match="Q_r_int must be finite"):
+        model.system_update()

@@ -1,5 +1,6 @@
 """Conversion of scalar model inputs to Python ``float``."""
 
+import math
 import numbers
 
 import numpy as np
@@ -36,3 +37,18 @@ def as_python_floats(model: object, names: tuple[str, ...]) -> None:
         values[name] = as_python_float(f"{type(model).__name__}.{name}", getattr(model, name))
     for name, value in values.items():
         setattr(model, name, value)
+
+
+def require_finite(model: object, names: tuple[str, ...]) -> None:
+    """Raise :class:`ValueError` naming the first attribute of ``names`` that is NaN or infinite.
+
+    Call it after :func:`as_python_floats`.  An infinite load or temperature
+    otherwise runs through the model and returns a row of ``inf`` and ``NaN``
+    values without an error: an Off row with NaN exergy for an infinite outdoor
+    temperature, a Cooling row with infinite electricity and zero indoor flow
+    for an infinite load.
+    """
+    for name in names:
+        value = getattr(model, name)
+        if not math.isfinite(value):
+            raise ValueError(f"{type(model).__name__}.{name} must be finite, got {value!r}")

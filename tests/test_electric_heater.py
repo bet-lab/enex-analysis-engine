@@ -233,14 +233,14 @@ def _steady_body_temperature(heater: ElectricHeater) -> float:
     air, wall = heater.T_a_room_K, heater.T_mr_K
 
     def loss(t_s: float) -> float:
-        h = calc_h_vertical_plate(t_s, air, heater.H)
-        return area * (h * (t_s - air) + 5.67e-8 * heater.epsilon_hs * heater.epsilon_rs * (t_s**4 - wall**4))
+        h = float(calc_h_vertical_plate(t_s, air, heater.H))
+        return float(area * (h * (t_s - air) + 5.67e-8 * heater.epsilon_hs * heater.epsilon_rs * (t_s**4 - wall**4)))
 
     low, high = 250.0, 600.0
     for _ in range(200):
         mid = 0.5 * (low + high)
         low, high = (mid, high) if loss(mid) < heater.E_heater else (low, mid)
-    return 0.5 * (low + high) + heater.E_heater / (area * k_cond)
+    return float(0.5 * (low + high) + heater.E_heater / (area * k_cond))
 
 
 @pytest.mark.parametrize("dt", [1e-5, 1e-4, 1e-3])

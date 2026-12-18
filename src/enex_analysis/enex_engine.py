@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import brentq
 
-from ._inputs import as_python_floats
+from ._inputs import as_python_floats, require_finite
 from .components.fan import Fan
 from .tmhp import calc_util as cu
 from .tmhp.constants import c_a, rho_a
@@ -175,8 +175,12 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
     No high-precision root certification is attempted.
 
     A coil heat of exactly 0 (for example the outdoor coil at heating
-    ``COP = 1``) balances at ``dV = 0`` with no fan power.
+    ``COP = 1``) balances at ``dV = 0`` with no fan power.  A NaN or infinite
+    coil heat or air temperature change raises :class:`ValueError` (``-inf``
+    passed the breakpoint test as ``-inf >= -inf`` and returned zero flow).
     """
+    if not (math.isfinite(coil_heat_to_air) and math.isfinite(dT_air)):
+        raise ValueError(f"{unit}: coil heat {coil_heat_to_air} W and air temperature change {dT_air} K must be finite")
     capacity = c_a * rho_a * dT_air
     sign = 1.0 if coil_heat_to_air > 0 else -1.0
     q_max = float(max(fan["flow rate"]))
@@ -230,12 +234,19 @@ def _start_update(hp):
 
     Every scalar input is first replaced by the Python ``float`` of equal value
     (:func:`as_python_floats`; a non-real input raises :class:`TypeError`), so
-    the result does not depend on the NumPy type the caller used.
+    the result does not depend on the NumPy type the caller used.  Every scalar
+    input except the reference ``COP_ref`` (the COP guard rejects that one) must
+    then be finite (:func:`require_finite`; NaN or infinity raises
+    :class:`ValueError` naming it), before the Off branch: an infinite outdoor
+    temperature used to return an Off row with NaN exergy, and an infinite
+    load a Cooling row with infinite electricity and zero indoor flow.
 
     ``Q_r_int == 0`` is Off: the heat pump is not evaluated and every power,
     flow, ratio and exergy term is exactly 0 (never NaN).
     """
     as_python_floats(hp, hp._SCALAR_INPUTS)
+    # COP_ref is not a physical operating point; the COP guard rejects its non-finite values with its own message.
+    require_finite(hp, tuple(name for name in hp._SCALAR_INPUTS if name != "COP_ref"))
     hp._derive_temperatures()
     if not hp.Q_r_int >= 0:
         raise ValueError(

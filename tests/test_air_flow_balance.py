@@ -235,3 +235,14 @@ def test_a_near_miss_of_a_tangency_is_not_accepted_as_one(fan_name, dT, other_ro
         dV, _ = _air_flow_with_fan_heat(fan, coil, dT, "unit")
         assert dV > other_root_above
         assert abs(dV - float(x_star)) > 0.5
+
+
+@pytest.mark.parametrize("bad", [math.inf, -math.inf, math.nan], ids=repr)
+@pytest.mark.parametrize("fan", [FAN.fan1, FAN.fan2], ids=["fan1", "fan2"])
+def test_a_non_finite_coil_heat_is_rejected(fan, bad):
+    """``-inf`` coil heat gave ``-inf >= -inf`` at the breakpoint test and returned a flow of 0 with an
+    infinite residual; the solver now rejects a non-finite coil heat or air temperature change itself."""
+    with pytest.raises(ValueError, match="finite"):
+        _air_flow_with_fan_heat(fan, bad, 10.0, "unit")
+    with pytest.raises(ValueError, match="finite"):
+        _air_flow_with_fan_heat(fan, 5000.0, bad, "unit")
