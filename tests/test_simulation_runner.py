@@ -112,3 +112,19 @@ def test_numpy_scalars_on_the_model_reach_the_row_as_python_scalars(monkeypatch)
     assert row["extra_ratio"] == 1.5 and type(row["extra_ratio"]) is float
     assert row["extra_flag"] is True
     assert type(row["COP"]) is float
+
+
+@pytest.mark.parametrize("kind", [int, np.int32, np.int64, np.uint8], ids=lambda kind: kind.__name__)
+@pytest.mark.parametrize("load", [5000.0, 0.0])
+def test_hour_is_a_python_int_one_past_the_step(kind, load):
+    """``Hour = step + 1`` stayed an ``np.int64`` for a NumPy step, so JSON and ``type(...) is int`` checks failed."""
+    row = simulate_ashp_step((kind(4), load, 20.0))
+    assert row["Hour"] == 5
+    assert type(row["Hour"]) is int
+
+
+def test_hour_of_an_error_row_is_a_python_int():
+    row = simulate_ashp_step((np.int64(4), 5000.0, -58.0))  # no refrigerant lift: an error row
+    assert "Error" in row
+    assert row["Hour"] == 5
+    assert type(row["Hour"]) is int

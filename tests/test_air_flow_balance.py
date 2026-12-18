@@ -204,3 +204,34 @@ def test_lowest_flow_matches_an_independent_dense_scan(fan_index):
         assert dV >= grid[max(feasible[0] - 1, 0)] - 1e-9 * q_max
         assert c_a * rho_a * dT * dV == pytest.approx(sign * (coil + E_fan), rel=1e-12, abs=1e-9)
     assert solved and rejected
+
+
+@pytest.mark.parametrize("miss", [1e-9, 1e-8, 1e-6])
+@pytest.mark.parametrize(
+    ("fan_name", "dT", "other_root_above"),
+    [("fan2", 0.3129, None), ("fan1", 0.2557, 1.0), ("fan2", 0.467, 1.0)],
+)
+def test_a_near_miss_of_a_tangency_is_not_accepted_as_one(fan_name, dT, other_root_above, miss):
+    """A load above the tangent maximum by ``miss`` times the balance terms has no root there.
+
+    The tolerance is 16 eps = 3.6e-15 of the terms: it absorbs the rounding of a constructed
+    tangency, not a miss of 1e-9 (raising the factor to 1e8 would accept 2e-8 and return the
+    tangent flow for all of these).  Where the fitted curve has another root further up the
+    catalog (fan1, 1.48 m3/s; fan2, 1.99 m3/s) that one is returned, otherwise the solver raises.
+    """
+    fan = getattr(FAN, fan_name)
+    q_min = min(fan["flow rate"])
+    capacity = c_a * rho_a * dT
+    x_star = (Decimal(capacity) * Decimal(q_min) ** 3 / (3 * Decimal(FAN.get_power(fan, q_min)))).sqrt()
+    tangent_load = Decimal(capacity) * x_star - _dec_power(fan, x_star)
+    terms = tangent_load + _dec_power(fan, x_star) + Decimal(capacity) * x_star
+    coil = float(tangent_load + Decimal(miss) * terms)
+    # Decimal check of the premise: the residual maximum is clearly negative.
+    assert Decimal(capacity) * x_star - Decimal(coil) - _dec_power(fan, x_star) < -Decimal(miss) * terms / 2
+    if other_root_above is None:
+        with pytest.raises(ValueError, match="cannot be carried"):
+            _air_flow_with_fan_heat(fan, coil, dT, "unit")
+    else:
+        dV, _ = _air_flow_with_fan_heat(fan, coil, dT, "unit")
+        assert dV > other_root_above
+        assert abs(dV - float(x_star)) > 0.5

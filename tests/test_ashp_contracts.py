@@ -431,3 +431,11 @@ def test_no_refrigerant_temperature_lift_is_rejected(cls, monkeypatch):
         model.T0 = 50.0  # outdoor refrigerant 35 C, indoor 35 C
     with pytest.raises(ValueError, match="no (cooling|heating) temperature lift"):
         model.system_update()
+
+
+def test_cooling_cop_of_exactly_zero_is_rejected():
+    """``COP_ref = 0`` gives a correlation COP of exactly 0: compressor power would be infinite."""
+    model = AirSourceHeatPump_cooling()
+    model.COP_ref = 0.0
+    with pytest.raises(ValueError, match=r"cooling COP 0 .*not physical"):
+        model.system_update()
