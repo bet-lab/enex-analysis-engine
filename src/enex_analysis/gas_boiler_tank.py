@@ -343,9 +343,16 @@ class GasBoilerTank(StorageTankModel):
         subsystem exergy columns.  ``X_tot = X_NG + subsystem purchased
         exergy``; ``X_eff_sys = X_comb_w / X_tot`` (definition unchanged).
         Safe to call again on its own output.
+
+        Raises
+        ------
+        ValueError
+            For a steady snapshot of a model with a collector or UV lamp
+            (see :meth:`StorageTankModel._check_steady_postprocess`).
         """
         if df.empty:
             return df
+        self._check_steady_postprocess(df)
         df = df.copy()
         T0_K = cu.C2K(df["T0 [°C]"])
         T_tank_K = cu.C2K(df["T_tank_w [°C]"])

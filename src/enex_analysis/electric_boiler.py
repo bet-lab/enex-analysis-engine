@@ -270,7 +270,16 @@ class ElectricBoiler(StorageTankModel):
         return df
 
     def postprocess_exergy(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Public alias of :meth:`_postprocess`; safe to call again on its own output."""
+        """Public alias of :meth:`_postprocess`; safe to call again on its own output.
+
+        Raises
+        ------
+        ValueError
+            For a steady snapshot of a model with subsystems or PV routing
+            (see :meth:`StorageTankModel._check_steady_postprocess`).
+        """
+        if not df.empty:
+            self._check_steady_postprocess(df)
         return self._postprocess(df)
 
     def analyze_dynamic(

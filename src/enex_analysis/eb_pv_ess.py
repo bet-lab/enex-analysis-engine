@@ -70,6 +70,11 @@ class EB_PV_ESS(ElectricBoiler):
     ValueError
         For an infeasible initial state of charge, inverter efficiency or
         inverter temperature.
+
+    Notes
+    -----
+    A steady snapshot (``analyze_steady``) carries no PV or battery state, so
+    :meth:`postprocess_exergy` rejects it.
     """
 
     _progress_desc = "EB_PV_ESS Simulating"
@@ -104,6 +109,12 @@ class EB_PV_ESS(ElectricBoiler):
     def _temperatures_K(self) -> dict[str, float]:
         """Electric-boiler temperatures plus the inverter loss temperature [K]."""
         return {**super()._temperatures_K(), "T_inv_K": self._T_inv_K}
+
+    def _steady_postprocess_blocker(self) -> str | None:
+        """The PV, battery and inverter routing exists only in dynamic runs."""
+        return super()._steady_postprocess_blocker() or (
+            "the PV, battery and inverter routing (X_sol, E_grid_import, ...) is computed only by analyze_dynamic"
+        )
 
     def _reset_run_state(self) -> None:
         """Restore the battery to its initial state of charge before a run."""

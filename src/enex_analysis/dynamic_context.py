@@ -1566,6 +1566,33 @@ class StorageTankModel:
         """Component temperatures [K] checked by :meth:`validate_temperatures` (subclass hook)."""
         return {}
 
+    def _steady_postprocess_blocker(self) -> str | None:
+        """Why a steady snapshot cannot be post-processed, or ``None`` when it can."""
+        if self._subsystems:
+            return (
+                f"subsystems {sorted(self._subsystems)} have no state in a steady snapshot "
+                "(their result columns come only from analyze_dynamic)"
+            )
+        return None
+
+    def _check_steady_postprocess(self, df: pd.DataFrame) -> None:
+        """Reject exergy post-processing of a steady snapshot the model cannot describe.
+
+        A steady snapshot (``analyze_steady`` rows, no ``T_tank_w_start``)
+        holds only the heat source and the tank; subsystem and PV columns
+        exist only in dynamic runs.
+
+        Raises
+        ------
+        ValueError
+            If ``df`` is a steady snapshot and :meth:`_steady_postprocess_blocker`
+            gives a reason.
+        """
+        if "T_tank_w_start [°C]" not in df.columns:
+            reason = self._steady_postprocess_blocker()
+            if reason is not None:
+                raise ValueError(f"postprocess_exergy does not support a steady snapshot of this model: {reason}")
+
     def _control(self, ctx: StepContext, is_on_prev: bool) -> tuple[bool, float, float | None]:
         """Return ``(is_on, Q_capacity [W], T_cutoff_K)`` for the step (subclass hook)."""
         raise NotImplementedError

@@ -11,10 +11,34 @@ import numpy as np
 import pytest
 from test_tank_solar_pv import BASE, pv_model
 
+from enex_analysis.eb_stc_preheat import EB_STC_preheat
+from enex_analysis.eb_stc_tank import EB_STC_tank
 from enex_analysis.electric_boiler import ElectricBoiler
 from enex_analysis.gas_boiler_tank import GasBoilerTank
+from enex_analysis.tmhp.subsystems import SolarThermalCollector, UVLamp
 
 HOUR = 3600
+
+
+# ------------------------------------------- S6 steady post-processing rule
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        pytest.param(lambda: GasBoilerTank(stc=SolarThermalCollector()), id="gas-collector"),
+        pytest.param(lambda: GasBoilerTank(uv=UVLamp(lamp_watts=100.0, exposure_sec=60.0)), id="gas-uv"),
+        pytest.param(lambda: EB_STC_preheat(stc=SolarThermalCollector(), **BASE), id="eb-preheat"),
+        pytest.param(lambda: EB_STC_tank(stc=SolarThermalCollector(), **BASE), id="eb-loop"),
+        pytest.param(lambda: pv_model(), id="eb-pv"),
+    ],
+)
+def test_steady_postprocess_with_dynamic_devices_is_rejected(make):
+    """A steady snapshot has no subsystem or PV state: post-processing it says so instead of a KeyError."""
+    model = make()
+    df = model.analyze_steady(55.0, 20.0, 1000.0, return_dict=False)
+    with pytest.raises(ValueError, match="steady snapshot"):
+        model.postprocess_exergy(df)
 
 
 # ------------------------------------------------ S7 component temperatures
