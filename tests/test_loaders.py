@@ -2381,7 +2381,8 @@ def test_interpolation_takes_distances_only_for_the_gaps_it_fills():
     """
     from enex_analysis.external_api._quality import interpolate_limited
 
-    index = pd.DatetimeIndex(["1909-01-01", "2210-01-01"], tz="Asia/Seoul")
+    # In nanoseconds, as the loaders build it (pandas 3 would otherwise infer microseconds from the text).
+    index = pd.DatetimeIndex(["1909-01-01", "2210-01-01"], tz="Asia/Seoul").as_unit("ns")
     values, filled = interpolate_limited(pd.Series([np.nan, 20.0], index=index), 3.0)
     assert np.isnan(values.iloc[0]) and values.iloc[1] == 20.0
     assert filled.tolist() == [False, False]
