@@ -73,7 +73,8 @@ def _correlation_cop(hp, mode):
     :class:`ValueError` with its reason and the inputs:
 
     * the correlation's denominator vanishes (``ZeroDivisionError``; the
-      inputs are Python floats by then), or the COP is otherwise not finite:
+      inputs are Python floats by then), a Python float operation inside it
+      overflows (``OverflowError``; ``T0 = 1e200`` °C), or the COP is otherwise not finite:
       a non-finite cooling ``COP_ref`` is named as the cause, any other
       non-finite result is reported as an overflow of the correlation;
     * cooling COP not positive, or heating COP below 1 (``COP = 1`` is
@@ -98,6 +99,9 @@ def _correlation_cop(hp, mode):
                 cop = calc_ASHP_cooling_COP(hp.T_a_int_out_K, hp.T_a_ext_in_K, hp.Q_r_int, hp.Q_r_max, hp.COP_ref)
     except ZeroDivisionError as error:
         raise ValueError(f"{name} divides by zero (its denominator vanishes) at {inputs}") from error
+    except OverflowError as error:
+        # Python float arithmetic raises (NumPy's would give inf): T0 = 1e200 °C squares past 1.8e308.
+        raise ValueError(f"{name} overflows float64 (the correlation polynomial) at {inputs}") from error
     cop = float(cop)
     if not math.isfinite(cop):
         # Every operating input is finite here (require_finite); COP_ref is only checked now, when the unit runs.
