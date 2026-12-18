@@ -339,125 +339,99 @@ A model for a ground-source heat pump boiler system with ground heat exchanger, 
 
 ### AirSourceHeatPump_cooling
 
-A model for an air-source heat pump in cooling mode.
+A steady-state air-source heat pump in cooling mode (`enex_analysis.enex_engine`), using the empirical COP correlation `tmhp.cop.calc_ASHP_cooling_COP`.
+
+Temperature inputs stay in °C. The air-outlet and refrigerant temperatures are derived from the approach offsets (`dT_*`) on every `system_update()` call, and Kelvin values are stored separately in `*_K` attributes (`T0_K`, `T_a_int_out_K`, ...). Repeated calls on one instance therefore give the same result, and changing `T0` updates every derived temperature.
 
 #### Input Parameters
 
 | Parameter | Type | Unit | Default | Description |
 |-----------|------|------|---------|-------------|
-| `fan_int` | Fan | - | Fan().fan1 | Internal fan object |
-| `fan_ext` | Fan | - | Fan().fan3 | External fan object |
-| `Q_r_max` | float | W | 9000 | Maximum cooling capacity |
-| `T0` | float | °C | 32 | Environmental temperature |
+| `fan_int` | dict | - | Fan().fan1 | Internal fan curve |
+| `fan_ext` | dict | - | Fan().fan2 | External fan curve |
+| `Q_r_max` | float | W | 20000 | Maximum cooling capacity |
+| `T0` | float | °C | 32 | Outdoor air and dead-state temperature |
 | `T_a_room` | float | °C | 20 | Room air temperature |
-| `T_r_int` | float | °C | T_a_room - 10 | Internal unit refrigerant temperature |
-| `T_a_int_out` | float | °C | T_a_room - 5 | Internal unit air outlet temperature |
-| `T_a_ext_out` | float | °C | T0 + 10 | External unit air outlet temperature |
-| `T_r_ext` | float | °C | T0 + 15 | External unit refrigerant temperature |
-| `Q_r_int` | float | W | 6000 | Indoor heat load |
+| `dT_a_int` | float | K | 10 | Room air minus internal air outlet (`T_a_int_out = T_a_room - dT_a_int`) |
+| `dT_r_int` | float | K | 15 | Room air minus internal refrigerant (`T_r_int = T_a_room - dT_r_int`) |
+| `dT_a_ext` | float | K | 10 | External air outlet minus outdoor air (`T_a_ext_out = T0 + dT_a_ext`) |
+| `dT_r_ext` | float | K | 15 | External refrigerant minus outdoor air (`T_r_ext = T0 + dT_r_ext`) |
+| `Q_r_int` | float | W | 6000 | Heat absorbed by the refrigerant at the indoor coil (gross coil capacity, the load of the COP correlation); `>= 0`, `0` is Off |
 | `COP_ref` | float | - | 4 | Reference COP at standard conditions |
+
+All offsets must be positive, and each refrigerant offset must exceed the matching air offset.
 
 #### Output Attributes
 
 **Energy-related:**
 - `COP`: Calculated COP [-]
 - `E_cmp`: Compressor power [W]
-- `E_fan_int`: Internal fan power [W]
-- `E_fan_ext`: External fan power [W]
-- `Q_r_ext`: Heat transfer from external unit to refrigerant [W]
-- `dV_int`: Volumetric flow rate of internal unit [m³/s]
-- `dV_ext`: Volumetric flow rate of external unit [m³/s]
+- `E_fan_int`, `E_fan_ext`: Internal and external fan power [W]
+- `E_tot`: Total electric input `E_fan_int + E_cmp + E_fan_ext` [W]
+- `Q_r_ext`: Heat rejected by the refrigerant at the external unit [W]
+- `Q_a_int`: Net heat removed from room air, `Q_r_int - E_fan_int` [W]; the indoor fan's power heats the room air
+- `Q_a_ext`: Heat given to outdoor air, `Q_r_ext + E_fan_ext` [W]
+- `dV_int`, `dV_ext`: Air flow rates [m³/s], solved so that each air stream's enthalpy change equals coil heat plus fan power
+- `COP_sys`: `Q_r_int / E_tot` [-]
+- `hp_is_on`: `False` in the Off state
 
 **Exergy-related:**
-- `X_a_int_in`: Exergy of air entering internal unit [W]
-- `X_a_int_out`: Exergy of air leaving internal unit [W]
-- `X_a_ext_in`: Exergy of air entering external unit [W]
-- `X_a_ext_out`: Exergy of air leaving external unit [W]
-- `X_r_int`: Exergy of refrigerant in internal unit [W]
-- `X_r_ext`: Exergy of refrigerant in external unit [W]
-- `X_c_int`: Exergy consumed in internal unit [W]
-- `X_c_r`: Exergy consumed in refrigerant loop [W]
-- `X_c_ext`: Exergy consumed in external unit [W]
-- `X_c`: Total exergy consumed [W]
-- `X_eff`: Exergy efficiency [-]
+- `X_a_int_in`, `X_a_int_out`, `X_a_ext_in`, `X_a_ext_out`: Air-stream exergy [W]
+- `X_r_int`, `X_r_ext`: Exergy carried by the refrigerant heat at the internal and external coils [W]
+- `X_c_int`, `X_c_r`, `X_c_ext`: Exergy destroyed in the internal unit, refrigerant loop and external unit [W]
+- `X_c_exh`: Exergy of the external exhaust air, destroyed as it mixes with the environment, `X_a_ext_out - X_a_ext_in` [W]
+- `X_in`, `X_out`, `X_c`: Input (electric power), product (rise of room-air exergy) and total destruction `X_in - X_out` [W]; `X_c = X_c_int + X_c_r + X_c_ext + X_c_exh`
+- `X_eff`: Exergy efficiency `X_out / X_in` [-]
+
+`exergy_balance` has the entries internal unit, refrigerant loop, external unit and exhaust air mixing. Inlet air is listed under `in`, and every entry closes as `in - con - out = 0`.
+
+**Off and errors:**
+- `Q_r_int = 0` is Off: the heat pump is not evaluated and every power, flow, ratio and exergy is 0 (never NaN). A negative `Q_r_int` raises `ValueError`.
+- A non-physical COP from the correlation (cooling COP <= 0, or above the Carnot COP between the refrigerant temperatures) raises `ValueError` naming the inputs.
 
 ---
 
 ### AirSourceHeatPump_heating
 
-A model for an air-source heat pump in heating mode.
+A steady-state air-source heat pump in heating mode, using `tmhp.cop.calc_ASHP_heating_COP`. It has the same structure and conventions as the cooling model, with the heat directions reversed.
 
 #### Input Parameters
 
 | Parameter | Type | Unit | Default | Description |
 |-----------|------|------|---------|-------------|
-| `fan_int` | Fan | - | Fan().fan1 | Internal fan object |
-| `fan_ext` | Fan | - | Fan().fan3 | External fan object |
-| `Q_r_max` | float | W | 9000 | Maximum heating capacity |
-| `T0` | float | °C | 0 | Environmental temperature |
+| `fan_int` | dict | - | Fan().fan1 | Internal fan curve |
+| `fan_ext` | dict | - | Fan().fan2 | External fan curve |
+| `Q_r_max` | float | W | 20000 | Maximum heating capacity |
+| `T0` | float | °C | 0 | Outdoor air and dead-state temperature |
 | `T_a_room` | float | °C | 20 | Room air temperature |
-| `T_r_int` | float | °C | T_a_room + 15 | Internal unit refrigerant temperature |
-| `T_a_int_out` | float | °C | T_a_room + 10 | Internal unit air outlet temperature |
-| `T_a_ext_out` | float | °C | T0 - 5 | External unit air outlet temperature |
-| `T_r_ext` | float | °C | T0 - 10 | External unit refrigerant temperature |
-| `Q_r_int` | float | W | 6000 | Indoor heat load |
+| `dT_a_int` | float | K | 10 | `T_a_int_out = T_a_room + dT_a_int` |
+| `dT_r_int` | float | K | 15 | `T_r_int = T_a_room + dT_r_int` |
+| `dT_a_ext` | float | K | 10 | `T_a_ext_out = T0 - dT_a_ext` |
+| `dT_r_ext` | float | K | 15 | `T_r_ext = T0 - dT_r_ext` |
+| `Q_r_int` | float | W | 6000 | Heat rejected by the refrigerant at the indoor coil (gross coil capacity); `0` is Off |
 
 #### Output Attributes
 
-Same as `AirSourceHeatPump_cooling` (see above).
+The attribute names match `AirSourceHeatPump_cooling`, with these differences:
+- `Q_a_int = Q_r_int + E_fan_int`: net heat delivered to room air [W]
+- `Q_a_ext = Q_r_ext - E_fan_ext`: net heat taken from outdoor air [W]
+- A heating COP below 1 or above the Carnot COP raises `ValueError`. For example, the correlation gives COP -0.38 at -20 °C and 20 kW.
 
 ---
 
-### GroundSourceHeatPump_cooling
+### GroundSourceHeatPumpEmpirical
 
-A model for a ground-source heat pump in cooling mode.
+A combined cooling and heating ground-source heat pump. `enex_analysis.enex_engine.GroundSourceHeatPumpEmpirical` **is** `tmhp.gshp_empirical.GroundSourceHeatPumpEmpirical`; enex only re-exports it.
 
-#### Input Parameters
+- COP: the EnergyPlus WaterToAir EquationFit correlation.
+- Soil response: pygfunction g-functions with temporal superposition.
+- Inputs: the dataclass fields (borehole, pipe, grout and soil properties, `T_g` [°C], `dV_f` [L/min], rated capacities, `E_pmp`, `dt_hours`, `sim_hours`), plus `Q_r_iu` [W] (positive cooling, negative heating, 0 Off) and `T0` [°C] set before each `system_update()` call.
+- Outputs: see `tmhp/src/tmhp/gshp_empirical.py`.
 
-| Parameter | Type | Unit | Default | Description |
-|-----------|------|------|---------|-------------|
-| `time` | float | h | 10 | Operating time |
-| `D_b` | float | m | 0 | Borehole depth |
-| `H_b` | float | m | 200 | Borehole height |
-| `r_b` | float | m | 0.08 | Borehole radius |
-| `R_b` | float | mK/W | 0.108 | Effective borehole thermal resistance |
-| `dV_f` | float | L/min | 24 | Volumetric flow rate of fluid |
-| `k_g` | float | W/mK | 2.0 | Ground thermal conductivity |
-| `c_g` | float | J/(kgK) | 800 | Ground specific heat capacity |
-| `rho_g` | float | kg/m³ | 2000 | Ground density |
-| `E_pmp` | float | W | 200 | Pump power input |
-| `fan_int` | Fan | - | Fan().fan1 | Internal fan object |
-| `dT_r_exch` | float | K | 5 | Temperature difference |
-| `T0` | float | °C | 32 | Environmental temperature |
-| `T_g` | float | °C | 15 | Initial ground temperature |
-| `T_a_room` | float | °C | 20 | Room air temperature |
-| `T_r_exch` | float | °C | 25 | Heat exchanger side refrigerant temperature |
-| `T_r_int` | float | °C | T_a_room - 10 | Internal unit refrigerant temperature |
-| `T_a_int_out` | float | °C | T_a_room - 5 | Internal unit air outlet temperature |
-| `Q_r_int` | float | W | 6000 | Cooling load |
-
-#### Output Attributes
-
-Similar to `GroundSourceHeatPumpBoiler` with additional internal unit outputs.
-
----
-
-### GroundSourceHeatPump_heating
-
-A model for a ground-source heat pump in heating mode.
-
-#### Input Parameters
-
-Same as `GroundSourceHeatPump_cooling` except:
-- `dT_r_exch`: Default -5 K
-- `T0`: Default 0 °C
-- `T_r_exch`: Default 5 °C
-- `T_r_int`: Default T_a_room + 15 °C
-- `T_a_int_out`: Default T_a_room + 10 °C
-
-#### Output Attributes
-
-Same as `GroundSourceHeatPump_cooling`.
+**Names:**
+- `enex_engine.GroundSourceHeatPump` is the deprecated old name of this model. Constructing it emits `DeprecationWarning`, and the results are identical.
+- `tmhp.GroundSourceHeatPump` is a **different** model: a CoolProp refrigerant-cycle model.
+- `GroundSourceHeatPump_cooling` and `GroundSourceHeatPump_heating` were removed. They called a COP function signature that the pinned TMHP no longer has, so they could not run.
 
 ---
 

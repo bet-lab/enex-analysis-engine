@@ -267,24 +267,25 @@ print_balance({"external unit": hp_boiler.exergy_balance["external unit"]})
 ### 예시 7: 공기원 히트펌프 냉방 시스템 분석
 
 ```python
-from enex_analysis import AirSourceHeatPump_cooling, print_balance
+from enex_analysis.enex_engine import AirSourceHeatPump_cooling
+from enex_analysis.enex_functions import print_balance
 
 # 공기원 히트펌프 냉방 시스템 생성
 ashp_cooling = AirSourceHeatPump_cooling()
 
-# 시스템 파라미터 설정
-ashp_cooling.T0 = 32  # 환경 온도 [°C]
-ashp_cooling.T_a_room = 20  # 실내 공기 온도
-ashp_cooling.T_r_int = 10  # 내부 냉매 온도
-ashp_cooling.T_a_int_out = 15  # 내부 공기 출구 온도
-ashp_cooling.T_a_ext_out = 42  # 외부 공기 출구 온도
-ashp_cooling.T_r_ext = 47  # 외부 냉매 온도
+# 시스템 파라미터 설정 (온도 입력은 °C, 출구·냉매 온도는 접근 온도차로 매 계산마다 다시 정해짐)
+ashp_cooling.T0 = 32  # 외기·기준 온도 [°C]
+ashp_cooling.T_a_room = 20  # 실내 공기 온도 [°C]
+ashp_cooling.dT_a_int = 10  # 실내 공기 - 실내기 공기 출구 [K] → 출구 10 °C
+ashp_cooling.dT_r_int = 15  # 실내 공기 - 실내기 냉매 [K] → 냉매 5 °C
+ashp_cooling.dT_a_ext = 10  # 실외기 공기 출구 - 외기 [K] → 출구 42 °C
+ashp_cooling.dT_r_ext = 15  # 실외기 냉매 - 외기 [K] → 냉매 47 °C
 
-ashp_cooling.Q_r_int = 6000  # 실내 열부하 [W]
-ashp_cooling.Q_r_max = 9000  # 최대 냉방 용량 [W]
+ashp_cooling.Q_r_int = 6000  # 실내기 냉매측 열량(코일 총 냉방량) [W]
+ashp_cooling.Q_r_max = 20000  # 최대 냉방 용량 [W]
 ashp_cooling.COP_ref = 4  # 기준 COP
 
-# 시스템 계산
+# 시스템 계산 (같은 인스턴스로 다시 불러도 결과가 같다)
 ashp_cooling.system_update()
 
 # 결과 출력
@@ -292,7 +293,8 @@ print(f"계산된 COP: {ashp_cooling.COP:.2f}")
 print(f"압축기 입력 전력: {ashp_cooling.E_cmp:.2f} W")
 print(f"내부 팬 입력 전력: {ashp_cooling.E_fan_int:.2f} W")
 print(f"외부 팬 입력 전력: {ashp_cooling.E_fan_ext:.2f} W")
-print(f"총 입력 전력: {ashp_cooling.E_cmp + ashp_cooling.E_fan_int + ashp_cooling.E_fan_ext:.2f} W")
+print(f"총 입력 전력: {ashp_cooling.E_tot:.2f} W")
+print(f"실내 공기에서 뺀 순열량(팬 열 포함): {ashp_cooling.Q_a_int:.2f} W")
 print(f"엑서지 효율: {ashp_cooling.X_eff:.3f}")
 
 # 전체 엑서지 밸런스

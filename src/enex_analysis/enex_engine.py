@@ -4,8 +4,7 @@ Energy, Entropy, and Exergy Analysis Engine.
 This module contains classes for modeling various energy systems including:
 - Domestic hot water systems (electric boiler, gas boiler, heat pump boiler)
 - Air source heat pumps (cooling and heating modes)
-- Ground source heat pump (re-exported from TMHP; see
-  ``GroundSourceHeatPumpEmpirical``)
+- Ground source heat pump ``GroundSourceHeatPumpEmpirical`` (re-exported from TMHP)
 """
 
 import math

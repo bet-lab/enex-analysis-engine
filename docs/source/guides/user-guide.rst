@@ -79,10 +79,12 @@ Domestic Hot Water Systems
 Heat Pump Systems
 ^^^^^^^^^^^^^^^^^
 
-* **AirSourceHeatPump_cooling**: Air source heat pump (cooling mode)
-* **AirSourceHeatPump_heating**: Air source heat pump (heating mode)
-* **GroundSourceHeatPump_cooling**: Ground source heat pump (cooling mode)
-* **GroundSourceHeatPump_heating**: Ground source heat pump (heating mode)
+* **AirSourceHeatPump_cooling**: Air source heat pump (cooling mode, empirical COP)
+* **AirSourceHeatPump_heating**: Air source heat pump (heating mode, empirical COP)
+* **GroundSourceHeatPumpEmpirical**: Ground source heat pump, cooling and heating in
+  one class (EquationFit COP, g-function borehole). Re-exported from
+  ``tmhp.gshp_empirical``. The old name ``enex_engine.GroundSourceHeatPump`` is
+  deprecated and differs from the refrigerant-cycle model ``tmhp.GroundSourceHeatPump``.
 
 Dynamic Systems
 ^^^^^^^^^^^^^^^

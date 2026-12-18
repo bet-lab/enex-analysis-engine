@@ -247,110 +247,107 @@ $$S_{sol} = k_D \cdot I_{DN}^{0.9} + k_d \cdot I_{dH}^{0.9}$$
 
 ### `AirSourceHeatPump_cooling`
 
-공기원 히트펌프 냉방 시스템을 모델링합니다.
+공기원 히트펌프 냉방 시스템을 모델링합니다(`enex_analysis.enex_engine`, 경험 COP 상관식 `tmhp.cop.calc_ASHP_cooling_COP`).
+입력 온도는 °C 로 두고, 실내외 출구·냉매 온도는 접근 온도차(`dT_*`)로 `system_update()` 를 부를 때마다 현재 입력에서 다시 계산합니다.
+켈빈 값은 `*_K` 속성(`T0_K`, `T_a_int_out_K` 등)에 따로 둡니다. 그래서 같은 인스턴스로 다시 불러도 결과가 같습니다.
 
 #### 입력 파라미터
 
 **팬 파라미터:**
-- `fan_int` (Fan 객체, 기본값: `Fan().fan1`): 내부 유닛 팬
-- `fan_ext` (Fan 객체, 기본값: `Fan().fan3`): 외부 유닛 팬
+- `fan_int` (dict, 기본값: `Fan().fan1`): 내부 유닛 팬 곡선
+- `fan_ext` (dict, 기본값: `Fan().fan2`): 외부 유닛 팬 곡선
 
 **성능 파라미터:**
-- `Q_r_max` (float, 기본값: 9000): 최대 냉방 용량 [W]
+- `Q_r_max` (float, 기본값: 20000): 최대 냉방 용량 [W]
 - `COP_ref` (float, 기본값: 4): 기준 COP [-]
 
 **온도 파라미터 [°C]:**
-- `T0` (float, 기본값: 32): 환경 온도
+- `T0` (float, 기본값: 32): 외기 온도이자 엑서지 기준 온도
 - `T_a_room` (float, 기본값: 20): 실내 공기 온도
-- `T_r_int` (float, 기본값: 10): 내부 유닛 냉매 온도
-- `T_a_int_out` (float, 기본값: 15): 내부 유닛 공기 출구 온도
-- `T_a_ext_out` (float, 기본값: 42): 외부 유닛 공기 출구 온도
-- `T_r_ext` (float, 기본값: 47): 외부 유닛 냉매 온도
+
+**접근 온도차 [K] (양수, 냉매 쪽이 공기 쪽보다 커야 함):**
+- `dT_a_int` (기본값: 10): 실내 공기 − 내부 유닛 공기 출구 → `T_a_int_out = T_a_room − dT_a_int`
+- `dT_r_int` (기본값: 15): 실내 공기 − 내부 유닛 냉매 → `T_r_int = T_a_room − dT_r_int`
+- `dT_a_ext` (기본값: 10): 외부 유닛 공기 출구 − 외기 → `T_a_ext_out = T0 + dT_a_ext`
+- `dT_r_ext` (기본값: 15): 외부 유닛 냉매 − 외기 → `T_r_ext = T0 + dT_r_ext`
 
 **부하 파라미터:**
-- `Q_r_int` (float, 기본값: 6000): 실내 열부하 [W]
+- `Q_r_int` (float, 기본값: 6000): 내부 유닛에서 냉매가 흡수하는 열량(코일 총 냉방량, COP 상관식의 부하) [W]. 0 이상이어야 하고, 0 이면 Off 입니다.
 
 #### 출력 속성
 
 **에너지 항목:**
 - `COP` (float): 계산된 COP [-]
 - `E_cmp` (float): 압축기 입력 전력 [W]
-- `E_fan_int` (float): 내부 팬 입력 전력 [W]
-- `E_fan_ext` (float): 외부 팬 입력 전력 [W]
-- `Q_r_ext` (float): 외부 유닛 열전달률 [W]
-- `dV_int` (float): 내부 유닛 공기 유량 [m³/s]
-- `dV_ext` (float): 외부 유닛 공기 유량 [m³/s]
+- `E_fan_int`, `E_fan_ext` (float): 내부·외부 팬 입력 전력 [W]
+- `E_tot` (float): 총 입력 전력 `E_fan_int + E_cmp + E_fan_ext` [W]
+- `Q_r_ext` (float): 외부 유닛에서 냉매가 내놓는 열량 [W]
+- `Q_a_int` (float): 실내 공기에서 실제로 뺀 순열량 `Q_r_int − E_fan_int` [W] (팬 열은 실내 공기로 들어감)
+- `Q_a_ext` (float): 외기가 받는 열량 `Q_r_ext + E_fan_ext` [W]
+- `dV_int`, `dV_ext` (float): 내부·외부 유닛 공기 유량 [m³/s]. 공기 엔탈피 변화가 코일 열량 + 팬 동력과 같도록 풉니다.
+- `COP_sys` (float): `Q_r_int / E_tot` [-]
+- `hp_is_on` (bool): Off 이면 False
 
 **엑서지 항목:**
-- `X_r_int` (float): 내부 냉매 엑서지 [W]
-- `X_r_ext` (float): 외부 냉매 엑서지 [W]
-- `X_a_int_in` (float): 내부 공기 입구 엑서지 [W]
-- `X_a_int_out` (float): 내부 공기 출구 엑서지 [W]
-- `X_c_int` (float): 내부 유닛 엑서지 소멸 [W]
-- `X_c_r` (float): 냉매 루프 엑서지 소멸 [W]
-- `X_c_ext` (float): 외부 유닛 엑서지 소멸 [W]
-- `X_eff` (float): 전체 엑서지 효율 [-]
+- `X_r_int`, `X_r_ext` (float): 내부·외부 코일에서 냉매 열이 나르는 엑서지 [W]
+- `X_a_int_in`, `X_a_int_out`, `X_a_ext_in`, `X_a_ext_out` (float): 공기 흐름 엑서지 [W]
+- `X_c_int`, `X_c_r`, `X_c_ext` (float): 내부 유닛·냉매 루프·외부 유닛 엑서지 파괴 [W]
+- `X_c_exh` (float): 외부 유닛 배기 공기가 외기와 섞이며 잃는 엑서지 `X_a_ext_out − X_a_ext_in` [W]
+- `X_in`, `X_out`, `X_c` (float): 입력(전력 합), 제품(실내 공기 엑서지 증가), 총 파괴 `X_in − X_out` [W]. `X_c = X_c_int + X_c_r + X_c_ext + X_c_exh`
+- `X_eff` (float): 엑서지 효율 `X_out / X_in` [-]
 
-**밸런스:** 서브시스템별로 구성 (내부 유닛, 냉매 루프, 외부 유닛)
+**밸런스 (`exergy_balance`):** 내부 유닛, 냉매 루프, 외부 유닛, 배기 공기 혼합. 입구 공기 엑서지는 각 유닛의 `in` 에 있고, 각 항목은 `in − con − out = 0` 으로 닫힙니다.
+
+**Off 와 오류:**
+- `Q_r_int = 0` 이면 히트펌프를 계산하지 않고 모든 동력·유량·비율·엑서지가 0 입니다(NaN 없음). 음수 `Q_r_int` 는 `ValueError`.
+- 상관식이 물리적으로 불가능한 COP(냉방 COP ≤ 0, 냉매 온도 사이 Carnot COP 초과)를 내면 원인과 입력값을 담은 `ValueError` 를 냅니다.
 
 ---
 
 ### `AirSourceHeatPump_heating`
 
-공기원 히트펌프 난방 시스템을 모델링합니다.
+공기원 히트펌프 난방 시스템을 모델링합니다(경험 COP 상관식 `tmhp.cop.calc_ASHP_heating_COP`). 구조와 규약은 냉방과 같고 열 방향만 반대입니다.
 
 #### 입력 파라미터
 
 **온도 파라미터 [°C]:**
-- `T0` (float, 기본값: 0): 환경 온도
+- `T0` (float, 기본값: 0): 외기 온도이자 엑서지 기준 온도
 - `T_a_room` (float, 기본값: 20): 실내 공기 온도
-- `T_r_int` (float, 기본값: 35): 내부 유닛 냉매 온도
-- `T_a_int_out` (float, 기본값: 30): 내부 유닛 공기 출구 온도
-- `T_a_ext_out` (float, 기본값: -5): 외부 유닛 공기 출구 온도
-- `T_r_ext` (float, 기본값: -10): 외부 유닛 냉매 온도
 
-**기타 파라미터:** `AirSourceHeatPump_cooling`과 유사
+**접근 온도차 [K]:**
+- `dT_a_int` (기본값: 10): `T_a_int_out = T_a_room + dT_a_int`
+- `dT_r_int` (기본값: 15): `T_r_int = T_a_room + dT_r_int`
+- `dT_a_ext` (기본값: 10): `T_a_ext_out = T0 − dT_a_ext`
+- `dT_r_ext` (기본값: 15): `T_r_ext = T0 − dT_r_ext`
+
+**부하 파라미터:**
+- `Q_r_int` (float, 기본값: 6000): 내부 유닛에서 냉매가 내놓는 열량(코일 총 난방량) [W]. 0 이면 Off.
+- `Q_r_max` (float, 기본값: 20000): 최대 난방 용량 [W]
 
 #### 출력 속성
 
-냉방 모드와 유사하지만, 열전달 방향이 반대입니다.
+냉방과 같은 이름입니다. 다른 점은 다음과 같습니다.
+
+- `Q_a_int = Q_r_int + E_fan_int`: 실내 공기에 전달되는 순열량 [W]
+- `Q_a_ext = Q_r_ext − E_fan_ext`: 외기에서 빼는 순열량 [W]
+- 난방 COP 가 1 미만이거나 Carnot COP 를 넘으면 `ValueError` 를 냅니다. 예: 외기 −20 °C, 20 kW 에서 상관식 COP 는 −0.38 입니다.
 
 ---
 
-### `GroundSourceHeatPump_cooling`
+### `GroundSourceHeatPumpEmpirical`
 
-지열 히트펌프 냉방 시스템을 모델링합니다.
+지열 히트펌프 냉난방 통합 모델입니다. `enex_analysis.enex_engine.GroundSourceHeatPumpEmpirical` 은
+`tmhp.gshp_empirical.GroundSourceHeatPumpEmpirical` 과 **같은 클래스**입니다(enex 는 다시 내보내기만 함).
+COP 는 EnergyPlus WaterToAir EquationFit 상관식, 지중 응답은 pygfunction g-function 과 시간 중첩으로 계산합니다.
 
-#### 입력 파라미터
+- 입력: dataclass 필드(`H_b`, `D_b`, `r_b`, 배관·그라우트·지반 물성, `T_g` [°C], `dV_f` [L/min], `Q_rated_cooling`, `Q_rated_heating`, `E_pmp`, `dt_hours`, `sim_hours`)와 스텝마다 넣는 `Q_r_iu` [W](양수 냉방, 음수 난방, 0 Off), `T0` [°C].
+- 사용: `Q_r_iu`, `T0` 를 넣고 `system_update()` 를 스텝마다 부릅니다.
+- 입출력의 전체 목록은 TMHP 문서와 `tmhp/src/tmhp/gshp_empirical.py` 를 따릅니다.
 
-**온도 파라미터 [°C]:**
-- `T0` (float, 기본값: 32): 환경 온도
-- `T_g` (float, 기본값: 15): 지반 온도
-- `T_a_room` (float, 기본값: 20): 실내 공기 온도
-- `T_r_exch` (float, 기본값: 25): 열교환기 냉매 온도
-- `dT_r_exch` (float, 기본값: 5): 열교환기 온도 차이 [K]
-
-**기타 파라미터:** `GroundSourceHeatPumpBoiler`와 유사
-
-#### 출력 속성
-
-`GroundSourceHeatPumpBoiler`와 유사하지만, 냉방 모드에 맞게 조정됩니다.
-
----
-
-### `GroundSourceHeatPump_heating`
-
-지열 히트펌프 난방 시스템을 모델링합니다.
-
-#### 입력 파라미터
-
-**온도 파라미터 [°C]:**
-- `T0` (float, 기본값: 0): 환경 온도
-- `T_g` (float, 기본값: 15): 지반 온도
-- `T_r_exch` (float, 기본값: 5): 열교환기 냉매 온도
-- `dT_r_exch` (float, 기본값: -5): 열교환기 온도 차이 [K]
-
-**기타 파라미터:** `GroundSourceHeatPump_cooling`과 유사
+**이름 주의:**
+- 옛 이름 `enex_engine.GroundSourceHeatPump` 는 같은 모델을 만들지만 생성할 때 `DeprecationWarning` 을 냅니다.
+- 같은 이름의 `tmhp.GroundSourceHeatPump` 는 CoolProp 냉매 사이클 모델로, **다른 모델**입니다.
+- 옛 단일 모드 클래스 `GroundSourceHeatPump_cooling`, `GroundSourceHeatPump_heating` 은 핀한 TMHP 의 COP 함수 서명과 맞지 않아 실행되지 않았고, 삭제했습니다.
 
 ---
 
