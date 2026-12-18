@@ -113,7 +113,7 @@ def _assume_night(index: pd.DatetimeIndex, latitude: float, longitude: float) ->
         ].to_numpy()
         for m in (60, 30, 0)
     ]
-    return np.max(np.vstack(elevations), axis=0) <= 0.0
+    return np.asarray(np.max(np.vstack(elevations), axis=0) <= 0.0, dtype=bool)
 
 
 def build_kma_frame(
