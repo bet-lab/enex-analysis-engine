@@ -321,16 +321,22 @@ class _Diagnostic:
 
 
 @pytest.mark.parametrize(
-    "name, dtype, rule",
-    [("meter[W]", float, None), ("meter [W]", object, "mean")],
-    ids=["no-space-before-the-unit", "object-column-averaged-by-its-rule"],
+    "name, values, dtype, rule, shown",
+    [
+        ("meter[W]", [1e306, 5e305], float, None, "inf"),
+        ("meter [W]", [1e306, 5e305], object, "mean", "inf"),
+        ("meter [W]", [1e306, -1e306], float, None, "nan"),
+    ],
+    ids=["no-space-before-the-unit", "object-column-averaged-by-its-rule", "opposite-overflows-give-nan"],
 )
 @pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
-def test_a_device_column_averaged_beyond_the_float_range_is_not_published(name, dtype, rule, tmp_path):
-    """1e306 W and 5e305 W over two 300 s pieces: both forms published inf in the row and the CSV."""
-    model = _boiler(subsystems={"meter": _Diagnostic(name, [1e306, 5e305], dtype, rule)})
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+def test_a_device_column_averaged_beyond_the_float_range_is_not_published(name, values, dtype, rule, shown, tmp_path):
+    """Two 300 s pieces: 1e306 W and 5e305 W averaged to inf in both forms, and 1e306 W and -1e306 W (mean 0)
+    summed ``x·dt`` as ``inf + -inf`` = NaN; each was published in the row and the CSV."""
+    model = _boiler(subsystems={"meter": _Diagnostic(name, values, dtype, rule)})
     csv = tmp_path / "steps.csv"
-    with pytest.raises(ValueError, match=re.escape(f"'{name}' is inf in step 0")):
+    with pytest.raises(ValueError, match=re.escape(f"'{name}' is {shown} in step 0")):
         model.analyze_dynamic(600, 600, 45.0, [], [20.0], result_save_csv_path=str(csv))
     assert not csv.exists()
 

@@ -2970,7 +2970,7 @@ def _as_floats(frame: pd.DataFrame, names: list) -> np.ndarray:
     )
 
 
-def _check_finite_ledger(pieces: pd.DataFrame, steps: pd.DataFrame, columns: _RunColumns) -> None:
+def _check_finite_ledger(pieces: pd.DataFrame, steps: pd.DataFrame, columns: _RunColumns, rules: dict) -> None:
     """Reject a run whose power, heat, exergy or destruction columns [W] are not finite.
 
     Why: every term a device reports is checked as finite where it is read,
@@ -2983,9 +2983,11 @@ def _check_finite_ledger(pieces: pd.DataFrame, steps: pd.DataFrame, columns: _Ru
     space before it), read as numbers (:func:`_as_floats`).  In the piece
     rows the host's columns (those no subsystem reports, :class:`_RunColumns`
     ``result`` and ``exergy``) must be finite; in the step rows a ``[W]``
-    column must not be infinite wherever all pieces of that step were
-    finite.  A step value that is NaN by its aggregation rule (``"ratio"``)
-    is not an overflow and is kept.  A column whose name is not a string is
+    column must be finite wherever all pieces of that step were finite.
+    Opposite overflows give NaN, not infinity: 1e306 W and -1e306 W over
+    300 s each sum ``x·dt`` as ``inf + -inf``.  Only a column whose
+    aggregation rule in ``rules`` is ``"ratio"`` may be NaN (a ratio of a
+    split row is NaN by that rule); there only infinity is an overflow.  A column whose name is not a string is
     not checked.  Columns
     in other units are not checked here: they are NaN where they are
     undefined, namely the service temperature ``T_mix_w_out [°C]`` without
@@ -3020,7 +3022,9 @@ def _check_finite_ledger(pieces: pd.DataFrame, steps: pd.DataFrame, columns: _Ru
     starts = np.flatnonzero(np.r_[True, step[1:] != step[:-1]])
     pieces_finite = np.logical_and.reduceat(finite, starts, axis=0)
     aggregated = _as_floats(steps, watts)
-    bad = pieces_finite & np.isinf(aggregated)
+    ratio = np.array([rules.get(c) == "ratio" for c in watts])
+    overflow = np.where(ratio, np.isinf(aggregated), ~np.isfinite(aggregated))
+    bad = pieces_finite & overflow
     if bad.any():
         i, j = (int(k[0]) for k in np.nonzero(bad))
         raise ValueError(
@@ -3528,7 +3532,7 @@ class StorageTankModel:
             raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
             pieces = self._ratio_columns(self._postprocess(raw, columns))
             steps = self._steps(pieces, float(dt_s), columns)
-            _check_finite_ledger(pieces, steps, columns)
+            _check_finite_ledger(pieces, steps, columns, self._aggregation_rules(columns, set(pieces.columns)))
             if result_save_csv_path:
                 steps.to_csv(result_save_csv_path, index=False)
         except BaseException:
