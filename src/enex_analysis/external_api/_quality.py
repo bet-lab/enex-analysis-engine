@@ -493,7 +493,9 @@ def interpolate_limited(series: pd.Series, max_gap_hours: float) -> tuple[pd.Ser
     ----------
     series:
         Floating-point series with a sorted ``DatetimeIndex`` without
-        duplicates.
+        duplicates, spanning less than about 292 years so that the difference
+        of any two times fits in int64 nanoseconds (the loaders' supported
+        window, :data:`WINDOW_TEXT`, is under 192 years).
     max_gap_hours:
         Largest allowed time between the two observations bracketing a gap.
         The span is the difference of the two observation times, compared
@@ -552,28 +554,30 @@ def interpolate_limited(series: pd.Series, max_gap_hours: float) -> tuple[pd.Ser
             span = observed_at[right[inside]] - observed_at[right[inside] - 1]
             bridge[inside] = np.asarray(span <= limit, dtype=bool)
 
-    # Interpolation weights: each is its own distance over the span, the distances taken between
-    # the neighbouring times as exact integers in the index's own unit (no other row enters):
-    # w_left = (right - missing) / span, w_right = (missing - left) / span. Float hours since
-    # the first row would round distinct times together, and 1 - w_right would lose the small
-    # weight at the far end of a long gap (1 ns before the right end of 152 days is 1.0).
+    # Interpolation weights, for the gaps that are bridged only (a missing value before the first or
+    # after the last observation has no distance to take): each is its own distance over the span,
+    # the distances taken between the neighbouring times as exact integers in the index's own unit
+    # (no other row enters): w_left = (right - missing) / span, w_right = (missing - left) / span.
+    # Float hours since the first row would round distinct times together, and 1 - w_right would
+    # lose the small weight at the far end of a long gap (1 ns before the right end of 152 days is 1.0).
     observed_v = values.to_numpy()[~missing]
-    before = np.clip(right - 1, 0, len(observed_at) - 1)
-    after = np.clip(right, 0, len(observed_at) - 1)
-    elapsed = (index[missing] - observed_at[before]).asi8
-    remaining = (observed_at[after] - index[missing]).asi8
-    span_t = np.asarray(elapsed + remaining, dtype=float)
-    weight_left = np.divide(remaining.astype(float), span_t, out=np.zeros_like(span_t), where=span_t > 0)
-    weight_right = np.divide(elapsed.astype(float), span_t, out=np.zeros_like(span_t), where=span_t > 0)
+    gaps = index[missing][bridge]
+    after = right[bridge]
+    before = after - 1
+    elapsed = (gaps - observed_at[before]).asi8
+    remaining = (observed_at[after] - gaps).asi8
+    # Exact integer span, positive (a missing time lies strictly between its two observations),
+    # rounded to float once.
+    span_t = (elapsed + remaining).astype(float)
 
     # Convex combination of the two bracketing observations: never forms their difference, so it
     # cannot overflow (numpy.interp computes ``right - left``, which is inf for -1e308 and 1e308).
     with np.errstate(over="ignore", invalid="ignore"):
-        reconstructed = weight_left * observed_v[before] + weight_right * observed_v[after]
+        reconstructed = (remaining / span_t) * observed_v[before] + (elapsed / span_t) * observed_v[after]
     # Bounded by the two observations, so finite; a value that is not (a rounding at the edge of
     # the float range) is left missing and unfilled rather than stored as inf.
-    bridge &= np.isfinite(reconstructed)
-    positions = np.flatnonzero(missing)[bridge]
-    values.iloc[positions] = reconstructed[bridge]
+    finite = np.isfinite(reconstructed)
+    positions = np.flatnonzero(missing)[bridge][finite]
+    values.iloc[positions] = reconstructed[finite]
     filled.iloc[positions] = True
     return values, filled

@@ -2345,6 +2345,21 @@ def test_kma_v9_and_nier_v11_caches_are_not_reused(kma_http, nier_http, tmp_path
     assert nier["Ts_C"].tolist() == [10.0, 11.0, 12.0]
 
 
+def test_interpolation_takes_distances_only_for_the_gaps_it_fills():
+    """A missing value before the first observation, 301 years from it, is left missing without any arithmetic.
+
+    Before, the distances of every missing value were computed, including
+    the leading one, and ``OverflowError`` was raised (1909 to 2210 is more
+    than int64 nanoseconds hold).
+    """
+    from enex_analysis.external_api._quality import interpolate_limited
+
+    index = pd.DatetimeIndex(["1909-01-01", "2210-01-01"], tz="Asia/Seoul")
+    values, filled = interpolate_limited(pd.Series([np.nan, 20.0], index=index), 3.0)
+    assert np.isnan(values.iloc[0]) and values.iloc[1] == 20.0
+    assert filled.tolist() == [False, False]
+
+
 # ----------------------------------------- weights at the far end of a long gap
 
 
