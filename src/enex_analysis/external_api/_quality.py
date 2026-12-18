@@ -140,6 +140,29 @@ def _place_rows(iso: pd.Series, has_offset: np.ndarray, timezone: str):
     return instants.as_unit("ns"), unread, naive
 
 
+def measurement_instants(raw, timezone: str, compact: bool = False) -> pd.DatetimeIndex:
+    """Return each row's measurement time as :func:`to_local_index` reads it, or ``NaT`` where it cannot.
+
+    The same text rules and conversion as :func:`to_local_index`, applied to
+    every row on its own: a row that is missing, not a full date and time, or
+    a local time that does not exist or is ambiguous in ``timezone`` gives
+    ``NaT`` instead of an error, and rows with and without an offset may be
+    mixed. The loaders use it while pages are still arriving, to see whether
+    a page repeats a time already received; the frame builder reads the whole
+    answer with :func:`to_local_index`, which gives every row the same
+    instant. Pure.
+    """
+    iso, has_offset, _forms = _row_text(raw, compact)
+    instants, _unread, _naive = _place_rows(iso, has_offset, timezone)
+    return instants
+
+
+def instant_keys(instants: pd.DatetimeIndex) -> list[int | None]:
+    """Return each time as nanoseconds since the epoch (UTC), equal for equal instants; ``None`` for ``NaT``. Pure."""
+    index = pd.DatetimeIndex(instants).as_unit("ns")
+    return [None if absent else int(value) for value, absent in zip(index.asi8, index.isna(), strict=True)]
+
+
 def to_local_index(raw, timezone: str, compact: bool = False) -> pd.DatetimeIndex:
     """Parse measurement times into a ``timezone``-aware, nanosecond ``DatetimeIndex``.
 
@@ -148,8 +171,8 @@ def to_local_index(raw, timezone: str, compact: bool = False) -> pd.DatetimeInde
     ``YYYYMMDDHHMM``, :data:`COMPACT_FORM`); each row is matched, rewritten
     and parsed on its own as ISO 8601, so rows may differ in fraction and offset spelling. Times that carry
     a UTC offset (``+09:00``, ``Z``) are converted to ``timezone``; times
-    without one are read as local wall-clock times of ``timezone``. Pure
-    function.
+    without one are read as local wall-clock times of ``timezone``. Each row
+    gets the instant :func:`measurement_instants` gives it. Pure function.
 
     Raises
     ------

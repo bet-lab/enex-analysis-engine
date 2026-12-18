@@ -12,7 +12,7 @@ nor ``__context__``.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from typing import Any, NamedTuple
 
 from . import ServiceResponseError
@@ -108,7 +108,9 @@ class Page(NamedTuple):
 
 
 def collect_pages(
-    service: str, fetch_page: Callable[[int], Page], row_key: Callable[[dict], Any] | None = None
+    service: str,
+    fetch_page: Callable[[int], Page],
+    instants: Callable[[list[dict]], Sequence[Hashable | None]] | None = None,
 ) -> list[dict]:
     """Request pages ``1, 2, ...`` until the announced total is reached, and return all rows.
 
@@ -121,22 +123,26 @@ def collect_pages(
     announces ``0`` and holds no rows returns ``[]``.
 
     Each page must also be the page asked for: a reported page number other
-    than ``n`` raises ``ServiceResponseError`` before anything is returned.
-    A page served again (in the same or another order, or with numbers
-    spelled differently) repeats measurement times, and the frame builders
-    refuse any answer in which a time occurs twice
+    than ``n`` raises ``ServiceResponseError`` before anything is returned,
+    whatever the page holds (so the first page served again as page 2 but
+    numbered 1 is this error). A page served again with a consistent number,
+    or with none, repeats measurement times, and the frame builders refuse
+    any answer in which a time occurs twice
     (:func:`~enex_analysis.external_api._quality.require_unique_times`).
     So that such a page does not keep the paging going up to a large
-    announced total, ``row_key(row)`` (the row's raw measurement-time
-    fields) is compared across rows: at the first page holding a key already
-    received, no further page is requested and the rows so far are returned
-    without the total check. Equal raw time fields parse to the same time,
-    so the caller's frame builder is certain to refuse that answer and to
-    name the repeated time; it must therefore always pass the rows to it.
+    announced total, ``instants(rows)`` gives each row of a page its
+    measurement time as the frame builder reads it (any hashable value that
+    is equal for equal instants, ``None`` for a row whose time cannot be
+    read). At the first page holding a time already received, on an earlier
+    page or earlier on the same page, no further page is requested and the
+    rows so far are returned without the total check. The frame builder
+    reads the same rows to the same instants, so it is certain to refuse
+    that answer and to name the repeated time and its 0-based positions; the
+    caller must therefore always pass the rows to it.
     """
     collected: list[dict] = []
     announced: int | None = None
-    keys: set[str] = set()
+    received: set[Hashable] = set()
     page = 1
     while True:
         items, total, number = fetch_page(page)
@@ -149,11 +155,13 @@ def collect_pages(
         if not items:
             break
         collected.extend(items)
-        if row_key is not None:
-            page_keys = [repr(row_key(row)) for row in items]
-            if keys.intersection(page_keys) or len(set(page_keys)) < len(page_keys):
-                return collected  # a repeated time: the frame builder refuses the answer, so stop here
-            keys.update(page_keys)
+        if instants is not None:
+            for instant in instants(items):
+                if instant is None:
+                    continue
+                if instant in received:
+                    return collected  # a repeated time: the frame builder refuses the answer, so stop here
+                received.add(instant)
         if len(collected) >= announced:
             break
         page += 1

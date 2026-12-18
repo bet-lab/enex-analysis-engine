@@ -23,7 +23,9 @@ from ._quality import (
     DEFAULT_MAX_GAP_HOURS,
     cache_token,
     finite_readings,
+    instant_keys,
     interpolate_limited,
+    measurement_instants,
     missing_fraction,
     normalize_day,
     read_cached_frame,
@@ -84,9 +86,11 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
     that reports another page number than requested, or a number of rows
     different from the announced total (a partial answer); ``ValueError`` on
     an answer that announces and holds no rows. Paging stops at the first
-    page that repeats a measurement time already received (raw time fields
-    compared), so a page served again costs one request; the rows are then
-    returned for the frame builder to refuse. No
+    page that repeats a measurement time already received or earlier on the
+    same page, the times read as :func:`build_kma_frame` reads them (so
+    ``2024-01-01T00:00+09:00`` and ``2023-12-31T15:00:00Z`` are one time);
+    a page served again costs one request, and the rows are then returned
+    for the frame builder to refuse. No
     message or exception chain contains the key: the request URL is never
     shown, and a service error is reported by its result code with a message
     written in this package, never with text from the response.
@@ -125,10 +129,17 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
             rows("KMA", items), total_count("KMA", body.get("totalCount")), page_number("KMA", body.get("pageNo"))
         )
 
-    all_items = collect_pages("KMA", fetch_page, row_key=lambda row: row.get("tm"))
+    all_items = collect_pages(
+        "KMA", fetch_page, instants=lambda rows: instant_keys(measurement_instants(_times(rows), TIMEZONE))
+    )
     if not all_items:
         raise ValueError(f"No KMA data found for {start_date} to {end_date}.")
     return all_items
+
+
+def _times(items: list[dict]) -> pd.Series:
+    """Return the raw ``tm`` value of each row (``None`` where a row has none), as the time column of an answer."""
+    return pd.Series([row.get("tm") for row in items], dtype=object)
 
 
 def _assume_night(index: pd.DatetimeIndex, latitude: float, longitude: float) -> np.ndarray:
@@ -208,7 +219,7 @@ def build_kma_frame(
         raise ValueError(
             f"KMA response: none of the {len(df)} rows has a 'tm' (measurement time) field; cannot place the readings."
         )
-    stamps = to_local_index(df["tm"], TIMEZONE)
+    stamps = to_local_index(_times(items), TIMEZONE)
     if days is not None:
         require_within_days(stamps, days, TIMEZONE, "KMA")
     off_grid = np.flatnonzero(

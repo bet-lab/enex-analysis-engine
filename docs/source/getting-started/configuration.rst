@@ -118,8 +118,8 @@ as an empty, malformed or ambiguous CSV (a record with more or fewer fields
 than the header, empty trailing fields included, or a repeated column name),
 an unsupported compression (tar, zstd, an encrypted zip member or a zip
 method other than stored, deflate, bzip2 or lzma), a C0 control character other
-than tab, CR and LF, a missing required column (a weather profile needs a
-column named exactly ``기온(°C)``),
+than tab, CR and LF, a missing required column (a weather profile needs columns
+named exactly ``지점`` and ``기온(°C)``, and a day of rows of station 108),
 a profile present in more than one compressed form, or a
 non-numeric, boolean or non-finite value) instead of simulating with
 placeholder weather. Error messages name only the file's base name, never its
@@ -163,6 +163,11 @@ occur only once in an answer, across all pages and compared as an instant
 repeat, whether a page served again in any order or with numbers spelled
 differently (``1`` and ``1.0``) or two readings for one hour, raises
 ``ValueError`` naming the time and the row positions, and nothing is cached.
+Paging stops at the first page that holds a time already received (or one
+repeated within that page), compared after the times are read as above, so
+``2024-01-01T00:00+09:00`` and ``2023-12-31T15:00:00Z``, or the NIER hours
+``0``, ``00`` and ``0 `` of one date, stop it; a page served again costs one
+request whatever total count the service announces.
 
 A row whose measurement time is missing, incomplete or cannot be read, a NIER
 row whose date or hour field is blank (each is checked before they are joined,

@@ -952,23 +952,22 @@ def two_row_pages(monkeypatch):
 @pytest.mark.parametrize(
     "numbers",
     [(1, 1), (1, 3), ("1", "1")],
-    ids=["first-page-twice-numbered-1", "second-page-numbered-3", "text-numbers"],
+    ids=["second-page-numbered-1", "second-page-numbered-3", "text-numbers"],
 )
 def test_page_numbered_differently_from_the_page_asked_for_is_rejected_and_not_cached(
     loader, tmp_path, two_row_pages, numbers
 ):
-    """A page that reports another number than the page asked for is not that page.
+    """A page that reports another number than the page asked for is not that page, even with new times.
 
-    Before, four rows announced and the first two served twice (both pages
-    numbered 1) passed the row count; the repeated times were then dropped as
-    duplicates and two rows were cached as the complete answer. An unnumbered
-    page served again is refused by its repeated measurement times instead
-    (see ``test_repeated_measurement_time_is_rejected_naming_the_time_and_rows``).
+    The second page holds two new hours, so no time repeats: the page number
+    alone refuses the answer with ``ServiceResponseError``. A page served
+    again under a consistent number, or none, is a repeated time instead
+    (``test_page_served_again_with_consistent_or_absent_numbers_is_a_repeated_time``).
     """
     load, page, item, install = loader
     key = random_key()
     first = [item(0, 1.0), item(1, 2.0)]
-    second = [item(2, 3.0), item(3, 4.0)] if numbers == (1, 3) else first
+    second = [item(2, 3.0), item(3, 4.0)]
     served = [page(rows, total=4) for rows in (first, second)]
     for body, number in zip(served, numbers, strict=True):
         if number is not None:
@@ -977,6 +976,50 @@ def test_page_numbered_differently_from_the_page_asked_for_is_rejected_and_not_c
     with pytest.raises(ServiceResponseError, match="page") as caught:
         load("2024-01-01", "2024-01-01", api_key=key)
     assert_fixed_response_error(caught, key)
+    assert len(http.calls) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_first_page_served_again_under_its_own_number_is_a_page_number_error(loader, tmp_path, two_row_pages):
+    """The first page served again as page 2 but still numbered 1 fails the page-number check first.
+
+    The page number is checked before the times are compared, so this replay
+    is ``ServiceResponseError`` (the page is not the one asked for), not the
+    repeated-time ``ValueError``. Before the number check, four rows
+    announced and the first two served twice passed the row count, and two
+    rows were cached as the complete answer.
+    """
+    load, page, item, install = loader
+    key = random_key()
+    rows = [item(0, 1.0), item(1, 2.0)]
+    http = install([numbered(page(rows, total=4), 1), numbered(page(rows, total=4), 1)])
+    with pytest.raises(ServiceResponseError, match="page number") as caught:
+        load("2024-01-01", "2024-01-01", api_key=key)
+    assert_fixed_response_error(caught, key)
+    assert len(http.calls) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("numbers", [(1, 2), ("1", "2"), (None, None)], ids=["numbers", "text", "unnumbered"])
+def test_page_served_again_with_consistent_or_absent_numbers_is_a_repeated_time(
+    loader, tmp_path, two_row_pages, numbers
+):
+    """The first page's rows served again as page 2 (numbered 2, or unnumbered) repeat its times.
+
+    The page numbers agree with the requests, so the answer is refused by the
+    repeated-time rule: a plain ``ValueError`` naming the time and the
+    0-based rows, after two requests, with nothing cached.
+    """
+    load, page, item, install = loader
+    rows = [item(0, 1.0), item(1, 2.0)]
+    served = [page(rows, total=4), page(rows, total=4)]
+    for body, number in zip(served, numbers, strict=True):
+        if number is not None:
+            numbered(body, number)
+    http = install(served)
+    with pytest.raises(ValueError, match=r"repeat.*2024-01-01T00:00:00\+09:00 at rows 0, 2") as caught:
+        load("2024-01-01", "2024-01-01")
+    assert type(caught.value) is ValueError
     assert len(http.calls) == 2
     assert list(tmp_path.iterdir()) == []
 
@@ -1647,6 +1690,82 @@ def test_a_time_repeated_inside_the_first_page_stops_the_paging(loader, tmp_path
     with pytest.raises(ValueError, match=r"repeat.*at rows 0, 2"):
         load("2024-01-01", "2024-01-01")
     assert len(http.calls) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------- paging compares times as they are read
+
+
+SAME_INSTANT = ["2024-01-01T00:00+09:00", "2023-12-31T15:00:00Z"]
+
+
+@pytest.mark.parametrize("layout", ["across-pages", "within-a-page"])
+def test_one_instant_spelled_two_ways_stops_the_paging(service, tmp_path, layout):
+    """``2024-01-01T00:00+09:00`` and ``2023-12-31T15:00:00Z`` are one time: paging stops at the page holding both.
+
+    The paging check reads the times as the frame builder does, so a repeat
+    spelled differently stops it at once (one request when both spellings
+    are on the first page) under a huge announced total, and the answer is
+    refused naming the time and both rows. Before, the raw text was compared,
+    and three requests were sent before the empty third page ended the paging
+    as an incomplete answer (``ServiceResponseError``).
+    """
+    name, load, page, install = service
+    first, second = (time_rows(name, [stamp]) for stamp in SAME_INSTANT)
+    rows = [first, second, []] if layout == "across-pages" else [first + second, []]
+    http = install([page(r, total=9_999_999) for r in rows], strict=True)
+    with pytest.raises(ValueError, match=r"repeat.*2024-01-01T00:00:00\+09:00 at rows 0, 1") as caught:
+        load("2024-01-01", "2024-01-01")
+    assert type(caught.value) is ValueError
+    assert len(http.calls) == (2 if layout == "across-pages" else 1)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_times_differing_only_in_trailing_spaces_stop_the_paging(service, tmp_path):
+    """``2024-01-01 00:00`` followed by the same text with trailing spaces is one time, on the second page.
+
+    Before, twelve one-row pages differing only in their trailing spaces were all requested.
+    """
+    name, load, page, install = service
+    pages = [page(time_rows(name, ["2024-01-01 00:00" + " " * n]), total=9_999_999) for n in range(12)]
+    http = install(pages + [page([], total=9_999_999)], strict=True)
+    with pytest.raises(ValueError, match=r"repeat.*2024-01-01T00:00:00\+09:00 at rows 0, 1"):
+        load("2024-01-01", "2024-01-01")
+    assert len(http.calls) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(("first", "second"), [("0", "00"), ("0", 0), ("00", "0 "), (0, " 0")], ids=repr)
+def test_nier_hour_spellings_of_one_time_stop_the_paging(nier_http, tmp_path, first, second):
+    """The NIER hours ``0``, ``00``, ``0 `` and the integer 0 of one date are one time: the second page stops it."""
+    pages = [
+        nier_page([{"msrDate": "2024-01-01", "msrTime": hour, "M38": "7"}], total=9_999_999)
+        for hour in (first, second, "1", "2")
+    ]
+    http = nier_http(pages, strict=True)
+    with pytest.raises(ValueError, match=r"repeat.*2024-01-01T00:00:00\+09:00 at rows 0, 1"):
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert len(http.calls) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("hours", "requests", "rows"),
+    [((0, 0), 2, "0, 1"), ((0, 1, 0), 3, "0, 2"), ((0, 1, 2, 1), 4, "1, 3")],
+    ids=["a-a", "a-b-a", "a-b-c-b"],
+)
+def test_one_row_pages_stop_at_the_first_repeated_time(loader, tmp_path, hours, requests, rows):
+    """One-row pages under a large total: paging stops at the page that repeats any earlier page's time.
+
+    Later pages with new hours are available, so a check that skipped
+    one-row pages, or remembered only the previous page, would ask for them.
+    """
+    load, page, item, install = loader
+    served = [page([item(h, h + 1.0)], total=100) for h in (*hours, 5, 6, 7, 8)]
+    http = install(served)
+    with pytest.raises(ValueError, match=rf"repeat.*at rows {rows}\b"):
+        load("2024-01-01", "2024-01-01")
+    assert len(http.calls) == requests
     assert list(tmp_path.iterdir()) == []
 
 

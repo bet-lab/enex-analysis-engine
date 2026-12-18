@@ -21,7 +21,9 @@ from ._quality import (
     DEFAULT_MAX_GAP_HOURS,
     cache_token,
     finite_readings,
+    instant_keys,
     interpolate_limited,
+    measurement_instants,
     missing_fraction,
     normalize_day,
     read_cached_frame,
@@ -95,9 +97,11 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
     that reports another page number than requested, or a number of rows
     different from the announced total (a partial answer); ``ValueError`` on
     an answer that announces and holds no rows. Paging stops at the first
-    page that repeats a measurement time already received (raw time fields
-    compared), so a page served again costs one request; the rows are then
-    returned for the frame builder to refuse. No
+    page that repeats a measurement time already received or earlier on the
+    same page, the times read as :func:`build_nier_frame` reads them (so the
+    hours ``0``, ``00``, ``0 `` and the integer 0 of one date are one time);
+    a page served again costs one request, and the rows are then returned
+    for the frame builder to refuse. No
     message or exception chain contains the key: the request URL is never
     shown, and a service error is reported by its result code with a message
     written in this package, never with text from the response.
@@ -129,7 +133,7 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
             page_number("NIER", root.get("pageNo")),
         )
 
-    all_items = collect_pages("NIER", fetch_page, row_key=lambda row: tuple(row.get(f) for f in _TIME_FIELDS))
+    all_items = collect_pages("NIER", fetch_page, instants=_page_instants)
     if not all_items:
         raise ValueError(f"No NIER data found for {start_date} to {end_date}.")
     return all_items
@@ -160,7 +164,68 @@ def _time_scheme(columns) -> tuple[str, ...]:
     )
 
 
-def _parse_timestamps(df: pd.DataFrame) -> pd.DatetimeIndex:
+def _field_names(items: list[dict]) -> set[str]:
+    """Return the field names that occur in any row."""
+    return {str(name) for row in items for name in row}
+
+
+def _values(items: list[dict], field: str) -> pd.Series:
+    """Return the raw value of ``field`` in each row as an object series (``None`` where a row lacks it)."""
+    return pd.Series([row.get(field) for row in items], dtype=object)
+
+
+def _parts(values: pd.Series) -> pd.Series:
+    """Return each value as stripped text, ``""`` where it is missing (``None``, NaN) or blank."""
+    absent = values.isna().to_numpy()
+    return values.where(~absent, "").map(lambda v: str(v).strip())
+
+
+def _time_text(items: list[dict], fields: tuple[str, ...]) -> pd.Series:
+    """Return each row's measurement-time text under the scheme ``fields``.
+
+    A date and an hour are joined as ``<date> <HH>:00:00``, the hour
+    stripped and padded to two digits (``0``, ``00``, ``0 `` and the integer
+    0 are all ``00``); a row whose date or hour is missing or blank gives
+    ``""`` (unreadable), so a blank hour is never padded into midnight. A
+    single field is returned as it is. The frame builder and the paging
+    check both read times through this function.
+    """
+    if len(fields) == 2:
+        dates, hours = (_parts(_values(items, field)) for field in fields)
+        joined = dates + " " + hours.map(lambda hour: hour.zfill(2)) + ":00:00"
+        return joined.where((dates != "") & (hours != ""), "")
+    return _values(items, fields[0])
+
+
+def _read_times(items: list[dict], fields: tuple[str, ...], strict: bool) -> pd.DatetimeIndex:
+    """Read the measurement times of ``items`` under the scheme ``fields``: strictly, or ``NaT`` where unreadable."""
+    reader = to_local_index if strict else measurement_instants
+    return reader(_time_text(items, fields), TIMEZONE, compact=fields == ("msr_dt",))
+
+
+def _page_instants(rows: list[dict]) -> list[int | None]:
+    """Return each row's measurement time as an instant key, ``None`` where the row's time cannot be read.
+
+    Each row is read under the scheme its own time fields form; a row whose
+    fields form no scheme, or whose time cannot be read, gives ``None``. An
+    answer the frame builder accepts uses one scheme in every row, so it
+    reads every row to the same instant.
+    """
+    keys: list[int | None] = [None] * len(rows)
+    groups: dict[tuple[str, ...], list[int]] = {}
+    for position, row in enumerate(rows):
+        groups.setdefault(tuple(sorted(field for field in _TIME_FIELDS if field in row)), []).append(position)
+    for known, positions in groups.items():
+        fields = next((fields for fields, _ in TIME_SCHEMES if tuple(sorted(fields)) == known), None)
+        if fields is None:
+            continue
+        times = _read_times([rows[i] for i in positions], fields, strict=False)
+        for position, key in zip(positions, instant_keys(times), strict=True):
+            keys[position] = key
+    return keys
+
+
+def _parse_timestamps(items: list[dict]) -> pd.DatetimeIndex:
     """Return the measurement time of each row (``Asia/Seoul``) from the one scheme the answer uses.
 
     Schemes (:data:`TIME_SCHEMES`): ``msrDate`` + ``msrTime`` or ``MSR_DATE``
@@ -170,23 +235,18 @@ def _parse_timestamps(df: pd.DataFrame) -> pd.DatetimeIndex:
     anything whose name merely contains "date" or "time") is read.
 
     Raises ``ValueError`` when the answer uses none or more than one scheme
-    (see :func:`_time_scheme`), a date or hour field is missing or blank
-    (checked separately, before they are joined, and named with the row
-    positions), a time is not a full date and time (a clock or a date alone
-    is never completed), or a time cannot be placed (see
+    (see :func:`_time_scheme`), a date or hour field is missing
+    or blank (checked separately, before they are joined, and named with the
+    row positions), a time is not a full date and time (a clock or a date
+    alone is never completed), or a time cannot be placed (see
     :func:`~enex_analysis.external_api._quality.to_local_index`).
     """
-    fields = _time_scheme(df.columns)
+    fields = _time_scheme(_field_names(items))
     if len(fields) == 2:
-        date_col, time_col = fields
         # Each part is checked on its own: a blank hour must not be padded to "00" (midnight).
-        require_filled(df[date_col], date_col, "NIER")
-        require_filled(df[time_col], time_col, "NIER")
-        dates = df[date_col].astype(object).map(lambda v: str(v).strip())
-        hours = df[time_col].astype(object).map(lambda v: str(v).strip().zfill(2))
-        return to_local_index(dates + " " + hours + ":00:00", TIMEZONE)
-    (field,) = fields
-    return to_local_index(df[field], TIMEZONE, compact=field == "msr_dt")
+        for field in fields:
+            require_filled(_values(items, field), field, "NIER")
+    return _read_times(items, fields, strict=True)
 
 
 def build_nier_frame(
@@ -238,8 +298,7 @@ def build_nier_frame(
     Emits a ``UserWarning`` when more than half of the raw readings are
     missing (measured before filling).
     """
-    df = pd.DataFrame(items)
-    present = [c for c in TEMPERATURE_FIELDS if c in df.columns]
+    present = [c for c in TEMPERATURE_FIELDS if c in _field_names(items)]
     if len(present) != 1:
         found = ", ".join(present) if present else "none"
         raise ValueError(
@@ -248,14 +307,14 @@ def build_nier_frame(
         )
     (temp_col,) = present
 
-    stamps = _parse_timestamps(df)
+    stamps = _parse_timestamps(items)
     if days is not None:
         require_within_days(stamps, days, TIMEZONE, "NIER")
     require_unique_times(stamps, "NIER")
-    df = df.assign(_t=stamps).set_index("_t").sort_index()
+    readings = pd.Series(_values(items, temp_col).to_numpy(), index=stamps).sort_index()
 
     # A non-finite or boolean reading is not an observation: it is missing like a blank.
-    raw = finite_readings(df[temp_col])
+    raw = finite_readings(readings)
     fraction = missing_fraction(raw)
     if fraction == 1.0:
         raise ValueError(
