@@ -665,6 +665,16 @@ def test_masked_extra_coefficient_is_rejected_by_name():
         solve_tridiagonal_with_entry([0.0], [2.0, 2.0], [0.0], [1.0, 1.0], 0, 1, np.ma.masked)
 
 
+@pytest.mark.parametrize("mask", [None, [(True, False), (False, False)]], ids=["unmasked", "masked"])
+def test_structured_masked_array_is_not_real(mask):
+    """A structured masked array used to leak TypeError from np.ma.is_masked; it is refused by name."""
+    d = np.ma.array([(1.0, 2.0), (3.0, 4.0)], dtype=[("x", float), ("y", float)], mask=mask)
+    with pytest.raises(ValueError, match="TDMA argument d must hold real numbers"):
+        TDMA([0.0], [1.0, 1.0], [0.0], d)
+    with pytest.raises(ValueError, match="extra coefficient value must hold real numbers"):
+        solve_tridiagonal_with_entry([0.0], [1.0, 1.0], [0.0], [1.0, 1.0], 0, 1, d[0:1].reshape(()))
+
+
 def test_masked_array_without_masked_entries_is_an_array():
     d = np.ma.array([1.0, 2.0], mask=[False, False])
     np.testing.assert_array_equal(TDMA([0.0], [1.0, 1.0], [0.0], d), [1.0, 2.0])

@@ -186,9 +186,11 @@ def _real_array(name, value):
     masked entry is refused, before any cast or reduction would replace that
     entry by ``None`` or NaN. Finiteness and shape are left to the caller.
     """
-    if np.ma.is_masked(value):
-        raise ValueError(f"{name} is a masked array with masked entries; a masked entry has no value to use")
     if isinstance(value, np.ma.MaskedArray):
+        if value.dtype.names is not None:  # a structured mask cannot be reduced to one flag per entry
+            raise ValueError(f"{name} must hold real numbers, got dtype {value.dtype}")
+        if np.ma.is_masked(value):
+            raise ValueError(f"{name} is a masked array with masked entries; a masked entry has no value to use")
         value = np.ma.getdata(value)  # no entry is masked: the data are the values
     if not isinstance(value, np.ndarray):
         try:
