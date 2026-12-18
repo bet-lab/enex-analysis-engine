@@ -95,3 +95,61 @@ def test_convection_coefficient_uses_room_air():
     previous_surface = heater.T_hs_list[-2]
     assert heater.h_cp == pytest.approx(calc_h_vertical_plate(previous_surface, heater.T_a_room_K, heater.H))
     assert math.isfinite(heater.X_eff)
+
+
+@pytest.mark.parametrize(
+    "inputs", [{}, {"E_heater": 200.0, "T_init": 55.0, "T0": 15.0}, {"E_heater": 1700.0, "T_init": 12.0, "T0": -15.0}]
+)
+def test_body_storage_entropy_is_the_exact_finite_step_value(inputs):
+    """The isothermal body stores S = C*V*ln(T_new/T_old) per step.
+
+    Q_st/T_hb also closes every ledger (destruction is then T0 times a
+    different generation), so the ledgers alone do not pin the storage term.
+    """
+    heater = _heater(**inputs)
+    capacity = heater.C * heater.V  # [J/K]
+    previous = [heater.T_init_K, *heater.T_hb_list[:-1]]
+    for s_st, t_new, t_old in zip(heater.S_st_list, heater.T_hb_list, previous, strict=True):
+        assert s_st == pytest.approx(capacity * math.log(t_new / t_old) / heater.dt, rel=1e-12, abs=1e-15)
+    # Summed over the transient the stored entropy telescopes to C*V*ln(T_end/T_init).
+    stored = sum(heater.S_st_list) * heater.dt
+    assert stored == pytest.approx(capacity * math.log(heater.T_hb_list[-1] / heater.T_init_K), rel=1e-9)
+    # First step by hand: ln differs from dT/T_new by about dT/(2T), far above 1e-9.
+    first_rise = heater.T_hb_list[0] - heater.T_init_K
+    assert abs(first_rise) > 1e-3
+    assert heater.S_st_list[0] != pytest.approx(heater.Q_st_list[0] / heater.T_hb_list[0], rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    "inputs", [{}, {"E_heater": 200.0, "T_init": 55.0, "T0": 15.0}, {"E_heater": 1700.0, "T_init": 12.0, "T0": -15.0}]
+)
+def test_conduction_entropy_leaves_the_body_at_the_body_temperature(inputs):
+    """The conduction layer belongs to the surface control volume.
+
+    Its entropy generation Q_cond*(1/T_hs - 1/T_hb) therefore appears in S_g_hs,
+    and the body loses S_cond = Q_cond/T_hb.  Using T_hs moved that generation
+    into the body; the ledgers still closed.
+    """
+    heater = _heater(**inputs)
+    capacity = heater.C * heater.V
+    previous = [heater.T_init_K, *heater.T_hb_list[:-1]]
+    rows = zip(
+        heater.Q_cond_list,
+        heater.S_cond_list,
+        heater.S_g_hb_list,
+        heater.T_hb_list,
+        heater.T_hs_list,
+        previous,
+        strict=True,
+    )
+    for q_cond, s_cond, s_g_hb, t_hb, t_hs, t_old in rows:
+        assert t_hb != t_hs
+        assert s_cond == pytest.approx(q_cond / t_hb, rel=1e-12)
+        # Body: no entropy with electricity in; storage and conduction out at T_hb.
+        by_hand = capacity * math.log(t_hb / t_old) / heater.dt + q_cond / t_hb
+        assert s_g_hb == pytest.approx(by_hand, rel=1e-9, abs=1e-12)
+    # At the final (near steady) step all electricity is dissipated at T_hb.
+    assert heater.S_g_hb_list[-1] == pytest.approx(heater.E_heater / heater.T_hb_list[-1], rel=1e-4)
+    # The conduction layer's generation sits in the surface CV and is positive.
+    final_layer = heater.Q_cond_list[-1] * (1 / heater.T_hs_list[-1] - 1 / heater.T_hb_list[-1])
+    assert final_layer > 0
