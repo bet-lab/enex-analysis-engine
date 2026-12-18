@@ -29,6 +29,11 @@ env/
 ENV/
 .venv
 
+# Local secrets (service keys, data paths); copy .env.example to .env
+.env
+.env.*
+!.env.example
+
 # uv / dependency lock (local-only)
 pyproject.toml
 uv.lock

@@ -8,6 +8,7 @@ This document provides detailed specifications for all components, functions, an
 2. [Component Models](#component-models)
 3. [Balance Dictionary Structure](#balance-dictionary-structure)
 4. [Utility Functions](#utility-functions)
+5. [HTTP Service Data Files](#http-service-data-files)
 
 ---
 
@@ -18,7 +19,7 @@ The `calc_util` module provides comprehensive unit conversion constants and func
 ### Temperature Conversions
 
 ```python
-from enex_analysis import C2K, K2C
+from enex_analysis.tmhp.calc_util import C2K, K2C
 
 # Celsius to Kelvin
 T_K = C2K(25)  # Returns 298.15
@@ -117,10 +118,8 @@ After calling `system_update()`, the following attributes are available:
 - `X_c_tot`: Total exergy consumed [W]
 - `X_eff`: Exergy efficiency [-]
 
-**Balance Dictionaries:**
-- `energy_balance`: Energy balance for each subsystem
-- `entropy_balance`: Entropy balance for each subsystem
-- `exergy_balance`: Exergy balance for each subsystem
+`ElectricBoiler` builds no balance dictionaries; see
+[Balance Dictionary Structure](#balance-dictionary-structure) for the models that do.
 
 ---
 
@@ -544,7 +543,13 @@ The `Pump` class has predefined pump data:
 
 ## Balance Dictionary Structure
 
-All component models generate three types of balance dictionaries: `energy_balance`, `entropy_balance`, and `exergy_balance`.
+Some models build balance dictionaries of the structure below; not every model has them:
+
+- `ElectricHeater` sets `energy_balance`, `entropy_balance` and `exergy_balance` as attributes in `system_update()`.
+- `GasBoiler.analyze_steady()` returns them as the result keys `"energy_balance"`, `"entropy_balance"` and `"exergy_balance"`.
+- The heat-pump classes in `enex_analysis.enex_engine` set only `exergy_balance`.
+
+Other models, among them `ElectricBoiler` (whose `analyze_steady()` returns a dictionary of results), build none.
 
 ### Structure
 
@@ -593,16 +598,20 @@ balance = {
 
 ### Printing Balances
 
-Use the `print_balance()` function to display balances:
+Pass a balance dictionary to `print_balance()` to display it:
 
 ```python
-from enex_analysis import print_balance
+from enex_analysis.components.electric_heater import ElectricHeater
+from enex_analysis.enex_functions import print_balance
+
+heater = ElectricHeater()
+heater.system_update()
 
 # Print exergy balance with 2 decimal places
-print_balance(boiler.exergy_balance, decimal=2)
+print_balance(heater.exergy_balance, decimal=2)
 
 # Print entropy balance with 3 decimal places
-print_balance(boiler.entropy_balance, decimal=3)
+print_balance(heater.entropy_balance, decimal=3)
 ```
 
 ---
@@ -724,6 +733,90 @@ The following physical constants are defined in the module:
 | `k_D` | 0.000462 | - | Direct solar entropy coefficient |
 | `k_d` | 0.0014 | - | Diffuse solar entropy coefficient |
 | `ex_eff_NG` | 0.93 | - | Exergy efficiency of natural gas |
+
+---
+
+## HTTP Service Data Files
+
+The ASHPB routes in `enex_analysis.api` read CSV files configured by
+environment variables (see the configuration page). A file that cannot be used
+is answered with HTTP 422 whose message names only the file's base name; it is
+never padded, coerced to zero or silently skipped.
+
+| File | Variable | Required content |
+|------|----------|------------------|
+| `Annex_42_DHW_1min_200L.csv` | `ENEX_DATA_DIR` | At least 1440 one-minute rows of hot-water draw in L/h, in a `Jan` column (else the first column). |
+| `Seoul_250101_T0.csv`, `Seoul_250801_T0.csv`, `Seoul_251101_T0.csv` | `ENEX_DATA_DIR` | cp949 text; the station code in the column named exactly `지점` and the outdoor temperature in the column named exactly `기온(°C)`, both required; at least 1440 one-minute rows of station 108, and only those rows are used (`지점명`, the station name, is not used). |
+| annual result table | `ENEX_ANNUAL_DATA_PATH` | `time_h` [h], finite and strictly increasing, and `E_tot [W]`, a finite number (not `True`/`False`), in every row; at least two rows; an energy sum that stays finite. `/api/cycle-diagram` applies the same checks as `/api/annual-data`, the energy check included. |
+
+Every file must be an unambiguous table: each column name appears once, and
+every record has exactly as many fields as the header. Empty trailing fields
+count, so the row `0,1000,` under the header `time_h,E_tot [W]` has three
+fields and is rejected; pandas would otherwise drop the empty field, rename a
+repeated column, or move the first field into the index. Blank lines, and
+lines holding only spaces and tabs outside quotes, are skipped; a quoted cell
+or a quoted multi-line field keeps its whitespace. A C0 control character other
+than tab, CR and LF (for example NUL) anywhere in the file makes it unusable:
+pandas 2.2 would otherwise read `1<NUL>000` as 1. Files may be plain text or
+compressed as `.gz`, `.bz2`, `.xz` or an unencrypted `.zip` holding exactly
+one file, which may sit in a folder inside the archive (stored, deflate, bzip2
+or lzma); a tar archive (`.tar`, `.tar.gz`, ...), a zstd file (`.zst`), an
+encrypted zip member or one in another zip method (for example deflate64) is
+rejected. The weather profiles are read as cp949, the other files as UTF-8 (a
+byte-order mark is allowed).
+
+The annual table is read from the configured path, whatever its suffix. The
+DHW and weather profiles are looked up in `ENEX_DATA_DIR` under their `.csv`
+name or that name plus `.gz`, `.bz2`, `.xz` or `.zip` (for example
+`Seoul_251101_T0.csv.gz`); exactly one of these forms must exist. None is 404
+naming the `.csv` name; two or more (say `Seoul_251101_T0.csv` and
+`Seoul_251101_T0.csv.gz`) is 422 naming every form found.
+
+The outdoor temperature of a weather profile is the column named exactly
+`기온(°C)`, the header of the KMA ASOS download, compared after the CSV header
+is parsed. No other name, spelling or unit is taken for it: `기온`, `기온(℃)`,
+`T0 [°C]`, `T0_K`, `temp [°F]` or a flag such as `T0_missing` is not a
+temperature, and a file without `기온(°C)` is 422 naming the expected header.
+The station is the column named exactly `지점`, and only the rows whose `지점`
+is 108 are used, whatever other stations the file holds. `지점` is read as the
+text written, without converting it to a number: every cell must be a station
+number written as ASCII digits (`108`, `119`; `0108` is also 108), compared
+with 108 by its digits after any leading zeros, so a code of any length the
+CSV reader accepts is compared exactly. That reader, Python's `csv` module,
+accepts a field of at most 131,072 characters (`csv.field_size_limit()`); a
+longer field anywhere in the file, such as 108 written with 131,070 leading
+zeros, makes the file unreadable as a CSV table (422 `... cannot be read as a
+CSV table (Error).`) before any column is read. Any other cell, such as `108.0`,
+`108.000000000000001` (which a float column would read as 108), an empty
+cell, `inf`, `invalid` or a code padded with spaces, is 422 naming `지점` and
+the 0-based data rows (at most five, then a count of the rest); such a row is
+never dropped or taken for another station. A file without the column is
+422 naming `지점`: `지점명` (the station name) or `지점 ` with a space is not
+taken for it, and the file is never read as if all its rows were one station.
+Header names are compared as written, so `기온(°C) ` with a trailing space is
+not `기온(°C)`. Every other column (`지점명`, `일시`, `기온 QC플래그`,
+`최고기온(°C)`, ...) is ignored.
+
+A file is rejected with 422 when it exists but cannot be opened (for example no
+read permission, or a corrupt or truncated `.csv.gz`), uses an unsupported
+compression, is empty or not a parseable CSV table, is ambiguous as described
+above, holds a control character, is not decodable, lacks a required column
+(for a weather profile, `지점` and `기온(°C)`), has a `지점` cell that is not a
+station number written as digits, has fewer than 1440 rows of station 108, or
+holds a non-numeric,
+boolean (`True`/`False`), empty or non-finite (`inf`) value in a required
+column. The annual table is also rejected when its values are so large that the
+energy sum overflows (for example two rows of 1e307 W one hour apart), by
+`/api/annual-data` and `/api/cycle-diagram` alike. A file that is absent, or removed while it is being read,
+is 404.
+
+`GET /api/annual-data` returns every 15th row with `original_idx` (row position),
+`time_end_h`, `cumulative_energy [kWh]` (energy up to the end of that row's
+interval, integrated over all rows) and `E_tot_block_mean [W]` (the energy of the
+15 rows starting there divided by their duration), plus `total_energy_kWh`. Row
+`i` lasts `time_h[i+1] - time_h[i]`; the last row repeats the previous width. For
+`time_h = 0, 1, 3` and `E_tot [W] = 1000, 0, 0` the total is 1 kWh and the block
+mean is 1 kWh / 5 h = 200 W.
 
 ---
 
