@@ -70,6 +70,7 @@ from __future__ import annotations
 
 import math
 import numbers
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -2546,39 +2547,50 @@ def real_array(name: str, values: Any) -> np.ndarray:
     array is built, so a nested list or array, or a 0-d array, is rejected
     as an element rather than converted.  A NumPy masked array with masked
     entries is rejected (its hidden payload is not a schedule value); one
-    without masked entries is its data.  A single number is a one-element
-    schedule.  No range or finiteness check.
+    without masked entries is its data.  A pandas ``DataFrame`` is read by
+    its values like an array (iterating it would yield its column labels),
+    and a mapping is rejected (its keys are not a schedule).  Each element
+    becomes ``float(element)``; an integer beyond the float range is
+    rejected.  A single number is a one-element schedule.  No range or
+    finiteness check.
 
     Raises
     ------
     ValueError
         Naming ``name`` and the first offending index
         (``T0_schedule[2] is masked``, ``T0_schedule[0] must be a real
-        number``), or the dtype of an array holding no real numbers.
+        number``), the dtype of an array holding no real numbers, or a
+        mapping.
     """
+
+    def element(i: int, v: Any) -> float:
+        if not is_real_number(v):
+            raise ValueError(f"{name}[{i}] must be a real number, got {v!r} ({type(v).__name__})")
+        try:
+            return float(v)
+        except OverflowError:
+            raise ValueError(f"{name}[{i}] must be a real number within the float range, got {v!r}") from None
+
     if isinstance(values, np.ma.MaskedArray):
         hidden = np.flatnonzero(np.ma.getmaskarray(values).reshape(-1))
         if hidden.size:
             raise ValueError(f"{name}[{hidden[0]}] is masked; give a schedule without masked entries")
         values = np.ma.getdata(values)
-    if isinstance(values, (np.ndarray, pd.Series, pd.Index)):
+    if isinstance(values, Mapping):
+        raise ValueError(f"{name} must be a sequence or array of numbers, not a mapping ({type(values).__name__})")
+    if isinstance(values, (np.ndarray, pd.Series, pd.Index, pd.DataFrame)):
         raw = np.asarray(values).reshape(-1)
     else:
         # A Python sequence is checked element by element before any array is built: building an
         # object array from [np.array([np.timedelta64(20, 'ns')])] already turns the inner array into
         # an integer, so a nested or 0-d array is rejected as the element it is.
         items = [values] if isinstance(values, (str, bytes)) or not np.iterable(values) else list(values)
-        for i, v in enumerate(items):
-            if not is_real_number(v):
-                raise ValueError(f"{name}[{i}] must be a real number, got {v!r} ({type(v).__name__})")
-        return np.array(items, dtype=float)
+        return np.array([element(i, v) for i, v in enumerate(items)], dtype=float)
     if raw.dtype.kind in _NON_REAL_KINDS:
         bad = raw[0] if raw.size else None
         raise ValueError(f"{name} must hold real numbers, got dtype {raw.dtype} ({name}[0] = {bad!r})")
     if raw.dtype.kind == "O":
-        for i, v in enumerate(raw):
-            if not is_real_number(v):
-                raise ValueError(f"{name}[{i}] must be a real number, got {v!r} ({type(v).__name__})")
+        return np.array([element(i, v) for i, v in enumerate(raw)], dtype=float)
     return raw.astype(float)
 
 
