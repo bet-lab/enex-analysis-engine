@@ -92,8 +92,7 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
     a page served again costs one request, and the rows are then returned
     for the frame builder to refuse. Paging also stops at the first page
     holding a time that cannot be read, which the frame builder refuses too.
-    No
-    message or exception chain contains the key: the request URL is never
+    No message or exception chain contains the key: the request URL is never
     shown, and a service error is reported by its result code with a message
     written in this package, never with text from the response.
     """
