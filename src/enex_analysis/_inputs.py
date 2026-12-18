@@ -9,15 +9,31 @@ import numpy as np
 def as_python_float(name: str, value: object) -> float:
     """``value`` as a Python ``float``; the function-argument form of :func:`as_python_floats`.
 
-    Every real number is accepted; ``bool``, ``None``, strings, complex numbers
-    and arrays raise :class:`TypeError` naming ``name``.  Evaluating a fitted
+    Every real number is accepted; ``bool``, ``None``, strings, complex numbers,
+    arrays and NumPy durations and dates raise :class:`TypeError` naming ``name``.
+    ``np.timedelta64`` is registered as an integer, so ``numbers.Real`` accepts it, and
+    its conversion returned the raw tick count (``timedelta64(500, "ns")`` ran as 500 s)
+    or failed without the input name; a duration is not a number of any unit.  An
+    integer or fraction too large for ``float64`` raises :class:`ValueError` naming
+    ``name`` (``float(10**400)`` is an ``OverflowError``).  Evaluating a fitted
     polynomial with a NumPy ``float16`` argument overflows or loses digits
     (``np.float16(0.001)`` gave NaN pump efficiency), so functions that take a
     scalar operand convert it here first.
     """
+    if isinstance(value, (np.timedelta64, np.datetime64)):
+        raise TypeError(
+            f"{name} must be a real number, got {type(value).__name__} {value!r}: "
+            "a duration or date is not a number; convert it to a number of seconds first"
+        )
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
         raise TypeError(f"{name} must be a real number, got {type(value).__name__} {value!r}")
-    return float(value)
+    try:
+        return float(value)
+    except OverflowError as error:
+        raise ValueError(
+            f"{name} is too large to represent as a float64: a value of type {type(value).__name__} "
+            "above 1.8e308 in magnitude"
+        ) from error
 
 
 def as_float64(name: str, value: object) -> "float | np.ndarray":
@@ -26,7 +42,8 @@ def as_float64(name: str, value: object) -> "float | np.ndarray":
     One input rule for functions that take a scalar or an array (fan and pump curves):
 
     * a scalar must be a real number, as in :func:`as_python_float` (``bool``, ``None``,
-      strings and complex numbers raise :class:`TypeError`);
+      strings, complex numbers and NumPy durations raise :class:`TypeError`; a number beyond
+      ``float64`` raises :class:`ValueError`);
     * a NumPy array (zero-dimensional and empty ones included) must have an integer or
       floating dtype, so object arrays are rejected too; its type is checked *before* it
       is widened to float64, since the cast
@@ -58,8 +75,9 @@ def as_python_floats(model: object, names: tuple[str, ...]) -> None:
     give different results, or a different branch, depending on its type.
     Every real number is accepted (``int``, ``float``, ``Fraction``, NumPy
     integers and floats); ``bool``, ``None``, strings, complex numbers and
-    arrays raise :class:`TypeError` naming the attribute.  Nothing is changed
-    when any attribute is rejected.
+    arrays and NumPy durations and dates raise :class:`TypeError` naming the attribute; an
+    integer or fraction beyond ``float64`` raises :class:`ValueError` naming it.  Nothing
+    is changed when any attribute is rejected.
     """
     values = {}
     for name in names:

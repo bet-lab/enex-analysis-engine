@@ -1,18 +1,20 @@
 import math
-import numbers
 
 import numpy as np
 
+from enex_analysis._inputs import as_python_float
 from enex_analysis.enex_engine import AirSourceHeatPump_cooling, AirSourceHeatPump_heating
 
 OFF_DEADBAND_W = 100.0  # |load| below this is Off [W]
 
 
 def _real(name, value):
-    """``value`` as a Python float; any real number (NumPy scalars included) is accepted."""
-    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
-        raise TypeError(f"simulate_ashp_step: {name} must be a real number, got {type(value).__name__} {value!r}")
-    return float(value)
+    """``value`` as a Python float; any real number (NumPy scalars included) is accepted.
+
+    A NumPy duration or date, ``bool``, ``None``, string, complex number or array raises
+    :class:`TypeError`; an integer beyond ``float64`` raises :class:`ValueError`.  Both name the input.
+    """
+    return as_python_float(f"simulate_ashp_step: {name}", value)
 
 
 def _step(value):
@@ -50,7 +52,9 @@ def simulate_ashp_step(args):
         [W] (positive = cooling, negative = heating) and outdoor/dead-state
         temperature [°C].  ``q_load`` and ``t0_val`` may be any real number,
         NumPy scalars included; they are converted to Python ``float``.
-        Anything else raises :class:`TypeError`.
+        Anything else (a NumPy duration such as ``timedelta64(500, "ns")``
+        included) raises :class:`TypeError` naming the input, and an integer
+        beyond ``float64`` (``10**400``) raises :class:`ValueError` naming it.
 
     Returns
     -------
