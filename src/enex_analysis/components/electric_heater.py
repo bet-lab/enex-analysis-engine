@@ -24,8 +24,12 @@ _MAX_STEPS = 10000
 # Body energy residual ``|E_heater - Q_st - Q_cond|`` allowed at steady state, as a
 # fraction of the electric power: a physical scale that does not grow as ``dt``
 # shrinks.  Ten times below ``_STORAGE_RTOL``, so a ledger error cannot pass for the
-# power still stored; about 80 times the largest rounding residual of the 68 ordinary
-# runs of the review grid (1.19e-9 of E_heater, 1 W with dt = 30 s).
+# power still stored.  The rounding residual at steady state is bounded by the stored
+# power's sensitivity to one float64 spacing of the body temperature, C*V/dt * ulp(T_hb),
+# plus a few roundings of the terms: it is at most 2.1e-12 of E_heater over the 14 runs of
+# the test grid (10 W to 3 kW, dt 30 s and 3600 s), and at most 4.9e-8 over the 307 of 400
+# random runs that solve (1 mW to 10 kW, dt 0.1 s to 1e5 s; 2.7 mW with dt = 425 s, where
+# that sensitivity is 7.8e-8 of the input).
 _BODY_RTOL = 1e-7
 
 # Every value a step stores in its sample, with how it is computed (for the message when one is not finite).
@@ -35,7 +39,7 @@ _SAMPLE_FORMULAS = {
     "T_hs": "the root of the surface balance",
     "E_heater": "E_heater",
     "Q_st": "C*V * (T_hb - T_hb_old) / dt",
-    "Q_cond": "A*K_cond * (T_hb - T_hs)",
+    "Q_cond": "w*E_heater + C*V/dt*w * (T_hb_old - T_hs) with w = A*K_cond/(C*V/dt + A*K_cond)",
     "Q_conv": "A*h * (T_hs - T_a_room)",
     "Q_rad_hs": "A*eps_hs*eps_rs*sigma * (T_hs**4 - T0**4)",
     "Q_rad_rs": "A*eps_hs*eps_rs*sigma * (T_mr**4 - T0**4)",
@@ -360,31 +364,28 @@ class ElectricHeater:
         derived quantities instead).  So does a step too short for float64 to
         move the body temperature (``dt = 1e-13`` s: the full-power change
         ``E_heater*dt/(C*V)`` is 6.4e-15 K, below the 5.7e-14 K spacing at
-        293.15 K), whose body balance misses 955 W at every step.  When one
-        float64 spacing of the body temperature moves the body balance,
-        ``(C*V/dt + A*K_cond) * ulp(T_hb)``, by more than its tolerance and the
-        balance does not close, the message gives that sensitivity at the final
-        body temperature, its storage part ``C*V/dt * ulp(T_hb)``, which
-        decreases as ``dt`` grows at that spacing, and its conduction part
-        ``A*K_cond * ulp(T_hb)``, which does not depend on ``dt`` (1.8e-9 W
-        between 256 K and 512 K for the default body), and says whether the
-        conduction part is below the limit or at or above it there.  The
-        float64 spacing halves or doubles where the body crosses a power of two,
-        so the statement holds at that temperature only, and beyond the
-        adjacent power of two the message says only that the spacing is at
-        least twice (above) or at most half (below): at 12 mW a body held
-        at 255.999 K has a conduction part 0.76 times the limit, but the run at
-        3600 s settles at 289.6 K, where it is 1.52 times; a body held at
-        256.001 K has 1.52 times, but in a -40 °C room the run at 3600 s
-        settles at 233.2 K with 0.76 times and solves.  The sensitivity is a
-        diagnostic, not a verdict, and convergence near it holds step by step,
-        not over intervals of ``dt``.  Of the 16 steps tried from 1e-5 s to
-        1e12 s with the default body, 3 mW (conduction part 6 times its 3e-10 W
-        tolerance) solved at ``dt`` = 3, 10, 30, 100 and 3600 s only (not at 1,
-        3.5, 7, 777, 3500 or 1e5 s, nor at the others); 10 mW solved at the 11
-        of them from 3 s to 1e12 s except 1e8 s (which solved, in 14 steps,
-        while the balance subtracted gross radiation terms: closure there is a
-        matter of one rounding), and 1 mW at none of the 16.
+        293.15 K), whose body balance misses 955 W at every step.  The
+        conduction heat is evaluated with the body temperature eliminated
+        (``w*E_heater + C*V/dt*w * (T_hb_old - T_hs)``, ``w = A*K_cond/(C*V/dt
+        + A*K_cond)``), so one float64 spacing of the body temperature moves
+        the body balance only through the stored power, by ``C*V/dt *
+        ulp(T_hb)``; the conduction term ``A*K_cond * ulp(T_hb)`` (1.8e-9 W
+        between 256 K and 512 K for the default body, above the body tolerance
+        below 18 mW) does not enter it.  With it, the rounded body temperature
+        times ``A*K_cond`` was noise in both the body balance and the surface
+        residual: 1 mW solved at no step, and at ``k = 1.66e18`` W/mK the
+        residual was negative at both ends of a bracket that held its root.
+        When the storage sensitivity exceeds the tolerance and the balance does
+        not close, the message gives it at the final body temperature, says
+        that closure then depends on rounding, and gives the step at which it
+        equals the tolerance at that spacing (the spacing doubles where the body
+        crosses a power of two).  It is a diagnostic, not a verdict.  Of the 16
+        steps tried from 1e-5 s to 1e12 s with the default body, 1 mW, 3 mW and
+        10 mW each solve at the 12 from 3 s to 1e12 s and fail at the 3 below 1
+        s (1e-5 s, 1e-3 s and 0.1 s), where the body balance does not close (a
+        storage sensitivity of 8.9 to 8.9e5 times the tolerance), and at 1 s,
+        where it does not close at 1 mW (8.9 times) and closes at 3 mW and 10 mW
+        (3 and 0.89 times), whose 10000 steps of 1 s do not reach steady state.
 
         The convection coefficient comes from the TMHP vertical-plate
         correlation, whose air properties cover a limited temperature range.  A
@@ -435,7 +436,7 @@ class ElectricHeater:
                 f"ElectricHeater: the inputs are beyond what float64 can represent in the balance ({error}); {inputs}"
             ) from error
 
-    def _no_steady_state_message(self, a, b, body_residual, steady_residual):
+    def _no_steady_state_message(self, a, body_residual, steady_residual):
         """Facts of a march that did not meet the three criteria within ``_MAX_STEPS`` steps."""
         storage_ratio = abs(self.Q_st) / self.E_heater
         body_tolerance = _BODY_RTOL * self.E_heater
@@ -447,35 +448,19 @@ class ElectricHeater:
             f"|E_heater - Q_st - Q_cond| = {body_residual:.3g} W (limit {body_tolerance:.3g} W)"
         )
         # Sensitivity of the body balance to one float64 spacing of the body temperature (a diagnostic, not a
-        # bound on every rounding error): C*V/dt from the storage term, A*K_cond from the conduction term.
-        # Above the limit the balance may still close by rounding (3 mW closed at dt = 10 s but not at 7 s although
-        # A*K_cond*ulp is 6 times the limit), so the message states the sensitivity and claims no outcome.  The
-        # spacing is that of the final body temperature: it halves or doubles where the body crosses a power of
-        # two (256 K, 512 K), so a statement about it holds only between those powers.
+        # bound on every rounding error).  The conduction heat is evaluated without the body temperature, so only
+        # the storage term C*V/dt * (T_hb - T_hb_old) moves with it: C*V/dt * ulp(T_hb), which falls as 1/dt.  The
+        # spacing is that of the final body temperature; it doubles where the body crosses a power of two.
         spacing = math.ulp(self.T_hb)
-        shift, floor = (a + b) * spacing, b * spacing
+        shift = a * spacing
         if body_residual > body_tolerance and shift > body_tolerance:
-            low = 2.0 ** (math.frexp(self.T_hb)[1] - 1)
-            message = (
+            return (
                 f"{head}{residuals}; one float64 spacing of the body temperature ({spacing:.3g} K at "
-                f"{self.T_hb:.6g} K) moves the body balance by (C*V/dt + A*K_cond) * ulp(T_hb) = {shift:.3g} W, "
-                f"above its limit; of that, the storage part C*V/dt * ulp(T_hb) = {a * spacing:.3g} W decreases "
-                f"as dt grows at this spacing and the conduction part A*K_cond * ulp(T_hb) = {floor:.3g} W does "
-                f"not depend on dt.  The spacing holds while the body stays between {low:g} K and {2 * low:g} K"
+                f"{self.T_hb:.6g} K) moves the stored power C*V/dt * (T_hb - T_hb_old) by C*V/dt * ulp(T_hb) = "
+                f"{shift:.3g} W, above the limit, so whether the body balance closes depends on rounding; that "
+                f"sensitivity falls as 1/dt and equals the limit at dt = {a * self.dt * spacing / body_tolerance:.3g} s "
+                "at this spacing"
             )
-            if floor < body_tolerance:
-                message += (
-                    "; at this temperature the conduction part is below the limit, so a longer time step brings "
-                    f"the sensitivity below the limit there; a body that settles at or above {2 * low:g} K has at "
-                    "least twice the spacing"
-                )
-            else:
-                message += (
-                    "; at this temperature the conduction part alone is at or above the limit, so no time step "
-                    "brings the sensitivity below it there; a body that settles below "
-                    f"{low:g} K has at most half the spacing, and whether the body balance closes depends on rounding"
-                )
-            return message
         if storage_ratio <= _STORAGE_RTOL and abs(steady_residual) <= steady_tolerance:
             return (
                 f"{head}the stored power and the steady surface balance residual are negligible but the body "
@@ -586,12 +571,23 @@ class ElectricHeater:
         computed; the residual is ``q_cond + q_net - q_conv``, the body temperature ``T_hb = (E_heater + a*T_hb_old
         + b*T_hs) / (a + b)`` with ``a = C*V/dt`` and ``b = A*K_cond``.  When a Python float power in the net
         radiation raises :class:`OverflowError`, ``q_net`` is that error and the residual is ``None``.
+
+        The conduction heat ``b*(T_hb - T_hs)`` is evaluated with ``T_hb`` eliminated from the body balance, as
+        ``w*E_heater + a*w*(T_hb_old - T_hs)`` with ``w = b/(a + b)`` in [0, 1]: multiplying the rounded body
+        temperature by ``b`` adds ``b*ulp(T_hb)`` of noise, and at ``k = 1.66e18`` W/mK (``b = 1.06e21`` W/K) that
+        noise turned the residual negative at both ends of the first bracket although its root is at 293.7588867833
+        K.  ``a*w`` is never larger than ``a`` or ``b``, so no product of ``a`` and ``b`` is formed, ``w*E_heater``
+        is at most ``E_heater``, and ``a*w*|T_hb_old - T_hs|`` is at most the larger of ``a*T_hb_old`` and
+        ``b*T_hs``: wherever the storage and conduction terms of the body balance are finite, so is the conduction
+        heat.
         """
         stored = a * T_hb_old
         conducted = b * T_hs
         numerator = self.E_heater + stored + conducted
         T_hb = numerator / (a + b)
-        q_cond = b * (T_hb - T_hs)
+        w = b / (a + b)
+        aw = a * w
+        q_cond = w * self.E_heater + aw * (T_hb_old - T_hs)
         q_conv = self.A * self.h_cp * (T_hs - self.T_a_room_K)
         try:
             q_net = net_radiation(T_hs)
@@ -619,7 +615,12 @@ class ElectricHeater:
                 T_hb,
                 body,
             ),
-            ("the conduction heat A*K_cond * (T_hb - T_hs)", f"{b!r} W/K * ({T_hb!r} K - {T_hs!r} K)", q_cond, body),
+            (
+                "the conduction heat w*E_heater + C*V/dt*w * (T_hb_old - T_hs) with w = A*K_cond/(C*V/dt + A*K_cond)",
+                f"{b / (a + b)!r} * {self.E_heater!r} W + {a * (b / (a + b))!r} W/K * ({T_hb_old!r} K - {T_hs!r} K)",
+                q_cond,
+                body,
+            ),
             (
                 "the convection heat A*h * (T_hs - T_a_room)",
                 f"{self.A!r} m2 * {self.h_cp!r} W/m2K * ({T_hs!r} K - {self.T_a_room_K!r} K)",
@@ -757,9 +758,10 @@ class ElectricHeater:
                 """
                 terms = self._surface_balance(T_hs, a, b, T_hb_old, net_radiation)
                 residual = terms[-1]
-                # A non-finite term makes the residual non-finite (or None): float64 has no operation here that
-                # turns inf or NaN back into a finite number, so one test covers every term.
-                if residual is None or not math.isfinite(residual):
+                # The residual does not use the body temperature, so both are tested: a non-finite storage or
+                # conduction term or body balance makes T_hb non-finite, any other term the residual (or None).
+                # float64 has no operation here that turns inf or NaN back into a finite number.
+                if residual is None or not math.isfinite(residual) or not math.isfinite(terms[3]):
                     where = (
                         f"{self._step_origin(step, T_hb_old)}, where the surface balance was evaluated at the trial "
                         f"surface temperature {T_hs!r} K ({_trial_point(T_hs, *evaluation)})"
@@ -780,10 +782,10 @@ class ElectricHeater:
             lower_residual = surface_residual(lower, ("brent", lower, upper))
             if lower_residual < 0 and upper_residual < 0:
                 raise ValueError(
-                    "ElectricHeater: the surface balance has no root in its bracket "
+                    "ElectricHeater: the surface balance residual is negative at both ends of its bracket "
                     f"{self._step_origin(step, T_hb_old)}: "
-                    f"the residual is {lower_residual!r} W at the lower end {lower!r} K and {upper_residual!r} W at "
-                    f"the upper end {upper!r} K, both negative"
+                    f"{lower_residual!r} W at the lower end {lower!r} K and {upper_residual!r} W at the upper end "
+                    f"{upper!r} K, so Brent's method has no sign change to start from"
                 )
             T_hs_new = brentq(
                 lambda T_hs, ends=(lower, upper): surface_residual(T_hs, ("brent", *ends)),
@@ -792,13 +794,14 @@ class ElectricHeater:
                 xtol=1e-12,
                 rtol=4 * np.finfo(float).eps,
             )
-            # The body temperature of the root: E_heater + a*T_hb_old + b*T_hs over a + b, as in the residual.
-            T_hb = self._surface_balance(T_hs_new, a, b, T_hb_old, net_radiation)[3]
+            # The body temperature of the root, E_heater + a*T_hb_old + b*T_hs over a + b, and the conduction heat
+            # the residual used, with T_hb eliminated: the step stores the heat its surface balance closed with.
+            root_terms = self._surface_balance(T_hs_new, a, b, T_hb_old, net_radiation)
+            T_hb, Q_cond = root_terms[3], root_terms[4]
             T_hs = T_hs_new
 
             # Energy [W]
             Q_st = self.C * self.V * (T_hb - T_hb_old) / self.dt
-            Q_cond = self.A * self.K_cond * (T_hb - T_hs)
             Q_conv = self.A * self.h_cp * (T_hs - self.T_a_room_K)
             try:
                 Q_rad_hs = rad * (T_hs**4 - T0**4)
@@ -906,7 +909,7 @@ class ElectricHeater:
                 break
 
             if index >= _MAX_STEPS:
-                raise RuntimeError(self._no_steady_state_message(a, b, body_residual, steady_residual))
+                raise RuntimeError(self._no_steady_state_message(a, body_residual, steady_residual))
 
         # Gross outward exergy per electrical watt (see the system_update docstring); it counts
         # re-emitted room radiation, so it can exceed 1.  Net: (X_rad_hs + X_conv - X_rad_rs) / X_heater.

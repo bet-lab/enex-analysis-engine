@@ -628,14 +628,31 @@ def test_body_balance_tolerance_is_a_fraction_of_the_electric_power(power, monke
     assert abs(heater.E_heater - heater.Q_st - heater.Q_cond) <= 1e-7 * power
 
 
-@pytest.mark.parametrize(("dt", "steps"), [(10.0, 2633), (3600.0, 15), (1e12, 12)])
-def test_a_power_whose_conduction_term_alone_is_near_the_body_tolerance_solves(dt, steps):
-    """At 0.01 W one float64 spacing of the body temperature times the body-to-surface conductance alone,
-    ``A*K_cond*ulp(T_hb) = 1.8e-9`` W, exceeds the 1e-9 W body tolerance, and a check before each step rejected
-    every ``dt`` with "use a longer time step".  The returned balance is what is checked now, and it closes."""
-    heater = _heater(E_heater=0.01, dt=dt)
+@pytest.mark.parametrize(
+    ("power", "dt", "steps"),
+    [
+        (0.001, 10.0, 2900),
+        (0.001, 3600.0, 15),
+        (0.001, 1e12, 10),
+        (0.003, 10.0, 2771),
+        (0.003, 3600.0, 15),
+        (0.003, 1e12, 10),
+        (0.01, 10.0, 2629),
+        (0.01, 3600.0, 14),
+        (0.01, 1e12, 10),
+    ],
+)
+def test_a_power_below_the_conduction_sensitivity_of_the_body_temperature_solves(power, dt, steps):
+    """One float64 spacing of the body temperature times the body-to-surface conductance, ``A*K_cond*ulp(T_hb) =
+    1.8e-9`` W, exceeds the body tolerance ``1e-7 * E_heater`` below 18 mW (1e-10 W at 1 mW).  A check before each
+    step once rejected every ``dt`` there; later the conduction heat ``A*K_cond*(T_hb - T_hs)`` of the rounded body
+    temperature carried that noise into the body balance, and 1 mW solved at no step, 3 mW only at some.  The
+    conduction heat is now evaluated without the body temperature, so only the storage term moves with it, and each
+    of these runs closes the body balance and reaches the independent steady state."""
+    heater = _heater(E_heater=power, dt=dt)
     assert len(heater.time) == steps
-    assert abs(heater.E_heater - heater.Q_st - heater.Q_cond) <= 1e-9
+    assert abs(heater.E_heater - heater.Q_st - heater.Q_cond) <= 1e-7 * power
+    assert 2 * heater.H * heater.W * heater.k / (heater.D / 2) * math.ulp(heater.T_hb) > 1e-7 * power
     assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-3)
 
 
@@ -645,113 +662,48 @@ def test_a_step_whose_body_temperature_change_float64_cannot_resolve_is_not_repo
     from the body balance at every step; the march runs to the step limit and says so."""
     heater = ElectricHeater()
     heater.dt = 1e-13
-    with pytest.raises(
-        RuntimeError, match=r"body balance by .*a longer time step brings the sensitivity below the limit"
-    ) as raised:
+    with pytest.raises(RuntimeError, match=r"whether the body balance closes depends on rounding") as raised:
         heater.system_update()
     assert len(heater.time) == 10000
     assert heater.T_hb == heater.T_init_K
-    _assert_total_sensitivity_is_the_sum(str(raised.value), heater)
-
-
-def test_a_power_below_what_float64_resolves_in_the_body_balance_says_no_step_lowers_the_sensitivity(monkeypatch):
-    """At 1 mW the body tolerance is 1e-10 W, and the conduction term alone moves by
-    ``A*K_cond*ulp(T_hb) = 1.8e-9`` W per float64 spacing of the body temperature, whatever the step.  The message
-    says so without promising an outcome: at 3 mW, where that term is 6 times the tolerance, some steps solve."""
-    import enex_analysis.components.electric_heater as module
-
-    monkeypatch.setattr(module, "_MAX_STEPS", 500)
-    heater = ElectricHeater()
-    heater.E_heater = 0.001
-    heater.dt = 3600.0
-    with pytest.raises(
-        RuntimeError, match=r"alone is at or above the limit, so no time step brings the sensitivity below it there"
-    ) as raised:
-        heater.system_update()
-    assert len(heater.time) == 500
-    # The reported conduction part, checked against an independent 2*H*W*k/(D/2)*ulp(T_hb) at displayed precision.
-    reported = str(raised.value).split("A*K_cond * ulp(T_hb) = ")[1].split(" W")[0]
-    independent = 2 * heater.H * heater.W * heater.k / (heater.D / 2) * math.ulp(heater.T_hb)
-    assert reported == f"{independent:.3g}"
-    storage = str(raised.value).split("C*V/dt * ulp(T_hb) = ")[1].split(" W")[0]
-    capacity = heater.c * heater.rho * heater.H * heater.W * heater.D
-    assert storage == f"{capacity / heater.dt * math.ulp(heater.T_hb):.3g}"
-    _assert_total_sensitivity_is_the_sum(str(raised.value), heater)
-
-
-def _assert_total_sensitivity_is_the_sum(message: str, heater: ElectricHeater) -> None:
-    """The reported total ``(C*V/dt + A*K_cond) * ulp(T_hb)`` against an independent sum, at displayed precision."""
-    total = message.split("(C*V/dt + A*K_cond) * ulp(T_hb) = ")[1].split(" W")[0]
-    capacity = heater.c * heater.rho * heater.H * heater.W * heater.D
-    conductance = 2 * heater.H * heater.W * heater.k / (heater.D / 2)
-    assert total == f"{(capacity / heater.dt + conductance) * math.ulp(heater.T_hb):.3g}"
-
-
-def _sensitivity_message(power: float, dt: float, **inputs: float) -> str:
-    heater = ElectricHeater()
-    heater.E_heater, heater.dt = power, dt
-    for name, value in inputs.items():
-        setattr(heater, name, value)
-    with pytest.raises(RuntimeError) as raised:
-        heater.system_update()
-    return str(raised.value)
+    _assert_storage_sensitivity(str(raised.value), heater)
 
 
 @pytest.mark.parametrize(
-    ("inputs", "binade", "below"),
-    [
-        ({"T_init": -17.151}, (128, 256), True),
-        ({"T_init": -17.149, "T_a_room": -40.0, "T_mr": -40.0}, (256, 512), False),
-    ],
-    ids=["below-256K", "above-256K"],
+    ("power", "dt"),
+    [pytest.param(0.012, 1e-7, id="12 mW, dt=1e-7 s"), pytest.param(0.003, 0.1, id="3 mW, dt=0.1 s")],
 )
-def test_the_float64_sensitivity_advice_holds_only_between_powers_of_two(inputs, binade, below, monkeypatch):
-    """The float64 spacing of the body temperature halves or doubles at a power of two, so advice about it holds
-    at the final temperature only.  At 12 mW a body stuck at 255.999 K (spacing 2.8e-14 K) has a conduction part
-    of 0.76 times the limit, yet the run from there at 3600 s settles at 289.6 K, where it is 1.52 times the
-    limit; a body stuck at 256.001 K has 1.52 times the limit, yet the run at 3600 s in a -40 C room settles at
-    233.2 K with 0.76 times the limit and solves."""
+def test_a_body_balance_that_float64_cannot_close_states_the_storage_sensitivity_and_its_step(monkeypatch, power, dt):
+    """At 12 mW and ``dt = 1e-7`` s one float64 spacing of the body temperature moves the stored power by
+    ``C*V/dt * ulp(T_hb) = 8.9e-3`` W, seven million times the 1.2e-9 W body tolerance, and the body balance does
+    not close.  The message gives that sensitivity, says that closure then depends on rounding, and gives the step at
+    which it equals the tolerance.  The conduction term ``A*K_cond * ulp(T_hb)`` (1.8e-9 W at 293 K) is no longer
+    part of it: at 3 mW and ``dt = 0.1`` s the storage part is 8.87e-9 W, which with the conduction term would read
+    1.07e-8 W, and the body balance misses 5.2e-9 W after 300 steps against a 3e-10 W tolerance."""
     import enex_analysis.components.electric_heater as module
 
     monkeypatch.setattr(module, "_MAX_STEPS", 300)
-    message = _sensitivity_message(0.012, 1e-7, **inputs)
-    assert f"between {binade[0]} K and {binade[1]} K" in message
-    if below:
-        assert "conduction part is below the limit, so a longer time step brings the sensitivity below" in message
-        assert f"at or above {binade[1]} K has at least twice the spacing" in message
-    else:
-        assert "alone is at or above the limit" in message
-        assert f"settles below {binade[0]} K has at most half the spacing" in message
-    monkeypatch.setattr(module, "_MAX_STEPS", 10000)
-    settled = _heater(E_heater=0.012, dt=3600.0, **inputs)
-    conduction = 2 * settled.H * settled.W * settled.k / (settled.D / 2) * math.ulp(settled.T_hb)
-    # The run crossed the power of two: the conduction part is on the other side of the limit.
-    assert (conduction > 1e-7 * 0.012) is below
-    assert (settled.T_hb > binade[1]) is below
-    assert (settled.T_hb < binade[0]) is not below
-
-
-def test_a_conduction_part_equal_to_the_limit_is_reported_at_or_above_it(monkeypatch):
-    """``E_heater = 32000*ulp(293.15)/1e-7`` makes ``A*K_cond*ulp(T_hb)`` equal to the body tolerance exactly."""
-    import enex_analysis.components.electric_heater as module
-
-    monkeypatch.setattr(module, "_MAX_STEPS", 300)
-    power = 32000 * math.ulp(293.15) / 1e-7
-    assert 32000 * math.ulp(293.15) == 1e-7 * power
-    assert "alone is at or above the limit" in _sensitivity_message(power, 1e-7)
-
-
-def test_the_float64_sensitivity_message_does_not_rule_out_a_step_that_solves():
-    """At 3 mW the conduction part ``A*K_cond*ulp(T_hb) = 1.8e-9`` W is 6 times the 3e-10 W body tolerance, yet the
-    balance closes by rounding at 10 s.  The message at 1 s said "a longer time step will not help"; it now states
-    the sensitivity and leaves the outcome to rounding."""
     heater = ElectricHeater()
-    heater.E_heater = 0.003
-    heater.dt = 1.0
-    with pytest.raises(RuntimeError, match=r"depends on rounding") as raised:
+    heater.E_heater, heater.dt = power, dt
+    with pytest.raises(RuntimeError) as raised:
         heater.system_update()
-    assert "will not help" not in str(raised.value)
-    assert len(_heater(E_heater=0.003, dt=10.0).time) == 2806  # 2807 while the balance used gross radiation terms
+    message = str(raised.value)
+    assert len(heater.time) == 300
+    assert abs(heater.E_heater - heater.Q_st - heater.Q_cond) > 1e-7 * heater.E_heater
+    assert "A*K_cond" not in message
+    _assert_storage_sensitivity(message, heater)
+
+
+def _assert_storage_sensitivity(message: str, heater: ElectricHeater) -> None:
+    """The reported ``C*V/dt * ulp(T_hb)`` and the step at which it equals the body tolerance, against independent
+    values at displayed precision."""
+    capacity = heater.c * heater.rho * heater.H * heater.W * heater.D
+    spacing = math.ulp(heater.T_hb)
+    reported = message.split("by C*V/dt * ulp(T_hb) = ")[1].split(" W")[0]
+    assert reported == f"{capacity / heater.dt * spacing:.3g}"
+    step = message.split("equals the limit at dt = ")[1].split(" s")[0]
+    assert step == f"{capacity * spacing / (1e-7 * heater.E_heater):.3g}"
+    assert message.endswith(" s at this spacing")
 
 
 @pytest.mark.parametrize(("dt", "steps"), [(10.0, 950), (1.0, 9439)])

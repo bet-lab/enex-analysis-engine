@@ -228,7 +228,9 @@ def test_a_balance_term_that_is_not_finite_is_named_with_its_trial_temperature(i
             "574.15 K (the upper end of the surface bracket [292.15, 574.15] K)",
         ),
         (
-            # Solved in one step at 332aa2a with a +inf residual at the lower end; the conduction heat there is inf.
+            # Solved in one step at 332aa2a with a +inf residual at the lower end.  The conduction heat there is
+            # E_heater to within 1e-300 W, the largest float64 below the maximum; the residual adds 2.9e305 W of net
+            # radiation and convection to it and is inf.
             {
                 "W": 1.5186266610710023e304,
                 "k": 3.6340581255732835e-18,
@@ -238,7 +240,8 @@ def test_a_balance_term_that_is_not_finite_is_named_with_its_trial_temperature(i
                 "T0": 20.0,
                 "E_heater": _LARGEST_BELOW_MAX,
             },
-            "the conduction heat A*K_cond * (T_hb - T_hs) = 3.532017636721472e+289 W/K * (",
+            "the surface balance residual (conduction heat + net radiation - convection heat) = "
+            "1.7976931348623155e+308 W + ",
             "292.15 K (the lower end of the surface bracket [292.15, 574.15] K, as Brent's method takes it)",
         ),
     ],
@@ -272,12 +275,12 @@ def test_a_later_step_whose_balance_is_not_finite_keeps_the_complete_samples():
         "ElectricHeater: the body balance E_heater + C*V/dt * T_hb + A*K_cond * T_hs = 8e+306 W + "
     ), message
     assert (
-        "is not a finite float64 in step 3, from the body at 333.15000000000015 K, where the surface balance was "
+        "is not a finite float64 in step 3, from the body at 333.1500000000001 K, where the surface balance was "
         "evaluated at the trial surface temperature " in message
     )
     assert "NaN" not in message
     _assert_complete_samples(heater, 2)
-    assert heater.T_hb == heater.T_hb_list[-1] == 333.15000000000015
+    assert heater.T_hb == heater.T_hb_list[-1] == 333.1500000000001
 
 
 @pytest.mark.parametrize(
@@ -300,36 +303,87 @@ def test_the_message_says_which_evaluation_of_the_balance_failed(who, T_hs, expe
 
 
 @pytest.mark.parametrize(
-    ("inputs", "root"),
+    ("inputs", "root", "steady"),
     [
-        ({"T_mr": -273.0, "k": 1e-15, "E_heater": 1e-9}, 0.2252158352),
-        ({"T_mr": -273.0, "dt": 1e16, "E_heater": 1e-8}, 0.5832942951),
+        ({"T_mr": -273.0, "k": 1e-15, "E_heater": 1e-9}, 0.2252158352368018, False),
+        ({"T_mr": -273.0, "dt": 1e16, "E_heater": 1e-8}, 0.5833049548120247, True),
     ],
     ids=["k=1e-15", "dt=1e16"],
 )
-def test_the_surface_bracket_stays_above_absolute_zero(inputs, root):
+def test_the_surface_bracket_stays_above_absolute_zero(inputs, root, steady):
     """Room surfaces at -273 C are 0.15 K, and the lower end of the first surface bracket was 1 K below it, -0.85 K:
     the fourth power of the radiation made the residual negative there, as at the upper end, and SciPy's bare
     ``f(a) and f(b) must have different signs`` came out of the first step.  The lower end is now half the coldest
-    temperature when 1 K would reach below it, and the first surface temperature is the positive root, which an
-    independent solve of the same balance put at ``root`` K.  The march then ends at the step limit, not in a bracket
-    failure."""
+    temperature when 1 K would reach below it, and the first surface temperature is the positive root, ``root`` K by
+    an 80-digit Decimal bisection of the step's balance.  At ``dt = 1e16`` s the conduction heat ``b*(T_hb - T_hs)``
+    of the rounded body temperature, 3.3e-13 K above a 0.58 K surface, was 3e-4 off and put that root 1.07e-5 K low;
+    the run now reaches steady state.  At ``k = 1e-15`` W/mK it ends at the step limit, not in a bracket failure."""
     heater = ElectricHeater()
     for name, value in inputs.items():
         setattr(heater, name, value)
-    with pytest.raises(RuntimeError, match="did not reach steady state within") as raised:
+    if steady:
         heater.system_update()
-    assert "different signs" not in str(raised.value)
+    else:
+        with pytest.raises(RuntimeError, match="did not reach steady state within") as raised:
+            heater.system_update()
+        assert "different signs" not in str(raised.value)
     assert heater.time[0] == heater.dt
-    assert heater.T_hs_list[0] == pytest.approx(root, rel=0, abs=1e-10)
+    assert heater.T_hs_list[0] == pytest.approx(root, rel=0, abs=1e-12)
 
 
-def test_a_bracket_whose_ends_do_not_enclose_the_root_is_named_before_brent(monkeypatch):
-    """No input was found whose surface residual is negative at both ends of the bracket: above 2 K the lower end is
-    1 K below the coldest of body, room air and room surfaces, below 2 K half of it, and every heat flow into the
-    surface is non-negative there.  The check is run here with a residual shifted down by 1 MW, which SciPy used to
-    report only as ``f(a) and f(b) must have different signs``; the message names the step, both ends and both
-    residuals, and no sample is kept."""
+@pytest.mark.parametrize(
+    ("inputs", "root"),
+    [
+        ({"k": 1.66e18}, 293.75888678330369),
+        ({"T_mr": -272.0, "k": 1.029e20}, 293.36031668128965),
+        ({"T_mr": -272.0, "k": 1.613e18}, 293.36031668128965),
+    ],
+    ids=["k=1.66e18", "T_mr=-272, k=1.029e20", "T_mr=-272, k=1.613e18"],
+)
+def test_a_conductance_far_above_the_storage_still_finds_every_surface_root(inputs, root):
+    """With ``k = 1.66e18`` W/mK the body-to-surface conductance ``A*K_cond`` is 1.06e21 W/K, and one float64 spacing of
+    the body temperature times it is 6e7 W.  The conduction heat was ``A*K_cond*(T_hb - T_hs)`` of the rounded body
+    temperature: that noise made the residual negative at both ends of the first bracket, and the run was rejected
+    although the surface root is at 293.7588867833 K.  With room surfaces at -272 C, ``k = 1.029e20`` was rejected the
+    same way and ``k = 1.613e18`` stored a first step at 4.53 K, which is not a root (``Q_st = -450247`` W, ``Q_cond =
+    0``), and was rejected in step 2.  The conduction heat is now evaluated with the body temperature eliminated:
+    every step's first surface root matches the 80-digit Decimal bisection, each run reaches steady state, and each
+    stored step closes the body balance to the storage sensitivity ``C*V/dt * ulp(T_hb)`` plus a few roundings of its
+    terms."""
+    heater = ElectricHeater()
+    for name, value in inputs.items():
+        setattr(heater, name, value)
+    heater.system_update()
+    assert heater.T_hs_list[0] == pytest.approx(root, rel=0, abs=1e-12)
+    storage = heater.C * heater.V / heater.dt
+    eps = 2.0**-52
+    for q_st, q_cond, body in zip(heater.Q_st_list, heater.Q_cond_list, heater.T_hb_list, strict=True):
+        roundings = eps * (heater.E_heater + abs(q_st) + abs(q_cond))
+        assert abs(heater.E_heater - q_st - q_cond) <= 3 * (storage * math.ulp(body) + roundings)
+
+
+def test_the_conduction_heat_is_finite_where_the_body_balance_is():
+    """``a*w`` with ``w = b/(a + b)`` is never larger than ``a`` or ``b``, so the conduction heat is evaluated without
+    forming ``a*b``: with ``a = b = 5e307`` W/K (2.5e615 W2/K2) and storage and conduction terms of 5e307 W, half of
+    a 1e8 W input reaches the surface.  The body temperature itself rounds to the 1 K it started from, and the old
+    ``b*(T_hb - T_hs)`` gave 0 W."""
+    heater = ElectricHeater()
+    heater.E_heater, heater.A, heater.h_cp, heater.T_a_room_K = 1e8, 1.0, 0.0, 293.15
+    terms = heater._surface_balance(1.0, 5e307, 5e307, 1.0, lambda T_hs: 0.0)
+    assert terms[3] == 1.0
+    assert terms[4] == 0.5e8
+    assert terms[-1] == terms[4]
+
+
+def test_a_bracket_whose_residual_is_negative_at_both_ends_is_named_before_brent(monkeypatch):
+    """The conduction heat used to be ``A*K_cond*(T_hb - T_hs)`` of the rounded body temperature, and with a large
+    conductance (``k = 1.66e18`` W/mK, or ``k = 1.029e20`` with room surfaces at -272 C) its noise made the residual
+    negative at both ends of a bracket that does enclose the root.  Evaluated with the body temperature eliminated,
+    those inputs solve, and no other input was found whose residual is negative at both ends: above 2 K the lower end
+    is 1 K below the coldest of body, room air and room surfaces, below 2 K half of it, and every heat flow into the
+    surface is non-negative there.  The check is run here with the residual forced down by 1 MW, which SciPy used to
+    report only as ``f(a) and f(b) must have different signs``.  The message names the step, both ends and both
+    residuals without claiming that there is no root, and no sample is kept."""
     heater = ElectricHeater()
     surface_balance = heater._surface_balance
 
@@ -342,12 +396,15 @@ def test_a_bracket_whose_ends_do_not_enclose_the_root_is_named_before_brent(monk
         heater.system_update()
     message = str(raised.value)
     assert message.startswith(
-        "ElectricHeater: the surface balance has no root in its bracket in step 1, from the initial state "
-        "T_init = 20.0 °C = 293.15 K: the residual is "
+        "ElectricHeater: the surface balance residual is negative at both ends of its bracket in step 1, from the "
+        "initial state T_init = 20.0 °C = 293.15 K: -"
     ), message
     assert re.search(
-        r"W at the lower end 287\.15 K and -[0-9.e+]+ W at the upper end 294\.15 K, both negative$", message
+        r" W at the lower end 287\.15 K and -[0-9.e+]+ W at the upper end 294\.15 K, so Brent's method has no sign "
+        r"change to start from$",
+        message,
     )
+    assert "no root" not in message
     assert "different signs" not in message
     _assert_complete_samples(heater, 0)
 
@@ -391,7 +448,7 @@ def test_a_steady_test_whose_balance_is_not_finite_is_named_after_the_completed_
             # power is 346.42 W (the same inputs with c and dt scaled down by 1e301 store 346.4236114696898 W).
             {"c": 1e304, "D": 1.0, "dt": 1e307},
             "Q_st = C*V * (T_hb - T_hb_old) / dt = inf",
-            "in step 1, from the initial state T_init = 20.0 °C = 293.15 K (body 348.66660440219385 K",
+            "in step 1, from the initial state T_init = 20.0 °C = 293.15 K (body 348.6666044021941 K",
             0,
         ),
         (
@@ -548,7 +605,7 @@ _BALANCE_TERMS = [
     "the conduction term A*K_cond * T_hs",
     "the body balance E_heater + C*V/dt * T_hb + A*K_cond * T_hs",
     "the body temperature (E_heater + C*V/dt * T_hb + A*K_cond * T_hs) / (C*V/dt + A*K_cond)",
-    "the conduction heat A*K_cond * (T_hb - T_hs)",
+    "the conduction heat w*E_heater + C*V/dt*w * (T_hb_old - T_hs) with w = A*K_cond/(C*V/dt + A*K_cond)",
     "the convection heat A*h * (T_hs - T_a_room)",
     "the net radiation A*eps_hs*eps_rs*sigma * (T_mr - T_hs)*(T_mr + T_hs)*(T_mr**2 + T_hs**2)",
     "the surface balance residual (conduction heat + net radiation - convection heat)",
