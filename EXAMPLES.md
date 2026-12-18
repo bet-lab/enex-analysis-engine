@@ -20,7 +20,8 @@
 ### 예시 1: 간단한 전기 보일러 분석
 
 ```python
-from enex_analysis import ElectricBoiler, print_balance
+from enex_analysis.electric_boiler import ElectricBoiler
+from enex_analysis.enex_functions import print_balance
 
 # 전기 보일러 시스템 생성
 boiler = ElectricBoiler()
@@ -89,7 +90,7 @@ X_c_mix: 234.12 [W]
 import numpy as np
 import matplotlib.pyplot as plt
 import dartwork_mpl as dm
-from enex_analysis import ElectricBoiler
+from enex_analysis.electric_boiler import ElectricBoiler
 
 # 탱크 온도 변화에 따른 분석
 tank_temps = np.linspace(50, 70, 21)  # 50°C ~ 70°C
@@ -128,7 +129,7 @@ dm.save_and_show(fig)
 
 ```python
 import numpy as np
-from enex_analysis import ElectricBoiler
+from enex_analysis.electric_boiler import ElectricBoiler
 
 # 단열재 두께 변화
 insulation_thicknesses = np.linspace(0.05, 0.20, 16)  # 5cm ~ 20cm
@@ -157,7 +158,8 @@ for x_ins, Q_loss in zip(insulation_thicknesses, heat_losses):
 ### 예시 4: 가스 보일러 기본 분석
 
 ```python
-from enex_analysis import GasBoiler, print_balance
+from enex_analysis.gas_boiler import GasBoiler
+from enex_analysis.enex_functions import print_balance
 
 # 가스 보일러 시스템 생성
 boiler = GasBoiler()
@@ -191,7 +193,7 @@ print_balance({"combustion chamber": boiler.exergy_balance["combustion chamber"]
 import numpy as np
 import matplotlib.pyplot as plt
 import dartwork_mpl as dm
-from enex_analysis import GasBoiler
+from enex_analysis.gas_boiler import GasBoiler
 
 # 연소 효율 변화
 eta_comb_values = np.linspace(0.80, 0.95, 16)
@@ -365,7 +367,8 @@ print_balance({"ground": gshp_boiler.exergy_balance["ground"]})
 ### 예시 9: 에너지, 엔트로피, 엑서지 밸런스 비교
 
 ```python
-from enex_analysis import ElectricBoiler, print_balance
+from enex_analysis.electric_boiler import ElectricBoiler
+from enex_analysis.enex_functions import print_balance
 
 boiler = ElectricBoiler()
 boiler.T_w_tank = 60
@@ -397,7 +400,7 @@ print_balance(boiler.exergy_balance)
 ### 예시 10: 밸런스 검증
 
 ```python
-from enex_analysis import ElectricBoiler
+from enex_analysis.electric_boiler import ElectricBoiler
 
 boiler = ElectricBoiler()
 boiler.T_w_tank = 60
@@ -443,7 +446,7 @@ print(f"  상대 오차: {exergy_error/exergy_in*100:.4f} %")
 ```python
 import matplotlib.pyplot as plt
 import dartwork_mpl as dm
-from enex_analysis import ElectricHeater
+from enex_analysis.components.electric_heater import ElectricHeater
 
 # 전기 히터 생성
 heater = ElectricHeater()
@@ -641,7 +644,7 @@ print(f"해당 COP: {cop_values[optimal_idx]:.2f}")
 import numpy as np
 import matplotlib.pyplot as plt
 import dartwork_mpl as dm
-from enex_analysis import Fan
+from enex_analysis.components.fan import Fan
 
 # 팬 객체 생성
 fan = Fan()
@@ -697,7 +700,7 @@ fan.show_graph()
 
 ```python
 import numpy as np
-from enex_analysis import Pump
+from enex_analysis.components.pump import Pump
 
 # 펌프 객체 생성
 pump = Pump()
@@ -740,7 +743,8 @@ pump.show_graph()
 ### 예시 16: 태양열 보조 가스 보일러 분석
 
 ```python
-from enex_analysis import SolarAssistedGasBoiler, print_balance
+from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
+from enex_analysis.enex_functions import print_balance
 
 # 태양열 보조 가스 보일러 생성
 solar_boiler = SolarAssistedGasBoiler()
@@ -781,7 +785,7 @@ print_balance({"solar thermal panel": solar_boiler.exergy_balance["solar thermal
 import numpy as np
 import matplotlib.pyplot as plt
 import dartwork_mpl as dm
-from enex_analysis import SolarAssistedGasBoiler
+from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
 
 # 일사량 범위
 I_DN_values = np.linspace(0, 1000, 21)
@@ -868,7 +872,7 @@ def verify_balance(system, subsystem_name, balance_type='exergy'):
         print(f"{subsystem_name} 에너지 밸런스 오차: {error:.2e} W")
 
 # 사용 예시
-from enex_analysis import ElectricBoiler
+from enex_analysis.electric_boiler import ElectricBoiler
 boiler = ElectricBoiler()
 boiler.system_update()
 verify_balance(boiler, 'hot water tank', 'exergy')
@@ -926,7 +930,7 @@ print(f"Exergy Destroyed in DC/AC Converter: {pv_sys.X_c_DC_AC:.2f} W")
 
 ```python
 import numpy as np
-from enex_analysis import StratifiedTankTDMA
+from enex_analysis.tank_stratification_model import StratifiedTankTDMA
 
 # 10개 층 단위로 분할된 1m 높이 탱크 생성 (용적, 단열 정보 등 포함)
 tank = StratifiedTankTDMA(

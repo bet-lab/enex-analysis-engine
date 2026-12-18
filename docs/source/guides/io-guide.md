@@ -18,7 +18,7 @@ The `calc_util` module provides comprehensive unit conversion constants and func
 ### Temperature Conversions
 
 ```python
-from enex_analysis import C2K, K2C
+from enex_analysis.tmhp.calc_util import C2K, K2C
 
 # Celsius to Kelvin
 T_K = C2K(25)  # Returns 298.15
@@ -387,7 +387,8 @@ All offsets must be positive, and each refrigerant offset must exceed the matchi
 
 **Off and errors:**
 - `Q_r_int = 0` is Off: the heat pump is not evaluated and every power, flow, ratio and exergy is 0 (never NaN). A negative `Q_r_int` raises `ValueError`.
-- A non-physical COP from the correlation (cooling COP <= 0, or above the Carnot COP between the refrigerant temperatures) raises `ValueError` naming the inputs.
+- A non-physical COP from the correlation raises `ValueError` naming the reason and the inputs. Cooling and heating share the guard: a vanishing correlation denominator (non-finite COP, e.g. 10 °C room air and -38 °C outdoor air in cooling), cooling COP <= 0, no refrigerant temperature lift (`T_r_ext - T_r_int <= 0` in cooling, so the Carnot COP is undefined; outdoor air at or below -10 °C with the default offsets), or a COP above the Carnot COP between the refrigerant temperatures. A COP equal to the Carnot COP is accepted.
+- Each air flow is the lowest flow in the fan catalog range `[0, maximum]` that satisfies the air-side energy balance, including a tangency where the balance holds at a single flow (a double root). The balance tolerance is `16 * eps` times the sum of the magnitudes of its three terms.
 
 ---
 
@@ -416,6 +417,7 @@ The attribute names match `AirSourceHeatPump_cooling`, with these differences:
 - `Q_a_int = Q_r_int + E_fan_int`: net heat delivered to room air [W]
 - `Q_a_ext = Q_r_ext - E_fan_ext`: net heat taken from outdoor air [W]
 - A heating COP below 1 or above the Carnot COP raises `ValueError`. For example, the correlation gives COP -0.38 at -20 °C and 20 kW.
+- `COP = 1` is accepted: all compressor work becomes indoor heat (`E_cmp = Q_r_int`), the outdoor coil carries no heat (`Q_r_ext = 0`), and the outdoor unit runs with zero air flow and fan power. The correlation gives this at -35 °C and `Q_r_int = 7829.0179185593` W.
 
 ---
 
@@ -571,7 +573,7 @@ balance = {
 Use the `print_balance()` function to display balances:
 
 ```python
-from enex_analysis import print_balance
+from enex_analysis.enex_functions import print_balance
 
 # Print exergy balance with 2 decimal places
 print_balance(boiler.exergy_balance, decimal=2)
