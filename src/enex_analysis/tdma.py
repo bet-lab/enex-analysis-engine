@@ -13,7 +13,7 @@ main diagonal ``b`` are either compact, ``len(a) == len(c) == N - 1`` with
 ``ValueError``.
 
 Inputs. Every coefficient must be real and convert to binary64 exactly: complex
-values, strings, and integers, long doubles or fractions that binary64 would
+values, booleans, strings, and integers, long doubles or fractions that binary64 would
 round raise ``ValueError`` naming the argument; float16/32/64 and integers up to
 2⁵³ convert exactly. Below, all data are binary64. Positions must be integers.
 
@@ -155,7 +155,7 @@ def _exact_float(name, item):
     """Return the real number ``item`` as a float, or raise ValueError unless that is exact."""
     if isinstance(item, numbers.Complex) and not isinstance(item, numbers.Real):
         raise ValueError(f"{name} is complex; only real values are supported")
-    if not isinstance(item, numbers.Real) or isinstance(item, np.timedelta64):
+    if not isinstance(item, numbers.Real) or isinstance(item, bool | np.timedelta64):
         raise ValueError(f"{name} must hold real numbers, got {item!r}")
     if isinstance(item, numbers.Integral):
         item = int(item)  # compare as a Python int: NumPy would compare in float64
@@ -172,8 +172,8 @@ def _real_array(name, value):
     """Return ``value`` as a new float64 array, or raise ValueError unless it converts exactly.
 
     Complex input is refused in every form (complex dtypes, Python and NumPy
-    complex scalars, also inside lists and object arrays), as are strings and
-    other non-numbers. A value that float64 would round (an integer beyond 2⁵³
+    complex scalars, also inside lists and object arrays), as are booleans in
+    every such form, strings and other non-numbers. A value that float64 would round (an integer beyond 2⁵³
     without an exact float, a long double, a fraction such as 1/3) is refused
     before any NumPy dtype inference can drop its bits. Finiteness and shape are
     left to the caller.
@@ -186,7 +186,7 @@ def _real_array(name, value):
     kind = value.dtype.kind
     if kind == "O":
         return np.array([_exact_float(name, item) for item in value.flat], dtype=float).reshape(value.shape)
-    if kind not in "biuf":
+    if kind not in "iuf":
         raise ValueError(f"{name} must hold real numbers, got dtype {value.dtype}")
     arr = value.astype(float)
     if kind in "iu":  # integers beyond 2⁵³ may round; check those in Python ints

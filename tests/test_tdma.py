@@ -216,6 +216,29 @@ def test_complex_coefficients_are_rejected(args):
         solve_tridiagonal_with_entry(*args, 0, 0, 0.0)
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(([0.0, -1.0], [2.0, 2.0], [-1.0, 0.0], np.array([True, False])), id="bool-dtype-rhs"),
+        pytest.param(([0.0, -1.0], [2.0, 2.0], [-1.0, 0.0], [True, 2.0]), id="python-bool-in-list"),
+        pytest.param(([0.0, -1.0], [2.0, 2.0], [-1.0, 0.0], [np.True_, 2.0]), id="numpy-bool-in-list"),
+        pytest.param(([], np.array([True], dtype=object), [], [1.0]), id="bool-in-object-array"),
+    ],
+)
+def test_boolean_coefficients_are_rejected(args):
+    """A boolean is not a real number, whatever container holds it."""
+    with pytest.raises(ValueError, match="real numbers"):
+        TDMA(*args)
+    with pytest.raises(ValueError, match="real numbers"):
+        solve_tridiagonal_with_entry(*args, 0, 0, 0.0)
+
+
+@pytest.mark.parametrize("value", [True, np.True_, np.array(True), np.array(False, dtype=object)])
+def test_boolean_extra_coefficient_is_rejected(value):
+    with pytest.raises(ValueError, match="real numbers"):
+        solve_tridiagonal_with_entry([0.0], [2.0, 2.0], [0.0], [1.0, 1.0], 0, 1, value)
+
+
 @pytest.mark.parametrize("value", [1.0 + 1.0j, np.complex128(1.0), complex(1.0, 0.0), np.array(1.0 + 0j)])
 def test_complex_extra_coefficient_is_rejected(value):
     """A complex value, even with zero imaginary part, is refused, not truncated."""

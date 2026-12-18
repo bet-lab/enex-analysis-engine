@@ -102,11 +102,9 @@ def _finite_real(name, value):
     """Return ``value`` as a float, or raise ValueError unless it is a finite real number.
 
     Uses the same validator as the array inputs (``tdma._real_array``), so
-    complex values are refused in every form, including NumPy complex scalars.
-    ``bool`` is refused in every form too (``True``, ``np.True_``, ``np.array(True)``).
+    complex and boolean values are refused in every form, including NumPy
+    scalars and (object) arrays such as ``np.array(True, dtype=object)``.
     """
-    if isinstance(value, bool) or getattr(value, "dtype", None) == np.bool_:
-        raise ValueError(f"{name} must be a real number, got {value!r}")
     try:
         arr = _real_array(name, value)
     except ValueError as exc:
