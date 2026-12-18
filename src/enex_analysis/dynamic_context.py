@@ -235,7 +235,9 @@ class Subsystem(Protocol):
       ``Q_contribution`` (or in the makeup inlet temperature).
     - ``"T_tank_w_in_override_K"``: ``None``, a number, or a callable
       ``f(T_tank_K, dV_tank_w_in) -> K`` giving the makeup inlet temperature
-      (e.g. after a mains preheater).
+      (e.g. after a mains preheater).  At most one subsystem may return a
+      non-``None`` override in a piece (``ValueError`` otherwise): each
+      receives the mains temperature, not another device's outlet.
 
     Before :meth:`assemble_results` the host stores the solved state under the
     key ``"solved"`` of the step dict (keys ``T_tank_K``, ``dV_tank_w_in``,
@@ -728,6 +730,12 @@ class TankStepInputs:
 
     Temperatures are absolute [K], flows [m³/s], ``dt`` [s].  ``sub_states``
     maps subsystem names to the dicts their ``step`` returned.
+
+    Raises
+    ------
+    ValueError
+        If more than one subsystem overrides the makeup inlet temperature
+        (see :func:`inlet_override_owner`).
     """
 
     tank: TankProperties
@@ -741,6 +749,35 @@ class TankStepInputs:
     T_mix_target_K: float
     T_amb_K: float
     sub_states: dict
+
+    def __post_init__(self) -> None:
+        """Reject a piece in which two subsystems override the makeup inlet."""
+        inlet_override_owner(self.sub_states)
+
+
+def inlet_override_owner(sub_states: dict) -> str | None:
+    """Name of the one subsystem that overrides the makeup inlet in a piece, or ``None``.
+
+    Every subsystem's ``step`` receives the same mains temperature, so the
+    overrides of two subsystems describe two devices each heating the mains,
+    not one after the other; keeping either would drop the other's heat from
+    the tank balance while its electricity and exergy stay in the ledgers.
+    Only one inlet override per piece is therefore supported.
+
+    Raises
+    ------
+    ValueError
+        If two or more subsystems return a non-``None``
+        ``T_tank_w_in_override_K`` for the same piece.
+    """
+    owners = [name for name, s in sub_states.items() if s.get("T_tank_w_in_override_K") is not None]
+    if len(owners) > 1:
+        raise ValueError(
+            f"subsystems {owners} all override the makeup inlet temperature (T_tank_w_in_override_K) in "
+            "the same piece; only one device may heat the makeup line, because each receives the mains "
+            "temperature and the others' heat would be lost from the tank balance"
+        )
+    return owners[0] if owners else None
 
 
 @dataclass(frozen=True)
