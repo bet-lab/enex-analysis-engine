@@ -351,12 +351,12 @@ def _radiation_entropy(area: float, emissivity: float, t_kelvin: float, t0_kelvi
 def test_incoming_room_surface_radiation_entropy_at_the_defaults_by_hand():
     """Default panel: A = 2*0.8*1.0 = 1.6 m2, eps = 1 * 1, T_mr = 288.15 K, T0 = 273.15 K.
 
-    4/3 * 1.6 * 5.67e-8 * (288.15**3 - 273.15**3) = 4/3 * 9.072e-8 * 3.544e6 = 0.4287 W/K.  A coefficient of 1.32
+    4/3 * 1.6 * 5.67e-8 * (288.15**3 - 273.15**3) = 4/3 * 9.072e-8 * 3.5453e6 = 0.4288 W/K.  A coefficient of 1.32
     or 1.334 instead of 4/3 moves it by 1 % or 0.05 %, far above the 1e-12 allowed here.
     """
     heater = _heater()
     by_hand = 4.0 / 3.0 * 1.6 * 5.67e-8 * (288.15**3 - 273.15**3)
-    assert by_hand == pytest.approx(0.4287, abs=1e-4)  # sanity of the hand value
+    assert by_hand == pytest.approx(0.4288, abs=1e-4)  # sanity of the hand value
     assert heater.S_rad_rs == pytest.approx(by_hand, rel=1e-12)
     assert heater.S_rad_rs_list[-1] == pytest.approx(by_hand, rel=1e-12)
     assert heater.S_rad_rs == pytest.approx(_radiation_entropy(1.6, 1.0, 288.15, 273.15), rel=1e-12)
