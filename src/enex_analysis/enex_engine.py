@@ -565,6 +565,24 @@ _ASHP_RESULT_FORMULAS = {
 }
 
 
+def _system_cop(hp):
+    """``Q_r_int / (E_fan_int + E_fan_ext + E_cmp)``, or a named error when the three powers are all 0 W.
+
+    A load whose compressor power ``Q_r_int / COP`` and fan powers lie below the smallest float64 (a 1e-305 W cooling
+    load at a COP of 1.6e20, a 5e-324 W heating load) leaves no electric input to divide by.  The sum is otherwise
+    the expression the system COP always had.
+    """
+    supplied = hp.E_fan_int + hp.E_fan_ext + hp.E_cmp
+    if supplied == 0:
+        raise ValueError(
+            f"{type(hp).__name__}: COP_sys = Q_r_int / (E_fan_int + E_fan_ext + E_cmp) has a zero denominator: the "
+            f"electric inputs E_cmp = Q_r_int / COP = {hp.E_cmp!r} W, E_fan_int = {hp.E_fan_int!r} W and "
+            f"E_fan_ext = {hp.E_fan_ext!r} W are below the smallest float64 for Q_r_int = {hp.Q_r_int!r} W "
+            f"(COP = {hp.COP!r})"
+        )
+    return hp.Q_r_int / supplied
+
+
 def _require_finite_results(hp, results):
     """Raise :class:`ValueError` naming the first of ``results`` (name to value, in computing order) that is not finite.
 
@@ -754,7 +772,7 @@ class AirSourceHeatPump_cooling:
         self.E_tot = self.E_fan_int + self.E_cmp + self.E_fan_ext  # total electric input [W]
 
         # System COP
-        self.COP_sys = self.Q_r_int / (self.E_fan_int + self.E_fan_ext + self.E_cmp)
+        self.COP_sys = _system_cop(self)
 
         # exergy result
         self.X_r_int = -self.Q_r_int * (1 - self.T0_K / self.T_r_int_K)
@@ -840,7 +858,7 @@ class AirSourceHeatPump_heating:
         self.E_tot = self.E_fan_int + self.E_cmp + self.E_fan_ext  # total electric input [W]
 
         # System COP
-        self.COP_sys = self.Q_r_int / (self.E_fan_int + self.E_fan_ext + self.E_cmp)
+        self.COP_sys = _system_cop(self)
 
         # exergy result
         self.X_r_int = self.Q_r_int * (1 - self.T0_K / self.T_r_int_K)

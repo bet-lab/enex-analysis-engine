@@ -972,6 +972,35 @@ def test_an_exergy_result_that_is_not_finite_is_named_before_the_run_succeeds(mo
         assert not hasattr(model, name), name
 
 
+_TINY_LIFT = {"T_a_room": 2e-20, "dT_r_int": 1e-20, "dT_a_int": 5e-21, "T0": 1e-20, "dT_r_ext": 1e-20}
+
+
+@pytest.mark.parametrize(
+    ("cls", "inputs", "cop"),
+    [
+        (AirSourceHeatPump_cooling, {"COP_ref": 1e20, "Q_r_int": 1e-305}, "COP = 1.5929654645087293e+20"),
+        (AirSourceHeatPump_heating, {"COP_ref": 1e10, "Q_r_int": 5e-324}, "COP = 3.76760166"),
+    ],
+    ids=["cooling", "heating"],
+)
+def test_a_system_cop_whose_electric_input_underflows_is_named(cls, inputs, cop):
+    """A 1e-305 W cooling load at a 1e-20 K lift (COP 1.6e20), or a 5e-324 W heating load, needs compressor and fan
+    powers below the smallest float64: all three are 0 W and ``COP_sys`` raised a bare ``ZeroDivisionError``.  The
+    system COP is named with the three powers, and the run publishes no exergy term."""
+    model = _model(cls, _TINY_LIFT | {"dT_a_ext": 5e-21} | inputs)
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            f"{cls.__name__}: COP_sys = Q_r_int / (E_fan_int + E_fan_ext + E_cmp) has a zero denominator: the "
+            "electric inputs E_cmp = Q_r_int / COP = 0.0 W, E_fan_int = 0.0 W and E_fan_ext = 0.0 W are below the "
+            f"smallest float64 for Q_r_int = {inputs['Q_r_int']!r} W ({cop})"
+        ),
+    ):
+        model.system_update()
+    for name in ("COP_sys", "X_r_int", "X_eff", "exergy_balance"):
+        assert not hasattr(model, name), name
+
+
 def test_every_float_result_of_a_run_is_checked_before_it_succeeds():
     """A float output added later must be added to the checked results as well."""
     from enex_analysis.enex_engine import _ASHP_RESULT_FORMULAS, _ASHP_RUN_OUTPUTS
