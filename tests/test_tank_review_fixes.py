@@ -213,13 +213,17 @@ def test_preheat_idle_when_mains_meets_target(T_sup):
 
 
 def test_valve_draws_tank_water_when_tank_is_colder_than_target():
-    """A tank below the target delivers tank water only; mass and energy still close."""
+    """A tank below the target (mains colder still) delivers tank water only; mass and energy still close.
+
+    (With the mains at the target the valve draws mains water only, see
+    ``test_tank_review_r3.py::test_mains_at_target_supplies_the_service_alone``.)
+    """
     model = ElectricBoiler(**{**BASE, "heater_capacity": 0.0})
-    r = one_step(model, T_init=20.0, T_sup=40.0)
+    r = one_step(model, T_init=20.0, T_sup=15.0)
     assert r["dV_tank_w_out [m3/s]"] == pytest.approx(r["dV_mix_w_out_req [m3/s]"])
     assert r["dV_mix_sup_w_in [m3/s]"] == 0.0
     assert r["T_mix_w_out [°C]"] == r["T_tank_w [°C]"]
-    assert 20.0 < r["T_tank_w [°C]"] < 40.0
+    assert 15.0 < r["T_tank_w [°C]"] < 20.0
     expected_unmet = RHO_C * r["dV_mix_w_out_req [m3/s]"] * (40.0 - r["T_tank_w [°C]"])
     assert r["Q_mix_w_out_unmet [W]"] == pytest.approx(expected_unmet, rel=1e-9)
     assert_closed(r.to_frame().T.infer_objects(), model)

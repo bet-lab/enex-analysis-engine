@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from tank_checks import RHO_C
-from test_tank_review_fixes import one_step
+from test_tank_review_fixes import one_step, preheat
 from test_tank_review_r2 import SPLIT_RUN, _Column, _Exergy, _Rule, preheat_system_residual
 from test_tank_solar_pv import BASE, assert_closed, pv_model
 
@@ -284,3 +284,50 @@ def test_ratio_of_a_split_row_is_never_an_average_of_piece_ratios():
 def test_steps_from_pieces_needs_a_step_width():
     with pytest.raises(ValueError, match="dt_s"):
         ElectricBoiler(**BASE).steps_from_pieces(pd.DataFrame({"step [-]": [0]}))
+
+
+# ------------------------------------------- T4 valve at a hot cold port
+
+TARGET_K = 313.15
+
+
+@pytest.mark.parametrize("T_cold", [TARGET_K - 1.0, TARGET_K, TARGET_K + 1.0])
+def test_valve_fraction_is_continuous_in_the_tank_temperature(T_cold):
+    """The hot fraction jumped from 1 to 0 as the tank crossed a mains at the target."""
+    T = np.linspace(TARGET_K - 25.0, TARGET_K + 25.0, 200001)
+    f = np.array([dc.valve_hot_fraction(t, T_cold, TARGET_K) for t in T])
+    assert ((f >= 0) & (f <= 1)).all()
+    assert np.abs(np.diff(f)).max() < 2e-3
+    if T_cold >= TARGET_K:
+        assert (f == 0).all()
+    else:
+        assert (f[T <= TARGET_K] == 1).all()
+
+
+@pytest.mark.parametrize("pre", [False, True], ids=["electric", "preheat"])
+@pytest.mark.parametrize("T_init", [20.0, 35.0, 39.0, 40.0, 41.0])
+def test_mains_at_target_supplies_the_service_alone(pre, T_init):
+    """With 40 °C mains a 20 °C tank used to deliver 21.5 °C water (and unmet heat) the mains alone meets."""
+    model = preheat(dV_stc_w=1e-4, preheat_end_hour=24) if pre else ElectricBoiler(**BASE)
+    r = one_step(model, T_init=T_init, dt=120, T_sup=40.0)
+    assert r["dV_tank_w_out [m3/s]"] == 0.0
+    assert r["dV_mix_sup_w_in [m3/s]"] == r["dV_mix_w_out [m3/s]"] == r["dV_mix_w_out_req [m3/s]"] > 0
+    assert r["T_mix_w_out [°C]"] == 40.0
+    assert r["Q_mix_w_out_unmet [W]"] == 0.0
+    assert_closed(r.to_frame().T.infer_objects(), model)
+
+
+@pytest.mark.parametrize("dt", [60, 120, 3600])
+@pytest.mark.parametrize("T_init", [39.4, 39.5, 39.6])
+@pytest.mark.parametrize("T_sup", [39.99, 40.0])
+def test_tank_crossing_the_target_has_a_root_at_every_step(dt, T_init, T_sup):
+    """dt 120 and 3,600 s stopped with a 63,400 J residual at 313.15 K; the residual check stays."""
+    n = HOUR // dt
+    model = preheat(dV_stc_w=1e-4, preheat_end_hour=24)
+    df = model.analyze_dynamic(
+        HOUR, dt, T_init, [("00:00", "00:02", 1.0)], [20.0] * n, I_DN_schedule=[800.0] * n, T_sup_w_schedule=[T_sup] * n
+    )
+    assert df["solver_converged [-]"].all()
+    assert_closed(df, model)
+    served = (df["dV_mix_w_out [m3/s]"] * df["dt [s]"]).sum()
+    assert served == pytest.approx(120.0 * 1e-4, rel=1e-12)

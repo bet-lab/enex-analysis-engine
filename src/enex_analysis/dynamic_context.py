@@ -828,21 +828,30 @@ class TankStepState:
 
 
 def valve_hot_fraction(T_hot_K: float, T_cold_K: float, T_target_K: float) -> float:
-    """Hot-water fraction of an ideal thermostatic three-way mixing valve, clipped to [0, 1].
+    """Hot-water fraction of an ideal thermostatic three-way mixing valve, in [0, 1].
 
-    The hot port is the tank, the cold port the mains.  The valve mixes to the
-    target ``(T_target − T_cold)/(T_hot − T_cold)``; when even pure tank water
-    cannot reach the target the hot port opens fully (fraction 1) and the
-    service water leaves at the tank temperature, below target (the shortfall
-    is reported as unmet heat).  A tank at or below the mains (including a
-    mains at or above the target with a cold tank) therefore delivers tank
-    water only, and a mains already at the target with a hotter tank
-    delivers mains water only (fraction 0, no makeup).
+    The hot port is the tank, the cold port the mains.
+
+    * Cold port at or above the target: the mains alone meets it, so the
+      valve draws no tank water (fraction 0) and delivers the mains.
+    * Otherwise the valve mixes to the target, ``(T_target − T_cold)/(T_hot
+      − T_cold)`` clipped to [0, 1]; a tank that cannot reach the target
+      (including one at or below the mains) opens the hot port fully
+      (fraction 1) and the service water leaves at the tank temperature,
+      below target (the shortfall is reported as unmet heat).
+
+    The fraction is continuous in ``T_hot_K``: below the target it is 1 up to
+    ``T_hot = T_target``, where the mixing ratio is 1, and with a cold port
+    at or above the target it does not depend on the tank.  A tank crossing
+    the target within a step therefore leaves the tank balance continuous
+    in the end temperature, which the root finder of the step relies on.
     """
+    if T_cold_K >= T_target_K:
+        return 0.0
     den = T_hot_K - T_cold_K
-    if den <= 1e-9:
+    if den <= 0.0:
         return 1.0
-    return min(1.0, max(0.0, (T_target_K - T_cold_K) / den))
+    return min(1.0, (T_target_K - T_cold_K) / den)
 
 
 def _evaluate(value: Any, T_K: float, dV_in: float) -> float:
