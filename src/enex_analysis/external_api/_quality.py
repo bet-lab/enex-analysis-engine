@@ -8,6 +8,7 @@ reconstructed so a caller can exclude them.
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import os
 import re
 import tempfile
@@ -112,6 +113,86 @@ def _row_text(raw, compact: bool) -> tuple[pd.Series, np.ndarray, str]:
     return matches.map(_iso_text), has_offset, TIME_FORMS
 
 
+# The ISO 8601 text :func:`_row_text` produces, split into its parts for the range check.
+_ISO_PARTS = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?")
+# The nanosecond range of pandas (Timestamp.min and Timestamp.max), as integers since the epoch (UTC).
+_NS_LOW = int(pd.Timestamp.min.value)
+_NS_HIGH = int(pd.Timestamp.max.value)
+_SECOND_NS = 1_000_000_000
+_EPOCH_ORDINAL = dt.date(1970, 1, 1).toordinal()
+# Far enough inside the range that a UTC offset (less than a day) cannot cross it.
+_EDGE_MARGIN_NS = 2 * 86_400 * _SECOND_NS
+
+
+@functools.lru_cache(maxsize=8)
+def _edge_offsets(timezone: str) -> tuple[int, int]:
+    """Return the UTC offset (ns) pandas itself applies in ``timezone`` near the low and the high end of its range.
+
+    Read from pandas two days inside each end, so it is the offset pandas
+    uses there (pandas 2 with pytz gives Seoul's local mean time as
+    +08:28, pandas 3 with zoneinfo as +08:27:52). Assumes no offset change
+    in the last two days at either end, true of ``Asia/Seoul``.
+    """
+    low, high = (
+        pd.Timestamp(value, tz="UTC").tz_convert(timezone).utcoffset()
+        for value in (_NS_LOW + _EDGE_MARGIN_NS, _NS_HIGH - _EDGE_MARGIN_NS)
+    )
+    return int(pd.Timedelta(low).value), int(pd.Timedelta(high).value)
+
+
+def _wall_and_offset(text: str) -> tuple[int, int | None] | None:
+    """Return the written wall-clock time (ns since the epoch) and the UTC offset (ns, ``None`` without one).
+
+    Exact Python integers from the matched parts, no pandas conversion.
+    ``None`` when ``text`` is not ISO text of :func:`_row_text` or the
+    calendar date does not exist (the parser refuses those itself). Pure.
+    """
+    match = _ISO_PARTS.fullmatch(text)
+    if match is None:
+        return None
+    year, month, day, hour, minute, second, fraction, offset = match.groups()
+    try:
+        days = dt.date(int(year), int(month), int(day)).toordinal() - _EPOCH_ORDINAL
+    except ValueError:
+        return None
+    seconds = ((days * 24 + int(hour)) * 60 + int(minute)) * 60 + int(second or 0)
+    wall = seconds * _SECOND_NS + int((fraction or "").ljust(9, "0"))
+    if offset is None:
+        return wall, None
+    if offset == "Z":
+        return wall, 0
+    digits = offset[1:].replace(":", "")
+    minutes = int(digits[:2]) * 60 + int(digits[2:])
+    return wall, (-1 if offset[0] == "-" else 1) * minutes * 60 * _SECOND_NS
+
+
+def _representable(iso: pd.Series, timezone: str) -> np.ndarray:
+    """Return ``True`` for each row whose time pandas can hold exactly, ``False`` for one outside its range.
+
+    A row is representable when the time as written, its UTC instant and its
+    wall-clock time in ``timezone`` all lie in the nanosecond range of
+    pandas (1677-09-21 00:12:43.145224193 to 2262-04-11 23:47:16.854775807,
+    as integers since the epoch). Computed with exact integers from the
+    date, clock and offset before any pandas conversion, because pandas 2
+    wraps an instant that leaves the range during the UTC conversion (to
+    1677) and pandas 3 raises ``OutOfBoundsDatetime`` without a row. Text
+    that is not a valid time is left to the parser (``True``). Pure.
+    """
+    low_offset, high_offset = _edge_offsets(timezone)
+
+    def inside(text: str) -> bool:
+        parts = _wall_and_offset(text) if text else None
+        if parts is None:
+            return True
+        wall, offset = parts
+        utc = wall - (offset if offset is not None else (low_offset if wall < 0 else high_offset))
+        local = utc + (low_offset if utc < 0 else high_offset)
+        return all(_NS_LOW <= value <= _NS_HIGH for value in (wall, utc, local))
+
+    result: np.ndarray = np.fromiter((inside(text) for text in iso), dtype=bool, count=len(iso))
+    return result
+
+
 def _nanoseconds(parsed) -> pd.DatetimeIndex:
     """Return parsed times in nanoseconds, with ``NaT`` for a time outside the nanosecond range."""
     index = pd.DatetimeIndex(parsed)
@@ -130,8 +211,11 @@ def _place_rows(iso: pd.Series, has_offset: np.ndarray, timezone: str):
     ``DatetimeIndex`` with ``NaT`` where a row could not be read or placed;
     ``unread`` marks the rows without a readable time; ``naive`` holds the
     wall-clock time of each row without an offset (``NaT`` elsewhere), so the
-    local times that cannot be placed can be named. Pure.
+    local times that cannot be placed can be named. A time outside the
+    nanosecond range of pandas, in UTC or in ``timezone``
+    (:func:`_representable`), is unread before pandas converts it. Pure.
     """
+    iso = iso.where(_representable(iso, timezone), "")
     aware = _nanoseconds(pd.to_datetime(iso.where(has_offset, ""), utc=True, format="ISO8601", errors="coerce"))
     naive = _nanoseconds(pd.to_datetime(iso.where(~has_offset, ""), format="ISO8601", errors="coerce"))
     local = naive.tz_localize(timezone, ambiguous="NaT", nonexistent="NaT")
@@ -178,11 +262,12 @@ def to_local_index(raw, timezone: str, compact: bool = False) -> pd.DatetimeInde
     ------
     ValueError
         If a time is missing (``None``, NaN, blank), is not a full date and
-        time (a clock alone, a date alone, a bare hour) or cannot be parsed
+        time (a clock alone, a date alone, a bare hour), cannot be parsed, or
+        lies outside the nanosecond range of pandas in UTC or in ``timezone``
         (the message names the row positions, not the text), the column mixes
         times with and without an offset, or a local time does not exist or is
         ambiguous in ``timezone`` (the 1987–1988 Korean daylight-saving
-        changes; the message names those times). No row is dropped, no date or
+        changes; the message names the row positions with those times). No row is dropped, no date or
         clock is supplied, and no guess is made about which offset was meant.
     """
     iso, has_offset, forms = _row_text(raw, compact)
@@ -191,16 +276,18 @@ def to_local_index(raw, timezone: str, compact: bool = False) -> pd.DatetimeInde
     if len(unread_rows):
         raise ValueError(
             f"Measurement times are missing or cannot be read at {_rows_named(unread_rows)} (0-based positions in "
-            f"the response); each needs a full date and time, {forms}; no row is dropped."
+            f"the response); each needs a full date and time, {forms}, inside the nanosecond range of pandas "
+            "(1677-09-21 to 2262-04-11, in UTC and in local time); no row is dropped."
         )
     if has_offset.any() and not has_offset.all():
         raise ValueError("Measurement times mix values with and without a UTC offset; cannot place them in time.")
-    unplaceable = naive[instants.isna() & naive.notna()]
+    unplaceable = np.flatnonzero(instants.isna() & naive.notna())
     if len(unplaceable):
-        shown = ", ".join(str(t) for t in unplaceable[:5])
+        shown = ", ".join(f"row {i} ({naive[i]})" for i in unplaceable[:5])
         raise ValueError(
-            f"Local times that do not exist or are ambiguous in {timezone} (daylight-saving change): {shown}"
+            f"Local times that do not exist or are ambiguous in {timezone} (daylight-saving change) at {shown}"
             + (f" and {len(unplaceable) - 5} more" if len(unplaceable) > 5 else "")
+            + " (0-based positions in the response, with the local time of each); no row is dropped."
         )
     return instants
 
@@ -395,11 +482,14 @@ def interpolate_limited(series: pd.Series, max_gap_hours: float) -> tuple[pd.Ser
     (values, filled)
         ``values`` is a copy of ``series`` with the bridgeable gaps filled;
         ``filled`` is a boolean series, ``True`` where a value was
-        reconstructed. A filled value is ``(1 - w) * left + w * right``
-        with ``w = (t - t_left) / (t_right - t_left)``, both differences
-        exact ``Timedelta`` values of the gap's own neighbours (no other row
-        changes ``w``), and ``0 < w < 1``, so it lies between the two finite observations
-        and is itself finite (the midpoint of -1e308 and 1e308 is 0, not
+        reconstructed. A filled value is ``w_left * left + w_right * right``
+        with ``w_left = (t_right - t) / (t_right - t_left)`` and
+        ``w_right = (t - t_left) / (t_right - t_left)``: each weight is its
+        own integer distance (in the index's unit, of the gap's own
+        neighbours; no other row changes it) over the span, so the small
+        weight at either end of a long gap keeps its full relative precision
+        (``1 - w`` would lose it). It lies between the two finite observations
+        (up to rounding) and is normally finite (the midpoint of -1e308 and 1e308 is 0, not
         the ``inf`` that ``right - left`` would give). A reconstructed
         value that is not finite (a caller passed an ``inf`` observation;
         the loaders never do) is left missing and not flagged as filled.
@@ -437,22 +527,24 @@ def interpolate_limited(series: pd.Series, max_gap_hours: float) -> tuple[pd.Ser
             span = observed_at[right[inside]] - observed_at[right[inside] - 1]
             bridge[inside] = np.asarray(span <= limit, dtype=bool)
 
-    # Interpolation weights: w = (missing - left) / (right - left), both differences taken
-    # between the neighbouring times as exact Timedeltas (integers in the index's own unit)
-    # before they are divided, so no other row enters. Elapsed float hours since the first
-    # row would round distinct times together (0, 1 and 2 ns after a row five months
-    # earlier are the same double) and change the fill.
+    # Interpolation weights: each is its own distance over the span, the distances taken between
+    # the neighbouring times as exact integers in the index's own unit (no other row enters):
+    # w_left = (right - missing) / span, w_right = (missing - left) / span. Float hours since
+    # the first row would round distinct times together, and 1 - w_right would lose the small
+    # weight at the far end of a long gap (1 ns before the right end of 152 days is 1.0).
     observed_v = values.to_numpy()[~missing]
     before = np.clip(right - 1, 0, len(observed_at) - 1)
     after = np.clip(right, 0, len(observed_at) - 1)
-    elapsed = np.asarray((index[missing] - observed_at[before]).asi8, dtype=float)
-    span_t = np.asarray((observed_at[after] - observed_at[before]).asi8, dtype=float)
-    weight = np.divide(elapsed, span_t, out=np.zeros_like(elapsed), where=span_t > 0)
+    elapsed = (index[missing] - observed_at[before]).asi8
+    remaining = (observed_at[after] - index[missing]).asi8
+    span_t = np.asarray(elapsed + remaining, dtype=float)
+    weight_left = np.divide(remaining.astype(float), span_t, out=np.zeros_like(span_t), where=span_t > 0)
+    weight_right = np.divide(elapsed.astype(float), span_t, out=np.zeros_like(span_t), where=span_t > 0)
 
     # Convex combination of the two bracketing observations: never forms their difference, so it
     # cannot overflow (numpy.interp computes ``right - left``, which is inf for -1e308 and 1e308).
     with np.errstate(over="ignore", invalid="ignore"):
-        reconstructed = (1.0 - weight) * observed_v[before] + weight * observed_v[after]
+        reconstructed = weight_left * observed_v[before] + weight_right * observed_v[after]
     # Bounded by the two observations, so finite; a value that is not (a rounding at the edge of
     # the float range) is left missing and unfilled rather than stored as inf.
     bridge &= np.isfinite(reconstructed)

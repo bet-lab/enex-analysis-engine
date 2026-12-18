@@ -449,13 +449,13 @@ def test_times_with_an_offset_are_converted_not_relabelled(kma_http, stamps):
 @pytest.mark.parametrize(
     ("day", "hour", "label"),
     [
-        ("1987-05-10", 2, "1987-05-10 02:00:00"),
-        ("1988-05-08", 2, "1988-05-08 02:00:00"),
-        ("1988-10-09", 2, "1988-10-09 02:00:00"),
+        ("1987-05-10", 2, r"row 1 \(1987-05-10 02:00:00\)"),
+        ("1988-05-08", 2, r"row 1 \(1988-05-08 02:00:00\)"),
+        ("1988-10-09", 2, r"row 1 \(1988-10-09 02:00:00\)"),
     ],
 )
 def test_local_time_at_a_dst_change_is_named_not_guessed(nier_http, tmp_path, day, hour, label):
-    """A wall-clock time that does not exist or occurs twice in Asia/Seoul raises a ValueError naming it."""
+    """A wall-clock time that does not exist or occurs twice in Asia/Seoul raises a ValueError naming its row and it."""
     nier_http(
         [
             nier_page(
@@ -489,7 +489,7 @@ def test_slash_dates_are_normalized_for_the_cache_and_the_request(kma_http, nier
     http = kma_http([kma_page([kma_item(0, 0.0, 0), kma_item(1, 1.0, 0)])])
     kma_loader.get_kma_weather_data("2024/01/01", "2024/01/02")
     assert (http.calls[0]["params"]["startDt"], http.calls[0]["params"]["endDt"]) == ("20240101", "20240102")
-    assert [p.name for p in tmp_path.glob("kma_*")] == ["kma_v8_108_2024-01-01_2024-01-02_gap3.0_nopos.csv"]
+    assert [p.name for p in tmp_path.glob("kma_*")] == ["kma_v9_108_2024-01-01_2024-01-02_gap3.0_nopos.csv"]
     kma_loader.get_kma_weather_data("2024-01-01", "20240102")
     assert len(http.calls) == 1
 
@@ -497,7 +497,7 @@ def test_slash_dates_are_normalized_for_the_cache_and_the_request(kma_http, nier
     nier_loader.get_nier_water_temp("2024/01/01", "2024/01/02")
     params = http_n.calls[0]["params"]
     assert (params["startDate"], params["endDate"]) == ("20240101000000", "20240102235959")
-    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v10_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
+    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v11_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
 
 
 def test_unparseable_date_is_a_value_error(kma_http):
@@ -1774,9 +1774,10 @@ def test_one_row_pages_stop_at_the_first_repeated_time(loader, tmp_path, hours, 
     [
         ("11:00", r"cannot be read at row {row}\b"),
         ("", r"cannot be read at row {row}\b"),
-        ("1987-05-10 02:30", r"1987-05-10 02:30"),
+        ("1987-05-10 02:30", r"at row {row} \(1987-05-10 02:30:00\) \(0-based"),
+        ("1987-10-11 02:00", r"at row {row} \(1987-10-11 02:00:00\) \(0-based"),
     ],
-    ids=["clock-only", "blank", "nonexistent-local-time"],
+    ids=["clock-only", "blank", "nonexistent-local-time", "ambiguous-local-time"],
 )
 @pytest.mark.parametrize("readable_first", [False, True], ids=["first-page", "second-page"])
 def test_paging_stops_at_the_first_page_with_a_time_that_cannot_be_read(
@@ -2000,6 +2001,178 @@ def test_paging_compares_instants_not_wall_clock_times_at_a_daylight_saving_chan
     assert len(http.calls) == 3
     expected = pd.DatetimeIndex(stamps, tz="UTC").tz_convert("Asia/Seoul")
     assert set(expected).issubset(set(df.index))
+
+
+# ------------------------------------------- 30-minute changes of the Seoul offset
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "shown"),
+    [
+        ("1961-08-09 23:00", "1961-08-10 01:00", "row 1 (1961-08-10T01:00:00+09:00)"),
+        ("1954-03-20 23:00", "1954-03-21 01:00", "row 1 (1954-03-21T01:00:00+08:30)"),
+    ],
+    ids=["1961-08-10", "1954-03-21"],
+)
+def test_kma_hour_across_a_30_minute_offset_change_is_refused_naming_the_row(kma_http, tmp_path, first, second, shown):
+    """Two local on-the-hour readings across a 30-minute change of the Seoul offset are refused, not trimmed.
+
+    23:00 and 01:00 are 90 (1961) or 150 (1954) minutes apart as instants. The
+    hourly grid is counted from the earliest reading, so 01:00 is not on it.
+    Before, the reindex dropped it: the answer was returned and cached (v8)
+    with 23:00 and a NaN half an hour off the local hour, and the 01:00
+    reading was lost.
+    """
+    pages = [kma_page([kma_row(first, "3")], total=2), kma_page([kma_row(second, "9")], total=2)]
+    http = kma_http(pages, strict=True)
+    with pytest.raises(
+        ValueError, match=rf"not a whole number of hours after the earliest one .* at {re.escape(shown)}"
+    ):
+        kma_loader.get_kma_weather_data(first[:10], second[:10])
+    assert len(http.calls) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def kma_row(stamp: str, ta: str) -> dict:
+    """Build one KMA row at ``stamp`` with temperature ``ta`` and a zero irradiance."""
+    return {"tm": stamp, "ta": ta, "icsr": "0"}
+
+
+@pytest.mark.parametrize(
+    ("day", "hours", "instants"),
+    [
+        ("2024-01-01", ["00:00", "01:00", "03:00"], ["2023-12-31T15:00Z", "16:00Z", "17:00Z", "18:00Z"]),
+        ("1987-05-10", ["00:00", "01:00", "03:00"], ["1987-05-09T15:00Z", "16:00Z", "17:00Z"]),
+        ("1987-10-11", ["00:00", "01:00", "03:00"], ["1987-10-10T14:00Z", "15:00Z", "16:00Z", "17:00Z", "18:00Z"]),
+    ],
+    ids=["ordinary-day", "1987-dst-start", "1987-dst-end"],
+)
+def test_kma_hours_on_an_ordinary_day_and_across_the_one_hour_dst_changes_still_load(kma_http, day, hours, instants):
+    """Whole-hour shifts keep every reading on the grid: the hours load, with the absent ones as missing rows."""
+    kma_http([kma_page([kma_row(f"{day} {hour}", str(i + 1)) for i, hour in enumerate(hours)])])
+    df = kma_loader.get_kma_weather_data(day, day)
+    first = pd.Timestamp(instants[0])
+    expected = [first + pd.Timedelta(hours=i) for i in range(len(instants))]
+    assert list(df.index.tz_convert("UTC")) == expected
+    assert df["T0_K"].notna().sum() == len(df)
+    assert df["T0_missing"].sum() == len(instants) - len(hours)
+
+
+def test_kma_v8_and_nier_v10_caches_are_not_reused(kma_http, nier_http, tmp_path):
+    """KMA v8 files may have lost a reading at a 30-minute offset change, NIER v10 files may hold a wrapped date."""
+    (tmp_path / "kma_v8_108_2024-01-01_2024-01-01_gap3.0_nopos.csv").write_text(
+        "datetime,T0_K,ghi,T0_missing,T0_filled,ghi_missing,ghi_night_assumed\n"
+        "2024-01-01 00:00:00+09:00,276.15,0.0,False,False,False,False\n"
+    )
+    (tmp_path / "nier_v10_S04005_2024-01-01_2024-01-01_gap3.0.csv").write_text(
+        "datetime,Ts_C,Ts_K,Ts_missing,Ts_filled\n2024-01-01 00:00:00+09:00,1.0,274.15,False,False\n"
+    )
+    http = kma_http([kma_page([kma_item(h, h + 10.0, 0) for h in range(3)])])
+    kma = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    http_n = nier_http([nier_page([nier_item(h, h + 10.0) for h in range(3)])])
+    nier = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert len(http.calls) == len(http_n.calls) == 1
+    assert kma["T0_K"].tolist() == pytest.approx([283.15, 284.15, 285.15])
+    assert nier["Ts_C"].tolist() == [10.0, 11.0, 12.0]
+
+
+# --------------------------------------------- times outside the nanosecond range
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        "2262-04-11 23:06:33.709551616-09:00",
+        "2262-04-11 23:00-09:00",
+        "2262-04-11 23:00Z",
+        "1677-09-21 01:00",
+        "1677-09-21 01:00+09:00",
+    ],
+    ids=["utc-past-the-end-by-ns", "utc-past-the-end", "seoul-past-the-end", "local-before-the-start", "utc-before"],
+)
+def test_time_outside_the_nanosecond_range_is_an_unreadable_row_on_both_pandas(service, tmp_path, stamp):
+    """A time whose UTC instant or Seoul wall clock leaves the pandas range is refused naming row 0, never wrapped.
+
+    Before, pandas 2.2.3 wrapped ``2262-04-11 23:06:33.709551616-09:00``
+    (and, for NIER, ``2262-04-11 23:00-09:00``) to 1677-09-21 17:00+08:28 in
+    the UTC conversion; the range check after it passed, and the reading was
+    returned and cached under 1677. ``2262-04-11 23:00Z`` and
+    ``1677-09-21 01:00`` raised ``OutOfBoundsDatetime`` without a row on
+    pandas 3. The range is now checked with integers before any conversion.
+    """
+    name, load, page, install = service
+    http = install([page(time_rows(name, [stamp]), total=1)], strict=True)
+    with pytest.raises(ValueError, match=r"cannot be read at row 0 \(0-based.*nanosecond range") as caught:
+        load("1677-09-21", "1677-09-21")
+    assert type(caught.value) is ValueError
+    assert len(http.calls) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("stamp", ["1677-09-22 00:00", "2262-04-10 00:00", "2262-04-11 08:00+09:00"])
+def test_times_inside_the_nanosecond_range_near_its_ends_still_load(service, stamp):
+    """The range check refuses only what pandas cannot hold: a day inside either end loads and caches."""
+    name, load, page, install = service
+    install([page(time_rows(name, [stamp]))])
+    fresh = load(stamp[:10], stamp[:10])
+    cached = load(stamp[:10], stamp[:10])
+    assert len(fresh) == 1
+    written = pd.Timestamp(stamp)
+    assert fresh.index[0] == (written if written.tz is not None else written.tz_localize("Asia/Seoul"))
+    assert_same_frame(cached, fresh)
+
+
+# ----------------------------------------- weights at the far end of a long gap
+
+
+@pytest.mark.parametrize(
+    ("days", "left"),
+    [(152, 13_132_800_000_000_000), (1, 86_400_000_000_000)],
+    ids=["152-days", "24-hours"],
+)
+def test_fill_one_nanosecond_before_the_right_end_of_a_long_gap_keeps_the_small_weight(nier_http, days, left):
+    """Between ``left`` and 0, a fill 1 ns before the right end is ``left * 1 ns / span`` = 1.0, not 0.0 or 0.9976.
+
+    The left weight is 1 ns over the span, taken from its own integer
+    distance. Before, ``1 - w`` lost it: the 152-day case filled 0.0 and the
+    24-hour case 0.9976020010071807, flagged and cached.
+    """
+    import math
+    from fractions import Fraction
+
+    base = pd.Timestamp("2024-01-01")
+    end = base + pd.Timedelta(days=days)
+    middle = end - pd.Timedelta(1, "ns")
+    rows = [{"msrDate": str(t), "M38": v} for t, v in [(base, str(left)), (middle, None), (end, "0")]]
+    http = nier_http([nier_page(rows)], strict=True)
+    options = {"start_date": str(base.date()), "end_date": str(end.date()), "max_gap_hours": days * 24}
+    fresh = nier_loader.get_nier_water_temp(**options)
+    cached = nier_loader.get_nier_water_temp(**options)
+    exact = Fraction(left) * Fraction(1, (end - base).value)
+    assert abs(fresh["Ts_C"].iloc[1] - float(exact)) <= math.ulp(float(exact))
+    assert fresh["Ts_C"].iloc[1] == 1.0
+    assert fresh["Ts_filled"].tolist() == [False, True, False]
+    assert_same_frame(cached, fresh)
+    assert len(http.calls) == 1
+
+
+def test_fill_weights_stay_within_a_few_ulp_of_the_exact_value_on_ordinary_gaps():
+    """On hourly gaps of ordinary temperatures every fill is within 2 ulp (of the larger reading) of the exact value."""
+    import math
+    from fractions import Fraction
+
+    from enex_analysis.external_api._quality import interpolate_limited
+
+    rng = np.random.default_rng(20261218)
+    for _ in range(200):
+        span = int(rng.integers(2, 7))
+        left, right = (round(float(v), 1) for v in rng.uniform(-30, 40, 2))
+        index = pd.date_range("2024-01-01", periods=span + 1, freq="h", tz="Asia/Seoul")
+        values = pd.Series([left] + [np.nan] * (span - 1) + [right], index=index)
+        filled, _ = interpolate_limited(values, float(span))
+        for step in range(1, span):
+            exact = Fraction(left) * Fraction(span - step, span) + Fraction(right) * Fraction(step, span)
+            assert abs(filled.iloc[step] - float(exact)) <= 2 * math.ulp(max(abs(left), abs(right)))
 
 
 # ------------------------------------------------------------ cache written in UTC

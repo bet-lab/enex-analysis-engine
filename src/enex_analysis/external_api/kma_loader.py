@@ -53,7 +53,11 @@ CACHE_DIR = Path("00_data/.api_cache")
 # first row (a page served again in another order or number spelling, cached as complete),
 # an irradiance of inf from an overflowing unit conversion, an inf filled between extreme
 # temperatures, or only the first rows of an interrupted write; they are never read.
-CACHE_VERSION = "v8"
+# v9: files written by v8 may have lost a local on-the-hour reading where Seoul's offset changed
+# by 30 minutes (1954-03-21, 1961-08-10: off the hourly grid of the first row, dropped by the
+# reindex), hold a time wrapped from 2262 to 1677 by pandas 2's UTC conversion, or a fill whose
+# small weight at the far end of a long gap was lost to ``1 - w``; they are never read.
+CACHE_VERSION = "v9"
 # MJ/m² accumulated over one hour to mean W/m²: one factor, applied once, so a large finite
 # reading is not pushed through an intermediate in J/m² that overflows.
 MJ_PER_HOUR_TO_W = cu.MJ2J * cu.s2h
@@ -206,7 +210,10 @@ def build_kma_frame(
         :func:`~enex_analysis.external_api._quality.to_local_index`), a time
         is not on the hour (it would vanish from the hourly grid; the message
         names the row and the time with its fractional seconds), a time
-        occurs more than once (see
+        on the hour is not a whole number of hours after the earliest time
+        (the 30-minute Seoul offset changes of 1954-03-21 and 1961-08-10; it
+        would vanish from the grid too; the message names the row and its
+        local time), a time occurs more than once (see
         :func:`~enex_analysis.external_api._quality.require_unique_times`), or,
         with ``days``, a time lies outside the requested days.
 
@@ -235,9 +242,23 @@ def build_kma_frame(
             + " (0-based positions in the response); the hourly grid would drop them."
         )
     require_unique_times(stamps, "KMA")
+    # The grid is built on absolute (zone-aware) times from the earliest row, so a daylight-saving
+    # change never creates a non-existent or doubled hour. A local on-the-hour time that is not a
+    # whole number of hours after that row (Seoul moved by 30 minutes on 1954-03-21 and
+    # 1961-08-10) is not on the grid: the reindex would drop it, so the answer is refused.
+    since_first = stamps.asi8 - stamps.asi8.min()
+    off_hours = np.flatnonzero(since_first % 3_600_000_000_000 != 0)
+    if len(off_hours):
+        shown = ", ".join(f"row {i} ({stamps[i].isoformat()})" for i in off_hours[:5])
+        raise ValueError(
+            f"KMA hourly times are not a whole number of hours after the earliest one "
+            f"({stamps.min().isoformat()}) at {shown}"
+            + (f" and {len(off_hours) - 5} more" if len(off_hours) > 5 else "")
+            + " (0-based positions in the response, with the local time of each; the UTC offset of "
+            f"{TIMEZONE} changed by a fraction of an hour in between); the hourly grid would drop them, so nothing "
+            "is returned or cached."
+        )
     df = df.assign(_t=stamps).set_index("_t").sort_index()
-    # The grid is built on absolute (zone-aware) times, so a daylight-saving
-    # change never creates a non-existent or doubled hour.
     grid = pd.date_range(df.index.min(), df.index.max(), freq="h")
     df = df.reindex(grid)
 
@@ -311,9 +332,10 @@ def get_kma_weather_data(
     reuses another call's frame; caches written by earlier format versions,
     including v3 files that may hold over-bridged gaps, v4 files that may hold
     unchecked values, v6 files that may hold a repeated page, completed
-    times or rows outside the requested days, and v7 files that may hold
-    collapsed repeated times or ``inf``, are not reused) and may issue
-    HTTP requests. On a cache hit no key is needed and nothing is requested.
+    times or rows outside the requested days, v7 files that may hold
+    collapsed repeated times or ``inf``, and v8 files that may have lost a
+    reading at a 30-minute offset change or hold a wrapped date, are not
+    reused) and may issue HTTP requests. On a cache hit no key is needed and nothing is requested.
     The file is written to a temporary name and renamed when complete, so an
     interrupted write leaves no cache behind. Nothing is written when the
     answer is refused.

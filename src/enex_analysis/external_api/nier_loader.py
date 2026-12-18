@@ -59,7 +59,10 @@ CACHE_DIR = Path("00_data/.api_cache")
 # read as a missing reading and filled by interpolation, or a fill between sub-second times
 # weighted by float hours since the first row (2 instead of 5 between 2 and 8 one nanosecond
 # either side, after a row months earlier); they are never read.
-CACHE_VERSION = "v10"
+# v11: files written by v10 may hold a time wrapped from 2262 to 1677 by pandas 2's UTC
+# conversion, or a fill whose small weight at the far end of a long gap was lost to ``1 - w``
+# (1.0 where 0.0 belongs); they are never read.
+CACHE_VERSION = "v11"
 # The measurement-time layouts the service is known to use, as (fields, how they are read).
 # An answer must use exactly one of them; any other field (``updateTime``, ...) is ignored.
 TIME_SCHEMES: tuple[tuple[tuple[str, ...], str], ...] = (
@@ -396,7 +399,9 @@ def get_nier_water_temp(
     that may hold times read from ``updateTime``, merged temperature fields,
     collapsed repeated times or ``inf``, and v9 files that may hold a row
     without the temperature field filled by interpolation or a sub-second
-    fill weighted by an earlier row, are not reused) and may issue HTTP
+    fill weighted by an earlier row, and v10 files that may hold a wrapped
+    date or a fill that lost the small weight of a long gap, are not
+    reused) and may issue HTTP
     requests. On a cache hit no key is needed and nothing is requested. The
     file is written to a temporary name and renamed when complete, so an
     interrupted write leaves no cache behind. Nothing is written when the
