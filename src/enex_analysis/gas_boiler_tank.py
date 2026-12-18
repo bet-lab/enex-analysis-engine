@@ -55,7 +55,7 @@ class GasBoilerTank(StorageTankModel):
     eta_comb : float
         Combustion (fuel-to-water) efficiency in (0, 1].
     T_exh : float
-        Exhaust temperature [°C].
+        Exhaust temperature [°C]; finite and above 0 K.
     burner_capacity : float
         Heat delivered to the water when firing [W] (fuel input is
         ``burner_capacity / eta_comb``).  The burner may switch off within a
@@ -95,8 +95,9 @@ class GasBoilerTank(StorageTankModel):
     Raises
     ------
     ValueError
-        For an invalid efficiency, capacity, makeup policy, tank description
-        or ``stc_mode``.
+        For an invalid efficiency, capacity, makeup policy, tank description,
+        ``stc_mode``, or a temperature (exhaust, mains, service target,
+        thermostat bounds) that is not finite and above 0 K.
     """
 
     _progress_desc = "GasBoilerTank Simulating"
@@ -196,6 +197,7 @@ class GasBoilerTank(StorageTankModel):
 
         self.tank_properties()
         self.refill_policy()
+        self.validate_temperatures()
 
     # =============================================================
     # Steady snapshot
@@ -251,6 +253,16 @@ class GasBoilerTank(StorageTankModel):
     def _mains_K(self) -> tuple[float, float]:
         """Constructor mains temperature for bypass and makeup [K]."""
         return self.T_sup_w_K, self.T_tank_w_in_K
+
+    def _temperatures_K(self) -> dict[str, float]:
+        """Exhaust, mains, service target and thermostat bounds [K]."""
+        return {
+            "T_exh": cu.C2K(self.T_exh),
+            "T_sup_w": self.T_sup_w_K,
+            "T_mix_w_out": self.T_mix_w_out_K,
+            "T_tank_w_lower_bound": cu.C2K(self.T_tank_w_lower_bound),
+            "T_tank_w_upper_bound": cu.C2K(self.T_tank_w_upper_bound),
+        }
 
     def _control(self, ctx: StepContext, is_on_prev: bool) -> tuple[bool, float, float | None]:
         """Burner thermostat from the start-of-step temperature: ``(on, capacity, cutoff K)``.

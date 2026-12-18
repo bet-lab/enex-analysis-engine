@@ -59,7 +59,7 @@ class EB_PV_ESS(ElectricBoiler):
     eta_inv : float
         Inverter efficiency in (0, 1].
     T_inv_K : float
-        Inverter loss temperature [K].
+        Inverter loss temperature [K]; finite and above 0 K.
     **kwargs
         :class:`ElectricBoiler` parameters.
 
@@ -68,7 +68,8 @@ class EB_PV_ESS(ElectricBoiler):
     TypeError
         If ``pv`` is not a ``PhotovoltaicSystem``.
     ValueError
-        For an infeasible initial state of charge or inverter efficiency.
+        For an infeasible initial state of charge, inverter efficiency or
+        inverter temperature.
     """
 
     _progress_desc = "EB_PV_ESS Simulating"
@@ -93,12 +94,16 @@ class EB_PV_ESS(ElectricBoiler):
             raise ValueError(
                 f"ESS SOC_init ({ess.SOC_init}) must lie in [SOC_min, SOC_max] = [{ess.SOC_min}, {ess.SOC_max}]"
             )
-        super().__init__(**kwargs)
         self._pv = pv
         self._ess = ess
         self._eta_inv = eta_inv
         self._T_inv_K = T_inv_K
         self.pv = pv
+        super().__init__(**kwargs)
+
+    def _temperatures_K(self) -> dict[str, float]:
+        """Electric-boiler temperatures plus the inverter loss temperature [K]."""
+        return {**super()._temperatures_K(), "T_inv_K": self._T_inv_K}
 
     def _reset_run_state(self) -> None:
         """Restore the battery to its initial state of charge before a run."""

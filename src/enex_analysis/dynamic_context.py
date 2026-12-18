@@ -1538,7 +1538,33 @@ class StorageTankModel:
             level_min=self.tank_level_min,
         )
 
+    def validate_temperatures(self) -> None:
+        """Check the component temperatures of :meth:`_temperatures_K` and the thermostat band.
+
+        Called at construction and again before every run, so a temperature
+        changed after construction is checked too.
+
+        Raises
+        ------
+        ValueError
+            If a temperature is not finite or not above 0 K, or the lower
+            thermostat bound lies above the upper one.
+        """
+        for name, T_K in self._temperatures_K().items():
+            T_K = float(T_K)
+            if not (math.isfinite(T_K) and T_K > 0):
+                raise ValueError(f"{name} must be finite and above 0 K (-273.15 °C), got {T_K} K")
+        if not self.T_tank_w_lower_bound <= self.T_tank_w_upper_bound:
+            raise ValueError(
+                f"T_tank_w_lower_bound ({self.T_tank_w_lower_bound} °C) must not exceed "
+                f"T_tank_w_upper_bound ({self.T_tank_w_upper_bound} °C)"
+            )
+
     # -- hooks --------------------------------------------------------------
+
+    def _temperatures_K(self) -> dict[str, float]:
+        """Component temperatures [K] checked by :meth:`validate_temperatures` (subclass hook)."""
+        return {}
 
     def _control(self, ctx: StepContext, is_on_prev: bool) -> tuple[bool, float, float | None]:
         """Return ``(is_on, Q_capacity [W], T_cutoff_K)`` for the step (subclass hook)."""
@@ -1619,8 +1645,8 @@ class StorageTankModel:
         Raises
         ------
         ValueError
-            For invalid periods, schedules, initial states, or two subsystems
-            reporting the same result column.
+            For invalid periods, schedules, initial states or component
+            temperatures, or two subsystems reporting the same result column.
         RuntimeError
             If a step cannot be solved within tolerance.
         """
@@ -1632,6 +1658,7 @@ class StorageTankModel:
             )
         tank = self.tank_properties()
         policy = self.refill_policy()
+        self.validate_temperatures()
         if not tank.level_min <= tank_level_init <= 1.0:
             raise ValueError(f"tank_level_init must be in [{tank.level_min}, 1], got {tank_level_init}")
         if policy.tank_always_full and not policy.prevent_simultaneous_flow and tank_level_init != 1.0:

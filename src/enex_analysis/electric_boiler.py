@@ -83,7 +83,8 @@ class ElectricBoiler(StorageTankModel):
     ------
     ValueError
         For an inconsistent makeup policy, tank description or wall input,
-        or two subsystems of the same kind.
+        a temperature that is not finite and above 0 K (or a lower thermostat
+        bound above the upper one), or two subsystems of the same kind.
     """
 
     _progress_desc = "ElectricBoiler Simulating"
@@ -140,6 +141,7 @@ class ElectricBoiler(StorageTankModel):
         # Validate eagerly so that a bad configuration fails at construction.
         self.tank_properties()
         self.refill_policy()
+        self.validate_temperatures()
 
     @staticmethod
     def _wall_capacity(M_empty: float, C_empty: float, c_wall: float | None) -> float:
@@ -218,6 +220,16 @@ class ElectricBoiler(StorageTankModel):
     def _mains_K(self) -> tuple[float, float]:
         """Constructor mains temperatures ``(bypass, makeup)`` [K]."""
         return self.T_sup_w_K, self.T_tank_w_in_K
+
+    def _temperatures_K(self) -> dict[str, float]:
+        """Mains, makeup, service target and thermostat bounds [K]."""
+        return {
+            "T_sup_w_C": self.T_sup_w_K,
+            "T_tank_w_in_C": self.T_tank_w_in_K,
+            "T_mix_w_out_C": self.T_mix_w_out_K,
+            "T_tank_w_lower_bound_C": cu.C2K(self.T_tank_w_lower_bound),
+            "T_tank_w_upper_bound_C": cu.C2K(self.T_tank_w_upper_bound),
+        }
 
     def _control(self, ctx: StepContext, is_on_prev: bool) -> tuple[bool, float, float | None]:
         """Thermostat decision from the start-of-step tank temperature.
