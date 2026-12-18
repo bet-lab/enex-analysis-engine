@@ -2296,6 +2296,8 @@ def test_requested_day_outside_the_window_is_refused_before_any_request(service,
         ("2024-01-01", ["2262-04-11 14:47:16.854775808Z"], "row 0", 3.0),
         ("2024-01-01", ["2262-04-11 23:06:33.709551616-09:00"], "row 0", 3.0),
         ("2024-01-01", ["2024-01-01 00:00", "2300-01-01 00:00"], "row 1", 3.0),
+        ("2024-01-01", ["2024-01-01 12:00", "0000-01-01 00:00"], "row 1", 3.0),
+        ("2024-01-01", ["2024-01-01 12:00Z", "0000-01-01 00:00Z"], "row 1", 3.0),
     ],
     ids=[
         "1800-2000-2200-inf",
@@ -2310,6 +2312,8 @@ def test_requested_day_outside_the_window_is_refused_before_any_request(service,
         "1ns-past-seoul-pandas-max",
         "1ns-past-utc-pandas-max",
         "2300",
+        "year-zero-local",
+        "year-zero-utc",
     ],
 )
 def test_times_far_outside_the_window_are_refused_naming_the_rows(service, tmp_path, day, stamps, rows, gap):
@@ -2322,7 +2326,11 @@ def test_times_far_outside_the_window_are_refused_naming_the_rows(service, tmp_p
     (the difference overflowed), and the 1677 rows were read on pandas 3,
     wrapped or raised ``OverflowError``/``OutOfBoundsDatetime`` (KMA with a
     position). Every case is now a ``ValueError`` naming the field and rows,
-    with nothing cached.
+    with nothing cached. Year 0 (``0000-01-01 00:00``, with or without
+    ``Z``) is no calendar date, so the window check cannot split it; if it
+    were let through to pandas, pandas 3 would end in a bare
+    ``OutOfBoundsDatetime`` (a ``ValueError`` subclass) naming neither the
+    field nor the row, hence the exact type.
     """
     name, load, page, install = service
     items = time_rows(name, stamps)
