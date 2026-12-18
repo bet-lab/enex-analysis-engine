@@ -9,9 +9,7 @@ Provides:
 - ``_add_loop_advection_terms``: inject the implicit advection terms of a
   closed external loop into padded-N coefficient arrays.
 
-Off-diagonal conventions
-------------------------
-Both ``TDMA`` and ``solve_tridiagonal_with_entry`` accept exactly two layouts
+Off-diagonal conventions. Both ``TDMA`` and ``solve_tridiagonal_with_entry`` accept exactly two layouts
 for the lower diagonal ``a`` and the upper diagonal ``c`` of an N×N matrix
 ``A`` with main diagonal ``b``:
 

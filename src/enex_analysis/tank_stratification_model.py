@@ -6,11 +6,92 @@ The model uses effective thermal conductivity to account for both molecular cond
 and natural convection driven by buoyancy forces.
 """
 
+import math
+import numbers
+
 import numpy as np
 
-from .tdma import TDMA, _add_loop_advection_terms
+from .tdma import _add_loop_advection_terms, solve_tridiagonal_with_entry
 from .tmhp.constants import beta, c_w, g, k_w, mu_w, rho_w
 from .tmhp.heat_transfer import calc_UA_tank_arr
+
+
+def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
+    """Node-to-ambient conductance of a vertically layered cylindrical tank.
+
+    Every node receives the radial conductance of its own side-wall segment of
+    height ``H / N`` (inner film, steel shell, insulation and outer film in
+    series, from ``tmhp.heat_transfer.calc_UA_tank_arr``). The top node
+    (index 0) and the bottom node (index N-1) each add one flat end disc in
+    parallel; with ``N == 1`` the single node receives both discs.
+
+    An end disc is a plane wall in series: inner film and shell over the inner
+    disc area ``π r0²``; insulation and outer film over the outer disc area
+    ``π (r0 + x_shell + x_ins)²``.
+
+    Parameters
+    ----------
+    H : float
+        Tank inner height [m], > 0.
+    N : int
+        Number of layers, ≥ 1.
+    r0 : float
+        Inner radius [m], > 0.
+    x_shell, x_ins : float
+        Shell and insulation thickness [m], ≥ 0.
+    k_shell, k_ins : float
+        Shell and insulation conductivity [W/(m·K)], > 0.
+    h_w, h_o : float
+        Water-side and ambient-side film coefficients [W/(m²·K)], > 0.
+
+    Returns
+    -------
+    np.ndarray
+        Per-node UA [W/K], shape (N,). Its sum is the whole-tank UA (side over
+        the full height plus both end discs).
+
+    Raises
+    ------
+    ValueError
+        If ``N`` is not a positive integer or a dimension or coefficient is
+        out of range.
+    """
+    N = _validate_layer_count(N)
+    for name, value in (("H", H), ("r0", r0), ("k_shell", k_shell), ("k_ins", k_ins), ("h_w", h_w), ("h_o", h_o)):
+        if not (math.isfinite(value) and value > 0.0):
+            raise ValueError(f"{name} must be a positive finite number, got {value}")
+    for name, value in (("x_shell", x_shell), ("x_ins", x_ins)):
+        if not (math.isfinite(value) and value >= 0.0):
+            raise ValueError(f"{name} must be a non-negative finite number, got {value}")
+
+    dz = H / N
+    r1 = r0 + x_shell
+    r2 = r1 + x_ins
+    ua_side = calc_UA_tank_arr(
+        [2.0 * r0, 2.0 * r1],
+        [2.0 * r1, 2.0 * r2],
+        [dz, dz],
+        [k_shell, k_ins],
+        h_w,
+        h_o,
+    )
+
+    a_in = math.pi * r0**2
+    a_out = math.pi * r2**2
+    r_cap = 1.0 / (h_w * a_in) + x_shell / (k_shell * a_in) + x_ins / (k_ins * a_out) + 1.0 / (h_o * a_out)
+    ua_cap = 1.0 / r_cap
+
+    ua = np.full(N, float(ua_side))
+    ua[0] += ua_cap
+    ua[-1] += ua_cap
+    return ua
+
+
+def _validate_layer_count(N):
+    """Return ``N`` as an int, or raise ValueError unless it is an integer ≥ 1."""
+    if isinstance(N, bool) or not isinstance(N, numbers.Integral) or N < 1:
+        raise ValueError(f"N must be an integer number of layers >= 1, got {N!r}")
+    return int(N)
 
 
 class StratifiedTankTDMA:
@@ -20,13 +101,15 @@ class StratifiedTankTDMA:
     This class models a cylindrical storage tank split into N vertical layers (nodes).
     Each node enforces an energy balance that includes:
 
-    - Storage term via node thermal capacitance (C).
+    - Storage term ``C·V·dT/dt`` with volumetric heat capacity C = ρ c
+      [J/(m³·K)] and node volume V; ``C·V`` is the node heat capacity [J/K].
     - Effective thermal conduction between adjacent nodes using effective
       conductivity (k_eff) that accounts for both molecular conduction and
       natural convection driven by buoyancy forces.
     - Advection due to draw/inlet flow (G = rho_w * c_w * dV).
-    - Heat loss to ambient through a per-node UA array (side for all nodes;
-      bottom/top discs additionally for the end nodes).
+    - Heat loss to ambient through a per-node UA array (side wall segment for
+      every node; one top and one bottom disc added once to the end nodes,
+      see ``calc_node_UA_arr``).
     - Optional point heater applied at a single node.
     - Optional external loop advection across a node range in either direction,
       with loop heat input Q_loop.
@@ -56,9 +139,11 @@ class StratifiedTankTDMA:
     The effective conduction coefficient between nodes is:
     K_eff = k_eff * A / dh, where k_eff = k_molecular * Nu
 
-    The semi-implicit time advance assembles a tri-diagonal linear system
-    a, b, c, d and solves it with a TDMA routine (see TDMA()) to obtain
-    next-step temperatures.
+    Each step is backward Euler: storage, conduction, wall loss, draw and
+    loop advection all use the new temperatures, while k_eff is evaluated
+    from the old profile. The tri-diagonal system (plus one off-band entry
+    when a closed loop connects non-adjacent nodes) is solved directly, so
+    the discrete whole-tank energy balance closes to rounding error.
 
     Units
 
@@ -73,7 +158,7 @@ class StratifiedTankTDMA:
     H : float
         Tank height [m].
     N : int
-        Number of vertical layers (nodes).
+        Number of vertical layers (nodes), ≥ 1. Node 1 (index 0) is the top.
     r0 : float
         Inner radius of tank [m] (D = 2*r0).
     x_shell : float
@@ -109,7 +194,8 @@ class StratifiedTankTDMA:
         Reference axial conduction equivalent between nodes [W/K]
         (based on molecular conductivity only, for reference).
     C : float
-        Per-node thermal capacitance [J/K].
+        Volumetric heat capacity of water ρ c [J/(m³·K)] (not a node
+        capacitance; the node heat capacity is ``C * V`` [J/K]).
     C_d_mix : float
         Mixing discharge coefficient [-] (retained for compatibility).
     g : float
@@ -150,21 +236,36 @@ class StratifiedTankTDMA:
     Notes
     -----
     - Heater/loop node indices are 1-based (converted to 0-based internally).
-    - External loop terms are added to the TDMA coefficients to represent
-      directed advection across a node range.
+    - External loop terms represent directed advection across a node range;
+      the loop return temperature is ``T_out + Q_loop / G_loop`` with
+      ``T_out`` at the new time level, so the loop delivers exactly Q_loop.
+      The loop carries no water inventory (no transport delay).
     - The effective conductivity approach replaces the previous Boussinesq
       mixing flow model, providing a more physically consistent representation
       of heat transfer in stratified tanks.
     """
 
     def __init__(self, H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o, C_d_mix):
+        """Build the tank geometry and per-node wall conductance.
+
+        Parameters are described in the class docstring. ``self.UA`` comes
+        from ``calc_node_UA_arr``; it may be replaced afterwards by any
+        non-negative array of shape (N,) (e.g. zeros for an adiabatic tank).
+
+        Raises
+        ------
+        ValueError
+            If ``N`` is not an integer ≥ 1 or a dimension, conductivity or
+            film coefficient is out of range (see ``calc_node_UA_arr``).
+        """
+        N = _validate_layer_count(N)
+        self.UA = calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o)
         self.H = H
         self.D = 2 * r0
         self.N = N
         self.A = np.pi * (self.D**2) / 4.0
         self.dh = H / N
         self.V = self.A * self.dh
-        self.UA = calc_UA_tank_arr(r0, x_shell, x_ins, k_shell, k_ins, H, N, h_w, h_o)
         self.K = k_w * self.A / self.dh
         self.C = c_w * rho_w
         self.C_d_mix = C_d_mix
@@ -253,88 +354,112 @@ class StratifiedTankTDMA:
         dV_loop=0.0,
         Q_loop=0.0,
     ):
-        """Advance node temperatures by one time step using the TDMA scheme.
+        """Advance node temperatures by one backward-Euler time step.
+
+        Energy balance of node i (index 0 = top)::
+
+            C·V·(T'_i - T_i)/dt = conduction to neighbours + UA_i (T_amb - T'_i)
+                                  + heater + draw advection + loop advection
+
+        where primed temperatures are unknown and k_eff is evaluated from
+        ``T``. Draw water leaves the top node and mains water enters the
+        bottom node. The loop leaves at ``loop_outlet_node`` and returns at
+        ``loop_inlet_node`` at ``T'_out + Q_loop / G_loop``. Summed over all
+        nodes, the step satisfies exactly (to rounding)::
+
+            Σ C·V·(T'_i - T_i)/dt = heater + Q_loop
+                                    + G_use (T_in - T'_top) - Σ UA_i (T'_i - T_amb)
 
         Parameters
         ----------
-        T : np.ndarray
-            Current node temperature array [K], shape (N,).
+        T : array_like
+            Current node temperatures [K], shape (N,).
         dt : float
-            Time step size [s].
+            Time step size [s], > 0.
         T_in : float
             Inlet (mains) water temperature [K].
         dV_use : float
-            Draw-off volumetric flow rate [m³/s].
+            Draw-off volumetric flow rate [m³/s], ≥ 0.
         T_amb : float
             Ambient temperature [K].
         T0 : float
-            Dead-state (reference) temperature for exergy [K].
+            Dead-state (reference) temperature for exergy [K]; stored as
+            ``self.T0`` and not used in the balance.
         heater_node : int, optional
-            1-based node index where the heater is located.
+            1-based node index of the heater, in ``1..N``.
         heater_capacity : float, optional
-            Heater thermal output [W].
+            Heater thermal output [W]. ``None`` means 0 W.
         loop_outlet_node : int, optional
-            1-based node index where the external loop exits the tank.
+            1-based node index where the external loop leaves the tank.
         loop_inlet_node : int, optional
-            1-based node index where the external loop enters the tank.
+            1-based node index where the external loop returns; must differ
+            from ``loop_outlet_node``.
         dV_loop : float, optional
-            External loop volumetric flow rate [m³/s].
+            External loop volumetric flow rate [m³/s], ≥ 0. A positive value
+            requires both loop nodes.
         Q_loop : float, optional
-            Heat input from the external loop [W].
+            Heat added to the loop stream outside the tank [W]. Non-zero only
+            with ``dV_loop > 0``.
 
         Returns
         -------
         np.ndarray
-            Updated node temperatures for the next time step [K].
+            Node temperatures at the end of the step [K], shape (N,).
+
+        Raises
+        ------
+        ValueError
+            If ``T`` does not have shape (N,), ``dt`` is not positive, a flow
+            rate is negative, the heater node is out of range, loop nodes are
+            missing, equal or out of range while ``dV_loop > 0``, or
+            ``Q_loop`` is non-zero without loop flow. These inputs would
+            otherwise drop a source or sink silently.
+        numpy.linalg.LinAlgError
+            If the linear system is singular (not expected for C, UA ≥ 0).
+
+        Notes
+        -----
+        Side effects: sets ``self.T0``, ``self.G_use``, ``self.G_loop``,
+        ``self.k_eff`` and ``self.K_eff``. ``T`` is not modified.
         """
-        self.T0 = T0  # Store dead-state temperature
         N = self.N
-        UA = self.UA
+        T = np.asarray(T, dtype=float)
+        if T.shape != (N,):
+            raise ValueError(f"T must have shape ({N},), got {T.shape}")
+        if not dt > 0.0:
+            raise ValueError(f"dt must be positive, got {dt}")
+        if dV_use < 0.0:
+            raise ValueError(f"dV_use must be non-negative, got {dV_use}")
+        if dV_loop < 0.0:
+            raise ValueError(f"dV_loop must be non-negative, got {dV_loop}")
+
+        self.T0 = T0  # Store dead-state temperature
+        UA = np.asarray(self.UA, dtype=float)
         G_use = c_w * rho_w * dV_use
-        eps = 1e-12
-        G_loop = c_w * rho_w * max(dV_loop, 0.0)
+        G_loop = c_w * rho_w * dV_loop
 
-        # ---- Effective conductivity between adjacent nodes -------------------------
-        k_eff = np.zeros(N - 1)
-        for i in range(N - 1):
-            k_eff[i] = self.effective_conductivity(T[i], T[i + 1])
-
-        # Effective conduction coefficient [W/K]: K_eff = k_eff · A / dh
+        # ---- Effective conduction coefficient between adjacent nodes [W/K] ---------
+        k_eff = np.array([self.effective_conductivity(T[i], T[i + 1]) for i in range(N - 1)], dtype=float)
         K_eff = k_eff * self.A / self.dh
 
-        # ---- Assemble TDMA coefficients (a, b, c, d) + source term S ---------------
-        a = np.zeros(N)
-        b = np.zeros(N)
-        c = np.zeros(N)
-        d = np.zeros(N)
+        # ---- Heater source ---------------------------------------------------------
         S = np.zeros(N)
-
         if heater_node is not None:
-            idx = heater_node - 1
-            if 0 <= idx < N:
-                S[idx] = heater_capacity
+            idx = int(heater_node) - 1
+            if not 0 <= idx < N:
+                raise ValueError(f"heater_node must be in 1..{N}, got {heater_node}")
+            S[idx] = 0.0 if heater_capacity is None else heater_capacity
 
-        # Top node (index 0)
-        a[0] = 0
-        b[0] = self.C * self.V / dt + G_use + K_eff[0] + UA[0]
-        c[0] = -(K_eff[0] + G_use)
-        d[0] = self.C * self.V * T[0] / dt + UA[0] * T_amb + S[0]
-
-        # Interior nodes (1 … N-2)
-        for i in range(1, N - 1):
-            K_eff_upper = K_eff[i - 1]  # Conduction to node above
-            K_eff_lower = K_eff[i]  # Conduction to node below
-
-            a[i] = -K_eff_upper
-            b[i] = self.C * self.V / dt + G_use + K_eff_upper + K_eff_lower + UA[i]
-            c[i] = -(K_eff_lower + G_use)
-            d[i] = self.C * self.V * T[i] / dt + UA[i] * T_amb + S[i]
-
-        # Bottom node (index N-1)
-        a[N - 1] = -K_eff[N - 2]
-        b[N - 1] = self.C * self.V / dt + G_use + K_eff[N - 2] + UA[N - 1]
-        c[N - 1] = 0
-        d[N - 1] = self.C * self.V * T[N - 1] / dt + UA[N - 1] * T_amb + S[N - 1] + G_use * T_in
+        # ---- Padded-N coefficients: a[i]·T'[i-1] + b[i]·T'[i] + c[i]·T'[i+1] = d[i] ----
+        cap = self.C * self.V / dt
+        K_up = np.r_[0.0, K_eff]  # conduction to the node above (none for the top)
+        K_dn = np.r_[K_eff, 0.0]  # conduction to the node below (none for the bottom)
+        a = -K_up
+        b = cap + G_use + K_up + K_dn + UA
+        c = -(K_dn + G_use)  # draw: each node receives water from the node below
+        c[N - 1] = 0.0
+        d = cap * T + UA * T_amb + S
+        d[N - 1] += G_use * T_in  # mains water enters the bottom node
 
         # ---- Cache flow variables on instance --------------------------------------
         self.G_use = G_use
@@ -343,20 +468,23 @@ class StratifiedTankTDMA:
         self.K_eff = K_eff  # Effective conduction coefficient array [W/K]
 
         # ---- External loop (forced advection across node range) ---------------------
-        if (G_loop > 0.0) and (loop_outlet_node is not None) and (loop_inlet_node is not None):
+        extra = 0.0
+        in_idx = out_idx = 0
+        if G_loop > 0.0:
+            if loop_outlet_node is None or loop_inlet_node is None:
+                raise ValueError("dV_loop > 0 requires both loop_outlet_node and loop_inlet_node")
             out_idx = int(loop_outlet_node) - 1
             in_idx = int(loop_inlet_node) - 1
-            if 0 <= out_idx < N and 0 <= in_idx < N and out_idx != in_idx:
-                # Loop stream return temperature (based on outlet node + Q_loop)
-                T_stream_out = T[out_idx]  # Use explicit (time n) value
-                T_loop_in = T_stream_out + Q_loop / max(G_loop, eps)
+            if out_idx == in_idx or not (0 <= out_idx < N and 0 <= in_idx < N):
+                raise ValueError(
+                    f"loop nodes must be distinct and in 1..{N}; got outlet={loop_outlet_node}, inlet={loop_inlet_node}"
+                )
+            extra = _add_loop_advection_terms(a, b, c, d, in_idx, out_idx, G_loop, Q_loop)
+        elif Q_loop != 0.0:
+            raise ValueError(f"Q_loop = {Q_loop} W needs a positive dV_loop to reach the tank")
 
-                _add_loop_advection_terms(a, b, c, d, in_idx, out_idx, G_loop, T_loop_in)
-
-        # ---- Solve tri-diagonal system ---------------------------------------------
-        T_next = TDMA(a, b, c, d)
-
-        return T_next
+        # ---- Solve (tri-diagonal plus the loop return coupling, if off-band) --------
+        return solve_tridiagonal_with_entry(a, b, c, d, in_idx, out_idx, extra)
 
     def info(self, as_dict: bool = False, precision: int = 3):
         """Print or return a summary of tank geometry and thermal properties.
