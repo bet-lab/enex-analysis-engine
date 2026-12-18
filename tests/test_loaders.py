@@ -1942,3 +1942,20 @@ def test_time_outside_the_requested_days_is_named_with_its_local_date(service, t
     with pytest.raises(ValueError, match=rf"outside the requested days 2024-01-01 to 2024-01-01.*{re.escape(shown)}"):
         load("2024-01-01", "2024-01-01")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_paging_compares_instants_not_wall_clock_times_at_a_daylight_saving_change(service, tmp_path):
+    """02:00+10:00 and 02:00+09:00 on 1987-10-11 share a Seoul wall clock but are two instants an hour apart.
+
+    The paging check keys rows by instant, so the second page is not taken for
+    a repeat: all three pages are requested and every row is kept. A check
+    keyed by the local wall-clock time would stop after the second page and
+    return two of the three rows without the total check.
+    """
+    name, load, page, install = service
+    stamps = ["1987-10-11T02:00:00+10:00", "1987-10-11T02:00:00+09:00", "1987-10-11T04:00:00+09:00"]
+    http = install([page(time_rows(name, [stamp]), total=3) for stamp in stamps], strict=True)
+    df = load("1987-10-11", "1987-10-11")
+    assert len(http.calls) == 3
+    expected = pd.DatetimeIndex(stamps, tz="UTC").tz_convert("Asia/Seoul")
+    assert set(expected).issubset(set(df.index))
