@@ -785,8 +785,18 @@ def write_weather(root: Path, header: str, row: str) -> None:
         ("지점,지점명,일시,기온(°C),기온 QC플래그", "108,서울,2025-11-01 00:00,7.5,9"),
         ("지점,temp_flag,T0 [°C]", "108,1,7.5"),
         ("지점,기온", "108,7.5"),
+        ("지점,T0_source,T0 [°C]", "108,ASOS,7.5"),
     ],
-    ids=["code-and-temperature", "qc-first", "qc-last", "name-first", "kma-download", "english-flag", "no-unit"],
+    ids=[
+        "code-and-temperature",
+        "qc-first",
+        "qc-last",
+        "name-first",
+        "kma-download",
+        "english-flag",
+        "no-unit",
+        "unit-decides",
+    ],
 )
 def test_weather_profile_uses_the_temperature_column_and_the_station_code(monkeypatch, tmp_path, header, row):
     """The observation column is the temperature column that is not a QC flag; the station is the exact ``지점`` column.
