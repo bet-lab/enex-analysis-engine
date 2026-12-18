@@ -106,8 +106,8 @@ with a real key.
 The API
 answers a missing data file with an explicit HTTP error (503 not configured,
 404 file not found, 422 a file that cannot be opened or unusable content such
-as an empty or malformed CSV, a missing required column, or a non-numeric or
-non-finite value) instead of simulating with
+as an empty, malformed or ambiguous CSV, a missing required column, or a
+non-numeric, boolean or non-finite value) instead of simulating with
 placeholder weather. Error messages name only the file's base name, never its
 directory. The file formats are listed in the
 :doc:`I/O guide <../guides/io-guide>`.

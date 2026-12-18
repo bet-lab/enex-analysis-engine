@@ -442,6 +442,11 @@ def test_annual_table_without_power_column_is_rejected(monkeypatch, tmp_path):
         'time_h,E_tot [W]\n0,"1000\n1,0\n',
         "time_h,E_tot [W]\n0,1e307\n1,1e307\n",
         "time_h,E_tot [W]\n0,1000\n1e306,1000\n",
+        "time_h,E_tot [W],E_tot [W]\n0,0,1000\n1,0,1000\n",
+        "time_h,time_h,E_tot [W]\n0,5,1000\n1,6,1000\n",
+        "time_h,E_tot [W]\n0,1,1000\n1,3,1000\n",
+        "time_h,E_tot [W]\n0,True\n1,False\n",
+        "time_h,E_tot [W]\n0,True\n1,\n",
     ],
     ids=[
         "empty",
@@ -455,6 +460,11 @@ def test_annual_table_without_power_column_is_rejected(monkeypatch, tmp_path):
         "quote",
         "energy-overflow",
         "width-overflow",
+        "duplicate-power-column",
+        "duplicate-time-column",
+        "more-fields-than-names",
+        "boolean-power",
+        "boolean-power-with-gap",
     ],
 )
 def test_unusable_annual_file_is_a_422_naming_only_the_file(monkeypatch, tmp_path, content):

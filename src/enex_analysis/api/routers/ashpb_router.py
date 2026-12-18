@@ -7,8 +7,9 @@ Data files are configured explicitly:
   ``Summer`` and ``Winter`` season profiles.
 * ``ENEX_ANNUAL_DATA_PATH`` (or ``ANNUAL_DATA_PATH``) is the annual result table
   served by ``/annual-data`` and ``/cycle-diagram``. ``/annual-data`` requires a
-  finite, strictly increasing ``time_h`` [h] column and a finite ``E_tot [W]``
-  column.
+  finite, strictly increasing ``time_h`` [h] column and a finite, numeric (not
+  boolean) ``E_tot [W]`` column; a repeated column name or a row with more
+  fields than the header is rejected as ambiguous.
 
 Nothing is assumed when a file is absent or unusable: the routes answer with an
 explicit HTTP error (503 not configured, 404 absent, 422 unreadable, unopenable
@@ -191,10 +192,15 @@ def _read_csv(path: Path, strict: bool = False, **kwargs) -> pd.DataFrame:
 def _numeric(values, what: str) -> np.ndarray:
     """Return ``values`` as finite floats, or raise ``ProfileDataError`` (422).
 
-    Text that is not a number, an empty cell (NaN) and ±inf are all errors; no
-    value is coerced to zero or dropped.
+    Text that is not a number, an empty cell (NaN), ±inf and booleans
+    (``True``/``False``, which pandas would count as 1 and 0) are all errors;
+    no value is coerced to zero or dropped.
     """
-    numbers = pd.to_numeric(pd.Series(values), errors="coerce").to_numpy(dtype=float)
+    series = pd.Series(values)
+    mixed_bool = series.dtype == object and series.map(lambda v: isinstance(v, (bool, np.bool_))).any()
+    if pd.api.types.is_bool_dtype(series) or mixed_bool:
+        raise ProfileDataError(422, f"{what} contains boolean values, not numbers.")
+    numbers = pd.to_numeric(series, errors="coerce").to_numpy(dtype=float)
     if not np.isfinite(numbers).all():
         raise ProfileDataError(422, f"{what} contains missing, non-numeric or non-finite values.")
     return numbers
@@ -370,12 +376,27 @@ def _annual_path() -> Path:
     return Path(configured)
 
 
+def _read_annual_table(path: Path) -> pd.DataFrame:
+    """Read the annual table, rejecting layouts pandas would read ambiguously.
+
+    Raises ``ProfileDataError`` (422) when a column name is repeated (pandas
+    would rename the second copy, e.g. to ``E_tot [W].1``), when a row has more
+    fields than the header (pandas would move the first field into the index),
+    or for any failure of :func:`_read_csv`; 404 if the file disappears.
+    """
+    names = _read_csv(path, header=None, nrows=1, dtype=str, keep_default_na=False).iloc[0].tolist()
+    repeated = sorted({name for name in names if names.count(name) > 1})
+    if repeated:
+        raise ProfileDataError(422, f"{path.name} repeats the column name(s) {repeated}; the table is ambiguous.")
+    return _read_csv(path, strict=True, index_col=False)
+
+
 def _load_annual_df() -> pd.DataFrame:
     """Read the annual table, cached per file identity (path, mtime, size).
 
     Raises ``ProfileDataError`` when the file is unconfigured (503), absent or
-    removed while being read (404), or cannot be examined, opened or read as a
-    CSV table (422).
+    removed while being read (404), or cannot be examined, opened or read as an
+    unambiguous CSV table (422).
     """
     path = _require_file(_annual_path())
     failure: str | None = None
@@ -391,7 +412,7 @@ def _load_annual_df() -> pd.DataFrame:
         raise ProfileDataError(422, f"{path.name} cannot be accessed ({failure}).")
     key = (str(path), stat.st_mtime_ns, stat.st_size)
     if key not in _ANNUAL_CACHE:
-        table = _read_csv(path)
+        table = _read_annual_table(path)
         _ANNUAL_CACHE.clear()
         _ANNUAL_CACHE[key] = table
     return _ANNUAL_CACHE[key]
@@ -407,7 +428,7 @@ def _annual_series(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray
     ------
     ProfileDataError
         (422) if ``time_h`` or ``E_tot [W]`` is missing, either holds a
-        non-numeric, missing or non-finite value, the table has fewer
+        non-numeric, boolean, missing or non-finite value, the table has fewer
         than two rows, the times are not strictly increasing, or a row width
         in seconds overflows to infinity.
     """
