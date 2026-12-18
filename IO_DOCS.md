@@ -160,14 +160,7 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 - 연소실(열전달 경계): `Xc_comb = X_NG − X_exh − X_comb_w`, `X_NG = 0.93 E_NG`, `X_comb_w = Q_comb_w (1 − T0/T_tank)`. 상수는 연소실을 지나지 않으므로 탱크 입구에서 한 번만 셉니다.
 - 탱크: `Xc_tank = X_comb_w + X_tank_w_in + 서브시스템 유입 − X_tank_w_out − X_tank_loss − Xst_tank − 서브시스템 유출`.
 - 효율 `X_eff_sys = X_comb_w / X_tot` (정의 변경 없음, `X_tot = X_NG + 서브시스템 구입 전력`).
-
-#### 물리적 의미
-
-태양열의 엔트로피는 다음 식으로 계산됩니다:
-
-$$S_{sol} = k_D \cdot I_{DN}^{0.9} + k_d \cdot I_{dH}^{0.9}$$
-
-여기서 $k_D = 0.000462$, $k_d = 0.0014$는 엔트로피 계수입니다.
+- 집열기를 붙이면 일사의 엔트로피는 TMHP `SolarThermalCollector` 가 `S_sol_stc = (k_D I_DN^0.9 + k_d I_dH^0.9) · A_stc_pipe` [W/K] 로 계산합니다(`k_D = 0.000462`, `k_d = 0.0014`, `tmhp.constants`). 집열기 엑서지 열(`X_sol_stc`, `Xc_stc` 등)은 이 값에서 나옵니다.
 
 ---
 
@@ -758,16 +751,18 @@ X_c_tank: 555.56 [W]
 
 ### `StratifiedTankTDMA`
 
-1차원 열성층화(Thermal Stratification) 온수 탱크 모델로, TDMA (Tri-Diagonal Matrix Algorithm)를 활용하여 노드별 온도를 계산합니다. 부력에 의한 자연 대류를 유효 열전도율(Effective Thermal Conductivity)로 반영합니다.
+`enex_analysis.tank_stratification_model.StratifiedTankTDMA` — 노드 `N` 개(번호 0 이 맨 위)의 1차원 성층 온수 탱크를 후진 오일러로 한 스텝씩 진행하는 독립 모델입니다. 부력에 의한 혼합은 유효 열전도율로 넣습니다. 이 패키지의 다른 모델은 이 클래스를 쓰지 않고, 패키지 루트(`enex_analysis`)에서 내보내지도 않습니다. `from enex_analysis.tank_stratification_model import StratifiedTankTDMA` 로 가져옵니다. 패키지 루트에서 가져오면 `ImportError` 입니다.
 
 #### 입력 파라미터
-- `H`, `N`, `r0`: 탱크 높이, 층(노드) 개수, 내부 반경
-- `x_shell`, `x_ins`, `k_shell`, `k_ins`: 탱크 벽면 및 단열 두께/열전도율
-- `h_w`, `h_o`, `C_d_mix`: 내/외부 열전달 계수 및 혼합 계수
+- `H`, `N`, `r0`: 탱크 높이 [m], 노드 개수(1 이상의 정수), 내부 반경 [m]
+- `x_shell`, `x_ins`, `k_shell`, `k_ins`: 벽과 단열재의 두께 [m]·열전도율 [W/(m·K)]
+- `h_w`, `h_o`, `C_d_mix`: 내부·외부 열전달 계수 [W/(m²·K)], 혼합 계수 [-]
+- 노드마다 주위로 가는 열 컨덕턴스는 `calc_node_UA_arr` 로 구합니다(옆면 조각, 맨 위·맨 아래 노드는 끝판을 더함).
 
 #### 주요 메서드
-- `update_tank_temp(T, dt, T_in, dV_use, T_amb, T0, ...)`: 시간 간격 `dt` 동안 탱크 온도 프로파일(numpy 배열 `T`)을 업데이트
-- `effective_conductivity(T_upper, T_lower)`: 역전층 발생 시 혼합 효과를 모사하기 위한 유효 열전도율 계산
-- `info(as_dict, precision)`: 탱크 설정 및 현재 상태 반환
+- `update_tank_temp(T, dt, T_in, dV_use, T_amb, T0, heater_node=None, heater_capacity=None, loop_outlet_node=None, loop_inlet_node=None, dV_loop=0.0, Q_loop=0.0)`: 노드 온도 배열 `T` [K] 를 `dt` [s] 만큼 진행한 새 배열을 돌려줍니다. 노드 번호는 1부터 셉니다. 급탕은 맨 위 노드에서 나가고 상수는 맨 아래 노드로 들어옵니다. 외부 루프는 `loop_outlet_node` 에서 나가 `Q_loop` [W] 만큼 데워져 `loop_inlet_node` 로 돌아옵니다. `T0` 는 엑서지용 사점 온도로 저장만 하고 수지에는 쓰지 않습니다.
+- `effective_conductivity(T_upper, T_lower)`: 이웃한 두 노드의 유효 열전도율
+- `info(as_dict=False, precision=3)`: 탱크 설정 요약
 
+노드 방정식은 `enex_analysis.tdma.solve_tridiagonal_with_entry` 로 풉니다(Thomas 법, 루프 계수가 띠 밖에 놓이면 Sherman–Morrison). 이 풀이기와 `enex_analysis.tdma.TDMA` 는 엄밀한 행 대각지배 행렬만 받고, 그 밖의 행렬은 `ValueError` 로 거절합니다. 탱크 행렬은 정확히 조립하면 늘 대각지배지만, 극단 입력에서 반올림한 계수가 그 여유를 잃으면 그 스텝은 풀지 않고 `ValueError` 를 냅니다.
 ---

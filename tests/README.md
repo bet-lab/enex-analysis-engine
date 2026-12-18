@@ -15,11 +15,38 @@ uv run --no-sync pytest -q --durations=10 --junitxml=contracts.xml
 ```
 
 The suite covers fixed-capacity electric-boiler steady snapshots, both output
-forms, padded-N TDMA systems against `numpy.linalg.solve`, isolated installed
-TMHP imports, simulation-worker load transfer, Off rows and totals, air-source
-heat-pump conservation and second-law contracts, the ground-source alias,
-fan and pump curve domains, and the electric-heater entropy and exergy
-ledgers.
+forms, isolated installed TMHP imports, simulation-worker load transfer, Off
+rows and totals, air-source heat-pump conservation and second-law contracts,
+the ground-source alias, fan and pump curve domains, and the electric-heater
+entropy and exergy ledgers.
+
+Storage tanks and the tri-diagonal solver:
+
+- `test_tank_electric.py`, `test_tank_gas.py`, `test_tank_solar_pv.py`: the
+  shared storage-tank engine (`dynamic_context.StorageTankModel`) behind the
+  electric, gas and hybrid boilers: per-row mass, energy and mixing-valve
+  balances, destruction sum equal to the boundary balance, every destruction
+  non-negative, stored exergy equal to the inventory change, results that do
+  not depend on `dt` for schedules, and the PV and battery ledger rebuilt from
+  the device columns. `tank_checks.py` holds the shared balance checks; it
+  reads a missing column or NaN as an error, never as 0.
+- `test_tank_review_fixes.py`, `test_tank_review_r2.py` … `test_tank_review_r8.py`:
+  regression contracts for defects found while the engine was reviewed (input
+  checks, makeup and valve rules, split steps, subsystem column ownership,
+  number types).
+- `test_tank_result_checks.py`: numbers the engine reads back or hands out at
+  its edges (device results, the standalone step solve and thermostat, ledgers
+  beyond the float range, masked schedules).
+- `test_tank_helpers.py`, `test_gas_boiler_direct.py`: the collector and
+  one-node tank helpers of `enex_functions`, and the tankless `GasBoiler`.
+- `test_stratified_tank.py`: `StratifiedTankTDMA` construction, node
+  conductances and the closed-loop energy balance.
+- `test_tdma.py`: both off-diagonal conventions, input validation, the strict
+  row dominance the solvers require and the error bound derived in
+  `enex_analysis.tdma`.
+- `test_docs_api_reference.py`: the committed API reference pages and the I/O
+  guide name what the package provides (no removed name stays listed, the
+  storage-tank sections describe `analyze_steady`/`analyze_dynamic`).
 
 Interface and hygiene checks added with the `fix/interfaces-hygiene` change:
 
@@ -48,10 +75,6 @@ tests; missing embedded TMHP is an import failure, not a skip.
 
 ## Known limits found while adding coverage
 
-- `TDMA` documents N-1 off-diagonals, but its only production caller creates
-  padded N-element arrays. The tests use that caller's convention: `a[0]` and
-  `c[-1]` are unused. This change does not correct the documented convention or
-  claim support for compact N-1 inputs.
 - `simulate_ashp_step` used to assign an unused `Q_iu` attribute and read
   total keys the models never set (issue #15). It now passes `abs(load)` to
   `Q_r_int`, returns an Off row inside the 100 W deadband without evaluating

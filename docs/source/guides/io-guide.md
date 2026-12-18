@@ -75,264 +75,119 @@ Available constants: `d2r`, `r2d`
 
 ## Component Models
 
-### ElectricBoiler
+### Storage-tank models
 
-A model for an electric boiler system with hot water tank and mixing valve.
+`ElectricBoiler`, `EB_STC_tank`, `EB_STC_preheat`, `EB_PV_ESS`, `GasBoilerTank` and `SolarAssistedGasBoiler` share one engine, `enex_analysis.dynamic_context.StorageTankModel`: a fully mixed one-node tank whose wall is at the water temperature, and a three-way mixing valve that blends tank water with mains water to the service set point. None of them has `system_update()`; results are the return values of two methods.
 
-#### Input Parameters
+- `analyze_steady(T_tank_w, T0, Q_heat_target, *, return_dict=True)` returns a rated-power snapshot at the given tank and dead-state temperatures [°C]: any `Q_heat_target > 0` switches the heat source fully on (no modulation). It returns a dictionary, or a one-row DataFrame with `return_dict=False`; both carry the exergy columns, with `Xst_tank = 0` because a snapshot has no start state. A model with a collector, a UV lamp or PV wiring has no exergy columns in the snapshot, because those states exist only in a dynamic run.
+- `analyze_dynamic(simulation_period_sec, dt_s, T_tank_w_init_C, dhw_usage_schedule, T0_schedule, ...)` returns one DataFrame row per step. `simulation_period_sec` must be a multiple of `dt_s`. `dhw_usage_schedule` is a list of `(start, end, fraction)` entries in daily clock time (`("07:00", "07:30", 1.0)`), where `fraction` multiplies `dV_mix_w_out_max`. `T0_schedule` holds one dead-state temperature [°C] per step; the optional `I_DN_schedule`, `I_dH_schedule` [W/m²] and `T_sup_w_schedule` [°C] do too. Every schedule value must be finite, irradiance at least 0 and temperatures above 0 K.
 
-All parameters are set in `__post_init__` and can be modified before calling `system_update()`:
+Each step is solved by backward Euler for the end temperature (mass and energy balance of the tank, Brent's method); a step is split where a schedule changes inside it, and the step row aggregates its pieces (`n_pieces [-]`). After the solve the unscaled residuals `r_energy_tank [J]` and `r_mass_tank [m3]` are checked and kept in the row. The configuration is checked at construction and again on every call, so attributes changed after construction are checked too; a value that is not a finite real number in range raises `ValueError` naming it.
 
-| Parameter | Type | Unit | Default | Description |
-|-----------|------|------|---------|-------------|
-| `T_w_tank` | float | °C | 60 | Tank water temperature |
-| `T_w_sup` | float | °C | 10 | Supply water temperature |
-| `T_w_serv` | float | °C | 45 | Service (tap) water temperature |
-| `T0` | float | °C | 0 | Reference (environmental) temperature |
-| `dV_w_serv` | float | L/min | 1.2 | Service water flow rate |
-| `r0` | float | m | 0.2 | Tank inner radius |
-| `H` | float | m | 0.8 | Tank height |
-| `x_shell` | float | m | 0.01 | Shell thickness |
-| `x_ins` | float | m | 0.10 | Insulation thickness |
-| `k_shell` | float | W/mK | 25 | Shell thermal conductivity |
-| `k_ins` | float | W/mK | 0.03 | Insulation thermal conductivity |
-| `h_o` | float | W/m²K | 15 | Overall heat transfer coefficient |
+#### ElectricBoiler
 
-#### Output Attributes
+`enex_analysis.electric_boiler.ElectricBoiler`: an electric heater of fixed capacity heats the tank under an on/off thermostat. The constructor takes keyword arguments only.
 
-After calling `system_update()`, the following attributes are available:
+| Parameter | Unit | Default | Description |
+|-----------|------|---------|-------------|
+| `heater_capacity` | W | required | Heater power when on |
+| `V_tank_full` | m³ | required | Tank volume |
+| `T_sup_w_C` | °C | required | Mains water at the valve's cold port |
+| `T_tank_w_lower_bound_C`, `T_tank_w_upper_bound_C` | °C | required | Thermostat switches on below / off above |
+| `T_tank_w_in_C` | °C | required | Makeup water entering the tank (not colder than `T_sup_w_C` while the valve mixes) |
+| `T_mix_w_out_C` | °C | required | Service (mixed-water) set point |
+| `dV_mix_w_out_max` | m³/s | required | Service flow at usage fraction 1 (`1e-4` m³/s is 6 L/min) |
+| `UA_tank` | W/K | 0 | Tank loss conductance to `T0` |
+| `C_tank_empty` | J/K | 0 | Wall heat capacity, independent of the level |
+| `M_tank_empty`, `c_tank_wall` | kg, J/(kg·K) | 0, `None` | Wall mass and specific heat (a mass needs its specific heat) |
+| `on_schedule` | h | all day | Heater operating windows, `{"winter": [(start_h, end_h), ...]}` |
+| `tank_always_full`, `prevent_simultaneous_flow` | - | `True`, `False` | Makeup policy (simultaneous makeup keeps the level at 1) |
+| `dV_tank_w_in_refill` | m³/s | `None` | Refill rate, required by the delayed-refill policies |
+| `tank_level_lower_bound`, `tank_level_upper_bound`, `tank_level_min` | - | 0.2, 0.8, 0.05 | Refill band and the lowest level water is drawn to |
+| `subsystems` | - | `None` | `{name: device}`, e.g. a TMHP `UVLamp` |
 
-**Energy-related:**
-- `E_heater`: Electric power input [W]
-- `Q_w_tank`: Heat transfer from tank water [W]
-- `Q_w_sup_tank`: Heat transfer from supply water to tank [W]
-- `Q_l_tank`: Heat loss from tank [W]
-- `Q_w_serv`: Heat transfer to service water [W]
+Hybrids keep these arguments and add one device: `EB_STC_tank(stc=SolarThermalCollector, T_stc_w_max_C=100.0, ...)` circulates tank water through a collector, `EB_STC_preheat(stc=..., ...)` preheats the makeup water, and `EB_PV_ESS(pv=PhotovoltaicSystem, ess=None, eta_inv=0.95, T_inv_K=313.15, ...)` supplies the electric load from PV, a battery and the grid.
 
-**Exergy-related:**
-- `X_heater`: Exergy of electric input [W]
-- `X_w_tank`: Exergy of tank water [W]
-- `X_w_serv`: Exergy of service water [W]
-- `X_c_tank`: Exergy consumed in tank [W]
-- `X_c_mix`: Exergy consumed in mixing valve [W]
-- `X_c_tot`: Total exergy consumed [W]
-- `X_eff`: Exergy efficiency [-]
+```python
+import numpy as np
 
-`ElectricBoiler` builds no balance dictionaries; see
-[Balance Dictionary Structure](#balance-dictionary-structure) for the models that do.
+from enex_analysis.electric_boiler import ElectricBoiler
+
+boiler = ElectricBoiler(
+    heater_capacity=6000.0,
+    V_tank_full=0.2,
+    T_sup_w_C=10.0,
+    T_tank_w_lower_bound_C=50.0,
+    T_tank_w_upper_bound_C=60.0,
+    T_tank_w_in_C=10.0,
+    T_mix_w_out_C=45.0,
+    dV_mix_w_out_max=1.0e-4,
+    UA_tank=2.0,
+)
+df = boiler.analyze_dynamic(
+    simulation_period_sec=3600,
+    dt_s=600,
+    T_tank_w_init_C=55.0,
+    dhw_usage_schedule=[("00:10", "00:40", 1.0)],
+    T0_schedule=np.full(6, 10.0),
+)
+print(df[["T_tank_w [°C]", "E_heater [W]", "dV_mix_w_out [m3/s]", "Xc_tank [W]"]])
+```
+
+#### GasBoilerTank
+
+`enex_analysis.gas_boiler_tank.GasBoilerTank`: a burner heats the tank. `burner_capacity` [W] (default 15,000) is the heat delivered to the water, `Q_comb_w = eta_comb * E_NG`; `eta_comb` (default 0.9) must lie in (0, 1]. The tank is sized from its geometry and insulation (`r0`, `H`, `x_shell`, `x_ins`, `k_shell`, `k_ins`, `h_o`); temperatures are in °C (`T_tank_w_lower_bound`, `T_tank_w_upper_bound`, `T_mix_w_out`, `T_sup_w`, `T_exh`), and `on_schedule` is a list of `(start_h, end_h)` windows. A collector (`stc=`, `stc_mode="tank_circuit"` or `"mains_preheat"`, `stc_schedule=`) and a UV lamp (`uv=`) can be attached. Its `analyze_dynamic` takes the irradiance and mains schedules as keyword arguments. The burner's exergy columns are `X_NG = 0.93 E_NG`, `X_exh`, `X_comb_w` and `Xc_comb`.
+
+#### SolarAssistedGasBoiler
+
+`enex_analysis.solar_assisted_gas_boiler.SolarAssistedGasBoiler` is a thin subclass of `GasBoilerTank` (one physical implementation) that takes a TMHP `SolarThermalCollector` as `stc`, its pump windows as `preheat_schedule` (default `[(6, 18)]`) and default irradiance schedules `I_DN_schedule` and `I_dH_schedule`.
+
+#### Main result columns
+
+Temperatures are in °C, flows in m³/s, powers, heat and exergy rates in W:
+
+- State and flows: `T_tank_w`, `tank_level`, `T_mix_w_out`, `dV_mix_w_out_req`, `dV_mix_w_out`, `dV_tank_w_out`, `dV_tank_w_in`, `dV_mix_sup_w_in`.
+- Unmet service: `dV_mix_w_out_unmet` and `Q_mix_w_out_unmet` (heat short of the set point relative to the mains, including water delivered below the set point).
+- Energy: the heat source (`E_heater` or `E_NG`, `Q_comb_w`, `Q_exh`), `Q_tank_loss`, `Q_sub_tank`, `E_sub`, `E_tot`.
+- Exergy: `X_tank_w_in`, `X_tank_w_out`, `X_mix_sup_w_in`, `X_mix_w_out`, `X_tank_loss`, `Xst_tank` (change of the tank's exergy inventory), the destructions `Xc_tank` and `Xc_mix`, `X_tot` and the efficiency `X_eff_sys`.
+
+The full contract (makeup policies, the mixing valve, subsystem coupling, the standalone step solve `solve_tank_step` and its inputs) is in `IO_DOCS.md` of the repository (in Korean) and in the API reference of `enex_analysis.dynamic_context`.
 
 ---
 
 ### GasBoiler
 
-A model for a gas boiler system with combustion chamber, hot water tank, and mixing valve.
+`enex_analysis.gas_boiler.GasBoiler`: an instantaneous (tankless) gas boiler. The combustion chamber heats mains water to `T_comb_setpoint` and the mixing valve blends it with mains water to `T_serv_w`.
 
-#### Input Parameters
+| Parameter | Unit | Default | Description |
+|-----------|------|---------|-------------|
+| `eta_comb` | - | 0.9 | Combustion efficiency, in (0, 1] |
+| `T_serv_w` | °C | 45 | Service water set point |
+| `T_sup_w` | °C | 15 | Mains water |
+| `T_exh` | °C | 70 | Exhaust gas |
+| `T_comb_setpoint` | °C | 60 | Combustion-chamber outlet (above `T_sup_w`) |
+| `dV_w_serv_m3s` | m³/s | 1e-4 | Service flow at usage fraction 1 |
 
-| Parameter | Type | Unit | Default | Description |
-|-----------|------|------|---------|-------------|
-| `eta_comb` | float | - | 0.9 | Combustion efficiency |
-| `T_w_tank` | float | °C | 60 | Tank water temperature |
-| `T_w_sup` | float | °C | 10 | Supply water temperature |
-| `T_w_serv` | float | °C | 45 | Service water temperature |
-| `T0` | float | °C | 0 | Reference temperature |
-| `T_exh` | float | °C | 70 | Exhaust gas temperature |
-| `dV_w_serv` | float | L/min | 1.2 | Service water flow rate |
-| `r0` | float | m | 0.2 | Tank inner radius |
-| `H` | float | m | 0.8 | Tank height |
-| `x_shell` | float | m | 0.01 | Shell thickness |
-| `x_ins` | float | m | 0.10 | Insulation thickness |
-| `k_shell` | float | W/mK | 25 | Shell thermal conductivity |
-| `k_ins` | float | W/mK | 0.03 | Insulation thermal conductivity |
-| `h_o` | float | W/m²K | 15 | Overall heat transfer coefficient |
+- `analyze_steady(T0, Q_heat_target, *, return_dict=True)`: `Q_heat_target` [W] is the heat delivered to the water; at or below the ignition threshold `Q_comb_load_threshold` (default 100 W) the boiler is off. The result carries the energy, entropy and exergy terms and the `energy_balance`, `entropy_balance` and `exergy_balance` dictionaries.
+- `analyze_dynamic(simulation_period_sec, dt_s, dhw_usage_schedule, T0_schedule, heater_capacity_const=None, heater_capacity_schedule=None, result_save_csv_path=None)`: one row per step. A capacity (at most one of the two arguments) caps the heat delivered to the water; without a tank it applies to each part of a step with its own draw, and the shortfall is reported as `dV_w_serv_unmet [m3/s]` and `Q_w_serv_unmet [W]`.
 
-#### Output Attributes
-
-**Energy-related:**
-- `E_NG`: Natural gas energy input [W]
-- `Q_w_comb_out`: Heat transfer from combustion chamber [W]
-- `Q_exh`: Heat loss from exhaust gases [W]
-- `Q_w_tank`: Heat transfer from tank water [W]
-- `Q_l_tank`: Heat loss from tank [W]
-
-**Exergy-related:**
-- `X_NG`: Exergy of natural gas input [W] (exergy efficiency = 0.93)
-- `X_w_comb_out`: Exergy of water from combustion chamber [W]
-- `X_exh`: Exergy of exhaust gases [W]
-- `X_c_comb`: Exergy consumed in combustion chamber [W]
-- `X_c_tank`: Exergy consumed in tank [W]
-- `X_c_mix`: Exergy consumed in mixing valve [W]
-- `X_c_tot`: Total exergy consumed [W]
-- `X_eff`: Exergy efficiency [-]
+Main result columns: `E_NG`, `Q_w_comb_out`, `Q_exh`, `Q_w_serv` [W]; `X_NG = 0.93 E_NG`, `X_exh`, `X_w_serv`, `X_c_comb`, `X_c_mix`, `X_c_tot` [W] and `X_eff` [-].
 
 ---
 
-### HeatPumpBoiler
+### StratifiedTankTDMA
 
-A model for an air-source heat pump boiler system with external unit, refrigerant loop, hot water tank, and mixing valve.
+`enex_analysis.tank_stratification_model.StratifiedTankTDMA`: a one-dimensional stratified tank of `N` nodes (index 0 at the top) advanced by backward Euler; buoyant mixing enters through an effective conductivity. It is a standalone model: no other model of the package uses it, and the package root does not export it, so import it from its module.
 
-#### Input Parameters
-
-| Parameter | Type | Unit | Default | Description |
-|-----------|------|------|---------|-------------|
-| `eta_fan` | float | - | 0.6 | External fan efficiency |
-| `COP` | float | - | 2.5 | Coefficient of Performance |
-| `dP` | float | Pa | 200 | Pressure difference across fan |
-| `T0` | float | °C | 0 | Reference temperature |
-| `T_a_ext_out` | float | °C | T0 - 5 | External unit air outlet temperature |
-| `T_r_ext` | float | °C | T0 - 10 | External unit refrigerant temperature |
-| `T_w_tank` | float | °C | 60 | Tank water temperature |
-| `T_r_tank` | float | °C | T_w_tank + 5 | Tank refrigerant temperature |
-| `T_w_serv` | float | °C | 45 | Service water temperature |
-| `T_w_sup` | float | °C | 10 | Supply water temperature |
-| `dV_w_serv` | float | L/min | 1.2 | Service water flow rate |
-| `r0` | float | m | 0.2 | Tank inner radius |
-| `H` | float | m | 0.8 | Tank height |
-| `x_shell` | float | m | 0.01 | Shell thickness |
-| `x_ins` | float | m | 0.10 | Insulation thickness |
-| `k_shell` | float | W/mK | 25 | Shell thermal conductivity |
-| `k_ins` | float | W/mK | 0.03 | Insulation thermal conductivity |
-| `h_o` | float | W/m²K | 15 | Overall heat transfer coefficient |
-
-#### Output Attributes
-
-**Energy-related:**
-- `E_fan`: External fan power [W]
-- `E_cmp`: Compressor power [W]
-- `Q_r_tank`: Heat transfer from refrigerant to tank [W]
-- `Q_r_ext`: Heat transfer from external unit to refrigerant [W]
-- `Q_a_ext_in`: Heat transfer from air entering external unit [W]
-- `Q_a_ext_out`: Heat transfer from air leaving external unit [W]
-
-**Exergy-related:**
-- `X_fan`: Exergy of fan input [W]
-- `X_cmp`: Exergy of compressor input [W]
-- `X_r_tank`: Exergy of refrigerant to tank [W]
-- `X_r_ext`: Exergy of refrigerant from external unit [W]
-- `X_c_ext`: Exergy consumed in external unit [W]
-- `X_c_r`: Exergy consumed in refrigerant loop [W]
-- `X_c_tank`: Exergy consumed in tank [W]
-- `X_c_mix`: Exergy consumed in mixing valve [W]
-- `X_c_tot`: Total exergy consumed [W]
-- `X_eff`: Exergy efficiency [-]
+- Constructor: `StratifiedTankTDMA(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o, C_d_mix)` (height, node count, inner radius [m], shell and insulation thickness [m] and conductivity [W/(m·K)], inner and outer film coefficients [W/(m²·K)], mixing coefficient [-]).
+- `update_tank_temp(T, dt, T_in, dV_use, T_amb, T0, heater_node=None, heater_capacity=None, loop_outlet_node=None, loop_inlet_node=None, dV_loop=0.0, Q_loop=0.0)` returns the node temperatures [K] after one step `dt` [s]. Node numbers are 1-based. Draw water leaves the top node and mains water enters the bottom node; an external loop leaves at `loop_outlet_node` and returns `Q_loop` [W] warmer at `loop_inlet_node`.
+- The node system is solved by `enex_analysis.tdma.solve_tridiagonal_with_entry` (Thomas, with Sherman–Morrison for a loop coefficient outside the band). The solver accepts only strictly row diagonally dominant systems, which the tank's matrices are; a step whose rounded coefficients lose that property at extreme inputs raises `ValueError` instead of solving.
 
 ---
 
-### SolarAssistedGasBoiler
+### Heat-pump boilers
 
-A model for a solar-assisted gas boiler system with solar thermal collector, combustion chamber, and mixing valve.
-
-#### Input Parameters
-
-| Parameter | Type | Unit | Default | Description |
-|-----------|------|------|---------|-------------|
-| `alpha` | float | - | 0.95 | Absorptivity of collector |
-| `eta_comb` | float | - | 0.9 | Combustion efficiency |
-| `I_DN` | float | W/m² | 500 | Direct normal solar irradiance |
-| `I_dH` | float | W/m² | 200 | Diffuse horizontal solar irradiance |
-| `A_stc` | float | m² | 2 | Solar thermal collector area |
-| `T0` | float | °C | 0 | Reference temperature |
-| `T_w_comb` | float | °C | 60 | Combustion chamber water temperature |
-| `T_w_serv` | float | °C | 45 | Service water temperature |
-| `T_w_sup` | float | °C | 10 | Supply water temperature |
-| `T_exh` | float | °C | 70 | Exhaust gas temperature |
-| `dV_w_serv` | float | L/min | 1.2 | Service water flow rate |
-| `h_o` | float | W/m²K | 15 | Overall heat transfer coefficient |
-| `h_r` | float | W/m²K | 2 | Radiative heat transfer coefficient |
-| `k_ins` | float | W/mK | 0.03 | Insulation thermal conductivity |
-| `x_air` | float | m | 0.01 | Air layer thickness |
-| `x_ins` | float | m | 0.05 | Insulation layer thickness |
-
-#### Output Attributes
-
-**Energy-related:**
-- `Q_sol`: Solar heat gain [W]
-- `Q_w_stc_out`: Heat transfer from collector outlet [W]
-- `Q_l`: Heat loss from collector [W]
-- `E_NG`: Natural gas energy input [W]
-- `Q_exh`: Heat loss from exhaust gases [W]
-- `Q_w_comb`: Heat transfer from combustion chamber [W]
-
-**Exergy-related:**
-- `X_sol`: Exergy of solar radiation [W]
-- `X_w_stc_out`: Exergy of water from collector [W]
-- `X_l`: Exergy loss from collector [W]
-- `X_c_stc`: Exergy consumed in collector [W]
-- `X_NG`: Exergy of natural gas input [W]
-- `X_exh`: Exergy of exhaust gases [W]
-- `X_c_comb`: Exergy consumed in combustion chamber [W]
-- `X_c_mix`: Exergy consumed in mixing valve [W]
-- `X_eff`: Exergy efficiency [-]
-
----
-
-### GroundSourceHeatPumpBoiler
-
-A model for a ground-source heat pump boiler system with ground heat exchanger, refrigerant loop, hot water tank, and mixing valve.
-
-#### Input Parameters
-
-| Parameter | Type | Unit | Default | Description |
-|-----------|------|------|---------|-------------|
-| `time` | float | h | 10 | Operating time |
-| `T0` | float | °C | 0 | Reference temperature |
-| `T_w_tank` | float | °C | 60 | Tank water temperature |
-| `T_w_serv` | float | °C | 45 | Service water temperature |
-| `T_w_sup` | float | °C | 10 | Supply water temperature |
-| `T_g` | float | °C | 11 | Undisturbed ground temperature |
-| `T_r_tank` | float | °C | T_w_tank + 5 | Tank refrigerant temperature |
-| `dT_r_exch` | float | K | -5 | Temperature difference (refrigerant - fluid after exchange) |
-| `dV_w_serv` | float | L/min | 1.2 | Service water flow rate |
-| `r0` | float | m | 0.2 | Tank inner radius |
-| `H` | float | m | 0.8 | Tank height |
-| `x_shell` | float | m | 0.01 | Shell thickness |
-| `x_ins` | float | m | 0.10 | Insulation thickness |
-| `k_shell` | float | W/mK | 25 | Shell thermal conductivity |
-| `k_ins` | float | W/mK | 0.03 | Insulation thermal conductivity |
-| `h_o` | float | W/m²K | 15 | Overall heat transfer coefficient |
-| `D_b` | float | m | 0 | Borehole depth |
-| `H_b` | float | m | 200 | Borehole height |
-| `r_b` | float | m | 0.08 | Borehole radius |
-| `R_b` | float | mK/W | 0.108 | Effective borehole thermal resistance |
-| `dV_f` | float | L/min | 24 | Volumetric flow rate of fluid |
-| `k_g` | float | W/mK | 2.0 | Ground thermal conductivity |
-| `c_g` | float | J/(kgK) | 800 | Ground specific heat capacity |
-| `rho_g` | float | kg/m³ | 2000 | Ground density |
-| `E_pmp` | float | W | 200 | Pump power input |
-
-#### Output Attributes
-
-**Energy-related:**
-- `E_cmp`: Compressor power [W]
-- `E_pmp`: Pump power [W]
-- `Q_r_tank`: Heat transfer from refrigerant to tank [W]
-- `Q_r_exch`: Heat transfer from refrigerant in heat exchanger [W]
-- `Q_bh`: Heat flow rate from borehole to ground per unit length [W/m]
-- `Q_l_tank`: Heat loss from tank [W]
-
-**Exergy-related:**
-- `X_cmp`: Exergy of compressor input [W]
-- `X_pmp`: Exergy of pump input [W]
-- `X_r_int`: Exergy of refrigerant to tank [W]
-- `X_r_exch`: Exergy of refrigerant in heat exchanger [W]
-- `X_f_in`: Exergy of fluid entering heat exchanger [W]
-- `X_f_out`: Exergy of fluid leaving heat exchanger [W]
-- `X_g`: Exergy from ground [W]
-- `X_b`: Exergy at borehole wall [W]
-- `X_c_g`: Exergy consumed in ground [W]
-- `X_c_GHE`: Exergy consumed in ground heat exchanger [W]
-- `X_c_exch`: Exergy consumed in heat exchanger [W]
-- `X_c_r`: Exergy consumed in refrigerant loop [W]
-- `X_c_tank`: Exergy consumed in tank [W]
-- `X_c_mix`: Exergy consumed in mixing valve [W]
-- `X_eff`: Exergy efficiency [-]
-
-**Temperature outputs:**
-- `T_f`: Fluid temperature in borehole [K]
-- `T_f_in`: Fluid inlet temperature [K]
-- `T_f_out`: Fluid outlet temperature [K]
-- `T_b`: Borehole wall temperature [K]
-- `COP`: Calculated COP [-]
+The air-, ground- and water-source heat-pump boilers (`AirSourceHeatPumpBoiler`, `GroundSourceHeatPumpBoiler`, `WaterSourceHeatPumpBoiler` and their PV and collector variants) are TMHP models, documented under `enex_analysis.tmhp` in the API reference. This guide does not repeat their inputs.
 
 ---
 

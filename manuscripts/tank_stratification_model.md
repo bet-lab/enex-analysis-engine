@@ -1,6 +1,6 @@
 # Stratified Tank Model (TDMA)
 
-> Module: `enex_analysis.Tank_stratification_model`
+> Module: `enex_analysis.tank_stratification_model` (not exported from the package root)
 
 ## Overview
 
@@ -58,7 +58,7 @@ Each node solves a semi-implicit energy balance including:
 ### Initialization
 
 ```python
-from enex_analysis import StratifiedTankTDMA
+from enex_analysis.tank_stratification_model import StratifiedTankTDMA
 import numpy as np
 
 tank = StratifiedTankTDMA(

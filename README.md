@@ -69,7 +69,7 @@ The library provides models for a wide range of energy conversion systems, organ
 ### Dynamic System Models
 
 - **`ElectricHeater`**: Dynamic heat transfer analysis for electric heating elements
-- **`StratifiedTankTDMA`**: 1D Stratified hot-water tank model using TDMA and effective thermal conductivity
+- **`StratifiedTankTDMA`** (`enex_analysis.tank_stratification_model`): standalone 1D stratified hot-water tank model, solved by the Thomas algorithm with an effective thermal conductivity for buoyant mixing; not exported from the package root
 
 ### Auxiliary Components
 
