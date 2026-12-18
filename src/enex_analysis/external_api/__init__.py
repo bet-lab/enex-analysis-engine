@@ -3,6 +3,13 @@
 The loaders read their service keys from the caller: an explicit ``api_key``
 argument or the ``KMA_API_KEY`` / ``NIER_API_KEY`` environment variables.
 No key is shipped with the package.
+
+Both services take the key as a URL query parameter (``serviceKey``), so the
+request URL contains it. The loaders therefore never let a URL or a raw
+transport exception escape: failures are raised as the exceptions below, whose
+messages and exception chains contain only the service name, an exception class
+name and an HTTP status, and text returned by a service is shown with the key
+masked.
 """
 
 from __future__ import annotations
@@ -10,8 +17,47 @@ from __future__ import annotations
 import os
 
 
-class MissingApiKeyError(RuntimeError):
+class ExternalApiError(Exception):
+    """Base class of the errors raised by the external-data loaders.
+
+    No message of this hierarchy contains a service key.
+    """
+
+
+class MissingApiKeyError(ExternalApiError, RuntimeError):
     """Raised when a loader needs a service key and none was supplied."""
+
+
+class ServiceConnectionError(ExternalApiError, ConnectionError):
+    """A request to an external service failed in transport or with a non-200 HTTP status.
+
+    Raised with no ``__cause__`` or ``__context__``, because the underlying
+    ``requests`` exception carries the request URL, which contains the key.
+
+    Attributes
+    ----------
+    service:
+        Service name, e.g. ``"KMA"``.
+    reason:
+        Class name of the transport exception (e.g. ``"ConnectionError"``), or
+        ``None`` for an HTTP status failure.
+    status_code:
+        HTTP status of the answer, or ``None`` for a transport failure.
+    """
+
+    def __init__(self, service: str, reason: str | None = None, status_code: int | None = None):
+        what = f"HTTP {status_code}" if status_code is not None else (reason or "unknown error")
+        super().__init__(f"{service} request failed: {what}")
+        self.service = service
+        self.reason = reason
+        self.status_code = status_code
+
+
+class ServiceResponseError(ExternalApiError, ValueError):
+    """An external service answered, but with an error code or an unreadable body.
+
+    Text taken from the answer is included with the service key masked.
+    """
 
 
 def resolve_api_key(explicit: str | None, env_var: str, service: str) -> str:
@@ -51,4 +97,10 @@ def resolve_api_key(explicit: str | None, env_var: str, service: str) -> str:
     )
 
 
-__all__ = ["MissingApiKeyError", "resolve_api_key"]
+__all__ = [
+    "ExternalApiError",
+    "MissingApiKeyError",
+    "ServiceConnectionError",
+    "ServiceResponseError",
+    "resolve_api_key",
+]

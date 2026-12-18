@@ -8,17 +8,17 @@ absent value is flagged.
 
 from __future__ import annotations
 
-import json
 import logging
 import urllib.parse
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import requests
+import requests  # noqa: F401  (tests replace requests.get through this module)
 
 from ..tmhp import calc_util as cu
-from . import resolve_api_key
+from . import ServiceResponseError, resolve_api_key
+from ._http import fetch_json, redact
 from ._quality import (
     DEFAULT_MAX_GAP_HOURS,
     cache_token,
@@ -52,8 +52,11 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
     Preconditions: ``api_key`` is a non-empty service key.
     Result: the raw row dictionaries in the order served.
     Effects: one HTTP GET per page, each with ``REQUEST_TIMEOUT_S``.
-    Failures: ``ConnectionError`` on a non-200 status, ``ValueError`` on an
-    undecodable body, a service error code, or an empty answer.
+    Failures: ``ServiceConnectionError`` (a ``ConnectionError``) on a transport
+    failure or a non-200 status; ``ServiceResponseError`` (a ``ValueError``) on
+    an undecodable body or a service error code; ``ValueError`` on an empty
+    answer. No message or exception chain contains the key: the request URL
+    is never shown, and service text is shown with the key masked.
     """
     start_dt = pd.to_datetime(start_date).strftime("%Y%m%d")
     end_dt = pd.to_datetime(end_date).strftime("%Y%m%d")
@@ -76,17 +79,12 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
             "startHh": "00",
             "startDt": start_dt,
         }
-        response = requests.get(URL, params=params, timeout=REQUEST_TIMEOUT_S)
-        if response.status_code != 200:
-            raise ConnectionError(f"KMA API Error: HTTP {response.status_code}")
-        try:
-            data = response.json()
-        except json.JSONDecodeError as exc:
-            raise ValueError("Failed to decode KMA API response") from exc
+        data = fetch_json("KMA", URL, params, (api_key, service_key), REQUEST_TIMEOUT_S)
 
         header = data.get("response", {}).get("header", {})
         if header.get("resultCode") != "00":
-            raise ValueError(f"KMA API Error: {header.get('resultMsg')} ({header.get('resultCode')})")
+            detail = redact(f"{header.get('resultMsg')} ({header.get('resultCode')})", (api_key, service_key))
+            raise ServiceResponseError(f"KMA API error: {detail}")
 
         body = data.get("response", {}).get("body", {})
         items = body.get("items", {}).get("item", [])
@@ -238,8 +236,10 @@ def get_kma_weather_data(
     ------
     MissingApiKeyError
         On a cache miss without a key; no request is sent.
-    ConnectionError, ValueError
-        On service or data failure.
+    ServiceConnectionError, ServiceResponseError, ValueError
+        On transport, service or data failure (the first two subclass
+        ``ConnectionError`` and ``ValueError``; neither message nor chain holds
+        the key).
     """
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     position = (

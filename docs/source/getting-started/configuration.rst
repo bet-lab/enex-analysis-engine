@@ -88,7 +88,19 @@ git-ignored; ``.env.example`` lists the variables. The package does not read
 Do not pass a key literal as ``api_key=`` in code or notebooks that are
 committed.
 
-A missing key raises ``MissingApiKeyError`` before any request is sent. The API
+A missing key raises ``MissingApiKeyError`` before any request is sent. Both
+services take the key in the request URL, so a failed request is reported as
+``ServiceConnectionError`` (transport failure or non-200 status; a
+``ConnectionError``) or ``ServiceResponseError`` (service error code or
+unreadable body; a ``ValueError``). Their messages name only the service, the
+exception class and the HTTP status, service text is shown with the key masked
+as ``***``, and no exception is chained. While a request runs, ``urllib3`` log
+records are masked the same way. Setting
+``http.client.HTTPConnection.debuglevel`` above 0 prints the raw request line,
+key included, to standard output; this cannot be masked, so do not enable it
+with a real key.
+
+The API
 answers a missing data file with an explicit HTTP error (503 not configured,
 404 file not found, 422 unusable content) instead of simulating with
 placeholder weather.

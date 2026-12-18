@@ -7,16 +7,16 @@ interpolated, and reconstructed values are flagged.
 
 from __future__ import annotations
 
-import json
 import logging
 import urllib.parse
 from pathlib import Path
 
 import pandas as pd
-import requests
+import requests  # noqa: F401  (tests replace requests.get through this module)
 
 from ..tmhp import calc_util as cu
-from . import resolve_api_key
+from . import ServiceResponseError, resolve_api_key
+from ._http import fetch_json, redact
 from ._quality import (
     DEFAULT_MAX_GAP_HOURS,
     cache_token,
@@ -51,8 +51,11 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
     Preconditions: ``api_key`` is a non-empty service key.
     Result: the raw row dictionaries in the order served.
     Effects: one HTTP GET per page, each with ``REQUEST_TIMEOUT_S``.
-    Failures: ``ConnectionError`` on a non-200 status, ``ValueError`` on an
-    undecodable body, a service error code, or an empty answer.
+    Failures: ``ServiceConnectionError`` (a ``ConnectionError``) on a transport
+    failure or a non-200 status; ``ServiceResponseError`` (a ``ValueError``) on
+    an undecodable body or a service error code; ``ValueError`` on an empty
+    answer. No message or exception chain contains the key: the request URL
+    is never shown, and service text is shown with the key masked.
     """
     start_dt = pd.to_datetime(start_date).strftime("%Y%m%d000000")
     end_dt = pd.to_datetime(end_date).strftime("%Y%m%d235959")
@@ -70,18 +73,13 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
             "startDate": start_dt,
             "endDate": end_dt,
         }
-        response = requests.get(URL, params=params, timeout=REQUEST_TIMEOUT_S)
-        if response.status_code != 200:
-            raise ConnectionError(f"NIER API Error: HTTP {response.status_code}")
-        try:
-            data = response.json()
-        except json.JSONDecodeError as exc:
-            raise ValueError("Failed to decode NIER API response") from exc
+        data = fetch_json("NIER", URL, params, (api_key, service_key), REQUEST_TIMEOUT_S)
 
         root = data.get("getRealTimeWaterQualityList", {})
         header = root.get("header", {})
         if header.get("code") != "00":
-            raise ValueError(f"NIER API Error: {header.get('message')} ({header.get('code')})")
+            detail = redact(f"{header.get('message')} ({header.get('code')})", (api_key, service_key))
+            raise ServiceResponseError(f"NIER API error: {detail}")
 
         items = root.get("item", [])
         if isinstance(items, dict):
@@ -205,8 +203,10 @@ def get_nier_water_temp(
     ------
     MissingApiKeyError
         On a cache miss without a key; no request is sent.
-    ConnectionError, ValueError
-        On service or data failure, or when no reading is valid.
+    ServiceConnectionError, ServiceResponseError, ValueError
+        On transport, service or data failure (the first two subclass
+        ``ConnectionError`` and ``ValueError``; neither message nor chain holds
+        the key), or when no reading is valid.
     """
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     gap = f"gap{cache_token(max_gap_hours)}"
