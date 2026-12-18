@@ -170,6 +170,39 @@ def test_unknown_submodule_still_raises_module_not_found(tmp_path):
     )
 
 
+def test_alias_loader_serves_code_source_and_package_flag_for_runpy(tmp_path):
+    """``runpy.run_module("tmhp.X")`` and the loader's introspection work through the alias.
+
+    The alias loader delegates ``get_code``, ``get_source`` and ``is_package``
+    to the canonical module's loader, so tools that read a module's code (runpy,
+    ``python -m`` after the package is imported, linecache) see the vendored
+    source.
+    """
+    assert_ok(
+        run_fresh(
+            """
+            import importlib.util, inspect, runpy, sys
+            import enex_analysis
+            assert "tmhp.calc_util" not in sys.modules
+            spec = importlib.util.find_spec("tmhp.calc_util")
+            canonical = importlib.util.find_spec("enex_analysis.tmhp.calc_util")
+            assert spec.loader.get_source("tmhp.calc_util") == canonical.loader.get_source(
+                "enex_analysis.tmhp.calc_util"
+            )
+            assert spec.loader.get_code("tmhp.calc_util").co_filename == canonical.origin
+            assert spec.loader.is_package("tmhp.calc_util") is False
+            assert importlib.util.find_spec("tmhp.subsystems").loader.is_package("tmhp.subsystems") is False
+            namespace = runpy.run_module("tmhp.calc_util")
+            assert namespace["C2K"](0.0) == 273.15
+            import enex_analysis.tmhp.calc_util as cu
+            assert sys.modules.get("tmhp.calc_util") in (None, cu)
+            assert inspect.getsource(cu.C2K) == inspect.getsource(namespace["C2K"])
+            """,
+            tmp_path,
+        )
+    )
+
+
 def test_collector_from_top_level_passes_the_wrapper_isinstance_checks(tmp_path):
     """A collector built through ``tmhp`` satisfies the checks in the ``eb_*`` modules."""
     assert_ok(

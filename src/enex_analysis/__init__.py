@@ -65,6 +65,29 @@ class _AliasLoader(_abc.Loader):
         if self._canonical_spec is not None:
             module.__spec__ = self._canonical_spec
 
+    def _canonical_loader(self):
+        """Return the loader of the canonical module (found, not imported).
+
+        Raises ``ImportError`` if the canonical module cannot be found or its
+        loader cannot read code.
+        """
+        spec = _util.find_spec(self._canonical)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"cannot find the module {self._canonical!r} behind the alias", name=self._canonical)
+        return spec.loader
+
+    def get_code(self, fullname):
+        """Return the canonical module's code object, so ``runpy`` can run ``tmhp.X``."""
+        return self._canonical_loader().get_code(self._canonical)
+
+    def get_source(self, fullname):
+        """Return the canonical module's source text."""
+        return self._canonical_loader().get_source(self._canonical)
+
+    def is_package(self, fullname):
+        """Return whether the canonical module is a package."""
+        return self._canonical_loader().is_package(self._canonical)
+
 
 class _TmhpFinder(_abc.MetaPathFinder):
     """Load ``enex_analysis.tmhp`` from the vendored source and alias ``tmhp.*`` to it."""
