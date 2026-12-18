@@ -117,8 +117,8 @@ def check_result_code(service: str, code: Any, secrets: Iterable[str]) -> None:
     The message is ``"<service> API error <code>: <text>"`` with ``text`` taken
     from :data:`RESULT_CODES`, never from the response. A code outside the table
     is shown (as ``unrecognised result code``) only when it is a short plain
-    token (``[0-9A-Za-z_-]{1,8}``) that does not occur in any form of the
-    secrets; otherwise only the fact that it was unrecognised is reported. A
+    token (``[0-9A-Za-z_-]{1,8}``) that is not, ignoring case, a substring of
+    any form of the secrets (so no piece of a key is ever shown); otherwise only the fact that it was unrecognised is reported. A
     missing code is ``no result code``.
 
     Raises
@@ -133,8 +133,11 @@ def check_result_code(service: str, code: Any, secrets: Iterable[str]) -> None:
     text = str(code) if isinstance(code, (str, int)) and not isinstance(code, bool) else ""
     if text in RESULT_CODES:
         raise ServiceResponseError(f"{service} API error {text}: {RESULT_CODES[text]}")
-    pattern = _pattern(form for secret in secrets for form in secret_forms(secret))
-    if _SHOWABLE_CODE.fullmatch(text) and (pattern is None or not pattern.search(text)):
+    # A short code could be a piece of the key echoed back: show it only if it
+    # occurs, ignoring case, in no spelling of any secret.
+    lowered = text.lower()
+    in_secret = any(lowered in form.lower() for secret in secrets for form in secret_forms(secret))
+    if _SHOWABLE_CODE.fullmatch(text) and not in_secret:
         raise ServiceResponseError(f"{service} API error {text}: unrecognised result code")
     raise ServiceResponseError(f"{service} API error: unrecognised result code")
 

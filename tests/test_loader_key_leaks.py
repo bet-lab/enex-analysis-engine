@@ -134,6 +134,10 @@ class _Stub(BaseHTTPRequestHandler):
         code = getattr(self.server, "code", "30")
         if code == "echo-key":
             code = sent
+        elif code == "echo-key-prefix":
+            code = sent[:8]
+        elif code == "echo-key-prefix-upper":
+            code = sent[:8].upper()
         body = {
             "response": {"header": {"resultCode": code, "resultMsg": echo}},
             "getRealTimeWaterQualityList": {"header": {"code": code, "message": echo}},
@@ -255,13 +259,15 @@ def test_service_error_is_reported_by_a_fixed_message_for_its_code(loader, stub_
         ("123456789", "API error: unrecognised result code"),
         (None, "API error: no result code"),
         ("echo-key", "API error: unrecognised result code"),
+        ("echo-key-prefix", "API error: unrecognised result code"),
+        ("echo-key-prefix-upper", "API error: unrecognised result code"),
     ],
 )
 @pytest.mark.parametrize("loader", sorted(LOADERS))
 def test_unknown_result_codes_are_shown_only_when_short_and_plain(
     loader, code, expected, stub_server, monkeypatch, tmp_path, caplog
 ):
-    """A code outside the table is shown only if it is a short token; a key sent as the code never is."""
+    """A code outside the table is shown only if it is a short token; the key, or any piece of it, never is."""
     stub_server.code = code
     key, exc, records, caught_warnings = run_case(
         "reflect", loader, "reserved", stub_server, monkeypatch, tmp_path, caplog
