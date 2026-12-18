@@ -965,11 +965,21 @@ def test_cycle_diagram_of_a_valid_row_returns_an_svg(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize(
     "content",
-    ["time_h\n0\n1\n", "time_h,E_tot [W]\n1,2000\n0,1000\n", "time_h,E_tot [W]\n0,True\n1,False\n"],
-    ids=["missing-power", "decreasing-time", "boolean-power"],
+    [
+        "time_h\n0\n1\n",
+        "time_h,E_tot [W]\n1,2000\n0,1000\n",
+        "time_h,E_tot [W]\n0,True\n1,False\n",
+        "time_h,E_tot [W]\n0,1e307\n1,1e307\n",
+    ],
+    ids=["missing-power", "decreasing-time", "boolean-power", "energy-overflows"],
 )
 def test_cycle_diagram_applies_the_annual_table_checks(monkeypatch, tmp_path, content):
-    """A table ``/annual-data`` refuses with 422 is refused by ``/cycle-diagram`` too, with the same message."""
+    """A table ``/annual-data`` refuses with 422 is refused by ``/cycle-diagram`` too, with the same message.
+
+    Two rows of 1e307 W one hour apart are finite, but their energy in joules
+    is not: before, ``/annual-data`` refused that table while
+    ``/cycle-diagram`` drew a row of it (200 and an SVG).
+    """
     path = tmp_path / "annual_results.csv"
     path.write_text(content)
     monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
@@ -979,3 +989,72 @@ def test_cycle_diagram_applies_the_annual_table_checks(monkeypatch, tmp_path, co
         router_mod.generate_cycle_diagram(router_mod.CycleDiagramRequest(index=0))
     assert annual.value.status_code == cycle.value.status_code == 422
     assert cycle.value.detail == annual.value.detail
+
+
+# ----------------------------------------------------- required station column
+
+
+def write_two_stations(root: Path, station_header: str) -> None:
+    """Write the Mild profile in cp949: 1440 rows of station 119 at 27 °C first, then 1440 of station 108 at 7 °C."""
+    rows = "119,27\n" * 1440 + "108,7\n" * 1440
+    (root / MILD_FILE).write_bytes((f"{station_header},기온(°C)\n" + rows).encode("cp949"))
+
+
+def test_station_108_rows_are_used_when_another_station_comes_first(monkeypatch, tmp_path):
+    """With the exact ``지점`` column, the day of station 108 (7 °C) is used, not the first 1440 rows (27 °C)."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    write_two_stations(tmp_path, "지점")
+    configure_data(monkeypatch, tmp_path)
+    t0, _ = router_mod.load_season_data("Mild", 24, 3600)
+    assert t0 == pytest.approx(np.full(24, 7.0))
+
+
+@pytest.mark.parametrize("station_header", ["지점 ", "지점명", " 지점", "station"], ids=repr)
+def test_weather_profile_without_the_exact_station_column_is_422(monkeypatch, tmp_path, station_header):
+    """The station column is required and matched exactly: without ``지점`` the file is refused naming it.
+
+    Before, a header ``지점 `` (trailing space) or ``지점명`` skipped the station
+    filter, so the first 1440 rows (station 119, 27 °C) were simulated with
+    HTTP 200 instead of Seoul's 7 °C.
+    """
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    write_two_stations(tmp_path, station_header)
+    error = season_error(monkeypatch, tmp_path)
+    assert error.status_code == 422
+    assert MILD_FILE in error.detail and "no column named exactly '지점'" in error.detail
+    assert str(tmp_path) not in error.detail
+
+
+def test_weather_profile_with_fewer_than_a_day_of_station_108_rows_is_422(monkeypatch, tmp_path):
+    """Station 108 must have a full day on its own: 1440 rows of another station do not make up for it."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    rows = "119,27\n" * 1440 + "108,7\n" * 1439
+    (tmp_path / MILD_FILE).write_bytes(("지점,기온(°C)\n" + rows).encode("cp949"))
+    error = season_error(monkeypatch, tmp_path)
+    assert error.status_code == 422 and "1439 rows" in error.detail
+
+
+def test_temperature_header_with_a_trailing_space_is_422(monkeypatch, tmp_path):
+    """``기온(°C) `` (a trailing space) is not the exact header: 422 naming ``기온(°C)``, no stripping of names."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    write_weather(tmp_path, "지점,기온(°C) ", "108,7")
+    error = season_error(monkeypatch, tmp_path)
+    assert error.status_code == 422
+    assert "no column named exactly '기온(°C)'" in error.detail
+
+
+# ------------------------------------------- byte-order mark before a quoted name
+
+
+def test_byte_order_mark_before_a_quoted_header_with_a_comma_is_read(monkeypatch, tmp_path):
+    """A UTF-8 BOM followed by ``"label,unit"`` is one quoted field: 1000 W then 2000 W for an hour each is 3 kWh.
+
+    The BOM is removed when the text is decoded (``utf-8-sig``), before the
+    layout check splits records; decoded as plain UTF-8 the BOM would sit
+    before the opening quote, the comma inside the quotes would count as a
+    separator and the table would be refused for its field count.
+    """
+    path = tmp_path / "annual_results.csv"
+    path.write_text('"label,unit",time_h,E_tot [W]\nA,0,1000\nB,1,2000\n', encoding="utf-8-sig")
+    monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
+    assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(3.0)

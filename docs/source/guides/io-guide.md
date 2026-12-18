@@ -746,8 +746,8 @@ never padded, coerced to zero or silently skipped.
 | File | Variable | Required content |
 |------|----------|------------------|
 | `Annex_42_DHW_1min_200L.csv` | `ENEX_DATA_DIR` | At least 1440 one-minute rows of hot-water draw in L/h, in a `Jan` column (else the first column). |
-| `Seoul_250101_T0.csv`, `Seoul_250801_T0.csv`, `Seoul_251101_T0.csv` | `ENEX_DATA_DIR` | cp949 text; the outdoor temperature in the column named exactly `기온(°C)`; at least 1440 one-minute rows for station 108 when a column named exactly `지점` is present (`지점명`, the station name, is not used). |
-| annual result table | `ENEX_ANNUAL_DATA_PATH` | `time_h` [h], finite and strictly increasing, and `E_tot [W]`, a finite number (not `True`/`False`), in every row; at least two rows. `/api/cycle-diagram` applies the same checks as `/api/annual-data`. |
+| `Seoul_250101_T0.csv`, `Seoul_250801_T0.csv`, `Seoul_251101_T0.csv` | `ENEX_DATA_DIR` | cp949 text; the station code in the column named exactly `지점` and the outdoor temperature in the column named exactly `기온(°C)`, both required; at least 1440 one-minute rows of station 108, and only those rows are used (`지점명`, the station name, is not used). |
+| annual result table | `ENEX_ANNUAL_DATA_PATH` | `time_h` [h], finite and strictly increasing, and `E_tot [W]`, a finite number (not `True`/`False`), in every row; at least two rows; an energy sum that stays finite. `/api/cycle-diagram` applies the same checks as `/api/annual-data`, the energy check included. |
 
 Every file must be an unambiguous table: each column name appears once, and
 every record has exactly as many fields as the header. Empty trailing fields
@@ -777,17 +777,24 @@ The outdoor temperature of a weather profile is the column named exactly
 is parsed. No other name, spelling or unit is taken for it: `기온`, `기온(℃)`,
 `T0 [°C]`, `T0_K`, `temp [°F]` or a flag such as `T0_missing` is not a
 temperature, and a file without `기온(°C)` is 422 naming the expected header.
-Every other column (`지점명`, `일시`, `기온 QC플래그`, `최고기온(°C)`, ...) is
-ignored.
+The station is the column named exactly `지점`, and only the rows whose `지점`
+is 108 are used, whatever other stations the file holds. A file without it is
+422 naming `지점`: `지점명` (the station name) or `지점 ` with a space is not
+taken for it, and the file is never read as if all its rows were one station.
+Header names are compared as written, so `기온(°C) ` with a trailing space is
+not `기온(°C)`. Every other column (`지점명`, `일시`, `기온 QC플래그`,
+`최고기온(°C)`, ...) is ignored.
 
 A file is rejected with 422 when it exists but cannot be opened (for example no
 read permission, or a corrupt or truncated `.csv.gz`), uses an unsupported
 compression, is empty or not a parseable CSV table, is ambiguous as described
 above, holds a control character, is not decodable, lacks a required column
-(for a weather profile, `기온(°C)`), or holds a non-numeric,
+(for a weather profile, `지점` and `기온(°C)`), has fewer than 1440 rows of
+station 108, or holds a non-numeric,
 boolean (`True`/`False`), empty or non-finite (`inf`) value in a required
 column. The annual table is also rejected when its values are so large that the
-energy sum overflows. A file that is absent, or removed while it is being read,
+energy sum overflows (for example two rows of 1e307 W one hour apart), by
+`/api/annual-data` and `/api/cycle-diagram` alike. A file that is absent, or removed while it is being read,
 is 404.
 
 `GET /api/annual-data` returns every 15th row with `original_idx` (row position),

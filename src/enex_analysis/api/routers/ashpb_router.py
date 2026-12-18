@@ -41,7 +41,7 @@ import warnings
 import zipfile
 import zlib
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import matplotlib
 import numpy as np
@@ -66,10 +66,11 @@ ANNUAL_DATA_PATH: Path | None = None
 DHW_FILE = "Annex_42_DHW_1min_200L.csv"
 SEASON_FILES = {"Mild": "Seoul_251101_T0.csv", "Summer": "Seoul_250801_T0.csv", "Winter": "Seoul_250101_T0.csv"}
 POWER_COLUMN = "E_tot [W]"
-# Weather profile columns, matched by exact name. The station code column is
-# STATION_COLUMN (KMA downloads also carry "지점명", the station name); the outdoor
-# temperature is TEMPERATURE_COLUMN, the KMA download header of the hourly air
-# temperature in °C. Every other column (지점명, 일시, 기온 QC플래그, ...) is ignored.
+# Weather profile columns, matched by exact name; both are required. The station code
+# column is STATION_COLUMN (KMA downloads also carry "지점명", the station name), and only
+# the rows of STATION_ID are used; the outdoor temperature is TEMPERATURE_COLUMN, the KMA
+# download header of the hourly air temperature in °C. Every other column (지점명, 일시,
+# 기온 QC플래그, ...) is ignored.
 STATION_COLUMN = "지점"
 STATION_ID = 108
 TEMPERATURE_COLUMN = "기온(°C)"
@@ -459,11 +460,12 @@ def load_season_data(season: str, tN: int, dt_s: int):
         stored form of :data:`PROFILE_SUFFIXES` (404), present in more than
         one form (422), or a file cannot be read as an unambiguous CSV table (a record whose
         field count differs from the header's, a repeated column name, an
-        unsupported compression), is shorter than one day, has no column
-        named exactly ``기온(°C)`` (no other name, unit or spelling is taken
-        for it), or has non-numeric or non-finite values (422). Rows of other
-        stations are left out by the column named exactly ``지점`` (not
-        ``지점명``), when present.
+        unsupported compression), has no column named exactly ``기온(°C)``
+        (no other name, unit or spelling is taken for it) or no column named
+        exactly ``지점`` (``지점명`` or ``지점 `` with a space is not it), has
+        fewer than one day of rows for station 108, or has non-numeric or
+        non-finite values (422). Only the rows whose ``지점`` is 108 are used;
+        the rows of other stations are always left out.
     """
     data_dir = _data_dir()
 
@@ -482,8 +484,13 @@ def load_season_data(season: str, tN: int, dt_s: int):
             f"{weather_name} has no column named exactly '{TEMPERATURE_COLUMN}' (the KMA download header of the "
             "hourly air temperature in °C); no other column is taken as the outdoor temperature.",
         )
-    if STATION_COLUMN in t0_df.columns:
-        t0_df = t0_df[t0_df[STATION_COLUMN] == STATION_ID]
+    if STATION_COLUMN not in t0_df.columns:
+        raise ProfileDataError(
+            422,
+            f"{weather_name} has no column named exactly '{STATION_COLUMN}' (the KMA download header of the station "
+            f"code); the rows of station {STATION_ID} cannot be selected, and no other column is taken for it.",
+        )
+    t0_df = t0_df[t0_df[STATION_COLUMN] == STATION_ID]
     t0_1day = _one_day(t0_df[TEMPERATURE_COLUMN], weather_name)
 
     return (
@@ -630,6 +637,43 @@ def _annual_series(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray
     return time_h, power_w, np.append(steps, steps[-1])
 
 
+class _AnnualEnergy(NamedTuple):
+    """The validated arrays of an annual table and its derived energy, as :func:`_annual_energy` returns them."""
+
+    positions: np.ndarray
+    end_h: np.ndarray
+    cumulative: np.ndarray
+    block_mean: np.ndarray
+
+
+def _annual_energy(df: pd.DataFrame, step: int = ANNUAL_THIN_STEP) -> _AnnualEnergy:
+    """Validate an annual table and derive its energy: the one check shared by ``/annual-data`` and ``/cycle-diagram``.
+
+    Runs :func:`_annual_series`, then integrates on the original row grid:
+    ``end_h`` (end time of each kept row), ``cumulative`` (running energy in
+    kWh at the end of every row) and ``block_mean`` (energy over duration of
+    the ``step`` rows starting at each kept row); ``positions`` are the kept
+    row positions ``0, step, 2*step, ...``. Pure.
+
+    Raises
+    ------
+    ProfileDataError
+        See ``_annual_series``; also (422) when a derived value (end time,
+        cumulative energy, block mean) overflows to infinity, for example two
+        rows of 1e307 W one hour apart, whose energy in joules exceeds the
+        float range.
+    """
+    time_h, power, widths = _annual_series(df)
+    positions = np.arange(0, len(df), step)
+    with np.errstate(over="ignore", invalid="ignore"):
+        end_h = time_h[positions] + widths[positions] / 3600.0
+        cumulative = _cumulative_kwh(power, widths)
+        block_mean = np.add.reduceat(power * widths, positions) / np.add.reduceat(widths, positions)
+    if not (np.isfinite(end_h).all() and np.isfinite(cumulative).all() and np.isfinite(block_mean).all()):
+        raise ProfileDataError(422, "Annual table values are too large: the derived energy is not finite.")
+    return _AnnualEnergy(positions, end_h, cumulative, block_mean)
+
+
 def summarize_annual(df: pd.DataFrame, step: int = ANNUAL_THIN_STEP) -> dict:
     """Thin an annual table for plotting without changing its energy.
 
@@ -659,27 +703,22 @@ def summarize_annual(df: pd.DataFrame, step: int = ANNUAL_THIN_STEP) -> dict:
     Raises
     ------
     ProfileDataError
-        See ``_annual_series``; also (422) when a derived value (end time,
-        cumulative energy, block mean) overflows to infinity.
+        See :func:`_annual_energy`: the table checks of ``_annual_series``,
+        and (422) a derived value (end time, cumulative energy, block mean)
+        that overflows to infinity.
     """
-    time_h, power, widths = _annual_series(df)
-    positions = np.arange(0, len(df), step)
+    energy = _annual_energy(df, step)
+    positions = energy.positions
     cols_to_keep = ["time_h", "T_tank_w [°C]", POWER_COLUMN, "E_cmp [W]", "cop_sys [-]", "hp_is_on"]
     kept = [c for c in cols_to_keep if c in df.columns]
     out = df[kept].iloc[positions].reset_index(drop=True)
     out["original_idx"] = positions
-    with np.errstate(over="ignore", invalid="ignore"):
-        end_h = time_h[positions] + widths[positions] / 3600.0
-        cumulative = _cumulative_kwh(power, widths)
-        block_mean = np.add.reduceat(power * widths, positions) / np.add.reduceat(widths, positions)
-    if not (np.isfinite(end_h).all() and np.isfinite(cumulative).all() and np.isfinite(block_mean).all()):
-        raise ProfileDataError(422, "Annual table values are too large: the derived energy is not finite.")
-    out["time_end_h"] = end_h
-    out["cumulative_energy [kWh]"] = cumulative[positions]
-    out["E_tot_block_mean [W]"] = block_mean
+    out["time_end_h"] = energy.end_h
+    out["cumulative_energy [kWh]"] = energy.cumulative[positions]
+    out["E_tot_block_mean [W]"] = energy.block_mean
 
     out = out.replace({np.nan: None, np.inf: None, -np.inf: None})
-    return {"results": out.to_dict(orient="records"), "total_energy_kWh": float(cumulative[-1])}
+    return {"results": out.to_dict(orient="records"), "total_energy_kWh": float(energy.cumulative[-1])}
 
 
 @router.get("/annual-data", operation_id="get_annual_data")
@@ -705,8 +744,9 @@ class CycleDiagramRequest(BaseModel):
 def generate_cycle_diagram(req: CycleDiagramRequest):
     """Render the P–h and T–h diagrams of one annual-table row as SVG.
 
-    The table must pass the same checks as ``/annual-data``
-    (:func:`_annual_series`). The row's refrigerant states (enthalpies,
+    The table must pass the same checks as ``/annual-data``, through the one
+    shared function :func:`_annual_energy` (the table checks and the
+    derived-energy overflow check). The row's refrigerant states (enthalpies,
     temperatures, pressures) are drawn with the T-h and P-h functions of the
     pinned TMHP package; states the row lacks are not drawn.
 
@@ -716,7 +756,7 @@ def generate_cycle_diagram(req: CycleDiagramRequest):
     """
     try:
         annual = _load_annual_df()
-        _annual_series(annual)
+        _annual_energy(annual)
     except ProfileDataError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
