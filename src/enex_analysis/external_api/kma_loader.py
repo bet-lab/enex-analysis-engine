@@ -73,6 +73,7 @@ CACHE_DIR = Path("00_data/.api_cache")
 CACHE_VERSION = "v10"
 # The field every KMA row carries its measurement time in.
 TIME_FIELD = "tm"
+_HOUR_NS = 3_600_000_000_000
 # MJ/m² accumulated over one hour to mean W/m²: one factor, applied once, so a large finite
 # reading is not pushed through an intermediate in J/m² that overflows.
 MJ_PER_HOUR_TO_W = cu.MJ2J * cu.s2h
@@ -262,9 +263,12 @@ def build_kma_frame(
     # The grid is built on absolute (zone-aware) times from the earliest row, so a daylight-saving
     # change never creates a non-existent or doubled hour. A local on-the-hour time that is not a
     # whole number of hours after that row (Seoul moved by 30 minutes on 1954-03-21 and
-    # 1961-08-10) is not on the grid: the reindex would drop it, so the answer is refused.
-    since_first = stamps.asi8 - stamps.asi8.min()
-    off_hours = np.flatnonzero(since_first % 3_600_000_000_000 != 0)
+    # 1961-08-10) is not on the grid: the reindex would drop it, so the answer is refused. Each
+    # time's remainder modulo one hour (of its UTC instant) is compared with the earliest one's,
+    # so no difference of two times is formed, and the rows named are those off that grid,
+    # whatever the order of the response.
+    remainders = stamps.asi8 % _HOUR_NS
+    off_hours = np.flatnonzero(remainders != stamps.asi8.min() % _HOUR_NS)
     if len(off_hours):
         shown = ", ".join(f"row {i} ({stamps[i].isoformat()})" for i in off_hours[:5])
         raise ValueError(

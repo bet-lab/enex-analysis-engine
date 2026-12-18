@@ -2061,6 +2061,23 @@ def test_kma_hour_across_a_30_minute_offset_change_is_refused_naming_the_row(kma
     assert list(tmp_path.iterdir()) == []
 
 
+def test_kma_grid_reference_is_the_earliest_time_whatever_the_response_order(kma_http, tmp_path):
+    """Served as 1961-08-10 01:00 then 1961-08-09 23:00, the row off the earliest time's grid is row 0.
+
+    The grid starts at the earliest time (23:00+08:30, 14:30Z), so 01:00+09:00
+    (16:00Z) is off it by half an hour. A reference taken from the first row
+    of the response instead would name 23:00 itself as row 1.
+    """
+    kma_http([kma_page([kma_row("1961-08-10 01:00", "9"), kma_row("1961-08-09 23:00", "3")])], strict=True)
+    with pytest.raises(ValueError) as caught:
+        kma_loader.get_kma_weather_data("1961-08-09", "1961-08-10")
+    message = str(caught.value)
+    assert "not a whole number of hours after the earliest one (1961-08-09T23:00:00+08:30)" in message
+    assert "at row 0 (1961-08-10T01:00:00+09:00) (0-based" in message
+    assert "row 1" not in message
+    assert list(tmp_path.iterdir()) == []
+
+
 def kma_row(stamp: str, ta: str) -> dict:
     """Build one KMA row at ``stamp`` with temperature ``ta`` and a zero irradiance."""
     return {"tm": stamp, "ta": ta, "icsr": "0"}
