@@ -75,6 +75,18 @@ def nier_item(hour: int, value) -> dict:
 pytestmark = pytest.mark.filterwarnings("ignore:.*missing before filling:UserWarning")
 
 
+def without_freq(index: pd.Index) -> pd.DatetimeIndex:
+    """Return ``index`` with no ``freq``: a CSV round trip does not carry it, and it is not data."""
+    return pd.DatetimeIndex(index, freq=None)
+
+
+def assert_same_frame(cached: pd.DataFrame, fresh: pd.DataFrame) -> None:
+    """Compare a cache read with the fresh frame: index (dtype, zone, instants, name) and every column exactly."""
+    pd.testing.assert_index_equal(without_freq(cached.index), without_freq(fresh.index), exact=True)
+    assert str(cached.index.dtype) == str(fresh.index.dtype) == "datetime64[ns, Asia/Seoul]"
+    pd.testing.assert_frame_equal(cached, fresh, check_freq=False)
+
+
 @pytest.fixture
 def kma_http(monkeypatch, tmp_path):
     """Route the KMA loader to a scratch cache and a fake HTTP layer."""
@@ -203,9 +215,7 @@ def test_kma_cache_round_trip_keeps_flags_and_skips_the_network(kma_http, monkey
     monkeypatch.setattr(kma_loader.requests, "get", lambda *a, **k: pytest.fail("cache must be used"))
     second = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
     assert len(http.calls) == n_calls
-    assert list(second.columns) == list(first.columns)
-    assert second["T0_filled"].tolist() == first["T0_filled"].tolist()
-    np.testing.assert_allclose(second["T0_K"], first["T0_K"])
+    assert_same_frame(second, first)
 
 
 def test_kma_cache_written_by_the_old_filling_algorithm_is_not_reused(kma_http, tmp_path):
@@ -266,8 +276,7 @@ def test_nier_cache_round_trip_keeps_flags_and_skips_the_network(nier_http, monk
     first = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
     monkeypatch.setattr(nier_loader.requests, "get", lambda *a, **k: pytest.fail("cache must be used"))
     second = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
-    assert second["Ts_filled"].tolist() == first["Ts_filled"].tolist()
-    np.testing.assert_allclose(second["Ts_K"], first["Ts_K"])
+    assert_same_frame(second, first)
 
 
 def test_nier_requests_use_a_timeout(nier_http):
@@ -390,3 +399,114 @@ def test_gap_limit_compares_fractional_hours_exactly(unit):
     raw = [0.0] + [np.nan] * 6 + [7.0] + [np.nan] * 4 + [12.0, 13.0]
     _values, filled = interpolate_limited(pd.Series(raw, index=index), max_gap_hours=3.0)
     assert filled.tolist() == [False] * 8 + [True] * 4 + [False, False]
+
+
+# ------------------------------------------------- dates, zones and cache reads
+
+
+def test_cache_read_keeps_the_index_across_a_daylight_saving_change(kma_http, nier_http, monkeypatch):
+    """Rows on both sides of the 1988 Seoul DST start (+09:00 and +10:00) come back as the same aware index."""
+    kma_http([kma_page([{"tm": f"1988-05-08 {h:02d}:00", "ta": str(h), "icsr": "0"} for h in (0, 1, 3, 4)])])
+    fresh = kma_loader.get_kma_weather_data("1988-05-08", "1988-05-08")
+    assert list(fresh.index.strftime("%H:%M%z")) == ["00:00+0900", "01:00+0900", "03:00+1000", "04:00+1000"]
+    monkeypatch.setattr(kma_loader.requests, "get", lambda *a, **k: pytest.fail("cache must be used"))
+    assert_same_frame(kma_loader.get_kma_weather_data("1988-05-08", "1988-05-08"), fresh)
+
+    nier_http([nier_page([{"msrDate": "1988-10-09", "msrTime": str(h), "M38": "10"} for h in (0, 1, 3, 4)])])
+    fresh_n = nier_loader.get_nier_water_temp("1988-10-09", "1988-10-09")
+    monkeypatch.setattr(nier_loader.requests, "get", lambda *a, **k: pytest.fail("cache must be used"))
+    assert_same_frame(nier_loader.get_nier_water_temp("1988-10-09", "1988-10-09"), fresh_n)
+
+
+@pytest.mark.parametrize(
+    "stamps",
+    [
+        ("2024-01-01T00:00:00+09:00", "2024-01-01T01:00:00+09:00"),
+        ("2023-12-31T15:00:00Z", "2023-12-31T16:00:00Z"),
+        ("2023-12-31 15:00+00:00", "2023-12-31 16:00+00:00"),
+    ],
+)
+def test_times_with_an_offset_are_converted_not_relabelled(kma_http, stamps):
+    """A time that carries an offset is the same instant in Asia/Seoul, not re-read as local."""
+    kma_http([kma_page([{"tm": t, "ta": str(i), "icsr": "0"} for i, t in enumerate(stamps)])])
+    df = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    expected = pd.DatetimeIndex(["2024-01-01 00:00", "2024-01-01 01:00"]).tz_localize("Asia/Seoul").as_unit("ns")
+    pd.testing.assert_index_equal(without_freq(df.index), expected, exact=False, check_names=False)
+    assert df["T0_K"].tolist() == pytest.approx([273.15, 274.15])
+
+
+@pytest.mark.parametrize(
+    ("day", "hour", "label"),
+    [
+        ("1987-05-10", 2, "1987-05-10 02:00:00"),
+        ("1988-05-08", 2, "1988-05-08 02:00:00"),
+        ("1988-10-09", 2, "1988-10-09 02:00:00"),
+    ],
+)
+def test_local_time_at_a_dst_change_is_named_not_guessed(nier_http, tmp_path, day, hour, label):
+    """A wall-clock time that does not exist or occurs twice in Asia/Seoul raises a ValueError naming it."""
+    nier_http(
+        [
+            nier_page(
+                [{"msrDate": day, "msrTime": "0", "M38": "10"}, {"msrDate": day, "msrTime": str(hour), "M38": "11"}]
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match=label):
+        nier_loader.get_nier_water_temp(day, day)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_mixed_naive_and_offset_times_are_rejected(kma_http):
+    """Half the times with an offset and half without cannot be placed safely."""
+    kma_http(
+        [
+            kma_page(
+                [
+                    {"tm": "2024-01-01 00:00", "ta": "0", "icsr": "0"},
+                    {"tm": "2024-01-01T01:00+09:00", "ta": "1", "icsr": "0"},
+                ]
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match="with and without a UTC offset"):
+        kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+
+
+def test_slash_dates_are_normalized_for_the_cache_and_the_request(kma_http, nier_http, tmp_path, monkeypatch):
+    """``2024/01/01`` works: the cache file uses ISO days and each service gets its own date format."""
+    http = kma_http([kma_page([kma_item(0, 0.0, 0), kma_item(1, 1.0, 0)])])
+    kma_loader.get_kma_weather_data("2024/01/01", "2024/01/02")
+    assert (http.calls[0]["params"]["startDt"], http.calls[0]["params"]["endDt"]) == ("20240101", "20240102")
+    assert [p.name for p in tmp_path.glob("kma_*")] == ["kma_v3_108_2024-01-01_2024-01-02_gap3.0_nopos.csv"]
+    kma_loader.get_kma_weather_data("2024-01-01", "20240102")
+    assert len(http.calls) == 1
+
+    http_n = nier_http([nier_page([nier_item(0, 10.0), nier_item(1, 11.0)])])
+    nier_loader.get_nier_water_temp("2024/01/01", "2024/01/02")
+    params = http_n.calls[0]["params"]
+    assert (params["startDate"], params["endDate"]) == ("20240101000000", "20240102235959")
+    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v3_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
+
+
+def test_unparseable_date_is_a_value_error(kma_http):
+    """A start date that is not a date fails before any request, naming the argument."""
+    http = kma_http([kma_page([kma_item(0, 0.0, 0)])])
+    with pytest.raises(ValueError, match="start_date"):
+        kma_loader.get_kma_weather_data("not-a-date", "2024-01-01")
+    assert http.calls == []
+
+
+def test_nier_cache_with_no_valid_temperature_is_a_miss(nier_http, tmp_path):
+    """A cache file whose Ts_C is all NaN is discarded and the data are fetched again (as on main)."""
+    stale = tmp_path / "nier_v3_S04005_2024-01-01_2024-01-01_gap3.0.csv"
+    stale.write_text(
+        "datetime,Ts_C,Ts_K,Ts_missing,Ts_filled\n"
+        "2024-01-01 00:00:00+09:00,,,True,False\n2024-01-01 01:00:00+09:00,,,True,False\n"
+    )
+    http = nier_http([nier_page([nier_item(0, 10.0), nier_item(1, 11.0)])])
+    df = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert len(http.calls) == 1
+    assert df["Ts_C"].tolist() == [10.0, 11.0]
+    assert_same_frame(nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01"), df)
+    assert len(http.calls) == 1

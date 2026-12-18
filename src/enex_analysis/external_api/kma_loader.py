@@ -24,6 +24,9 @@ from ._quality import (
     cache_token,
     interpolate_limited,
     missing_fraction,
+    normalize_day,
+    read_cached_frame,
+    to_local_index,
     warn_if_mostly_missing,
 )
 
@@ -35,6 +38,7 @@ PAGE_SIZE = 999
 REQUEST_TIMEOUT_S = 30
 URL = "https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList"
 TIMEZONE = "Asia/Seoul"
+_FLAG_COLUMNS = ("T0_missing", "T0_filled", "ghi_missing", "ghi_night_assumed")
 
 
 def get_kma_api_key(api_key: str | None = None) -> str:
@@ -58,8 +62,8 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
     answer. No message or exception chain contains the key: the request URL
     is never shown, and service text is shown with the key masked.
     """
-    start_dt = pd.to_datetime(start_date).strftime("%Y%m%d")
-    end_dt = pd.to_datetime(end_date).strftime("%Y%m%d")
+    start_dt = pd.Timestamp(normalize_day(start_date, "start_date")).strftime("%Y%m%d")
+    end_dt = pd.Timestamp(normalize_day(end_date, "end_date")).strftime("%Y%m%d")
     # requests encodes parameters itself, so pass the key in decoded form.
     service_key = urllib.parse.unquote(api_key)
 
@@ -144,8 +148,9 @@ def build_kma_frame(
     Returns
     -------
     pandas.DataFrame
-        Index: complete hourly ``Asia/Seoul`` grid from the first to the last
-        row, so absent hours are visible. Columns: ``T0_K``, ``ghi`` (W/m²,
+        Index: complete hourly ``Asia/Seoul`` grid (``datetime64[ns, Asia/Seoul]``)
+        from the first to the last row, so absent hours are visible. Times
+        with a UTC offset are converted; times without one are local. Columns: ``T0_K``, ``ghi`` (W/m²,
         NaN when unknown), ``T0_missing`` (no raw reading), ``T0_filled``
         (interpolated), ``ghi_missing`` (no valid raw irradiance),
         ``ghi_night_assumed``.
@@ -153,7 +158,8 @@ def build_kma_frame(
     Raises
     ------
     ValueError
-        If no temperature was read at all.
+        If no temperature was read at all, or a time cannot be placed (see
+        :func:`~enex_analysis.external_api._quality.to_local_index`).
 
     Effects
     -------
@@ -161,11 +167,12 @@ def build_kma_frame(
     temperatures are missing (measured before filling).
     """
     df = pd.DataFrame(items)
-    stamps = pd.to_datetime(df["tm"])
+    stamps = to_local_index(df["tm"], TIMEZONE)
     df = df.assign(_t=stamps).drop_duplicates("_t").set_index("_t").sort_index()
+    # The grid is built on absolute (zone-aware) times, so a daylight-saving
+    # change never creates a non-existent or doubled hour.
     grid = pd.date_range(df.index.min(), df.index.max(), freq="h")
     df = df.reindex(grid)
-    df.index = df.index.tz_localize(TIMEZONE)
 
     raw_temp = pd.to_numeric(df["ta"], errors="coerce") if "ta" in df.columns else pd.Series(np.nan, index=df.index)
     fraction = missing_fraction(raw_temp)
@@ -210,7 +217,8 @@ def get_kma_weather_data(
     Parameters
     ----------
     start_date, end_date:
-        Period, anything ``pandas.to_datetime`` accepts.
+        First and last day, anything ``pandas.Timestamp`` accepts
+        (``2024-01-01``, ``2024/01/01``, ...). Whole days are requested.
     stn_id:
         ASOS station number.
     api_key:
@@ -241,22 +249,21 @@ def get_kma_weather_data(
         ``ConnectionError`` and ``ValueError``; neither message nor chain holds
         the key).
     """
+    start_day = normalize_day(start_date, "start_date")
+    end_day = normalize_day(end_date, "end_date")
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     position = (
         "nopos" if latitude is None or longitude is None else f"pos{cache_token(latitude)}_{cache_token(longitude)}"
     )
     gap = f"gap{cache_token(max_gap_hours)}"
-    cache_path = CACHE_DIR / f"kma_{CACHE_VERSION}_{stn_id}_{start_date}_{end_date}_{gap}_{position}.csv"
+    cache_path = CACHE_DIR / f"kma_{CACHE_VERSION}_{stn_id}_{start_day}_{end_day}_{gap}_{position}.csv"
 
     if cache_path.exists():
         logger.info("Loading KMA weather data from cache: %s", cache_path)
-        cached = pd.read_csv(cache_path, parse_dates=["datetime"], index_col="datetime")
-        return cached.astype(
-            {c: bool for c in cached.columns if c.startswith(("T0_missing", "T0_filled", "ghi_m", "ghi_n"))}
-        )
+        return read_cached_frame(cache_path, TIMEZONE, _FLAG_COLUMNS)
 
     key = get_kma_api_key(api_key)
-    items = _fetch_kma_items(start_date, end_date, stn_id, key)
+    items = _fetch_kma_items(start_day, end_day, stn_id, key)
     frame = build_kma_frame(items, max_gap_hours=max_gap_hours, latitude=latitude, longitude=longitude)
     frame.index.name = "datetime"
     frame.to_csv(cache_path)

@@ -25,6 +25,75 @@ def cache_token(value: float) -> str:
     return repr(float(value))
 
 
+_OFFSET_SUFFIX = r"(?:Z|[+-]\d{2}:?\d{2})$"
+
+
+def normalize_day(value, label: str) -> str:
+    """Return ``value`` as an ISO calendar day ``YYYY-MM-DD``.
+
+    Accepts anything ``pandas.Timestamp`` parses (``2024-01-01``,
+    ``2024/01/01``, ``20240101``, a ``datetime``). The result is safe in a file
+    name and is the form both loaders build their request arguments from; the
+    services are queried by whole days, so a time of day is dropped. Pure.
+
+    Raises ``ValueError`` naming ``label`` when the value cannot be parsed.
+    """
+    try:
+        stamp = pd.Timestamp(value)
+    except (TypeError, ValueError):
+        stamp = pd.NaT
+    if pd.isna(stamp):
+        raise ValueError(f"{label} {value!r} is not a date")
+    return stamp.strftime("%Y-%m-%d")
+
+
+def to_local_index(raw: pd.Series, timezone: str, fmt: str | None = None) -> pd.DatetimeIndex:
+    """Parse measurement times into a ``timezone``-aware, nanosecond ``DatetimeIndex``.
+
+    Times that carry a UTC offset (``+09:00``, ``Z``) are converted to
+    ``timezone``; times without one are read as local wall-clock times of
+    ``timezone``. Pure function.
+
+    Raises
+    ------
+    ValueError
+        If the column mixes times with and without an offset, or a local time
+        does not exist or is ambiguous in ``timezone`` (the 1987–1988 Korean
+        daylight-saving changes); the message names those times. No guess is
+        made about which offset was meant.
+    """
+    text = raw.astype(str).str.strip()
+    has_offset = text.str.contains(_OFFSET_SUFFIX, regex=True)
+    if bool(has_offset.all()):
+        return pd.DatetimeIndex(pd.to_datetime(text, utc=True, format=fmt)).tz_convert(timezone).as_unit("ns")
+    if bool(has_offset.any()):
+        raise ValueError("Measurement times mix values with and without a UTC offset; cannot place them in time.")
+    naive = pd.DatetimeIndex(pd.to_datetime(text, format=fmt))
+    local = naive.tz_localize(timezone, ambiguous="NaT", nonexistent="NaT")
+    unplaceable = naive[local.isna() & naive.notna()]
+    if len(unplaceable):
+        shown = ", ".join(str(t) for t in unplaceable[:5])
+        raise ValueError(
+            f"Local times that do not exist or are ambiguous in {timezone} (daylight-saving change): {shown}"
+            + (f" and {len(unplaceable) - 5} more" if len(unplaceable) > 5 else "")
+        )
+    return local.as_unit("ns")
+
+
+def read_cached_frame(path, timezone: str, flag_columns) -> pd.DataFrame:
+    """Read a loader cache file back into the frame that was written.
+
+    The ``datetime`` index is parsed through UTC and converted to ``timezone``,
+    so it has the original dtype, zone and instants even when the file holds
+    rows on both sides of a daylight-saving change (mixed offsets). Columns in
+    ``flag_columns`` are restored to ``bool``. Reads ``path`` only.
+    """
+    cached = pd.read_csv(path, index_col="datetime")
+    index = pd.DatetimeIndex(pd.to_datetime(cached.index, utc=True)).tz_convert(timezone).as_unit("ns")
+    cached.index = index.rename("datetime")
+    return cached.astype({c: bool for c in flag_columns if c in cached.columns})
+
+
 def missing_fraction(series: pd.Series) -> float:
     """Return the fraction of entries of ``series`` that are NaN.
 

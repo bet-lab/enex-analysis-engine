@@ -22,6 +22,9 @@ from ._quality import (
     cache_token,
     interpolate_limited,
     missing_fraction,
+    normalize_day,
+    read_cached_frame,
+    to_local_index,
     warn_if_mostly_missing,
 )
 
@@ -57,8 +60,8 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
     answer. No message or exception chain contains the key: the request URL
     is never shown, and service text is shown with the key masked.
     """
-    start_dt = pd.to_datetime(start_date).strftime("%Y%m%d000000")
-    end_dt = pd.to_datetime(end_date).strftime("%Y%m%d235959")
+    start_dt = pd.Timestamp(normalize_day(start_date, "start_date")).strftime("%Y%m%d000000")
+    end_dt = pd.Timestamp(normalize_day(end_date, "end_date")).strftime("%Y%m%d235959")
     service_key = urllib.parse.unquote(api_key)
 
     all_items: list[dict] = []
@@ -96,22 +99,24 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
     return all_items
 
 
-def _parse_timestamps(df: pd.DataFrame) -> pd.Series:
-    """Return the measurement time of each row, trying the known column layouts.
+def _parse_timestamps(df: pd.DataFrame) -> pd.DatetimeIndex:
+    """Return the measurement time of each row (``Asia/Seoul``), trying the known column layouts.
 
-    Raises ``ValueError`` when no date column can be found.
+    Raises ``ValueError`` when no date column can be found or a time cannot be
+    placed (see :func:`~enex_analysis.external_api._quality.to_local_index`).
     """
     for date_col, time_col in (("msrDate", "msrTime"), ("MSR_DATE", "MSR_TIME")):
         if date_col in df.columns and time_col in df.columns:
-            return pd.to_datetime(df[date_col].astype(str) + " " + df[time_col].astype(str).str.zfill(2) + ":00:00")
+            text = df[date_col].astype(str) + " " + df[time_col].astype(str).str.zfill(2) + ":00:00"
+            return to_local_index(text, TIMEZONE)
         if date_col in df.columns:
-            return pd.to_datetime(df[date_col].astype(str))
+            return to_local_index(df[date_col], TIMEZONE)
     if "msr_dt" in df.columns:
-        return pd.to_datetime(df["msr_dt"], format="%Y%m%d%H%M")
+        return to_local_index(df["msr_dt"], TIMEZONE, fmt="%Y%m%d%H%M")
     time_cols = [c for c in df.columns if "date" in c.lower() or "time" in c.lower()]
     if not time_cols:
         raise ValueError("Could not find a measurement time column in NIER API response")
-    return pd.to_datetime(df[time_cols[0]])
+    return to_local_index(df[time_cols[0]], TIMEZONE)
 
 
 def build_nier_frame(
@@ -133,14 +138,16 @@ def build_nier_frame(
     Returns
     -------
     pandas.DataFrame
-        Index: the measurement times (``Asia/Seoul``), sorted, first row kept
-        when a time repeats. Columns: ``Ts_C``, ``Ts_K`` (NaN where unknown),
+        Index: the measurement times (``datetime64[ns, Asia/Seoul]``), sorted,
+        first row kept when a time repeats. Times with a UTC offset are
+        converted; times without one are local. Columns: ``Ts_C``, ``Ts_K`` (NaN where unknown),
         ``Ts_missing`` (no raw reading), ``Ts_filled`` (interpolated).
 
     Raises
     ------
     ValueError
-        If there is no temperature column or every reading is missing.
+        If there is no temperature column, every reading is missing, or a
+        time cannot be placed.
 
     Effects
     -------
@@ -153,7 +160,6 @@ def build_nier_frame(
         raise ValueError("Could not dynamically find water temperature column in NIER API response")
 
     df = df.assign(_t=_parse_timestamps(df)).drop_duplicates("_t").set_index("_t").sort_index()
-    df.index = df.index.tz_localize(TIMEZONE)
 
     raw = pd.to_numeric(df[temp_col], errors="coerce")
     fraction = missing_fraction(raw)
@@ -179,7 +185,8 @@ def get_nier_water_temp(
     Parameters
     ----------
     start_date, end_date:
-        Period, anything ``pandas.to_datetime`` accepts.
+        First and last day, anything ``pandas.Timestamp`` accepts
+        (``2024-01-01``, ``2024/01/01``, ...). Whole days are requested.
     station_code:
         NIER site id.
     api_key:
@@ -198,6 +205,8 @@ def get_nier_water_temp(
     Reads or writes ``CACHE_DIR`` (the file name carries the format version and
     ``max_gap_hours``, so a call with another limit never reuses another call's
     frame; caches from the older filling algorithm are not reused) and may issue HTTP requests.
+    A cache file whose ``Ts_C`` is entirely NaN is treated as a miss: it is
+    deleted (with a log warning) and the data are fetched again.
 
     Raises
     ------
@@ -208,17 +217,23 @@ def get_nier_water_temp(
         ``ConnectionError`` and ``ValueError``; neither message nor chain holds
         the key), or when no reading is valid.
     """
+    start_day = normalize_day(start_date, "start_date")
+    end_day = normalize_day(end_date, "end_date")
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     gap = f"gap{cache_token(max_gap_hours)}"
-    cache_path = CACHE_DIR / f"nier_{CACHE_VERSION}_{station_code}_{start_date}_{end_date}_{gap}.csv"
+    cache_path = CACHE_DIR / f"nier_{CACHE_VERSION}_{station_code}_{start_day}_{end_day}_{gap}.csv"
 
     if cache_path.exists():
-        logger.info("Loading NIER water data from cache: %s", cache_path)
-        cached = pd.read_csv(cache_path, parse_dates=["datetime"], index_col="datetime")
-        return cached.astype({c: bool for c in _FLAG_COLUMNS if c in cached.columns})
+        cached = read_cached_frame(cache_path, TIMEZONE, _FLAG_COLUMNS)
+        if "Ts_C" in cached.columns and bool(cached["Ts_C"].isna().all()):
+            logger.warning("NIER cache %s has no valid Ts_C value; discarding it and fetching again.", cache_path)
+            cache_path.unlink()
+        else:
+            logger.info("Loading NIER water data from cache: %s", cache_path)
+            return cached
 
     key = get_nier_api_key(api_key)
-    items = _fetch_nier_items(start_date, end_date, station_code, key)
+    items = _fetch_nier_items(start_day, end_day, station_code, key)
     frame = build_nier_frame(items, station_code=station_code, max_gap_hours=max_gap_hours)
     frame.index.name = "datetime"
     frame.to_csv(cache_path)
