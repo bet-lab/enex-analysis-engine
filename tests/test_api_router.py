@@ -348,21 +348,34 @@ def test_corrupt_compressed_annual_file_is_422(monkeypatch, tmp_path, content, r
     assert str(tmp_path) not in error.detail
 
 
-def test_annual_file_that_cannot_be_examined_is_422(monkeypatch, tmp_path):
-    """An ``OSError`` other than "not found" from ``stat`` is 422, not a 500."""
+@pytest.mark.parametrize(
+    ("failing_call", "error", "status"),
+    [
+        (1, PermissionError(13, "Permission denied"), 422),
+        (2, PermissionError(13, "Permission denied"), 422),
+        (2, FileNotFoundError(2, "No such file or directory"), 404),
+    ],
+    ids=["existence-check", "identity-stat", "removed-before-stat"],
+)
+def test_annual_file_that_cannot_be_examined_is_422(monkeypatch, tmp_path, failing_call, error, status):
+    """``stat`` failing in the existence check or in the cache-identity ``stat``: 422, or 404 if the file vanished."""
     path = tmp_path / "annual_results.csv"
     path.write_text("time_h,E_tot [W]\n0,1000\n1,1000\n")
     real_stat = Path.stat
+    calls = {"n": 0}
 
     def failing_stat(self, *args, **kwargs):
         if self.name == path.name:
-            raise PermissionError(13, "Permission denied", str(self))
+            calls["n"] += 1
+            if calls["n"] >= failing_call:
+                raise error
         return real_stat(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "stat", failing_stat)
-    error = annual_route_error(monkeypatch, path)
-    assert error.status_code == 422
-    assert "annual_results.csv" in error.detail and str(tmp_path) not in error.detail
+    caught = annual_route_error(monkeypatch, path)
+    assert calls["n"] >= failing_call, "the stat that should fail was never reached"
+    assert caught.status_code == status
+    assert "annual_results.csv" in caught.detail and str(tmp_path) not in caught.detail
 
 
 def test_annual_file_removed_while_being_read_is_404(monkeypatch, tmp_path):

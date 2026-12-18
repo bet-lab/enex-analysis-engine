@@ -302,6 +302,51 @@ def test_overlapping_requests_mask_every_key(caplog):
     assert http_mod._FILTER not in logger.filters
 
 
+def test_request_still_running_stays_masked_after_another_one_finishes(caplog):
+    """When one of two overlapping requests ends, the filter stays until the last one ends.
+
+    The first block exits while the second is still open; the second then
+    logs its key, which must be masked. The filter is removed only after the
+    second block exits.
+    """
+    first_key, second_key = secrets.token_hex(32), secrets.token_hex(32)
+    logger = logging.getLogger("urllib3.connectionpool")
+    caplog.set_level(logging.DEBUG, logger="urllib3")
+    both_open = threading.Barrier(2)
+    first_done = threading.Event()
+
+    def first() -> None:
+        with http_mod.redacted_urllib3_logs([first_key]):
+            both_open.wait()
+        first_done.set()
+
+    def second() -> None:
+        with http_mod.redacted_urllib3_logs([second_key]):
+            both_open.wait()
+            first_done.wait(5)
+            assert http_mod._FILTER in logger.filters, "filter removed while a request is still running"
+            logger.debug("GET /x?serviceKey=%s HTTP/1.1", second_key)
+
+    errors: list[BaseException] = []
+
+    def run(target) -> None:
+        try:
+            target()
+        except BaseException as exc:  # reported below without the key
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run, args=(f,)) for f in (first, second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert [str(e) for e in errors] == []
+    messages = [r.getMessage() for r in caplog.records if r.name == "urllib3.connectionpool"]
+    assert len(messages) == 1
+    assert second_key not in messages[0] and messages[0] == "GET /x?serviceKey=*** HTTP/1.1"
+    assert http_mod._FILTER not in logger.filters
+
+
 def test_redact_masks_raw_and_url_encoded_forms():
     """``redact`` replaces every spelling in ``ECHO_FORMS``, percent-escapes in either case."""
     key = secrets.token_hex(8) + "+/= " + secrets.token_hex(8)

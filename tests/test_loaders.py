@@ -592,3 +592,17 @@ def test_nier_non_finite_temperature_is_missing_and_follows_the_gap_rules(nier_h
     assert df["Ts_C"].tolist() == pytest.approx([10.0, 11.0, 12.0])
     assert df["Ts_missing"].tolist() == [False, True, False]
     assert df["Ts_filled"].tolist() == [False, True, False]
+
+
+def test_nier_follows_pagination_and_keeps_the_rows_of_every_page(nier_http, monkeypatch):
+    """A two-page NIER answer is requested page by page and every row of both pages is returned."""
+    monkeypatch.setattr(nier_loader, "PAGE_SIZE", 2)
+    pages = [
+        nier_page([nier_item(0, 10.0), nier_item(1, 11.0)], total=3),
+        nier_page([nier_item(2, 12.0)], total=3),
+    ]
+    http = nier_http(pages)
+    df = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert [c["params"]["pageNo"] for c in http.calls] == [1, 2]
+    assert df["Ts_C"].tolist() == [10.0, 11.0, 12.0]
+    assert [t.hour for t in df.index] == [0, 1, 2]
