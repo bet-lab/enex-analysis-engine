@@ -547,16 +547,18 @@ def window_hours(name: str, windows: Sequence[tuple[float, float]]) -> list[tupl
 
     The type is checked before the conversion (:func:`real_number`), so
     ``True`` is not hour 1 and a NumPy ``float16`` hour is not compared at
-    its own precision.
+    its own precision; both hours must be finite, as :func:`check_hour_windows`
+    requires of a model's configured windows.
 
     Raises
     ------
     ValueError
-        If a window is not a pair or an hour is not a real number; the
-        message names ``name`` and the window index (``on_schedule[1] start
-        hour must be a real number``).
+        If a window is not a pair or an hour is not a finite real number;
+        the message names ``name`` and the index of the first offending
+        window, whatever is wrong with it (``on_schedule[1] start hour must
+        be a real number``, ``on_schedule[0] hours must be finite``).
     """
-    return [_window_pair(name, i, window) for i, window in enumerate(windows)]
+    return [_finite_window_pair(name, i, window) for i, window in enumerate(windows)]
 
 
 def _window_pair(name: str, i: int, window: Any) -> tuple[float, float]:
@@ -566,6 +568,14 @@ def _window_pair(name: str, i: int, window: Any) -> tuple[float, float]:
     except (TypeError, ValueError):
         raise ValueError(f"{name}[{i}] must be a (start hour, end hour) pair, got {window!r}") from None
     return real_number(f"{name}[{i}] start hour", a), real_number(f"{name}[{i}] end hour", b)
+
+
+def _finite_window_pair(name: str, i: int, window: Any) -> tuple[float, float]:
+    """Window ``i`` of ``name`` as two finite Python floats (:func:`_window_pair`, then finiteness)."""
+    a, b = _window_pair(name, i, window)
+    if not (math.isfinite(a) and math.isfinite(b)):
+        raise ValueError(f"{name}[{i}] hours must be finite, got ({a}, {b})")
+    return a, b
 
 
 def check_hour_windows(name: str, windows: Sequence[tuple[float, float]]) -> None:
@@ -583,9 +593,7 @@ def check_hour_windows(name: str, windows: Sequence[tuple[float, float]]) -> Non
         wrong with it.
     """
     for i, window in enumerate(windows):
-        a, b = _window_pair(name, i, window)
-        if not (math.isfinite(a) and math.isfinite(b)):
-            raise ValueError(f"{name}[{i}] hours must be finite, got ({a}, {b})")
+        _finite_window_pair(name, i, window)
 
 
 def window_fraction(windows: Sequence[tuple[float, float]], t_s: float, dt: float) -> float:
@@ -630,16 +638,16 @@ def check_hp_schedule_active(hour: float, hp_on_schedule: list[tuple[float, floa
     """Return whether ``hour`` lies in one of the ``(start_h, end_h)`` windows.
 
     Windows are half-open ``[start, end)``; the hour and the windows are
-    checked as given and compared as Python floats (:func:`real_number`,
+    checked as given and compared as Python floats (:func:`finite_number`,
     :func:`window_hours`); no side effects.
 
     Raises
     ------
     ValueError
-        If the hour or a window hour is not a real number (the message names
-        ``hour`` or ``on_schedule[i]``).
+        If the hour or a window hour is not a finite real number (the
+        message names ``hour`` or ``on_schedule[i]``).
     """
-    hour = real_number("hour", hour)
+    hour = finite_number("hour", hour)
     return any(start_hour <= hour < end_hour for start_hour, end_hour in window_hours("on_schedule", hp_on_schedule))
 
 
@@ -659,19 +667,20 @@ def determine_heat_source_on_off(
     compared with the tolerance :data:`THERMOSTAT_TOL_K`, so a temperature that
     lies a round-off below ``T_upper`` counts as reaching it.  Every number
     is checked as given and compared as its Python float
-    (:func:`real_number`): a NumPy ``float16`` bound of 50 °C would round
-    50.01 °C down to it.  The hour and the windows are checked in every
+    (:func:`finite_number`): a NumPy ``float16`` bound of 50 °C would round
+    50.01 °C down to it, and a NaN temperature or hour would compare false
+    and turn the source off.  The hour and the windows are checked in every
     state, not only when the hysteresis asks for heat.  No side effects.
 
     Raises
     ------
     ValueError
-        If a temperature, the hour or a window hour is not a real number
-        (the message names it, ``on_schedule[i]`` for a window).
+        If a temperature [°C], the hour or a window hour is not a finite
+        real number (the message names it, ``on_schedule[i]`` for a window).
     """
-    T_tank_w_C = real_number("T_tank_w_C", T_tank_w_C)
-    T_lower = real_number("T_lower", T_lower)
-    T_upper = real_number("T_upper", T_upper)
+    T_tank_w_C = finite_number("T_tank_w_C", T_tank_w_C)
+    T_lower = finite_number("T_lower", T_lower)
+    T_upper = finite_number("T_upper", T_upper)
     scheduled = check_hp_schedule_active(hour_of_day, on_schedule)
     if T_tank_w_C <= T_lower + THERMOSTAT_TOL_K:
         is_on: bool = True
@@ -760,7 +769,21 @@ class TankProperties:
             raise ValueError(f"tank_level_min must be in (0, 1), got {self.level_min}")
 
     def heat_capacity(self, level: float) -> float:
-        """Total heat capacity ``C_wall + ρ c V_full · level`` [J/K] at fill ``level``."""
+        """Total heat capacity ``C_wall + ρ c V_full · level`` [J/K] at fill ``level``.
+
+        ``level`` is checked as given and only its Python float is used
+        (:func:`finite_number`): a NumPy ``float16`` level would compute the
+        product at its own precision and overflow.
+
+        Raises
+        ------
+        ValueError
+            If ``level`` is not a finite real number.
+        """
+        return self._heat_capacity(finite_number("level", level))
+
+    def _heat_capacity(self, level: float) -> float:
+        """:meth:`heat_capacity` for a Python float (the solvers' inner loop)."""
         return self.C_wall + RHO_C_W * self.V_full * level
 
 
@@ -995,7 +1018,8 @@ class TankStepInputs:
     ValueError
         If a number is not a real number (checked as given; the numbers are
         stored as Python floats before any check reads them), ``dt`` is not
-        finite and positive, the makeup is colder than the valve bypass while the valve can mix
+        finite and positive, a temperature is not finite and above 0 K (the
+        rule of a model's configuration check), the makeup is colder than the valve bypass while the valve can mix
         (:func:`check_makeup_against_bypass`), or more than one subsystem
         overrides the makeup inlet temperature (see :func:`inlet_override_owner`).
     """
@@ -1019,6 +1043,8 @@ class TankStepInputs:
             ("T_start_K", "level_start", "dt", "dV_mix_req", "T_sup_K", "T_makeup_K", "T_mix_target_K", "T_amb_K"),
         )
         positive_step("dt", self.dt)
+        for name in ("T_start_K", "T_sup_K", "T_makeup_K", "T_mix_target_K", "T_amb_K"):
+            absolute_temperature(name, getattr(self, name))
         check_makeup_against_bypass(self.T_sup_K, self.T_makeup_K, self.T_mix_target_K)
         inlet_override_owner(self.sub_states)
 
@@ -1174,7 +1200,25 @@ def valve_hot_fraction(T_hot_K: float, T_cold_K: float, T_target_K: float) -> fl
     at or above the target it does not depend on the tank.  A tank crossing
     the target within a step therefore leaves the tank balance continuous
     in the end temperature, which the root finder of the step relies on.
+
+    The temperatures are checked as given and only their Python floats are
+    used (:func:`absolute_temperature`): a NumPy ``float16`` cold port would
+    round the other temperatures to its own precision.
+
+    Raises
+    ------
+    ValueError
+        If a temperature is not a finite real number above 0 K.
     """
+    return _valve_hot_fraction(
+        absolute_temperature("T_hot_K", T_hot_K),
+        absolute_temperature("T_cold_K", T_cold_K),
+        absolute_temperature("T_target_K", T_target_K),
+    )
+
+
+def _valve_hot_fraction(T_hot_K: float, T_cold_K: float, T_target_K: float) -> float:
+    """:func:`valve_hot_fraction` for Python floats (the solvers' inner loop)."""
     if T_cold_K >= T_target_K:
         return 0.0
     den = T_hot_K - T_cold_K
@@ -1213,11 +1257,13 @@ def tank_mass_energy_residual(
 ) -> TankStepState:
     """Evaluate the tank step at a candidate end temperature.
 
-    Preconditions: ``T_end_K > 0``; ``inputs`` describe a valid start state;
+    Preconditions: ``inputs`` describe a valid start state;
     ``alp``, when given, is the valve hot fraction of ``T_end_K`` (see
     :func:`_solve_on_valve_fraction`, which locates the root in that variable).
-    ``T_end_K``, ``Q_source`` and ``alp`` are checked as given
-    (:func:`real_number`) and only their Python floats are used.
+    ``T_end_K``, ``Q_source`` and ``alp`` are checked as given and only
+    their Python floats are used: ``T_end_K`` must be finite and above 0 K
+    (:func:`absolute_temperature`), ``Q_source`` and ``alp`` finite
+    (:func:`finite_number`).
     Result: a :class:`TankStepState` whose flows, level, valve state, makeup
     inlet temperature and subsystem heat are all evaluated at ``T_end_K``
     (and the valve at ``alp``, by default :func:`valve_hot_fraction` of
@@ -1228,7 +1274,8 @@ def tank_mass_energy_residual(
     Raises
     ------
     ValueError
-        If a number is not a real number, a subsystem returns a heat,
+        If a number is not a real number or outside the range above, a
+        subsystem returns a heat,
         electricity or makeup inlet temperature that is not a finite real
         number (an inlet temperature also above 0 K), or a subsystem's makeup
         inlet override evaluates below the valve bypass while the valve can
@@ -1236,10 +1283,10 @@ def tank_mass_energy_residual(
         subsystem).
     """
     return _tank_residual(
-        real_number("T_end_K", T_end_K),
+        absolute_temperature("T_end_K", T_end_K),
         inputs,
-        real_number("Q_source", Q_source),
-        None if alp is None else real_number("alp", alp),
+        finite_number("Q_source", Q_source),
+        None if alp is None else finite_number("alp", alp),
     )
 
 
@@ -1249,7 +1296,7 @@ def _tank_residual(T_end_K: float, inputs: TankStepInputs, Q_source: float, alp:
     dt = inputs.dt
     D = inputs.dV_mix_req
     if alp is None:
-        alp = valve_hot_fraction(T_end_K, inputs.T_sup_K, inputs.T_mix_target_K)
+        alp = _valve_hot_fraction(T_end_K, inputs.T_sup_K, inputs.T_mix_target_K)
     want_out = alp * D
     cap = inputs.plan._outflow_capacity(inputs.level_start, tank.level_min, tank.V_full, dt)
     limited = want_out > cap
@@ -1290,7 +1337,9 @@ def _tank_residual(T_end_K: float, inputs: TankStepInputs, Q_source: float, alp:
     Q_loss = tank.UA * (T_end_K - inputs.T_amb_K)
     heat = Q_source + sum(Q_sub.values()) + RHO_C_W * (dV_in * T_in - dV_out * T_end_K) - Q_loss
     r_energy = (
-        tank.heat_capacity(level_end) * T_end_K - tank.heat_capacity(inputs.level_start) * inputs.T_start_K - dt * heat
+        tank._heat_capacity(level_end) * T_end_K
+        - tank._heat_capacity(inputs.level_start) * inputs.T_start_K
+        - dt * heat
     )
     r_mass = (level_end - inputs.level_start) * tank.V_full - (dV_in - dV_out) * dt
     return TankStepState(
@@ -1367,7 +1416,7 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     if not getattr(info, "converged", False):
         raise RuntimeError(f"tank solver did not converge: {info}")
     tank = inputs.tank
-    tol_e = 1e-9 * tank.heat_capacity(inputs.level_start) * inputs.T_start_K + 1e-6
+    tol_e = 1e-9 * tank._heat_capacity(inputs.level_start) * inputs.T_start_K + 1e-6
     state = _tank_residual(float(T_end), inputs, Q_source)
     if not abs(state.r_energy) <= tol_e:
         state = _solve_on_valve_fraction(inputs, Q_source, hi, lo) or state
@@ -2566,6 +2615,36 @@ def real_number(name: str, value: Any) -> float:
         raise ValueError(f"{name} must be a real number within the float range, got {value!r}") from None
 
 
+def finite_number(name: str, value: Any) -> float:
+    """``float(value)`` for a finite real number (:func:`real_number`, then finiteness).
+
+    Raises
+    ------
+    ValueError
+        If ``value`` is not a real number or is NaN or infinite (the message
+        names ``name``).
+    """
+    number = real_number(name, value)
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite, got {number}")
+    return number
+
+
+def absolute_temperature(name: str, value: Any) -> float:
+    """``float(value)`` for a finite real temperature above 0 K (:func:`real_number`).
+
+    Raises
+    ------
+    ValueError
+        If ``value`` is not a real number, not finite or not above 0 K (the
+        message names ``name``).
+    """
+    number = real_number(name, value)
+    if not (math.isfinite(number) and number > 0):
+        raise ValueError(f"{name} must be finite and above 0 K, got {number} K")
+    return number
+
+
 def real_array(name: str, values: Any) -> np.ndarray:
     """A flat float64 array of ``values`` whose elements are all real numbers.
 
@@ -2872,6 +2951,65 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         column[rows] = np.asarray(vals)[rows]
         out[col] = column
     return out
+
+
+POWER_UNIT = " [W]"
+"""Unit suffix of the power, heat, exergy and destruction columns that :func:`_check_finite_ledger` checks."""
+
+
+def _check_finite_ledger(pieces: pd.DataFrame, steps: pd.DataFrame, columns: _RunColumns) -> None:
+    """Reject a run whose power, heat, exergy or destruction columns [W] are not finite.
+
+    Why: every term a device reports is checked as finite where it is read,
+    but a sum of finite terms (two devices of 1e308 W each in ``E_tot``) or a
+    time average of finite piece values (``x · dt`` of 1e306 W over 300 s)
+    can still exceed the float range; the arithmetic is unchanged, so such a
+    run is rejected instead of published with a converged solver.
+
+    Checked: every float column whose unit is ``[W]``.  In the piece rows
+    the host's columns (those no subsystem reports, :class:`_RunColumns`
+    ``result`` and ``exergy``) must be finite; in the step rows a ``[W]``
+    column must be finite wherever all pieces of that step were.  Columns
+    in other units are not checked here: they are NaN where they are
+    undefined, namely the service temperature ``T_mix_w_out [°C]`` without
+    draw, the collector temperatures (``T_stc [°C]``, ``T_stc_w_in [°C]``,
+    ``T_stc_w_out [°C]``, ``T_stc_pump_w_out [°C]``) while the collector
+    idles, and the efficiencies (``X_eff_sys [-]``, ``cop_grid [-]``,
+    ``ex_eff_sys [-]``) where their denominator vanishes.  A subsystem's
+    own result and exergy columns are its report, not the host's ledger;
+    only their aggregation into step rows is checked.
+
+    Raises
+    ------
+    ValueError
+        Naming the first offending column, its value and the step (and for
+        a piece row the piece's start time).
+    """
+    watts = [c for c in pieces.columns if c.endswith(POWER_UNIT) and pieces[c].dtype.kind == "f"]
+    if not watts or pieces.empty:
+        return
+    step = pieces["step [-]"].to_numpy()
+    time = pieces["time [s]"].to_numpy()
+    values = pieces[watts].to_numpy(dtype=float)
+    finite = np.isfinite(values)
+    device = {*columns.result, *columns.exergy}
+    for j, col in enumerate(watts):
+        if col not in device and not finite[:, j].all():
+            i = int(np.flatnonzero(~finite[:, j])[0])
+            raise ValueError(
+                f"result column {col!r} is {values[i, j]} in the piece starting at {time[i]} s of step {step[i]}: "
+                "a sum of finite terms exceeds the float range"
+            )
+    starts = np.flatnonzero(np.r_[True, step[1:] != step[:-1]])
+    pieces_finite = np.logical_and.reduceat(finite, starts, axis=0)
+    aggregated = steps[watts].to_numpy(dtype=float)
+    bad = pieces_finite & ~np.isfinite(aggregated)
+    if bad.any():
+        i, j = (int(k[0]) for k in np.nonzero(bad))
+        raise ValueError(
+            f"result column {watts[j]!r} is {aggregated[i, j]} in step {step[starts[i]]}: "
+            "the time average of its finite pieces exceeds the float range"
+        )
 
 
 class StorageTankModel:
@@ -3359,8 +3497,11 @@ class StorageTankModel:
         write too) leaves them and the device state of
         :meth:`_save_run_state` as they were.
         Raises as :meth:`validate_configuration` and :meth:`_simulate`,
-        ``ValueError`` for a device that fails to supply a column it needs,
-        and as :meth:`pandas.DataFrame.to_csv` for the CSV.
+        ``ValueError`` for a device that fails to supply a column it needs
+        or for a power, heat, exergy or destruction column that a sum or
+        time average carried beyond the float range
+        (:func:`_check_finite_ledger`, before the rows are published or the
+        CSV is written), and as :meth:`pandas.DataFrame.to_csv` for the CSV.
         """
         saved = self._save_run_state()
         try:
@@ -3370,6 +3511,7 @@ class StorageTankModel:
             raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
             pieces = self._ratio_columns(self._postprocess(raw, columns))
             steps = self._steps(pieces, float(dt_s), columns)
+            _check_finite_ledger(pieces, steps, columns)
             if result_save_csv_path:
                 steps.to_csv(result_save_csv_path, index=False)
         except BaseException:
