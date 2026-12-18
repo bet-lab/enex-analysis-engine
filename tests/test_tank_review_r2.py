@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from test_tank_review_fixes import _Heater
 from test_tank_solar_pv import BASE, pv_model
 
+from enex_analysis.dynamic_context import SubsystemExergy
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
 from enex_analysis.eb_stc_tank import EB_STC_tank
 from enex_analysis.electric_boiler import ElectricBoiler
@@ -18,6 +20,63 @@ from enex_analysis.gas_boiler_tank import GasBoilerTank
 from enex_analysis.tmhp.subsystems import SolarThermalCollector, UVLamp
 
 HOUR = 3600
+
+
+# ------------------------------------------------- S5 reserved result names
+
+
+def test_subsystem_name_that_shadows_a_core_column_is_rejected():
+    """A subsystem named ``tank`` would overwrite the total ``Q_sub_tank [W]``."""
+    with pytest.raises(ValueError, match="reserved"):
+        ElectricBoiler(**BASE, subsystems={"tank": _Heater()})
+
+
+class _Column(_Heater):
+    """Custom subsystem reporting one chosen result column."""
+
+    def __init__(self, column: str) -> None:
+        self.column = column
+
+    def assemble_results(self, ctx, ctrl, state, T):
+        return {self.column: 1.0}
+
+
+@pytest.mark.parametrize("column", ["T_tank_w [°C]", "E_tot [W]", "E_heater [W]", "Q_sub_tank [W]"])
+def test_subsystem_result_column_that_shadows_a_core_column_is_rejected(column):
+    """A subsystem column must not overwrite a column the host reports."""
+    model = ElectricBoiler(**BASE, subsystems={"c": _Column(column)})
+    with pytest.raises(ValueError, match="reserved|both report"):
+        model.analyze_dynamic(60, 60, 45.0, [], [20.0])
+
+
+class _Exergy(_Heater):
+    """Custom subsystem with its own exergy column."""
+
+    def __init__(self, column: str, value: float) -> None:
+        self.column, self.value = column, value
+
+    def assemble_results(self, ctx, ctrl, state, T):
+        return {}
+
+    def calc_exergy(self, df, T0_K):
+        return SubsystemExergy(
+            columns={self.column: df["dt [s]"] * 0 + self.value}, X_tot_add=10.0, X_in_tank_add=10.0 - self.value
+        )
+
+
+def test_two_subsystems_reporting_one_exergy_column_are_rejected():
+    """Two subsystems writing ``Xc_custom [W]`` would keep only the last one."""
+    model = ElectricBoiler(**BASE, subsystems={"a": _Exergy("Xc_custom [W]", 1.0), "b": _Exergy("Xc_custom [W]", 2.0)})
+    with pytest.raises(ValueError, match="both report"):
+        model.analyze_dynamic(60, 60, 45.0, [], [20.0])
+
+
+@pytest.mark.parametrize("column", ["Xc_tank [W]", "X_tot [W]", "T_tank_w [°C]", "Xst_tank [W]"])
+def test_subsystem_exergy_column_that_shadows_a_host_column_is_rejected(column):
+    """A subsystem exergy column must not overwrite a host column."""
+    model = ElectricBoiler(**BASE, subsystems={"a": _Exergy(column, 1.0)})
+    with pytest.raises(ValueError, match="reserved"):
+        model.analyze_dynamic(60, 60, 45.0, [], [20.0])
 
 
 # ------------------------------------------- S6 steady post-processing rule

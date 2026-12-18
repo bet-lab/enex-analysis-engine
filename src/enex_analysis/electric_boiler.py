@@ -77,17 +77,21 @@ class ElectricBoiler(StorageTankModel):
         ``{name: subsystem}`` following the coupling contract of
         :class:`enex_analysis.dynamic_context.Subsystem` (e.g. a TMHP ``UVLamp``,
         whose switching is evaluated as a step average).  At most one
-        subsystem of each known kind (solar collector, UV lamp).
+        subsystem of each known kind (solar collector, UV lamp); the name
+        ``"tank"`` and columns the model reports itself are reserved.
 
     Raises
     ------
     ValueError
         For an inconsistent makeup policy, tank description or wall input,
         a temperature that is not finite and above 0 K (or a lower thermostat
-        bound above the upper one), or two subsystems of the same kind.
+        bound above the upper one), two subsystems of the same kind or a
+        reserved subsystem name.
     """
 
     _progress_desc = "ElectricBoiler Simulating"
+    _SOURCE_COLUMNS = ("heater_is_on", "E_heater [W]", "E_tot [W]")
+    _LEDGER_COLUMNS = ("X_heater [W]", "X_tot [W]", "Xc_tank [W]", "X_eff_sys [-]")
 
     def __init__(
         self,
@@ -261,7 +265,7 @@ class ElectricBoiler(StorageTankModel):
         T0_K = cu.C2K(df["T0 [°C]"])
         tank_core_exergy(df, self.C_tank_wall, self.V_tank_full)
         electricity_to_exergy(df)
-        X_sub_tot, X_sub_in, X_sub_out = aggregate_subsystem_exergy(df, self._subsystems, T0_K)
+        X_sub_tot, X_sub_in, X_sub_out = aggregate_subsystem_exergy(df, self._subsystems, T0_K, self._host_columns())
         df["X_tot [W]"] = df["E_heater [W]"] + X_sub_tot
         X_in_tank = df["E_heater [W]"] + df["X_tank_w_in [W]"] + X_sub_in
         X_out_tank = df["X_tank_w_out [W]"] + df["X_tank_loss [W]"] + df["Xst_tank [W]"] + X_sub_out

@@ -78,6 +78,37 @@ class EB_PV_ESS(ElectricBoiler):
     """
 
     _progress_desc = "EB_PV_ESS Simulating"
+    _AUGMENT_COLUMNS = (
+        "I_sol_pv [W/m2]",
+        "T_pv [°C]",
+        "E_pv_out [W]",
+        "E_ctrl_out [W]",
+        "X_sol [W]",
+        "X_pv_out [W]",
+        "X_ctrl_out [W]",
+        "X_c_pv [W]",
+        "X_c_ctrl [W]",
+        "X_l_pv [W]",
+        "X_l_ctrl [W]",
+        "E_ess_chg [W]",
+        "E_ess_dis [W]",
+        "SOC_ess [-]",
+        "X_c_ess [W]",
+        "X_l_ess [W]",
+        "E_dc_to_inv [W]",
+        "E_inv_out [W]",
+        "E_grid_import [W]",
+        "E_dump [W]",
+        "X_c_inv [W]",
+        "X_l_inv [W]",
+    )
+    _LEDGER_COLUMNS = (
+        *ElectricBoiler._LEDGER_COLUMNS,
+        "X_tot_sys [W]",
+        "Xc_sys_tot [W]",
+        "cop_grid [-]",
+        "ex_eff_sys [-]",
+    )
 
     def __init__(
         self,

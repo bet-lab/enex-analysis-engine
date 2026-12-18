@@ -955,7 +955,7 @@ def tank_core_exergy(df: pd.DataFrame, tank_wall_C: float, V_full: float) -> pd.
 
 
 def aggregate_subsystem_exergy(
-    df: pd.DataFrame, subsystems: dict, T0_K: pd.Series
+    df: pd.DataFrame, subsystems: dict, T0_K: pd.Series, reserved: frozenset[str] = frozenset()
 ) -> tuple[pd.Series, pd.Series, pd.Series]:
     """Merge subsystem exergy columns into ``df`` and sum their ledger contributions.
 
@@ -966,10 +966,14 @@ def aggregate_subsystem_exergy(
     ------
     ValueError
         If a subsystem without its own exergy model reports heat different from
-        its electricity (the default in-tank electrical-load rule cannot apply).
+        its electricity (the default in-tank electrical-load rule cannot apply),
+        if a subsystem exergy column is one of the host's ``reserved`` columns,
+        or if two subsystems report the same exergy column (one would
+        silently replace the other).
     """
     zero = pd.Series(0.0, index=df.index)
     tot, xin, xout = zero.copy(), zero.copy(), zero.copy()
+    written: dict[str, str] = {}
     for name, sub in subsystems.items():
         ex = sub.calc_exergy(df, T0_K) if hasattr(sub, "calc_exergy") else None
         if ex is None:
@@ -982,6 +986,19 @@ def aggregate_subsystem_exergy(
             tot = tot + E
             xin = xin + E
             continue
+        shadow = sorted(c for c in ex.columns if c in reserved)
+        if shadow:
+            raise ValueError(
+                f"subsystem {name!r} reports exergy columns {shadow} that are reserved for the host model; "
+                "give the subsystem its own column names"
+            )
+        clash = sorted(c for c in ex.columns if c in written)
+        if clash:
+            raise ValueError(
+                f"subsystems {written[clash[0]]!r} and {name!r} both report exergy columns {clash}; "
+                "give each subsystem distinct result columns"
+            )
+        written.update(dict.fromkeys(ex.columns, name))
         for col, s in ex.columns.items():
             df[col] = s
         tot = tot + ex.X_tot_add
@@ -1438,6 +1455,11 @@ def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit") -> Any:
     raise TypeError(f"subsystem {sub!r} does not implement step()")
 
 
+def subsystem_columns(name: str) -> tuple[str, str]:
+    """Columns the host writes for subsystem ``name``: its heat and its electricity [W]."""
+    return f"Q_sub_{name} [W]", f"E_sub_{name} [W]"
+
+
 def register_subsystems(subsystems: dict) -> dict:
     """Validate a ``{name: subsystem}`` mapping of already adapted subsystems.
 
@@ -1446,13 +1468,21 @@ def register_subsystems(subsystems: dict) -> dict:
     Raises
     ------
     ValueError
-        If two subsystems of the same known kind (solar collector, UV lamp)
+        If a name is not a non-empty string or its generated columns
+        (:func:`subsystem_columns`) are reserved core columns (e.g. the name
+        ``"tank"`` gives ``Q_sub_tank [W]``, the total subsystem heat), or if
+        two subsystems of the same known kind (solar collector, UV lamp)
         are registered: their result columns (``E_stc_pump [W]``,
         ``E_uv [W]``, collector exergy columns …) carry fixed names and would
         overwrite each other, so only one of each kind is supported.
     """
     seen: dict[str, str] = {}
     for name, sub in subsystems.items():
+        if not (isinstance(name, str) and name):
+            raise ValueError(f"subsystem names must be non-empty strings, got {name!r}")
+        shadow = [c for c in subsystem_columns(name) if c in CORE_ROW_COLUMNS]
+        if shadow:
+            raise ValueError(f"subsystem name {name!r} is reserved: its column {shadow[0]!r} is a core result column")
         kind = _subsystem_kind(sub)
         if kind is None:
             continue
@@ -1499,6 +1529,50 @@ def _require(condition: Any, message: str) -> None:
         raise ValueError(message)
 
 
+CORE_ROW_COLUMNS: frozenset[str] = frozenset(
+    {
+        "time [s]",
+        "dt [s]",
+        "T0 [°C]",
+        "T_tank_w_start [°C]",
+        "tank_level_start [-]",
+        "T_tank_w [°C]",
+        "tank_level [-]",
+        "T_sup_w [°C]",
+        "T_tank_w_in [°C]",
+        "T_mix_w_out [°C]",
+        "dV_mix_w_out_req [m3/s]",
+        "dV_mix_w_out [m3/s]",
+        "dV_mix_w_out_unmet [m3/s]",
+        "dV_tank_w_out [m3/s]",
+        "dV_tank_w_in [m3/s]",
+        "dV_mix_sup_w_in [m3/s]",
+        "Q_mix_w_out_unmet [W]",
+        "Q_tank_loss [W]",
+        "Q_sub_tank [W]",
+        "E_sub [W]",
+        "r_energy_tank [J]",
+        "r_mass_tank [m3]",
+        "solver_converged [-]",
+    }
+)
+"""Result columns the tank engine writes for every row (reserved for the host)."""
+
+CORE_EXERGY_COLUMNS: frozenset[str] = frozenset(
+    {
+        "X_tank_w_in [W]",
+        "X_tank_w_out [W]",
+        "X_mix_sup_w_in [W]",
+        "X_mix_w_out [W]",
+        "Q_tank_w_out [W]",
+        "X_tank_loss [W]",
+        "Xst_tank [W]",
+        "Xc_mix [W]",
+    }
+)
+"""Columns :func:`tank_core_exergy` writes (reserved for the host)."""
+
+
 class StorageTankModel:
     """Time-stepping driver shared by the dynamic tank models.
 
@@ -1507,7 +1581,10 @@ class StorageTankModel:
     ``prevent_simultaneous_flow``, ``dV_tank_w_in_refill``,
     ``tank_level_lower_bound``, ``tank_level_upper_bound``, ``T_mix_w_out_K``,
     ``dV_mix_w_out_max`` and ``_subsystems``; and implement
-    :meth:`_control`, :meth:`_source_columns` and :meth:`_mains_K`.
+    :meth:`_control`, :meth:`_source_columns` and :meth:`_mains_K`; and
+    list their own result columns in ``_SOURCE_COLUMNS``, ``_LEDGER_COLUMNS``
+    and ``_AUGMENT_COLUMNS`` (reserved: a subsystem reporting one of them is
+    rejected).
 
     Each result row is built from one accepted :class:`TankStepState`; every
     registered subsystem's ``step`` and ``assemble_results`` run exactly once
@@ -1515,6 +1592,9 @@ class StorageTankModel:
     """
 
     _progress_desc: str = "Tank simulating"
+    _SOURCE_COLUMNS: tuple[str, ...] = ()
+    _LEDGER_COLUMNS: tuple[str, ...] = ()
+    _AUGMENT_COLUMNS: tuple[str, ...] = ()
 
     # -- configuration -----------------------------------------------------
 
@@ -1559,6 +1639,14 @@ class StorageTankModel:
                 f"T_tank_w_lower_bound ({self.T_tank_w_lower_bound} °C) must not exceed "
                 f"T_tank_w_upper_bound ({self.T_tank_w_upper_bound} °C)"
             )
+
+    def _host_columns(self) -> frozenset[str]:
+        """Every result column the host model writes itself (reserved for it)."""
+        names = set(CORE_ROW_COLUMNS) | set(CORE_EXERGY_COLUMNS)
+        names |= set(self._SOURCE_COLUMNS) | set(self._LEDGER_COLUMNS) | set(self._AUGMENT_COLUMNS)
+        for name in self._subsystems:
+            names |= set(subsystem_columns(name))
+        return frozenset(names)
 
     # -- hooks --------------------------------------------------------------
 
@@ -1673,7 +1761,8 @@ class StorageTankModel:
         ------
         ValueError
             For invalid periods, schedules, initial states or component
-            temperatures, or two subsystems reporting the same result column.
+            temperatures, or a subsystem reporting a reserved or another
+            subsystem's result column.
         RuntimeError
             If a step cannot be solved within tolerance.
         """
@@ -1719,6 +1808,7 @@ class StorageTankModel:
         _require(np.isfinite(T_sup) & (T_sup > 0), "mains temperature must be finite and above 0 K")
         _require(np.isfinite(T_makeup) & (T_makeup > 0), "makeup temperature must be finite and above 0 K")
         w_use = dhw_schedule(list(dhw_usage_schedule or [])).step_average(time, float(dt_s))
+        reserved = self._host_columns()
 
         self.time = time
         self.dt = dt_s
@@ -1780,6 +1870,12 @@ class StorageTankModel:
                 sub_states[name]["solved"] = state.solved()
                 if hasattr(sub, "assemble_results"):
                     cols = sub.assemble_results(ctx, ctrl, sub_states[name], state.T_end_K)
+                    shadow = sorted(c for c in cols if c in reserved or c in row and c not in written)
+                    if shadow:
+                        raise ValueError(
+                            f"subsystem {name!r} reports result columns {shadow} that are reserved for the host "
+                            "model; give the subsystem its own column names"
+                        )
                     clash = sorted(c for c in cols if c in written)
                     if clash:
                         raise ValueError(
@@ -1819,8 +1915,9 @@ class StorageTankModel:
             "E_sub [W]": sum(state.E_sub.values()),
         }
         for name in state.Q_sub:
-            row[f"Q_sub_{name} [W]"] = state.Q_sub[name]
-            row[f"E_sub_{name} [W]"] = state.E_sub[name]
+            q_col, e_col = subsystem_columns(name)
+            row[q_col] = state.Q_sub[name]
+            row[e_col] = state.E_sub[name]
         row["r_energy_tank [J]"] = state.r_energy
         row["r_mass_tank [m3]"] = state.r_mass
         row["solver_converged [-]"] = True

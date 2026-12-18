@@ -101,6 +101,24 @@ class GasBoilerTank(StorageTankModel):
     """
 
     _progress_desc = "GasBoilerTank Simulating"
+    _SOURCE_COLUMNS = (
+        "burner_is_on",
+        "T_exh [°C]",
+        "T_NG [K]",
+        "Q_comb_w [W]",
+        "E_NG [W]",
+        "Q_exh [W]",
+        "E_tot [W]",
+    )
+    _LEDGER_COLUMNS = (
+        "X_NG [W]",
+        "X_exh [W]",
+        "X_comb_w [W]",
+        "X_tot [W]",
+        "Xc_comb [W]",
+        "Xc_tank [W]",
+        "X_eff_sys [-]",
+    )
 
     def __init__(
         self,
@@ -362,7 +380,7 @@ class GasBoilerTank(StorageTankModel):
         df["X_comb_w [W]"] = df["Q_comb_w [W]"] * (1.0 - T0_K / T_tank_K)
         tank_core_exergy(df, self.C_tank_wall, self.V_tank_full)
         electricity_to_exergy(df)
-        X_sub_tot, X_sub_in, X_sub_out = aggregate_subsystem_exergy(df, self._subsystems, T0_K)
+        X_sub_tot, X_sub_in, X_sub_out = aggregate_subsystem_exergy(df, self._subsystems, T0_K, self._host_columns())
 
         df["X_tot [W]"] = df["X_NG [W]"] + X_sub_tot
         df["Xc_comb [W]"] = df["X_NG [W]"] - df["X_exh [W]"] - df["X_comb_w [W]"]
