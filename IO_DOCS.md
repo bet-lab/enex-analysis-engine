@@ -85,87 +85,48 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 
 ### `ElectricBoiler`
 
-전기 히터를 사용하는 온수 보일러 시스템을 모델링합니다. 시스템은 온수 탱크와 혼합 밸브로 구성됩니다.
+`enex_analysis.electric_boiler.ElectricBoiler` — 전기 히터가 완전혼합 저탕조를 데우고 3방 혼합 밸브가 상수(mains) 우회수와 섞어 급탕하는 모델입니다. 동적 해석은 아래 [동적 저장 탱크 모델](#동적-저장-탱크-모델)의 공용 엔진을 씁니다.
 
-#### 입력 파라미터 (`__post_init__`)
+#### 생성자 (키워드 전용)
 
-**온도 파라미터 [°C]:**
-- `T_w_tank` (float, 기본값: 60): 탱크 내 온수 온도
-- `T_w_sup` (float, 기본값: 10): 공급수 온도
-- `T_w_serv` (float, 기본값: 45): 사용 온수 온도
-- `T0` (float, 기본값: 0): 기준 온도 (환경 온도)
+- `heater_capacity` [W], `V_tank_full` [m³], `T_sup_w_C` (밸브 우회 상수 온도) [°C], `T_tank_w_lower_bound_C`·`T_tank_w_upper_bound_C` (온도조절기 하한·상한) [°C], `T_tank_w_in_C` (보충수 입구) [°C], `T_mix_w_out_C` (급탕 목표) [°C], `dV_mix_w_out_max` (사용 비율 1일 때 급탕 유량) [m³/s] — 필수.
+- `UA_tank` [W/K] (기본 0), `on_schedule` (`{"winter": [(시작_h, 끝_h), …]}`, 기본 하루 종일).
+- 벽 열용량: `C_tank_empty` [J/K] 는 수위에 비례하지 않는 벽 열용량입니다. `M_tank_empty` [kg] 는 `c_tank_wall` [J/(kg·K)] 와 함께 줄 때만 열용량(`M·c`)으로 더해지며, 물의 비열을 곱하지 않습니다. `c_tank_wall` 없이 `M_tank_empty` 만 주면 `ValueError` 입니다.
+- 보충 정책: `tank_always_full` (기본 `True`), `prevent_simultaneous_flow` (기본 **`False`**), `dV_tank_w_in_refill` [m³/s], `tank_level_lower_bound`·`tank_level_upper_bound` (기본 0.2·0.8), `tank_level_min` (기본 0.05). 지연 보충 모드(`prevent_simultaneous_flow=True` 또는 `tank_always_full=False`)에서는 양수 `dV_tank_w_in_refill` 이 없으면 생성 시 `ValueError` 입니다.
+- `subsystems` — `{이름: 서브시스템}` (예: TMHP `UVLamp`). 결합 계약은 아래 동적 절을 따릅니다.
+- `C_tank` 속성은 가득 찬 탱크의 총 열용량 `C_wall + ρ c V_full` [J/K] 입니다.
 
-**유량 파라미터:**
-- `dV_w_serv` (float, 기본값: 1.2): 사용 유량 [L/min]
+#### `analyze_steady(T_tank_w, T0, Q_heat_target, return_dict=True)`
 
-**탱크 기하학적 파라미터:**
-- `r0` (float, 기본값: 0.2): 탱크 내부 반경 [m]
-- `H` (float, 기본값: 0.8): 탱크 높이 [m]
+정격 출력 스냅숏입니다. `Q_heat_target > 0` 이면 히터가 정격 `heater_capacity` 로 켜지고(출력 변조 없음), 탱크 수지는 풀지 않으며 손실은 0 으로 보고합니다.
 
-**탱크 열적 파라미터:**
-- `x_shell` (float, 기본값: 0.01): 쉘 두께 [m]
-- `x_ins` (float, 기본값: 0.10): 단열재 두께 [m]
-- `k_shell` (float, 기본값: 25): 쉘 열전도율 [W/mK]
-- `k_ins` (float, 기본값: 0.03): 단열재 열전도율 [W/mK]
-- `h_o` (float, 기본값: 15): 전체 열전달 계수 [W/m²K]
+#### `analyze_dynamic(simulation_period_sec, dt_s, T_tank_w_init_C, dhw_usage_schedule, T0_schedule, I_DN_schedule=None, I_dH_schedule=None, T_sup_w_schedule=None, tank_level_init=1.0, result_save_csv_path=None)`
 
-#### 출력 속성 (`system_update()` 후)
+- `simulation_period_sec` 는 `dt_s` 로 나누어떨어져야 합니다(아니면 `ValueError`).
+- 모든 스케줄은 스텝마다 값 하나이며 길이가 맞지 않으면 `ValueError` 입니다.
+- `T_sup_w_schedule` [°C] 를 주면 그 스텝의 상수 온도가 밸브 우회수와 보충수 입구에 함께 쓰입니다(없으면 생성자의 `T_sup_w_C`·`T_tank_w_in_C`).
+- 히터는 스텝 시작 온도로 켜고 끄며, 스텝 안에서 상한에 닿으면 꺼집니다. 보고하는 `E_heater` 는 스텝 평균 전력입니다.
+- 엑서지 효율 `X_eff_sys = X_mix_w_out / X_tot` (정의는 바꾸지 않았습니다. `X_tot = E_heater + 서브시스템 구입 전력`).
 
-**계산된 유량:**
-- `dV_w_sup_tank` (float): 탱크로 공급되는 유량 [m³/s]
-- `dV_w_sup_mix` (float): 혼합 밸브로 공급되는 유량 [m³/s]
-- `alp` (float): 유량 비율 [-]
+#### 하이브리드
 
-**에너지 항목:**
-- `E_heater` (float): 전기 히터 입력 전력 [W]
-- `Q_w_tank` (float): 탱크에서 나가는 열전달률 [W]
-- `Q_w_sup_tank` (float): 탱크로 들어가는 열전달률 [W]
-- `Q_l_tank` (float): 탱크 열손실 [W]
-- `Q_w_serv` (float): 사용 온수의 열전달률 [W]
-
-**엑서지 효율:**
-- `X_eff` (float): 전체 엑서지 효율 [-]
-
-**밸런스 딕셔너리:**
-- `energy_balance` (dict): 에너지 밸런스 (서브시스템별)
-- `entropy_balance` (dict): 엔트로피 밸런스 (서브시스템별)
-- `exergy_balance` (dict): 엑서지 밸런스 (서브시스템별)
-
-**밸런스 구조:**
-```python
-balance = {
-    "subsystem_name": {
-        "in": {"term1": value1, "term2": value2, ...},
-        "out": {"term3": value3, ...},
-        "con": {"term4": value4, ...},  # exergy만 해당
-        "gen": {"term5": value5, ...}   # entropy만 해당
-    }
-}
-```
-
-#### 물리적 의미
-
-전기 보일러 시스템의 에너지 밸런스:
-
-$$E_{heater} + Q_{w,sup,tank} = Q_{w,tank} + Q_{l,tank}$$
-
-엑서지 소멸은 엔트로피 생성과 관련됩니다:
-
-$$X_c = T_0 \cdot S_g$$
+- `EB_STC_tank(stc=SolarThermalCollector, **kwargs)` — 집열기가 탱크 물을 순환(`tank_circuit`).
+- `EB_STC_preheat(stc=SolarThermalCollector, **kwargs)` — 집열기가 보충 상수를 예열(`mains_preheat`). 집열기 유량 `dV_stc` = 실제 보충 유량 `dV_tank_w_in`, `T_stc_w_in` = 상수, `T_stc_w_out` = 펌프 전, `T_stc_pump_w_out` = 펌프 후 = `T_tank_w_in`.
+- `EB_PV_ESS(pv=PhotovoltaicSystem, ess=None, eta_inv=0.95, T_inv_K=313.15, **kwargs)` — 전기 부하(`E_tot`)를 PV → 충전 제어기 → DC 버스 → 인버터, 배터리, 계통 순으로 공급합니다. `E_inv_out = η_inv · E_dc_to_inv` 이고 계통 전력 `E_grid_import` 는 인버터 출력에 포함되지 않습니다. 기본 배터리는 `SOC_min` 에서 시작하며, 주어진 배터리의 `SOC_init` 이 `[SOC_min, SOC_max]` 밖이면 `ValueError` 입니다. 실행마다 `SOC_init` 으로 되돌립니다. `Xc_sys_tot` 은 `Xc_tank`, `Xc_mix`, (`Xc_stc`), `X_c_pv`, `X_c_ctrl`, `X_c_ess`, `X_c_inv` 의 합입니다.
 
 ---
 
 ### `GasBoiler`
 
-가스 보일러의 성능 계산 및 동적 시뮬레이션을 수행하는 고급 모델입니다. (저탕조 없이 직접 급탕 공급)
+저탕조 없이 연소실이 상수를 `T_comb_setpoint` 까지 데우고 혼합 밸브로 `T_serv_w` 를 급탕하는 모델입니다.
 
 #### 정적/동적 해석 메서드
-- `analyze_steady(T0, dV_w_serv, return_dict=True)`: 주어진 외기온도와 온수 수요에서 정상상태 해석
-- `analyze_dynamic(simulation_period_sec, dt_s, schedule_entries, T0_schedule, ...)`: 스케줄을 통한 동적 시뮬레이션 수행 및 결과 저장
+- `analyze_steady(T0, Q_heat_target, return_dict=True)`: `Q_heat_target` [W] 은 물에 전달하는 열입니다. 100 W 이하는 정지 상태입니다. 켜진 경우 연소실 유량을 목표 열에서 `dV = Q / (ρ c (T_set − T_sup))` 로, 급탕 유량을 밸브 비율에서 구하므로 에너지·엔트로피·엑서지 수지가 닫힙니다.
+- `analyze_dynamic(simulation_period_sec, dt_s, dhw_usage_schedule, T0_schedule, heater_capacity_const=None, heater_capacity_schedule=None, result_save_csv_path=None)`: `dhw_usage_schedule` 은 매일 반복됩니다. 용량 인자는 물에 전달하는 최대 열 [W] (연료 입력이 아님)이며 둘 중 하나만 줄 수 있습니다. 용량이 수요보다 작으면 출구·급탕 온도는 유지하고 급탕 유량을 줄이며, 부족분을 `dV_w_serv_unmet [m3/s]` 와 `Q_w_serv_unmet [W]` (상수 기준 급탕 열)로 보고합니다.
 
 #### 주요 출력 속성 (결과 DataFrame 내)
-- **에너지 항목**: `E_NG` (가스 입력), `Q_exh` (배기 손실), `Q_comb_w` (수측 열전달)
-- **엑서지 항목**: `X_NG`, `X_exh`, `X_c_comb` (연소실 엑서지 파괴)
+- **에너지 항목**: `E_NG` (가스 입력), `Q_exh` (배기 손실), `Q_w_comb_out`·`Q_w_sup` (연소실 출입 물의 에너지)
+- **엑서지 항목**: `X_NG = 0.93 E_NG`, `X_exh`, `X_c_comb` (연소실 엑서지 파괴)
 
 ---
 
@@ -186,39 +147,16 @@ $$X_c = T_0 \cdot S_g$$
 
 ### `SolarAssistedGasBoiler`
 
-태양열 집열기와 가스 보일러를 결합한 시스템을 모델링합니다.
+`enex_analysis.solar_assisted_gas_boiler.SolarAssistedGasBoiler` 는 `GasBoilerTank` 의 얇은 하위 클래스입니다(물리 구현은 하나). 생성자는 `GasBoilerTank` 인자에 `stc` (TMHP `SolarThermalCollector`), `stc_mode` (`"tank_circuit"` 또는 `"mains_preheat"`; 그 밖의 값은 `ValueError`), `preheat_schedule` (펌프 운전 창, 기본 `[(6, 18)]`), 기본 일사 스케줄 `I_DN_schedule`·`I_dH_schedule` 을 더합니다. `analyze_dynamic(simulation_period_sec, dt_s, T_tank_w_init_C, dhw_usage_schedule, T0_schedule, I_DN_schedule=None, I_dH_schedule=None, tank_level_init=1.0, result_save_csv_path=None, T_sup_w_schedule=None)`.
 
-#### 입력 파라미터
+### `GasBoilerTank`
 
-**태양열 파라미터:**
-- `alpha` (float, 기본값: 0.95): 집열기 흡수율 [-]
-- `I_DN` (float, 기본값: 500): 직달 일사량 [W/m²]
-- `I_dH` (float, 기본값: 200): 확산 일사량 [W/m²]
-- `A_stc` (float, 기본값: 2): 태양열 집열기 면적 [m²]
+`enex_analysis.gas_boiler_tank.GasBoilerTank` — 연소실 열 `Q_comb_w = η E_NG` (`burner_capacity` 는 물에 전달하는 열 [W])로 저탕조를 데우는 동적 모델입니다. `stc=`·`stc_mode=`·`stc_schedule=` 로 집열기를, `uv=` 로 UV 램프를 붙입니다. `C_tank_wall` [J/K] (기본 0), `tank_level_min` (기본 0.05) 을 받습니다. 보충 정책과 결과 열은 아래 동적 절과 같습니다. `analyze_dynamic(..., T0_schedule, tank_level_init=1.0, result_save_csv_path=None, *, I_DN_schedule=None, I_dH_schedule=None, T_sup_w_schedule=None)`.
 
-**열전달 파라미터:**
-- `h_r` (float, 기본값: 2): 공기층 복사 열전달 계수 [W/m²K]
-- `x_air` (float, 기본값: 0.01): 공기층 두께 [m]
-- `x_ins` (float, 기본값: 0.05): 단열재 두께 [m]
-- `k_ins` (float, 기본값: 0.03): 단열재 열전도율 [W/mK]
-
-**온도 파라미터 [°C]:**
-- `T_w_comb` (float, 기본값: 60): 연소실 온수 온도
-- 기타: `GasBoiler`와 동일
-
-#### 출력 속성
-
-**태양열 관련:**
-- `Q_sol` (float): 태양열 흡수 열전달률 [W]
-- `T_w_stc_out` (float): 집열기 출구 온수 온도 [K]
-- `T_stc` (float): 집열기 평균 온도 [K]
-- `Q_l` (float): 집열기 열손실 [W]
-
-**엑서지 항목:**
-- `X_sol` (float): 태양열 엑서지 [W]
-- `X_c_stc` (float): 집열기 엑서지 소멸 [W]
-
-**밸런스:** 서브시스템별로 구성 (태양열 패널, 연소실, 혼합 밸브)
+엑서지 위상:
+- 연소실(열전달 경계): `Xc_comb = X_NG − X_exh − X_comb_w`, `X_NG = 0.93 E_NG`, `X_comb_w = Q_comb_w (1 − T0/T_tank)`. 상수는 연소실을 지나지 않으므로 탱크 입구에서 한 번만 셉니다.
+- 탱크: `Xc_tank = X_comb_w + X_tank_w_in + 서브시스템 유입 − X_tank_w_out − X_tank_loss − Xst_tank − 서브시스템 유출`.
+- 효율 `X_eff_sys = X_comb_w / X_tot` (정의 변경 없음, `X_tot = X_NG + 서브시스템 구입 전력`).
 
 #### 물리적 의미
 
@@ -506,24 +444,47 @@ $$P = \frac{\Delta P \cdot \dot{V}}{\eta}$$
 
 ## 동적 시스템 모델
 
-### `ElectricBoiler_Dynamic`
+### 동적 저장 탱크 모델
 
-전기 보일러의 동적 시뮬레이션을 수행합니다. 시간에 따른 시스템 상태 변화를 계산합니다.
+`ElectricBoiler` (와 `EB_STC_tank`·`EB_STC_preheat`·`EB_PV_ESS`), `GasBoilerTank`, `SolarAssistedGasBoiler` 는 `enex_analysis.dynamic_context` 의 공용 엔진(`StorageTankModel`)을 씁니다.
 
-#### 입력 파라미터
+#### 탱크 모델과 풀이
 
-**시간 파라미터:**
-- `dt` (float, 기본값: 60): 시간 간격 [s]
-- `Sim_time` (float, 기본값: 86400): 시뮬레이션 시간 [s] (24시간)
+- 완전혼합 1절점 탱크, 벽은 물 온도와 같습니다. 열용량 `C(L) = C_wall + ρ c V_full L` (벽 열용량은 수위에 비례하지 않음).
+- 스텝마다 후진 오일러로 `C(L1) T1 − C(L0) T0 = dt [Q_source + Q_sub + ρ c (V̇_in T_in − V̇_out T1) − UA (T1 − T0_air)]`, `(L1 − L0) V_full = dt (V̇_in − V̇_out)` 를 풉니다(Brent 법).
+- 풀이 뒤 **스케일하지 않은** 에너지 잔차 [J] 와 질량 잔차 [m³], 수위 범위 `[tank_level_min, 1]` 를 검사하고, 벗어나면 `RuntimeError` 로 멈춥니다. 수위를 풀이 뒤에 잘라내지 않습니다. 결과에는 `r_energy_tank [J]`, `r_mass_tank [m3]`, `solver_converged [-]` 가 남습니다.
+- 한 행의 모든 유량·수위·입구 온도·밸브 상태는 같은 풀이 상태(스텝 끝 온도)에서 만듭니다. 같은 인스턴스로 다시 실행하면 같은 결과가 나옵니다.
+- `dhw_usage_schedule` 은 하루 안의 시각으로 해석되어 매일 반복됩니다.
 
-**기타 파라미터:** `ElectricBoiler`와 동일
+#### 보충 정책
 
-#### 출력 속성
+| `tank_always_full` | `prevent_simultaneous_flow` | 동작 |
+|---|---|---|
+| `True` | `False` (기본) | 같은 스텝에서 보충 = 유출, 수위 1 유지 (`tank_level_init` 은 1 이어야 함) |
+| `True` | `True` | 급탕 중에는 보충 없음; 급탕이 없을 때 `min(dV_tank_w_in_refill, 부족 부피/dt)` 로 가득 찰 때까지 (부분 보충) |
+| `False` | 둘 다 | 수위가 `tank_level_lower_bound` 아래로 내려가면 `tank_level_upper_bound` 까지 `min(rate, 부족 부피/dt)` 로 보충; `True` 면 급탕 중 보충 중지 |
 
-**시간 배열:**
-- `time` (numpy.ndarray): 시간 배열 [s]
+모든 모드에서 유출은 `tank_level_min` 위의 물로 제한됩니다. 공급하지 못한 급탕은 `dV_mix_w_out_unmet [m3/s]` (요청 `dV_mix_w_out_req` − 공급 `dV_mix_w_out`)와 `Q_mix_w_out_unmet [W]` (상수 기준 목표 급탕 열 − 실제 공급 열)로 보고합니다. 탱크 온도가 목표보다 낮아 생기는 온도 부족도 `Q_mix_w_out_unmet` 에 들어갑니다.
 
-**기타:** `ElectricBoiler`와 유사하지만, 시간에 따른 변화를 고려합니다.
+#### 서브시스템 결합 계약
+
+`step(ctx, ctrl, dt, T_tank_w_in_K)` 는 스텝마다 한 번, `assemble_results` 는 풀이 뒤 한 번, `calc_exergy` 는 후처리에서 한 번 호출됩니다. `step` 의 반환값:
+- `Q_contribution` — 탱크 물로 들어가는 열 [W] (수 또는 `f(T_tank_K, dV_tank_w_in)`), 에너지 수지에 한 번 들어갑니다.
+- `E_subsystem` — 구입 전력 [W], `E_tot`·`X_tot` 에 한 번 들어갑니다(탱크 에너지 수지에는 직접 들어가지 않음).
+- `T_tank_w_in_override_K` — 보충수 입구 온도(수 또는 함수, 예: 상수 예열).
+`calc_exergy` 가 없거나 `None` 을 돌려주는 서브시스템(예: `UVLamp`)은 탱크 안에서 소산되는 전기 부하로 봅니다(열 = 전력이어야 함). 결과 열: `Q_sub_tank [W]`, `E_sub [W]`, `Q_sub_<이름> [W]`, `E_sub_<이름> [W]`.
+
+집열기(`SolarThermalCollector`)는 `tank_circuit` 또는 `mains_preheat` 어댑터로 감쌉니다. 펌프는 운전 창 안에서 일사가 있고 집열기가 물을 데울 때(스텝 시작 상태로 판단)만 돕니다. 쉬는 집열기는 열·유량 0, 온도 NaN 으로 보고합니다.
+
+#### 결과 열 (공통)
+
+`time [s]`, `dt [s]`, `T0 [°C]`, `T_tank_w_start [°C]`, `tank_level_start [-]`, `T_tank_w [°C]`, `tank_level [-]`, `T_sup_w [°C]`, `T_tank_w_in [°C]` (실제 보충수 입구), `T_mix_w_out [°C]` (급탕이 없으면 NaN), `dV_mix_w_out_req`, `dV_mix_w_out`, `dV_mix_w_out_unmet`, `dV_tank_w_out`, `dV_tank_w_in`, `dV_mix_sup_w_in` [m³/s] (0 유량은 0 으로 보고), `Q_mix_w_out_unmet`, `Q_tank_loss`, `Q_sub_tank`, `E_sub`, `E_tot` [W].
+
+#### 엑서지
+
+- 비엑서지 `b(T) = T − T0 − T0 ln(T/T0)` (열용량당). 저장 엑서지 `Xst_tank = (C(L1) b(T1) − C(L0) b(T0_start)) / dt` 로 첫 스텝과 수위 변화를 포함합니다. 두 재고 모두 그 스텝의 사점 온도로 평가하므로, 사점 온도가 스텝 사이에 바뀔 때 생기는 재고 재평가분은 저장으로 보고하지 않습니다(각 스텝 수지는 그 스텝의 사점에서 닫힘).
+- `Xc_mix = X_tank_w_out + X_mix_sup_w_in − X_mix_w_out`, `Xc_tank` 는 위 모델별 정의. 모든 구성요소 파괴의 합은 경계 수지(입력 엑서지 − 생산물 − 손실 − 저장)와 같습니다.
+- 전기 → 엑서지 복사는 허용 목록(`E_heater`, `E_uv`, `E_stc_pump`)만 적용하며 연료 열(`E_NG`)은 바꾸지 않습니다.
 
 ---
 
@@ -720,6 +681,8 @@ X_c_tank: 555.56 [W]
 5. **밸런스 딕셔너리**: 밸런스 딕셔너리는 `system_update()` 호출 후에 생성됩니다.
 
 6. **동적 모델**: `ElectricHeater`와 같은 동적 모델은 시간 이력을 리스트로 저장하므로, 메모리 사용량에 주의하세요.
+
+7. **저장 탱크 모델**: `ElectricBoiler`·`GasBoilerTank`·`SolarAssistedGasBoiler`·`EB_*` 는 `system_update()` 가 없습니다. `analyze_steady`·`analyze_dynamic` 의 반환값을 씁니다(위 [동적 저장 탱크 모델](#동적-저장-탱크-모델)).
 
 
 ## 신재생 에너지 시스템 및 열저장 모델

@@ -52,7 +52,7 @@ The library provides models for a wide range of energy conversion systems, organ
 - **`ElectricBoiler`**: Electric resistance heating system with hot water storage tank
 - **`GasBoiler`**: Advanced natural gas combustion boiler (supports dynamic schedules)
 - **`AirSourceHeatPumpBoiler`**: Air-source heat pump for hot water production (features CoolProp integration and optimal operation search)
-- **`SolarAssistedGasBoiler`**: Hybrid system combining solar thermal collectors with gas backup
+- **`SolarAssistedGasBoiler`**: Hybrid system combining solar thermal collectors with gas backup (a thin subclass of `GasBoilerTank`; `stc_mode` is `"tank_circuit"` or `"mains_preheat"`)
 - **`GroundSourceHeatPumpBoiler`**: Ground-source heat pump for hot water production (features g-function borehole model)
 
 ### Heat Pump Systems
@@ -108,6 +108,18 @@ print(result["E_heater [W]"])  # 6000.0
 ```
 
 The constructor uses heater power in W, tank volume in m³, the explicitly named temperatures in °C, and maximum mixed-water volumetric flow in m³/s. In `analyze_steady`, **`Q_heat_target > 0` switches the fixed-capacity heater on**; it does not modulate heater power to the requested target. Thus this snapshot reports 6000 W with a 4000 W target. It does not solve a transient tank balance, and the steady path sets tank loss to zero.
+
+### Dynamic storage-tank behavior
+
+`ElectricBoiler.analyze_dynamic` (and `EB_STC_tank`, `EB_STC_preheat`, `EB_PV_ESS`, `GasBoilerTank`, `SolarAssistedGasBoiler`) solve one fully mixed tank node per step, with mass and energy balances closed in the same backward-Euler step:
+
+- By default (`tank_always_full=True`, `prevent_simultaneous_flow=False`) makeup inflow equals withdrawal in the same step, so the tank stays full. With delayed makeup (`prevent_simultaneous_flow=True` or `tank_always_full=False`), a positive `dV_tank_w_in_refill` [m³/s] is required at construction; refill is `min(rate, missing volume / dt)`.
+- Withdrawal is limited to water above `tank_level_min` (default 0.05). Demand that cannot be served is reported in `dV_mix_w_out_unmet [m3/s]` and `Q_mix_w_out_unmet [W]`; the level is never clamped after the solve. A failed solve, or unscaled residuals above tolerance, raises `RuntimeError`.
+- The heater (or burner) is switched from the step-start temperature and cut off inside the step at the upper set point, so reported power is the step average.
+- `dhw_usage_schedule` repeats every day; `simulation_period_sec` must be divisible by `dt_s`.
+- Stored exergy is the exact inventory difference, `Xst_tank = [C(L1) b(T1) − C(L0) b(T_start)] / dt` with `b(T) = T − T0 − T0 ln(T/T0)` and `C(L) = C_wall + ρ c V_full L`, both inventories evaluated at the step's dead-state temperature.
+
+See the [I/O reference](IO_DOCS.md#동적-저장-탱크-모델) for the result columns and the subsystem coupling contract.
 
 This is a synthetic interface example, not a validated operating point or annual calculation. The older zero-argument `ElectricBoiler()` / `system_update()` example does not describe this class. Component imports load shared helpers from the pinned TMHP submodule; this example does not establish compatibility or physical validity of every other model. Consult the source and [I/O guide](docs/source/guides/io-guide.md) before adapting a study.
 
