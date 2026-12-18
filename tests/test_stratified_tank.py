@@ -2,16 +2,19 @@
 
 import decimal
 import math
+import os
 import subprocess
 import sys
 import warnings
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import enex_analysis.tank_stratification_model as tank_module
 from enex_analysis.tank_stratification_model import StratifiedTankTDMA, calc_node_UA_arr
 from enex_analysis.tmhp.constants import c_w, k_w, rho_w
 
@@ -1111,8 +1114,15 @@ def test_diagnostics_do_not_depend_on_the_decimal_context_at_import(tmp_path):
         "decimal.setcontext(decimal.Context())\n"
         "try:\n    T(N=1, **g)\nexcept ValueError as e:\n    print(e)"
     )
+    # The child imports the same copy of the package as this test, installed or from the source tree.
+    root = str(Path(tank_module.__file__).resolve().parents[1])
     completed = subprocess.run(
-        [sys.executable, "-I", "-c", script], cwd=tmp_path, check=False, capture_output=True, text=True
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": root},
+        check=False,
+        capture_output=True,
+        text=True,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert "V = 5e-324 m^3 (exact value about 3.14159e-324 m^3)" in completed.stdout
