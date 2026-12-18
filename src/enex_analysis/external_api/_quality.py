@@ -145,8 +145,9 @@ def _epoch_ns(year: int, month: int, day: int, hour: int = 0, minute: int = 0, s
 # the other. From that instant on both use +08:30. Ending at 2100-01-01 00:00 (+09:00,
 # 2099-12-31T15:00:00Z) keeps the window under 192 years, so every difference of two times inside
 # it fits in int64 nanoseconds. A time with an offset is compared by its UTC instant, a time
-# without one by its written wall clock (the first Seoul wall clock under +08:30 is 00:02:08, the
-# minutes before it do not exist in either database).
+# without one by its written wall clock. 00:02:08 is the first wall clock both databases place at
+# the same instant: localizing 1908-04-01 00:00:00 to 00:00:07 gives +08:28 under pytz and NaT
+# under zoneinfo, and 00:00:08 to 00:02:07 gives NaT under both.
 WINDOW_START_UTC_NS = _epoch_ns(1908, 3, 31, 15, 32, 8)
 WINDOW_END_UTC_NS = _epoch_ns(2099, 12, 31, 15)
 WINDOW_START_WALL_NS = _epoch_ns(1908, 4, 1, 0, 2, 8)
@@ -290,11 +291,12 @@ def to_local_index(raw, timezone: str, source: str, compact: bool = False) -> pd
         lies outside the supported window (the message names ``source``, the
         window and the row positions, not the text), the column mixes times
         with and without an offset, or a local time does not exist or is
-        ambiguous in ``timezone`` (where its UTC offset changed: the
-        1987–1988 daylight-saving changes, the 30-minute changes of 1954 and
-        1961; the message names the row positions with those times). No row
-        is dropped, no date or clock is supplied, and no guess is made about
-        which offset was meant.
+        ambiguous in ``timezone`` (where its UTC offset changed, for
+        example at the daylight-saving changes of 1948–1951, 1955–1960 and
+        1987–1988, or at the 30-minute changes of 1912-01-01, 1954-03-21 and
+        1961-08-10; the message names the row positions with those times).
+        No row is dropped, no date or clock is supplied, and no guess is made
+        about which offset was meant.
     """
     iso, has_offset, forms = _row_text(raw, compact)
     instants, unread, naive = _place_rows(iso, has_offset, timezone)

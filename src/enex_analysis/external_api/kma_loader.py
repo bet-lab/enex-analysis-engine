@@ -64,8 +64,8 @@ CACHE_DIR = Path("00_data/.api_cache")
 # an irradiance of inf from an overflowing unit conversion, an inf filled between extreme
 # temperatures, or only the first rows of an interrupted write; they are never read.
 # v9: files written by v8 may have lost a local on-the-hour reading where Seoul's offset changed
-# by 30 minutes (1954-03-21, 1961-08-10: off the hourly grid of the first row, dropped by the
-# reindex), hold a time wrapped from 2262 to 1677 by pandas 2's UTC conversion, or a fill whose
+# by 30 minutes (1912-01-01, 1954-03-21, 1961-08-10: off the hourly grid of the first row, dropped
+# by the reindex), hold a time wrapped from 2262 to 1677 by pandas 2's UTC conversion, or a fill whose
 # small weight at the far end of a long gap was lost to ``1 - w``; they are never read.
 # v10: files written by v9 may hold times before 1908-04-01 00:02:08 (Seoul's local mean time),
 # placed at an instant that depends on the time-zone database of the pandas that wrote them
@@ -229,9 +229,9 @@ def build_kma_frame(
         is not on the hour (it would vanish from the hourly grid; the message
         names the row and the time with its fractional seconds), a time
         on the hour is not a whole number of hours after the earliest time
-        (the 30-minute Seoul offset changes of 1954-03-21 and 1961-08-10; it
-        would vanish from the grid too; the message names the row and its
-        local time), a time occurs more than once (see
+        (the 30-minute Seoul offset changes of 1912-01-01, 1954-03-21 and
+        1961-08-10; it would vanish from the grid too; the message names the
+        row and its local time), a time occurs more than once (see
         :func:`~enex_analysis.external_api._quality.require_unique_times`), or,
         with ``days``, a time lies outside the requested days.
 
@@ -262,8 +262,8 @@ def build_kma_frame(
     require_unique_times(stamps, "KMA")
     # The grid is built on absolute (zone-aware) times from the earliest row, so a daylight-saving
     # change never creates a non-existent or doubled hour. A local on-the-hour time that is not a
-    # whole number of hours after that row (Seoul moved by 30 minutes on 1954-03-21 and
-    # 1961-08-10) is not on the grid: the reindex would drop it, so the answer is refused. Each
+    # whole number of hours after that row (Seoul moved by 30 minutes on 1912-01-01, 1954-03-21
+    # and 1961-08-10) is not on the grid: the reindex would drop it, so the answer is refused. Each
     # time's remainder modulo one hour (of its UTC instant) is compared with the earliest one's,
     # so no difference of two times is formed, and the rows named are those off that grid,
     # whatever the order of the response.

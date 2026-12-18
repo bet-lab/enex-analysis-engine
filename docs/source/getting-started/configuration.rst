@@ -198,10 +198,12 @@ consistently, and a cache written under one pandas would be read back seconds,
 or a day, apart under the other. From that instant on both use +08:30. The
 window is under 192 years, so every difference of two times in it fits in
 int64 nanoseconds. A time with an offset is compared by its UTC instant, a
-time without one by its written wall clock (``1908-04-01 00:00`` to
-``00:02:07`` are outside: Seoul's clocks moved from local mean time to +08:30
-there). The check uses exact integers from the written date, clock and offset
-before pandas converts anything, and a time outside the window is an
+time without one by its written wall clock. ``1908-04-01 00:00`` to
+``00:02:07`` are outside: ``00:02:08`` is the first local time both pandas
+place at the same instant (localizing ``00:00:00`` to ``00:00:07`` gives
++08:28 under pytz and NaT under zoneinfo, and ``00:00:08`` to ``00:02:07``
+gives NaT under both). The check uses exact integers from the written date,
+clock and offset before pandas converts anything, and a time outside the window is an
 unreadable row, named as above, on pandas 2 and 3 alike. The requested
 ``start_date`` and ``end_date`` must lie from 1908-04-01 to 2099-12-31; a day
 outside is a ``ValueError`` naming the argument, raised before any request or
@@ -209,14 +211,15 @@ cache lookup, so the first months of the Seoul station's record (1907-10 to
 1908-03) can no longer be requested.
 
 A local time that does not exist or is ambiguous where the Seoul offset changes
-(the 1987–1988 daylight-saving changes, ``1987-05-10 02:30``,
-``1987-10-11 02:00``) raises ``ValueError`` naming the row position with that
-local time.
+(for example at the daylight-saving changes of 1987–1988, ``1987-05-10 02:30``
+and ``1987-10-11 02:00``, or at the 30-minute change to +09:00,
+``1912-01-01 00:00``, which exists under neither pandas) raises ``ValueError``
+naming the row position with that local time.
 
 KMA hours are placed on an hourly grid counted from the earliest row,
 wherever it stands in the response; a KMA time on the local hour that is not a
 whole number of hours after it (Seoul's offset moved by 30 minutes on
-1954-03-21 and 1961-08-10) would fall off that grid, so it raises
+1912-01-01, 1954-03-21 and 1961-08-10) would fall off that grid, so it raises
 ``ValueError`` naming the row and its local time. A KMA answer in which
 none of the rows has a ``tm`` time field raises ``ValueError`` saying so.
 Nothing is cached when a loader raises, and nothing is returned or cached when
