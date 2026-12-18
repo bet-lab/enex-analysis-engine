@@ -8,9 +8,11 @@ Data files are configured explicitly:
   ``.csv`` name or that name plus ``.gz``, ``.bz2``, ``.xz`` or ``.zip``;
   exactly one of those forms must exist.
 * ``ENEX_ANNUAL_DATA_PATH`` (or ``ANNUAL_DATA_PATH``) is the annual result table
-  served by ``/annual-data`` and ``/cycle-diagram``. ``/annual-data`` requires a
-  finite, strictly increasing ``time_h`` [h] column and a finite, numeric (not
+  served by ``/annual-data`` and ``/cycle-diagram``. Both require a finite,
+  strictly increasing ``time_h`` [h] column and a finite, numeric (not
   boolean) ``E_tot [W]`` column.
+* The outdoor temperature of a weather profile is the column named exactly
+  ``기온(°C)``; the station is the column named exactly ``지점``.
 
 Every table (profiles and annual) must be unambiguous: each record has exactly
 as many fields as the header (empty trailing fields count), no column name
@@ -64,14 +66,13 @@ ANNUAL_DATA_PATH: Path | None = None
 DHW_FILE = "Annex_42_DHW_1min_200L.csv"
 SEASON_FILES = {"Mild": "Seoul_251101_T0.csv", "Summer": "Seoul_250801_T0.csv", "Winter": "Seoul_250101_T0.csv"}
 POWER_COLUMN = "E_tot [W]"
-# Weather profile columns. The station code column is the one named exactly
-# STATION_COLUMN (KMA downloads also carry "지점명", the station name). The
-# observation column is chosen by an explicit rule, see _temperature_column.
+# Weather profile columns, matched by exact name. The station code column is
+# STATION_COLUMN (KMA downloads also carry "지점명", the station name); the outdoor
+# temperature is TEMPERATURE_COLUMN, the KMA download header of the hourly air
+# temperature in °C. Every other column (지점명, 일시, 기온 QC플래그, ...) is ignored.
 STATION_COLUMN = "지점"
 STATION_ID = 108
-_TEMPERATURE_MARKS = ("기온", "temp", "t0")
-_QUALITY_MARKS = ("qc", "flag", "플래그", "품질", "quality")
-_CELSIUS_MARKS = ("°c", "℃", "degc", "[c]", "(c)")
+TEMPERATURE_COLUMN = "기온(°C)"
 PROFILE_DT_S = 60
 PROFILE_ROWS = 1440
 ANNUAL_THIN_STEP = 15
@@ -434,38 +435,6 @@ def rebin_mean(values_per_period: np.ndarray, period_s: float, dt_s: float, n_st
     return np.diff(np.interp(dst_edges, src_edges, cumulative)) / dt_s
 
 
-def _temperature_column(columns, name: str) -> str:
-    """Return the outdoor-temperature column of a weather profile, or raise ``ProfileDataError`` (422).
-
-    Rule, applied to the lower-cased column names:
-
-    1. candidates mention a temperature (``기온``, ``temp`` or ``t0``) and do
-       not mention a quality marker (``qc``, ``flag``, ``플래그``, ``품질``,
-       ``quality``), so ``기온 QC플래그`` is never read as degrees;
-    2. if several remain, only those carrying a Celsius unit (``°C``,
-       ``℃``, ``degC``, ``[C]``, ``(C)``) are kept, when any does;
-    3. exactly one must remain: none is "no temperature column", several is
-       an ambiguity whose message names the candidates.
-    """
-    names = [str(column) for column in columns]
-    candidates = [
-        c
-        for c in names
-        if any(mark in c.lower() for mark in _TEMPERATURE_MARKS)
-        and not any(mark in c.lower() for mark in _QUALITY_MARKS)
-    ]
-    if len(candidates) > 1:
-        with_unit = [c for c in candidates if any(unit in c.lower() for unit in _CELSIUS_MARKS)]
-        candidates = with_unit or candidates
-    if not candidates:
-        raise ProfileDataError(422, f"{name} has no temperature column.")
-    if len(candidates) > 1:
-        raise ProfileDataError(
-            422, f"{name} has several temperature columns {sorted(candidates)}; which one to use is ambiguous."
-        )
-    return candidates[0]
-
-
 def load_season_data(season: str, tN: int, dt_s: int):
     """Load one season's outdoor temperature and DHW draw on the simulation grid.
 
@@ -480,7 +449,8 @@ def load_season_data(season: str, tN: int, dt_s: int):
     -------
     (T0 [°C], draw [m³/s])
         Two arrays of length ``tN``, each the time-weighted mean over its
-        step, repeating the one-day profile.
+        step, repeating the one-day profile. The temperature is the column
+        named exactly :data:`TEMPERATURE_COLUMN` (``기온(°C)``).
 
     Raises
     ------
@@ -489,11 +459,11 @@ def load_season_data(season: str, tN: int, dt_s: int):
         stored form of :data:`PROFILE_SUFFIXES` (404), present in more than
         one form (422), or a file cannot be read as an unambiguous CSV table (a record whose
         field count differs from the header's, a repeated column name, an
-        unsupported compression), is shorter than one day, lacks a
-        temperature column or has several that the rule of
-        :func:`_temperature_column` cannot tell apart, or has non-numeric or
-        non-finite values (422). Rows of other stations are left out by the
-        column named exactly ``지점`` (not ``지점명``), when present.
+        unsupported compression), is shorter than one day, has no column
+        named exactly ``기온(°C)`` (no other name, unit or spelling is taken
+        for it), or has non-numeric or non-finite values (422). Rows of other
+        stations are left out by the column named exactly ``지점`` (not
+        ``지점명``), when present.
     """
     data_dir = _data_dir()
 
@@ -506,9 +476,15 @@ def load_season_data(season: str, tN: int, dt_s: int):
     weather_path = _profile_file(data_dir, SEASON_FILES[season])
     weather_name = weather_path.name
     t0_df = _read_table(weather_path, encoding="cp949")
+    if TEMPERATURE_COLUMN not in t0_df.columns:
+        raise ProfileDataError(
+            422,
+            f"{weather_name} has no column named exactly '{TEMPERATURE_COLUMN}' (the KMA download header of the "
+            "hourly air temperature in °C); no other column is taken as the outdoor temperature.",
+        )
     if STATION_COLUMN in t0_df.columns:
         t0_df = t0_df[t0_df[STATION_COLUMN] == STATION_ID]
-    t0_1day = _one_day(t0_df[_temperature_column(t0_df.columns, weather_name)], weather_name)
+    t0_1day = _one_day(t0_df[TEMPERATURE_COLUMN], weather_name)
 
     return (
         rebin_mean(t0_1day, PROFILE_DT_S, dt_s, tN),
@@ -729,12 +705,18 @@ class CycleDiagramRequest(BaseModel):
 def generate_cycle_diagram(req: CycleDiagramRequest):
     """Render the P–h and T–h diagrams of one annual-table row as SVG.
 
+    The table must pass the same checks as ``/annual-data``
+    (:func:`_annual_series`). The row's refrigerant states (enthalpies,
+    temperatures, pressures) are drawn with the T-h and P-h functions of the
+    pinned TMHP package; states the row lacks are not drawn.
+
     Raises ``HTTPException``: 503/404/422 for an unconfigured, absent or
-    unusable annual file, 400 for an index outside the table, 500 if plotting
-    fails.
+    unusable annual file (the same status and message as ``/annual-data``),
+    400 for an index outside the table, 500 if plotting fails.
     """
     try:
         annual = _load_annual_df()
+        _annual_series(annual)
     except ProfileDataError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
@@ -745,8 +727,6 @@ def generate_cycle_diagram(req: CycleDiagramRequest):
     result_dict = row.to_dict()
 
     refrigerant = "R134a"  # Model default
-    T_tank = row.get("T_tank_w [°C]", 50.0)
-    T0 = row.get("T_ou_a_in [°C]", 5.0)
 
     dm.style.use("scientific")
     plt.rcParams["lines.linewidth"] = 0.5
@@ -758,7 +738,7 @@ def generate_cycle_diagram(req: CycleDiagramRequest):
 
     try:
         plot_ph_diagram(axes[0], result_dict, refrigerant)
-        plot_th_diagram(axes[1], result_dict, refrigerant, T_tank=T_tank, T0=T0)
+        plot_th_diagram(axes[1], result_dict, refrigerant)
         dm.simple_layout(fig)
 
         buf = io.BytesIO()

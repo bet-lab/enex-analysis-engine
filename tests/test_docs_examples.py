@@ -121,3 +121,16 @@ def test_io_guide_imports_resolve():
         except ImportError as exc:
             failures.append(f"{line}: {exc}")
     assert failures == []
+
+
+def test_io_guide_print_balance_example_runs(capsys):
+    """The I/O guide's "Printing Balances" block runs as written, after its import, and prints both balances.
+
+    Before, it called ``print_balance(boiler.exergy_balance)`` on the README's
+    ``ElectricBoiler``, which has no balance attributes (``AttributeError``).
+    """
+    blocks = [block for block in md_blocks(IO_GUIDE) if "print_balance(" in block and "import print_balance" in block]
+    assert len(blocks) == 1, "the I/O guide should have one print_balance example"
+    run_blocks(blocks, "io-guide print_balance")
+    printed = capsys.readouterr().out
+    assert "EXERGY BALANCE" in printed and "ENTROPY BALANCE" in printed

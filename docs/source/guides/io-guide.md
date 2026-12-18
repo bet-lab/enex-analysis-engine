@@ -118,10 +118,8 @@ After calling `system_update()`, the following attributes are available:
 - `X_c_tot`: Total exergy consumed [W]
 - `X_eff`: Exergy efficiency [-]
 
-**Balance Dictionaries:**
-- `energy_balance`: Energy balance for each subsystem
-- `entropy_balance`: Entropy balance for each subsystem
-- `exergy_balance`: Exergy balance for each subsystem
+`ElectricBoiler` builds no balance dictionaries; see
+[Balance Dictionary Structure](#balance-dictionary-structure) for the models that do.
 
 ---
 
@@ -545,7 +543,13 @@ The `Pump` class has predefined pump data:
 
 ## Balance Dictionary Structure
 
-All component models generate three types of balance dictionaries: `energy_balance`, `entropy_balance`, and `exergy_balance`.
+Some models build balance dictionaries of the structure below; not every model has them:
+
+- `ElectricHeater` sets `energy_balance`, `entropy_balance` and `exergy_balance` as attributes in `system_update()`.
+- `GasBoiler.analyze_steady()` returns them as the result keys `"energy_balance"`, `"entropy_balance"` and `"exergy_balance"`.
+- The heat-pump classes in `enex_analysis.enex_engine` set only `exergy_balance`.
+
+Other models, among them `ElectricBoiler` (whose `analyze_steady()` returns a dictionary of results), build none.
 
 ### Structure
 
@@ -594,16 +598,20 @@ balance = {
 
 ### Printing Balances
 
-Use the `print_balance()` function to display balances:
+Pass a balance dictionary to `print_balance()` to display it:
 
 ```python
+from enex_analysis.components.electric_heater import ElectricHeater
 from enex_analysis.enex_functions import print_balance
 
+heater = ElectricHeater()
+heater.system_update()
+
 # Print exergy balance with 2 decimal places
-print_balance(boiler.exergy_balance, decimal=2)
+print_balance(heater.exergy_balance, decimal=2)
 
 # Print entropy balance with 3 decimal places
-print_balance(boiler.entropy_balance, decimal=3)
+print_balance(heater.entropy_balance, decimal=3)
 ```
 
 ---
@@ -738,8 +746,8 @@ never padded, coerced to zero or silently skipped.
 | File | Variable | Required content |
 |------|----------|------------------|
 | `Annex_42_DHW_1min_200L.csv` | `ENEX_DATA_DIR` | At least 1440 one-minute rows of hot-water draw in L/h, in a `Jan` column (else the first column). |
-| `Seoul_250101_T0.csv`, `Seoul_250801_T0.csv`, `Seoul_251101_T0.csv` | `ENEX_DATA_DIR` | cp949 text; one outdoor-temperature column (rule below); at least 1440 one-minute rows for station 108 when a column named exactly `지점` is present (`지점명`, the station name, is not used). |
-| annual result table | `ENEX_ANNUAL_DATA_PATH` | `time_h` [h], finite and strictly increasing, and `E_tot [W]`, a finite number (not `True`/`False`), in every row; at least two rows. |
+| `Seoul_250101_T0.csv`, `Seoul_250801_T0.csv`, `Seoul_251101_T0.csv` | `ENEX_DATA_DIR` | cp949 text; the outdoor temperature in the column named exactly `기온(°C)`; at least 1440 one-minute rows for station 108 when a column named exactly `지점` is present (`지점명`, the station name, is not used). |
+| annual result table | `ENEX_ANNUAL_DATA_PATH` | `time_h` [h], finite and strictly increasing, and `E_tot [W]`, a finite number (not `True`/`False`), in every row; at least two rows. `/api/cycle-diagram` applies the same checks as `/api/annual-data`. |
 
 Every file must be an unambiguous table: each column name appears once, and
 every record has exactly as many fields as the header. Empty trailing fields
@@ -764,19 +772,19 @@ name or that name plus `.gz`, `.bz2`, `.xz` or `.zip` (for example
 naming the `.csv` name; two or more (say `Seoul_251101_T0.csv` and
 `Seoul_251101_T0.csv.gz`) is 422 naming every form found.
 
-The outdoor-temperature column of a weather profile is chosen by one rule.
-Candidates are columns whose name contains `기온`, `temp` or `T0` (any case)
-and no quality marker (`QC`, `flag`, `플래그`, `품질`, `quality`), so the KMA
-column `기온 QC플래그` is never read as degrees. If several candidates remain,
-those carrying a Celsius unit (`°C`, `℃`, `degC`, `[C]`, `(C)`) are preferred.
-Exactly one must remain: none is 422 "no temperature column"; several (for
-example `기온(°C)` and `최고기온(°C)`) is 422 naming the candidates.
+The outdoor temperature of a weather profile is the column named exactly
+`기온(°C)`, the header of the KMA ASOS download, compared after the CSV header
+is parsed. No other name, spelling or unit is taken for it: `기온`, `기온(℃)`,
+`T0 [°C]`, `T0_K`, `temp [°F]` or a flag such as `T0_missing` is not a
+temperature, and a file without `기온(°C)` is 422 naming the expected header.
+Every other column (`지점명`, `일시`, `기온 QC플래그`, `최고기온(°C)`, ...) is
+ignored.
 
 A file is rejected with 422 when it exists but cannot be opened (for example no
 read permission, or a corrupt or truncated `.csv.gz`), uses an unsupported
 compression, is empty or not a parseable CSV table, is ambiguous as described
-above, holds a control character, is not decodable, lacks a required column or
-has an ambiguous temperature column, or holds a non-numeric,
+above, holds a control character, is not decodable, lacks a required column
+(for a weather profile, `기온(°C)`), or holds a non-numeric,
 boolean (`True`/`False`), empty or non-finite (`inf`) value in a required
 column. The annual table is also rejected when its values are so large that the
 energy sum overflows. A file that is absent, or removed while it is being read,

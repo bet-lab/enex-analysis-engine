@@ -783,23 +783,12 @@ def write_weather(root: Path, header: str, row: str) -> None:
         ("지점,기온(°C),기온 QC플래그", "108,7.5,0"),
         ("지점명,지점,기온(°C)", "서울,108,7.5"),
         ("지점,지점명,일시,기온(°C),기온 QC플래그", "108,서울,2025-11-01 00:00,7.5,9"),
-        ("지점,temp_flag,T0 [°C]", "108,1,7.5"),
-        ("지점,기온", "108,7.5"),
-        ("지점,T0_source,T0 [°C]", "108,ASOS,7.5"),
+        ("지점,기온(°C),최고기온(°C)", "108,7.5,9.0"),
     ],
-    ids=[
-        "code-and-temperature",
-        "qc-first",
-        "qc-last",
-        "name-first",
-        "kma-download",
-        "english-flag",
-        "no-unit",
-        "unit-decides",
-    ],
+    ids=["code-and-temperature", "qc-first", "qc-last", "name-first", "kma-download", "maximum-beside"],
 )
 def test_weather_profile_uses_the_temperature_column_and_the_station_code(monkeypatch, tmp_path, header, row):
-    """The observation column is the temperature column that is not a QC flag; the station is the exact ``지점`` column.
+    """The observation column is exactly ``기온(°C)``, never the QC flag; the station is the exact ``지점`` column.
 
     Before, ``기온 QC플래그`` came first and 0 (the flag) was used as 0 °C, and
     a ``지점명`` column before ``지점`` was compared with 108, leaving no rows.
@@ -821,31 +810,13 @@ def test_other_stations_are_left_out_by_the_exact_station_column(monkeypatch, tm
     assert t0 == pytest.approx(np.full(24, 7.5))
 
 
-@pytest.mark.parametrize(
-    ("header", "row", "named"),
-    [
-        ("지점,기온(°C),최고기온(°C)", "108,7.5,9.0", ["기온(°C)", "최고기온(°C)"]),
-        ("지점,기온,temp", "108,7.5,8.0", ["temp", "기온"]),
-    ],
-    ids=["two-with-units", "two-without-units"],
-)
-def test_ambiguous_temperature_columns_are_422_naming_the_candidates(monkeypatch, tmp_path, header, row, named):
-    """Two temperature columns that the rule cannot separate are not guessed between."""
-    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
-    write_weather(tmp_path, header, row)
-    error = season_error(monkeypatch, tmp_path)
-    assert error.status_code == 422
-    assert MILD_FILE in error.detail and all(name in error.detail for name in named)
-    assert str(tmp_path) not in error.detail
-
-
 @pytest.mark.parametrize("header", ["지점,기온 QC플래그", "지점,temp_flag"], ids=["korean-flag", "english-flag"])
 def test_weather_profile_with_only_a_quality_flag_has_no_temperature(monkeypatch, tmp_path, header):
-    """A QC flag alone is not a temperature: 422, not 0 °C."""
+    """A QC flag alone is not a temperature: 422 naming the expected header, not 0 °C."""
     write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
     write_weather(tmp_path, header, "108,0")
     error = season_error(monkeypatch, tmp_path)
-    assert error.status_code == 422 and "no temperature column" in error.detail
+    assert error.status_code == 422 and "no column named exactly '기온(°C)'" in error.detail
 
 
 # ----------------------------------------------------------- compressed profiles
@@ -904,3 +875,107 @@ def test_zip_whose_only_file_is_inside_a_folder_is_read(monkeypatch, tmp_path):
     monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
     assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(1.0)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["annual_results.zip"]
+
+
+# ------------------------------------------------------- exact temperature header
+
+
+@pytest.mark.parametrize(
+    ("header", "row"),
+    [
+        ("지점,T0_missing", "108,1"),
+        ("지점,attempt", "108,3"),
+        ("지점,T0_K", "108,280.65"),
+        ("지점,temp [°F]", "108,68"),
+        ("지점,temp,temp_missing", "108,7.5,0"),
+        ("지점,T0 [°C]", "108,7.5"),
+        ("지점,기온", "108,7.5"),
+        ("지점,기온(℃)", "108,7.5"),
+        ("지점,기온 (°C)", "108,7.5"),
+        ("지점,최고기온(°C)", "108,7.5"),
+    ],
+    ids=[
+        "missing-flag",
+        "attempt",
+        "kelvin",
+        "fahrenheit",
+        "temp-and-flag",
+        "other-celsius-name",
+        "no-unit",
+        "celsius-sign",
+        "spaced",
+        "maximum",
+    ],
+)
+def test_weather_profile_without_the_exact_kma_temperature_header_is_422(monkeypatch, tmp_path, header, row):
+    """Only the column named exactly ``기온(°C)`` is the outdoor temperature; nothing else is guessed.
+
+    Before, a substring rule took ``T0_missing=1`` and ``attempt=3`` as degrees
+    Celsius (HTTP 200), and passed 280.65 K and 68 °F on as Celsius.
+    """
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    write_weather(tmp_path, header, row)
+    error = season_error(monkeypatch, tmp_path)
+    assert error.status_code == 422
+    assert MILD_FILE in error.detail and "기온(°C)" in error.detail
+    assert str(tmp_path) not in error.detail
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["지점,기온(°C)", "지점명,지점,일시,기온(°C),기온 QC플래그", "지점,기온 QC플래그,기온(°C),T0_source,최고기온(°C)"],
+    ids=["minimal", "kma-download", "extra-columns-ignored"],
+)
+def test_exact_kma_temperature_header_is_read_and_other_columns_ignored(monkeypatch, tmp_path, header):
+    """``기온(°C)`` is read whatever other columns (``지점명``, ``일시``, the QC flag, ...) stand beside it."""
+    values = {"지점": "108", "지점명": "서울", "일시": "2025-11-01 00:00", "기온(°C)": "7.5"}
+    row = ",".join(values.get(name, "9") for name in header.split(","))
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 5.0))
+    write_weather(tmp_path, header, row)
+    configure_data(monkeypatch, tmp_path)
+    t0, _ = router_mod.load_season_data("Mild", 24, 3600)
+    assert t0 == pytest.approx(np.full(24, 7.5))
+
+
+def test_profile_present_only_in_two_compressed_forms_is_422(monkeypatch, tmp_path):
+    """``.csv.gz`` next to ``.csv.bz2`` (no plain file) is as ambiguous as a plain file next to one."""
+    write_profiles(tmp_path, np.zeros(1440), np.full(1440, 7.5))
+    plain = tmp_path / MILD_FILE
+    for kind in ("gz", "bz2"):
+        plain.with_name(f"{MILD_FILE}.{kind}").write_bytes(compressed(kind, plain.read_bytes()))
+    plain.unlink()
+    error = season_error(monkeypatch, tmp_path)
+    assert error.status_code == 422
+    assert f"{MILD_FILE}.gz" in error.detail and f"{MILD_FILE}.bz2" in error.detail
+
+
+# ---------------------------------------------------------------- cycle diagram
+
+
+def test_cycle_diagram_of_a_valid_row_returns_an_svg(monkeypatch, tmp_path):
+    """A row of a valid annual table is drawn: the response holds an SVG document.
+
+    Before, the route passed ``T_tank`` and ``T0`` to the pinned T-h plotting
+    function, which does not accept them, so every valid row was a 500.
+    """
+    configure_annual(monkeypatch, tmp_path, annual_frame(3, 3600.0, 1))
+    out = router_mod.generate_cycle_diagram(router_mod.CycleDiagramRequest(index=0))
+    assert out["svg"].lstrip().startswith("<?xml") and "<svg" in out["svg"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["time_h\n0\n1\n", "time_h,E_tot [W]\n1,2000\n0,1000\n", "time_h,E_tot [W]\n0,True\n1,False\n"],
+    ids=["missing-power", "decreasing-time", "boolean-power"],
+)
+def test_cycle_diagram_applies_the_annual_table_checks(monkeypatch, tmp_path, content):
+    """A table ``/annual-data`` refuses with 422 is refused by ``/cycle-diagram`` too, with the same message."""
+    path = tmp_path / "annual_results.csv"
+    path.write_text(content)
+    monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
+    with pytest.raises(HTTPException) as annual:
+        router_mod.get_annual_data()
+    with pytest.raises(HTTPException) as cycle:
+        router_mod.generate_cycle_diagram(router_mod.CycleDiagramRequest(index=0))
+    assert annual.value.status_code == cycle.value.status_code == 422
+    assert cycle.value.detail == annual.value.detail
