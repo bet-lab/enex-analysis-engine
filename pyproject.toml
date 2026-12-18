@@ -10,22 +10,14 @@ requires-python = ">=3.10"
 dependencies = [
     "coolprop>=7.2.0",
     "dartwork-mpl>=0.5.2",
-    "fastapi>=0.135.3",
-    "ipykernel>=6.29.5",
     "matplotlib>=3.10.0",
-    "notebook>=7.3.2",
     "numpy>=2.2.3",
-    "opencv-python>=4.12.0.88",
-    "openpyxl>=3.1.5",
     "pandas>=2.2.3",
     "pvlib>=0.15.0",
-    "pydantic>=2.12.5",
     "pygfunction>=2.3.1",
-    "salib>=1.5.1",
+    "requests>=2.32.0",
     "scipy>=1.15.2",
     "tqdm>=4.67.1",
-    "uvicorn>=0.44.0",
-    "xlrd>=2.0.2",
 ]
 
 [build-system]
@@ -35,18 +27,54 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/enex_analysis"]
 
+[tool.uv]
+# Rebuild this package whenever its source changes. uv's default cache keys only
+# watch pyproject.toml and setup.*, so `uv sync --no-editable` (the CI install)
+# could otherwise reinstall a stale cached wheel and test old code. The glob also
+# covers the vendored TMHP submodule under src/.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "src/**/*.py" },
+    { file = "src/**/*.pyi" },
+]
+
 [tool.uv.sources]
 dartwork-mpl = { git = "https://github.com/dartworklabs/dartwork-mpl.git"}
 
 [project.optional-dependencies]
+# Jupyter front end for the example notebooks.
+notebook = [
+    "ipykernel>=6.29.5",
+    "notebook>=7.3.2",
+]
+# HTTP service in enex_analysis.api (FastAPI app; uvicorn serves it).
+api = [
+    "fastapi>=0.135.3",
+    "pydantic>=2.12.5",
+    "uvicorn>=0.44.0",
+]
+# Sensitivity-study and spreadsheet/image tooling used by research scripts.
+study = [
+    "opencv-python>=4.12.0.88",
+    "openpyxl>=3.1.5",
+    "salib>=1.5.1",
+    "xlrd>=2.0.2",
+]
+# The contract tests exercise enex_analysis.api route functions directly, so the
+# API libraries (not the uvicorn server) are part of the test environment.
 dev = [
+    "fastapi>=0.135.3",
     "hypothesis==6.155.7",
     "mypy>=1.19.1",
+    "pydantic>=2.12.5",
     "pytest>=9.0.2",
     "pytest-cov>=7.0.0",
     "ruff>=0.15.5",
 ]
+# Sphinx autodoc imports enex_analysis.api, so the docs build needs the API libraries.
 docs = [
+    "fastapi>=0.135.3",
+    "pydantic>=2.12.5",
     "sphinx>=7.0.0",
     "shibuya>=2024.5.2",
     "sphinx-autodoc-typehints>=1.24.0",

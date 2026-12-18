@@ -9,4 +9,5 @@
    .. autosummary::
    
       TDMA
+      solve_tridiagonal_with_entry
    

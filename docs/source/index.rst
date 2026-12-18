@@ -1,8 +1,8 @@
 .. Energy-Exergy Analysis Engine documentation master file
 
-=====================================
-Energy-Exergy Analysis Engine [TEST]
-=====================================
+==================================
+Energy-Exergy Analysis Engine
+==================================
 
 .. rst-class:: lead
 
@@ -79,53 +79,56 @@ Here's a simple example to get you started:
 
 .. code-block:: python
 
-   import enex_analysis_engine as enex
+   from enex_analysis.electric_boiler import ElectricBoiler
 
-   # Create an electric boiler instance
-   EB = enex.ElectricBoiler()
-   
-   # Set the reference temperature (in Celsius)
-   EB.T0 = 10
-   EB.T_w_tank = 60
-   EB.T_w_sup = 10
-   EB.T_w_serv = 45
-   EB.dV_w_serv = 1.2  # L/min
-   
-   # Update the system calculations
-   EB.system_update()
-   
-   # Print the exergy balance
-   enex.print_balance(EB.exergy_balance)
-   
-   # Access results
-   print(f"Electric power input: {EB.E_heater:.2f} W")
-   print(f"Exergy efficiency: {EB.X_eff:.4f}")
+   boiler = ElectricBoiler(
+       heater_capacity=6000.0,         # [W]
+       V_tank_full=0.2,                # [m³]
+       T_sup_w_C=10.0,                 # [°C]
+       T_tank_w_lower_bound_C=50.0,    # [°C]
+       T_tank_w_upper_bound_C=60.0,    # [°C]
+       T_tank_w_in_C=10.0,             # [°C]
+       T_mix_w_out_C=45.0,             # [°C]
+       dV_mix_w_out_max=1.0e-4,        # peak mixed-water flow [m³/s]
+       prevent_simultaneous_flow=False,
+   )
+
+   # Steady snapshot: ambient (reference) temperature T0 in °C
+   result = boiler.analyze_steady(T_tank_w=55.0, T0=10.0, Q_heat_target=4000.0)
+   print(f"Electric power input: {result['E_heater [W]']:.2f} W")
+
+For a time-stepping run (``analyze_dynamic``), units and the meaning of the draw
+schedule, see :doc:`getting-started/quickstart` and the :doc:`guides/user-guide`.
 
 Energy Systems Supported
 =========================
 
-The library provides models for a wide range of energy conversion systems:
+The library provides models for a wide range of energy conversion systems. Each
+class is imported from the module that defines it; constructor arguments differ
+between classes.
 
 **Domestic Hot Water (DHW) Systems**
 
-* :class:`~enex_analysis_engine.enex_engine.ElectricBoiler` - Electric resistance heating
-* :class:`~enex_analysis_engine.enex_engine.GasBoiler` - Natural gas combustion boiler
-* :class:`~enex_analysis_engine.enex_engine.HeatPumpBoiler` - Air-source heat pump
-* :class:`~enex_analysis_engine.enex_engine.SolarAssistedGasBoiler` - Hybrid solar+gas system
-* :class:`~enex_analysis_engine.enex_engine.GroundSourceHeatPumpBoiler` - Ground-source heat pump
+* :class:`~enex_analysis.electric_boiler.ElectricBoiler` - Electric resistance heating
+* :class:`~enex_analysis.gas_boiler.GasBoiler` - Natural gas combustion boiler
+* :class:`~enex_analysis.solar_assisted_gas_boiler.SolarAssistedGasBoiler` - Hybrid solar+gas system
+* ``tmhp.air_source_heat_pump_boiler.AirSourceHeatPumpBoiler`` - Air-source heat pump (embedded TMHP)
+* ``tmhp.ground_source_heat_pump_boiler.GroundSourceHeatPumpBoiler`` - Ground-source heat pump (embedded TMHP)
 
 **Heat Pump Systems**
 
-* Air-source and ground-source heat pumps in both heating and cooling modes
+* :class:`~enex_analysis.enex_engine.AirSourceHeatPump_cooling` and ``AirSourceHeatPump_heating``
+* ``enex_analysis.enex_engine.GroundSourceHeatPumpEmpirical`` - Ground-source heat pump, cooling and heating in one class (the class ``tmhp.gshp_empirical.GroundSourceHeatPumpEmpirical`` itself)
 
 **Dynamic System Models**
 
-* :class:`~enex_analysis_engine.enex_engine.ElectricHeater` - Transient heat transfer analysis
+* :class:`~enex_analysis.components.electric_heater.ElectricHeater` - Transient heat transfer analysis
+* :class:`~enex_analysis.tank_stratification_model.StratifiedTankTDMA` - 1D stratified hot-water tank
 
 **Auxiliary Components**
 
-* :class:`~enex_analysis_engine.enex_engine.Fan` - Air handling fans with performance curves
-* :class:`~enex_analysis_engine.enex_engine.Pump` - Fluid circulation pumps
+* :class:`~enex_analysis.components.fan.Fan` - Air handling fans with performance curves
+* :class:`~enex_analysis.components.pump.Pump` - Fluid circulation pumps
 
 .. toctree::
    :maxdepth: 2
@@ -142,7 +145,7 @@ The library provides models for a wide range of energy conversion systems:
    :caption: Project Links
    :hidden:
 
-   GitHub Repository <https://github.com/bet-lab/enex_analysis_engine>
+   GitHub Repository <https://github.com/bet-lab/enex-analysis-engine>
 
 Indices and tables
 ==================

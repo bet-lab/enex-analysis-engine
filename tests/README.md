@@ -20,8 +20,30 @@ TMHP imports, simulation-worker load transfer, Off rows and totals, air-source
 heat-pump conservation and second-law contracts, the ground-source alias,
 fan and pump curve domains, and the electric-heater entropy and exergy
 ledgers.
+
+Interface and hygiene checks added with the `fix/interfaces-hygiene` change:
+
+- `test_loader_credentials.py`, `test_loaders.py`: the KMA and NIER loaders hold
+  no built-in key, raise before any request without one, flag and bound missing
+  data, and use fake HTTP responses only (no service is contacted).
+- `test_api_router.py`: the ASHPB route functions are called directly with
+  scratch profile files (no server): explicit errors for unconfigured or absent
+  data, volume-conserving re-binning of draw pulses, interval-end labels, and
+  annual energy independent of the thinning phase. It needs the API libraries,
+  which the `dev` extra includes; the module skips cleanly when `fastapi` is
+  absent.
+- `test_import_identity.py`: `tmhp.X` and `enex_analysis.tmhp.X` are one module
+  object in either import order (nested subpackages included, via a synthetic
+  one), with consistent `__name__`/`__spec__`/`__loader__`; a pickled class loads
+  in a fresh interpreter and in a `spawn` pool started before the import;
+  `importlib.reload` re-executes either name; reloading `enex_analysis` keeps one
+  finder. All checked in fresh interpreters.
+- `test_visualization_zero_values.py`: cycle plots keep real zero values.
+- `test_docs_examples.py`: the Python blocks of the Quick Start, configuration
+  page, documentation index, user guide and README are executed.
+
 The numerical properties use deterministic Hypothesis examples. No managed
-dependency is replaced by a fake. Pytest returns failure when it collects no
+dependency is replaced by a fake, with two exceptions: the loaders' HTTP layer is a fake that serves hand-written responses, and one router test labels cumulative energy with a stand-in boiler. Pytest returns failure when it collects no
 tests; missing embedded TMHP is an import failure, not a skip.
 
 ## Known limits found while adding coverage
@@ -39,6 +61,20 @@ tests; missing embedded TMHP is an import failure, not a skip.
   the model's compressor-plus-fan power, `X_in` and `X_out`. The worker tests
   pin that contract; `tests/test_ashp_contracts.py` pins the heat-pump energy,
   exergy, Off and idempotency contracts.
+- The loader tests use hand-written responses shaped like the parser expects,
+  not recorded service output; compatibility with the live KMA and NIER services
+  is not verified, and no credential was used. KMA nighttime blanks are treated
+  as zero irradiance only when the caller passes the station latitude and
+  longitude; without them a blank stays missing.
+- The router tests check how profiles are re-binned and how energy is summed and
+  labeled. The heat-pump results themselves come from the TMHP model unchanged,
+  and the cumulative energy is a rectangle sum of the per-step `E_tot`.
+- The documentation examples are synthetic interface examples. The tests show
+  that they run and print what the text says, not that the operating points are
+  physically validated.
+- When a different `tmhp` is already imported before `enex_analysis`, the package
+  leaves it in place, keeps its vendored copy as `enex_analysis.tmhp`, and warns
+  that the two copies' classes are distinct.
 
 Existing results and tolerances were not relaxed to make a check pass. These checks run on pull requests and main pushes, but making
 their check name required in branch protection is an owner decision.

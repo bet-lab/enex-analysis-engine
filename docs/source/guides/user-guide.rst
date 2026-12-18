@@ -1,186 +1,239 @@
 User Guide
 ===========
 
-This guide provides comprehensive instructions for using the Energy-Exergy Analysis Engine package.
+This guide describes how to use the Energy-Exergy Analysis Engine. Every Python
+block below is executed by the test suite, so the module paths, arguments and
+method names are the ones the installed package provides.
 
 Getting Started
 ---------------
 
-Importing the Module
-^^^^^^^^^^^^^^^^^^^^
+Importing a Model
+^^^^^^^^^^^^^^^^^
 
-To use the energy system analysis module, import it as follows:
+The installed Python package is ``enex_analysis``. Each model lives in its own
+module and is imported from there; nothing is re-exported at the top level:
 
 .. code-block:: python
 
-   import enex_analysis_engine as enex
+   from enex_analysis.electric_boiler import ElectricBoiler
+   from enex_analysis.enex_functions import print_balance
+   from enex_analysis.tmhp.calc_util import C2K, K2C
+
+The heat-pump library TMHP is embedded as ``enex_analysis.tmhp``. The same
+modules are also importable as the top-level ``tmhp``; both names refer to the
+same module objects.
 
 Basic Usage Pattern
 ^^^^^^^^^^^^^^^^^^^
 
-All system models follow a consistent usage pattern:
+Two interface styles exist:
 
-1. **Initialize** the system class
-2. **Set parameters** (temperatures, flow rates, etc.)
-3. **Call** ``system_update()`` to perform calculations
-4. **Access results** from the object attributes
-5. **Print balances** using ``print_balance()`` function
+* **Time-stepping models** (``ElectricBoiler``, ``GasBoiler``, the TMHP
+  boilers): construct with explicit keyword arguments, then call
+  ``analyze_steady`` for a snapshot or ``analyze_dynamic`` for a simulation.
+  Results are a dictionary or a DataFrame.
+* **Attribute-based models** (``ElectricHeater``, the heat pumps in
+  ``enex_analysis.enex_engine``): create the object, set attributes, call
+  ``system_update()`` once, and read the attributes and the
+  ``energy_balance`` / ``exergy_balance`` mappings.
 
-Example: Creating an Electric Boiler System
----------------------------------------------
+Example: Electric Boiler
+------------------------
 
-Here's a complete example of how to create and use an electric boiler system:
+Construction needs the heater, tank, temperature and flow parameters. Units:
+W, m³, °C and m³/s. The example passes ``prevent_simultaneous_flow`` explicitly
+so that it does not depend on the default.
 
 .. code-block:: python
 
-   import enex_analysis_engine as enex
+   import numpy as np
 
-   # Create an electric boiler instance
-   EB = enex.ElectricBoiler()
-   
-   # Set the reference temperature (in Celsius)
-   EB.T0 = 10
-   EB.T_w_tank = 60   # Tank water temperature [°C]
-   EB.T_w_sup = 10    # Supply water temperature [°C]
-   EB.T_w_serv = 45   # Service water temperature [°C]
-   EB.dV_w_serv = 1.2 # Service water flow rate [L/min]
-   
-   # Modify tank properties if needed
-   EB.r0 = 0.2        # Tank inner radius [m]
-   EB.H = 0.8         # Tank height [m]
-   EB.x_ins = 0.10    # Insulation thickness [m]
-   EB.k_ins = 0.03    # Insulation thermal conductivity [W/mK]
-   
-   # Update the system calculations
-   EB.system_update()
-   
-   # Access results
-   print(f"Electric power input: {EB.E_heater:.2f} W")
-   print(f"Tank heat loss: {EB.Q_l_tank:.2f} W")
-   print(f"Exergy efficiency: {EB.X_eff:.4f}")
-   
-   # Print the exergy balance
-   enex.print_balance(EB.exergy_balance)
+   from enex_analysis.electric_boiler import ElectricBoiler
+
+   boiler = ElectricBoiler(
+       heater_capacity=6000.0,
+       V_tank_full=0.2,
+       T_sup_w_C=10.0,
+       T_tank_w_lower_bound_C=50.0,
+       T_tank_w_upper_bound_C=60.0,
+       T_tank_w_in_C=10.0,
+       T_mix_w_out_C=45.0,
+       dV_mix_w_out_max=1.0e-4,
+       UA_tank=1.5,
+       prevent_simultaneous_flow=False,
+   )
+
+   snapshot = boiler.analyze_steady(T_tank_w=55.0, T0=10.0, Q_heat_target=4000.0)
+   print(f"Electric power input: {snapshot['E_heater [W]']:.1f} W")
+
+   df = boiler.analyze_dynamic(
+       simulation_period_sec=2 * 3600,
+       dt_s=60,
+       T_tank_w_init_C=55.0,
+       dhw_usage_schedule=[("00:30", "01:00", 1.0)],
+       T0_schedule=np.full(120, 10.0),
+   )
+   print(f"Final tank temperature: {df['T_tank_w [°C]'].iloc[-1]:.1f} °C")
+   print(f"Mean system exergy efficiency: {df['X_eff_sys [-]'].mean():.3f}")
+
+``analyze_steady`` is a snapshot: ``Q_heat_target > 0`` switches the
+fixed-capacity heater fully on, the tank loss is reported as zero, and no tank
+balance is solved. ``analyze_dynamic`` steps the tank balance in time. Neither
+is a validated operating point; the numbers are for illustrating the interface.
 
 Available Systems
 -----------------
 
-The package provides the following energy system models:
+Each class is imported from the module shown. Constructor arguments differ
+between classes; read the signature before use.
 
 Domestic Hot Water Systems
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-* **ElectricBoiler**: Electric boiler system with energy, entropy, and exergy analysis
-* **GasBoiler**: Gas boiler system with combustion chamber analysis
-* **HeatPumpBoiler**: Air-source heat pump boiler system
-* **SolarAssistedGasBoiler**: Solar-assisted gas boiler system
-* **GroundSourceHeatPumpBoiler**: Ground source heat pump boiler system
+* ``enex_analysis.electric_boiler.ElectricBoiler`` with the solar and PV-ESS
+  variants ``enex_analysis.eb_stc_tank.EB_STC_tank``,
+  ``enex_analysis.eb_stc_preheat.EB_STC_preheat`` and
+  ``enex_analysis.eb_pv_ess.EB_PV_ESS``
+* ``enex_analysis.gas_boiler.GasBoiler`` and
+  ``enex_analysis.gas_boiler_tank.GasBoilerTank``
+* ``enex_analysis.solar_assisted_gas_boiler.SolarAssistedGasBoiler``
+* ``tmhp.air_source_heat_pump_boiler.AirSourceHeatPumpBoiler``,
+  ``tmhp.ground_source_heat_pump_boiler.GroundSourceHeatPumpBoiler`` and
+  ``tmhp.water_source_heat_pump_boiler.WaterSourceHeatPumpBoiler`` (also
+  reachable as ``enex_analysis.tmhp.<module>``)
 
 Heat Pump Systems
 ^^^^^^^^^^^^^^^^^
 
-* **AirSourceHeatPump_cooling**: Air source heat pump (cooling mode, empirical COP)
-* **AirSourceHeatPump_heating**: Air source heat pump (heating mode, empirical COP)
-* **GroundSourceHeatPumpEmpirical**: Ground source heat pump, cooling and heating in
-  one class (EquationFit COP, g-function borehole). Re-exported from
-  ``tmhp.gshp_empirical``. The old name ``enex_engine.GroundSourceHeatPump`` is
-  deprecated and differs from the refrigerant-cycle model ``tmhp.GroundSourceHeatPump``.
+* ``enex_analysis.enex_engine.AirSourceHeatPump_cooling`` and
+  ``AirSourceHeatPump_heating``: air-source heat pump, cooling and heating
+  (empirical COP)
+* ``enex_analysis.enex_engine.GroundSourceHeatPumpEmpirical``: ground-source heat
+  pump, cooling and heating in one class (EquationFit COP, g-function borehole).
+  It is the class ``tmhp.gshp_empirical.GroundSourceHeatPumpEmpirical`` itself. The
+  old name ``enex_engine.GroundSourceHeatPump`` is deprecated and differs from the
+  refrigerant-cycle model ``tmhp.GroundSourceHeatPump``.
 
-Dynamic Systems
-^^^^^^^^^^^^^^^
+Renewable and Storage Components
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-* **ElectricHeater**: Electric heater system with transient analysis
+* ``tmhp.subsystems.PhotovoltaicSystem`` (PV panel and charge controller),
+  ``EnergyStorageSystem`` (battery) and ``SolarThermalCollector``
 
-Auxiliary Components
-^^^^^^^^^^^^^^^^^^^^
+Dynamic Systems and Components
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-* **Fan**: Fan system with performance curves
-* **Pump**: Pump system with efficiency curves
-
-Each system provides:
-
-* Energy balance calculations
-* Entropy balance calculations
-* Exergy balance calculations
-* System update methods for recalculating balances
+* ``enex_analysis.components.electric_heater.ElectricHeater`` (transient heat
+  transfer)
+* ``enex_analysis.tank_stratification_model.StratifiedTankTDMA`` (1D stratified
+  tank)
+* ``enex_analysis.components.fan.Fan`` and
+  ``enex_analysis.components.pump.Pump`` (performance curves)
 
 Parameter Setting Guide
-------------------------
+-----------------------
 
 Temperature Parameters
 ^^^^^^^^^^^^^^^^^^^^^^
 
-All temperature inputs are in **Celsius [°C]**. The system automatically converts them to Kelvin internally.
+Temperature arguments and ``[°C]`` result columns are in **Celsius**. Names that
+end in ``_K`` are Kelvin. Convert explicitly:
 
 .. code-block:: python
 
-   system.T0 = 0          # Reference temperature [°C]
-   system.T_w_tank = 60   # Tank water temperature [°C]
-   system.T_w_sup = 10    # Supply water temperature [°C]
+   from enex_analysis.tmhp.calc_util import C2K, K2C
+
+   T_K = C2K(25)      # 298.15
+   T_C = K2C(298.15)  # 25.0
 
 Flow Rate Parameters
 ^^^^^^^^^^^^^^^^^^^^
 
-Flow rates are typically specified in **L/min** for water systems and **m³/s** for air systems.
+Three different quantities are easy to confuse:
+
+* a volumetric flow in **m³/s** (``dV_mix_w_out_max`` of the electric boiler,
+  ``dhw_usage_schedule`` arrays of the TMHP heat-pump boilers),
+* a flow in **L/min** (the usual way to quote a tap flow), and
+* a **fraction** of the maximum flow (the ``(start, end, fraction)`` entries of
+  the electric boiler's ``dhw_usage_schedule``).
 
 .. code-block:: python
 
-   system.dV_w_serv = 1.2  # Service water flow rate [L/min]
-   system.dV_a_ext = 2.5   # External air flow rate [m³/s]
+   from enex_analysis.tmhp.calc_util import L2m3
+
+   tap_flow_L_per_min = 6.0
+   tap_flow_m3_per_s = tap_flow_L_per_min * L2m3 / 60.0   # 1.0e-4
 
 Geometric Parameters
 ^^^^^^^^^^^^^^^^^^^^
 
-Geometric parameters use SI units:
-
-* Length: meters [m]
-* Area: square meters [m²]
-* Volume: cubic meters [m³]
-
-.. code-block:: python
-
-   system.r0 = 0.2    # Tank inner radius [m]
-   system.H = 0.8     # Tank height [m]
-   system.A_stc = 2   # Solar collector area [m²]
+Geometric parameters use SI units: lengths in m, areas in m², volumes in m³.
+``V_tank_full`` is a volume in m³, not litres.
 
 Thermal Properties
 ^^^^^^^^^^^^^^^^^^
 
-Thermal properties use standard SI units:
-
-* Thermal conductivity: W/(m·K)
-* Specific heat capacity: J/(kg·K)
-* Density: kg/m³
+Water properties are module constants of the embedded TMHP package:
 
 .. code-block:: python
 
-   system.k_ins = 0.03    # Insulation thermal conductivity [W/mK]
-   system.c_w = 4186     # Water specific heat [J/kgK]
-   system.rho_w = 1000   # Water density [kg/m³]
+   from enex_analysis.tmhp.constants import c_w, rho_w
+
+   print(c_w, rho_w)   # 4186 J/(kg·K), 1000 kg/m³
 
 PV-ESS System Sizing Guidelines
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-When simulating heat pump systems coupled with Photovoltaic (PV) arrays and Energy Storage Systems (ESS), the following industry rules of thumb and reference parameters are recommended:
+When simulating heat pump systems coupled with Photovoltaic (PV) arrays and
+Energy Storage Systems (ESS), the following rules of thumb are often used. They
+are starting points, not results of this library:
 
-* **PV to Heat Pump Ratio**: While optimal sizing depends heavily on location and load, a typical setup pairs **5 to 10 kWp of PV** for a 15 kW (thermal) heat pump.
-* **Battery to PV Ratio**: A general guideline for battery sizing to maximize self-consumption is **1.0 to 2.0 kWh of battery capacity per 1 kWp of PV**. For example, a 10 kWp PV array pairs well with a 10-20 kWh ESS.
-* **PV Inverter Efficiency** (``eta_inv``): Modern solar inverters exhibit efficiencies ranging from **95% to 98%**. A default setting of **0.96** is widely applicable.
-* **ESS Round-Trip Efficiency**: Typical Lithium-ion (LiFePO4) batteries operate with high round-trip efficiencies exceeding **90-95%**. A default setting of **0.92** is recommended for modern Li-ion models.
+* **PV to heat-pump ratio**: about 5 to 10 kWp of PV for a 15 kW (thermal) heat pump.
+* **Battery to PV ratio**: about 1.0 to 2.0 kWh of battery per kWp of PV, for
+  example a 10 kWp array with 10 to 20 kWh of storage.
+
+The efficiencies are explicit fields of the component classes. Their defaults
+are the controller efficiency ``eta_ctrl`` of ``PhotovoltaicSystem`` and the
+charging and discharging efficiencies ``eta_ess_chg`` and ``eta_ess_dis`` of
+``EnergyStorageSystem``:
+
+.. code-block:: python
+
+   from enex_analysis.tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
+
+   pv = PhotovoltaicSystem()
+   ess = EnergyStorageSystem()
+   print(pv.eta_ctrl)                         # 0.95
+   print(ess.eta_ess_chg, ess.eta_ess_dis)    # 0.9 0.9
+   print(ess.eta_ess_chg * ess.eta_ess_dis)   # round trip, about 0.81
 
 Understanding Results
 ---------------------
 
-Energy Balance
-^^^^^^^^^^^^^^
-
-The energy balance shows energy flows into and out of each subsystem:
+Time-stepping models return the energy and exergy flows as columns of the result
+(for example ``E_tot [W]``, ``X_tot [W]`` and ``X_eff_sys [-]`` for the electric
+boiler). Attribute-based models expose balance mappings of the form
+``{subsystem: {"in": ..., "out": ..., "con": ..., "gen": ...}}`` that
+``print_balance`` formats:
 
 .. code-block:: python
 
-   print_balance(system.energy_balance)
+   from enex_analysis.components.electric_heater import ElectricHeater
+   from enex_analysis.enex_functions import print_balance
 
-Energy is conserved, so:
+   heater = ElectricHeater()
+   heater.T0 = 5            # [°C]; converted to K in place by system_update()
+   heater.system_update()   # call once per object
+   print_balance(heater.exergy_balance, decimal=1)
+
+``system_update()`` converts the temperature attributes to Kelvin in place, so
+create a fresh object for each calculation instead of calling it twice.
+
+Energy Balance
+^^^^^^^^^^^^^^
+
+Energy is conserved:
 
 .. math::
    \sum \dot{E}_{in} = \sum \dot{E}_{out} + \dot{E}_{loss}
@@ -190,12 +243,6 @@ Entropy Balance
 
 The entropy balance includes entropy generation due to irreversibilities:
 
-.. code-block:: python
-
-   print_balance(system.entropy_balance)
-
-Entropy balance equation:
-
 .. math::
    \sum \dot{S}_{in} + \dot{S}_{gen} = \sum \dot{S}_{out}
 
@@ -203,12 +250,6 @@ Exergy Balance
 ^^^^^^^^^^^^^^
 
 The exergy balance shows exergy destruction (irreversibilities):
-
-.. code-block:: python
-
-   print_balance(system.exergy_balance)
-
-Exergy balance equation:
 
 .. math::
    \sum \dot{X}_{in} = \sum \dot{X}_{out} + \dot{X}_{destroyed}
@@ -221,92 +262,60 @@ Exergy destruction is related to entropy generation:
 Key Performance Indicators
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-* **Exergy Efficiency** (``X_eff``): Ratio of useful exergy output to exergy input
-* **COP** (for heat pumps): Coefficient of Performance
-* **Energy Efficiency** (``E_eff``): Ratio of useful energy output to energy input
+* **Exergy efficiency** (for example ``X_eff_sys [-]``): ratio of an exergy
+  output to an exergy input. In a dynamic run it is an instantaneous ratio and
+  can fall outside 0 to 1 when stored or incoming-water exergy is involved;
+  define fuel and product for the service you evaluate before comparing models.
+* **COP** (heat pumps): coefficient of performance.
+* **Energy efficiency**: ratio of useful energy output to energy input.
 
 Utility Functions
 -----------------
 
-The package includes utility functions for unit conversions:
-
-Temperature Conversions
-^^^^^^^^^^^^^^^^^^^^^^^
-
-* ``C2K(C)``: Convert Celsius to Kelvin
-* ``K2C(K)``: Convert Kelvin to Celsius
+Unit conversion helpers and constants are in ``enex_analysis.tmhp.calc_util``:
 
 .. code-block:: python
 
-   from enex_analysis_engine import C2K, K2C
-   
-   T_K = C2K(25)  # 298.15
-   T_C = K2C(298.15)  # 25.0
+   from enex_analysis.tmhp.calc_util import (
+       C2K, K2C, L2m3, W2kW, bar2Pa, cm2m, d2h, h2s, kPa2Pa, kW2W, kWh2J, m2s, m32L, mm2m, s2h,
+   )
 
-Time Conversions
-^^^^^^^^^^^^^^^^
+   seconds = 2 * h2s       # 7200
+   hours = 1 * d2h         # 24
+   energy_J = 1 * kWh2J    # 3.6e6
 
-Constants for time conversions:
-
-* ``h2s = 3600``: Hours to seconds
-* ``s2h = 1/3600``: Seconds to hours
-* ``d2h = 24``: Days to hours
-* ``m2s = 60``: Minutes to seconds
-
-.. code-block:: python
-
-   from enex_analysis_engine.calc_util import h2s, d2h
-   
-   hours = 2
-   seconds = hours * h2s  # 7200
-   days = 1
-   hours_from_days = days * d2h  # 24
-
-Length Conversions
-^^^^^^^^^^^^^^^^^^
-
-* ``m2cm = 100``: Meters to centimeters
-* ``cm2m = 1/100``: Centimeters to meters
-* ``m2mm = 1e3``: Meters to millimeters
-* ``mm2m = 1e-3``: Millimeters to meters
-
-Energy/Power Conversions
-^^^^^^^^^^^^^^^^^^^^^^^^^
-
-* ``J2kWh = 1/3.6e6``: Joules to kilowatt-hours
-* ``kWh2J = 3.6e6``: Kilowatt-hours to Joules
-* ``W2kW = 1e-3``: Watts to kilowatts
-* ``kW2W = 1e3``: Kilowatts to Watts
-
-Volume Conversions
-^^^^^^^^^^^^^^^^^^^
-
-* ``m32L = 1e3``: Cubic meters to liters
-* ``L2m3 = 1e-3``: Liters to cubic meters
-
-Pressure Conversions
-^^^^^^^^^^^^^^^^^^^^
-
-* ``Pa2kPa = 1e-3``: Pascals to kilopascals
-* ``kPa2Pa = 1e3``: Kilopascals to Pascals
-* ``Pa2bar = 1e-5``: Pascals to bars
-* ``bar2Pa = 1e5``: Bars to Pascals
+* Temperature: ``C2K(C)``, ``K2C(K)``
+* Time: ``h2s = 3600``, ``s2h = 1/3600``, ``d2h = 24``, ``m2s = 60``
+* Length: ``cm2m = 1/100``, ``mm2m = 1e-3`` (and ``m2cm``, ``m2mm``)
+* Energy and power: ``kWh2J = 3.6e6``, ``J2kWh``, ``W2kW = 1e-3``, ``kW2W = 1e3``
+* Volume: ``L2m3 = 1e-3``, ``m32L = 1e3``
+* Pressure: ``kPa2Pa = 1e3``, ``Pa2kPa``, ``bar2Pa = 1e5``, ``Pa2bar``
 
 Best Practices
 --------------
 
-1. **Always call ``system_update()``** after modifying parameters and before accessing results.
+1. **Pass explicit arguments.** Defaults can change between versions; examples
+   that matter for a study should name every physical option they rely on.
 
-2. **Check input ranges**: Some parameters have physical limits (e.g., temperatures must be positive, flow rates must be positive).
+2. **Check input ranges.** Temperatures in the model arguments are in °C and must
+   be physically consistent (for example ``T_tank_w_lower_bound_C`` below the
+   upper bound).
 
-3. **Unit consistency**: Be aware of input units (typically °C for temperatures, L/min for flow rates) and output units (typically K for temperatures, W for power).
+3. **Keep units straight.** Check whether an argument is in m³/s, L/min or a
+   fraction of a maximum, and whether a result column is in W, K or °C.
 
-4. **Iterative models**: Ground-source heat pump models use iterative solvers. If convergence issues occur, check input parameters.
+4. **Iterative models.** Ground-source heat pump models use iterative solvers. If
+   convergence issues occur, check the input parameters and the convergence flags
+   in the result before reading the thermodynamic columns.
 
-5. **Balance verification**: Energy balances should satisfy conservation (in ≈ out), while entropy and exergy balances include generation/consumption terms.
+5. **Balance verification.** Energy balances should satisfy conservation (in
+   equals out), while entropy and exergy balances include generation and
+   destruction terms.
 
-6. **Performance**: For parameter studies, consider caching results or using vectorized operations where possible.
+6. **Performance.** For parameter studies, consider caching results or using
+   vectorized operations where possible.
 
-7. **Visualization**: Use ``dartwork-mpl`` for publication-quality plots.
+7. **Visualization.** Use ``dartwork-mpl`` for publication-quality plots.
 
-See the :doc:`/api/index` documentation for detailed information about each class and function, and :doc:`/examples/index` for more comprehensive usage examples.
+See the :doc:`/api/index` documentation for detailed information about each
+class and function.

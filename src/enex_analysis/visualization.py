@@ -13,6 +13,20 @@ import pandas as pd
 from .tmhp import calc_util as cu
 
 
+def _first_present(result: dict, *keys: str) -> float:
+    """Return the value of the first key in ``keys`` that ``result`` holds.
+
+    Presence, not truthiness, decides: a real ``0`` (0 °C, 0 kJ/kg) is a value.
+    A key whose entry is ``None`` counts as absent. Returns NaN when no key is
+    present, so the drawing helper skips that point explicitly.
+    """
+    for key in keys:
+        value = result.get(key)
+        if value is not None:
+            return value
+    return float("nan")
+
+
 def _print_convergence_status(df: pd.DataFrame) -> None:
     """Print convergence statistics."""
     # 1. Convergence Status
@@ -509,21 +523,21 @@ def plot_ph_diagram(
     temps, h_liq, h_vap, _, _, _ = _get_saturation_curves(refrigerant)
     p_sat = [CP.PropsSI("P", "T", cu.C2K(T), "Q", 0, refrigerant) / 1000 for T in temps]
 
-    P1_star = (result.get("P_ref_evap_sat [Pa]") or result.get("P1_star [Pa]", np.nan)) * cu.Pa2kPa
-    P1 = (result.get("P_ref_cmp_in [Pa]") or result.get("P1 [Pa]", np.nan)) * cu.Pa2kPa
-    P2 = (result.get("P_ref_cmp_out [Pa]") or result.get("P2 [Pa]", np.nan)) * cu.Pa2kPa
-    P2_star = (result.get("P_ref_cond_sat_v [Pa]") or result.get("P2_star [Pa]", np.nan)) * cu.Pa2kPa
-    P3_star = (result.get("P_ref_cond_sat_l [Pa]") or result.get("P3_star [Pa]", np.nan)) * cu.Pa2kPa
-    P3 = (result.get("P_ref_exp_in [Pa]") or result.get("P3 [Pa]", np.nan)) * cu.Pa2kPa
-    P4 = (result.get("P_ref_exp_out [Pa]") or result.get("P4 [Pa]", np.nan)) * cu.Pa2kPa
+    P1_star = _first_present(result, "P_ref_evap_sat [Pa]", "P1_star [Pa]") * cu.Pa2kPa
+    P1 = _first_present(result, "P_ref_cmp_in [Pa]", "P1 [Pa]") * cu.Pa2kPa
+    P2 = _first_present(result, "P_ref_cmp_out [Pa]", "P2 [Pa]") * cu.Pa2kPa
+    P2_star = _first_present(result, "P_ref_cond_sat_v [Pa]", "P2_star [Pa]") * cu.Pa2kPa
+    P3_star = _first_present(result, "P_ref_cond_sat_l [Pa]", "P3_star [Pa]") * cu.Pa2kPa
+    P3 = _first_present(result, "P_ref_exp_in [Pa]", "P3 [Pa]") * cu.Pa2kPa
+    P4 = _first_present(result, "P_ref_exp_out [Pa]", "P4 [Pa]") * cu.Pa2kPa
 
-    h1_star = (result.get("h_ref_evap_sat [J/kg]") or result.get("h1_star [J/kg]", np.nan)) * cu.J2kJ
-    h1 = (result.get("h_ref_cmp_in [J/kg]") or result.get("h1 [J/kg]", np.nan)) * cu.J2kJ
-    h2 = (result.get("h_ref_cmp_out [J/kg]") or result.get("h2 [J/kg]", np.nan)) * cu.J2kJ
-    h2_star = (result.get("h_ref_cond_sat_v [J/kg]") or result.get("h2_star [J/kg]", np.nan)) * cu.J2kJ
-    h3_star = (result.get("h_ref_cond_sat_l [J/kg]") or result.get("h3_star [J/kg]", np.nan)) * cu.J2kJ
-    h3 = (result.get("h_ref_exp_in [J/kg]") or result.get("h3 [J/kg]", np.nan)) * cu.J2kJ
-    h4 = (result.get("h_ref_exp_out [J/kg]") or result.get("h4 [J/kg]", np.nan)) * cu.J2kJ
+    h1_star = _first_present(result, "h_ref_evap_sat [J/kg]", "h1_star [J/kg]") * cu.J2kJ
+    h1 = _first_present(result, "h_ref_cmp_in [J/kg]", "h1 [J/kg]") * cu.J2kJ
+    h2 = _first_present(result, "h_ref_cmp_out [J/kg]", "h2 [J/kg]") * cu.J2kJ
+    h2_star = _first_present(result, "h_ref_cond_sat_v [J/kg]", "h2_star [J/kg]") * cu.J2kJ
+    h3_star = _first_present(result, "h_ref_cond_sat_l [J/kg]", "h3_star [J/kg]") * cu.J2kJ
+    h3 = _first_present(result, "h_ref_exp_in [J/kg]", "h3 [J/kg]") * cu.J2kJ
+    h4 = _first_present(result, "h_ref_exp_out [J/kg]", "h4 [J/kg]") * cu.J2kJ
 
     if np.isnan(h1_star) and not np.isnan(h1):
         h1_star, P1_star = h1, P1
@@ -588,21 +602,21 @@ def plot_ts_diagram(
     ax.plot(s_liq, temps, color=color1, label="Sat. liquid", linewidth=dm.lw(0))
     ax.plot(s_vap, temps, color=color2, label="Sat. vapor", linewidth=dm.lw(0))
 
-    s1_star = (result.get("s_ref_evap_sat [J/(kg·K)]") or result.get("s1_star [J/(kg·K)]", np.nan)) / 1000
-    s1 = (result.get("s_ref_cmp_in [J/(kg·K)]") or result.get("s1 [J/(kg·K)]", np.nan)) / 1000
-    s2 = (result.get("s_ref_cmp_out [J/(kg·K)]") or result.get("s2 [J/(kg·K)]", np.nan)) / 1000
-    s2_star = (result.get("s_ref_cond_sat_v [J/(kg·K)]") or result.get("s2_star [J/(kg·K)]", np.nan)) / 1000
-    s3_star = (result.get("s_ref_cond_sat_l [J/(kg·K)]") or result.get("s3_star [J/(kg·K)]", np.nan)) / 1000
-    s3 = (result.get("s_ref_exp_in [J/(kg·K)]") or result.get("s3 [J/(kg·K)]", np.nan)) / 1000
-    s4 = (result.get("s_ref_exp_out [J/(kg·K)]") or result.get("s4 [J/(kg·K)]", np.nan)) / 1000
+    s1_star = _first_present(result, "s_ref_evap_sat [J/(kg·K)]", "s1_star [J/(kg·K)]") / 1000
+    s1 = _first_present(result, "s_ref_cmp_in [J/(kg·K)]", "s1 [J/(kg·K)]") / 1000
+    s2 = _first_present(result, "s_ref_cmp_out [J/(kg·K)]", "s2 [J/(kg·K)]") / 1000
+    s2_star = _first_present(result, "s_ref_cond_sat_v [J/(kg·K)]", "s2_star [J/(kg·K)]") / 1000
+    s3_star = _first_present(result, "s_ref_cond_sat_l [J/(kg·K)]", "s3_star [J/(kg·K)]") / 1000
+    s3 = _first_present(result, "s_ref_exp_in [J/(kg·K)]", "s3 [J/(kg·K)]") / 1000
+    s4 = _first_present(result, "s_ref_exp_out [J/(kg·K)]", "s4 [J/(kg·K)]") / 1000
 
-    T1_star = result.get("T_ref_evap_sat [°C]") or result.get("T1_star [°C]", np.nan)
-    T1 = result.get("T_ref_cmp_in [°C]") or result.get("T1 [°C]", np.nan)
-    T2 = result.get("T_ref_cmp_out [°C]") or result.get("T2 [°C]", np.nan)
-    T2_star = result.get("T_ref_cond_sat_v [°C]") or result.get("T2_star [°C]", np.nan)
-    T3_star = result.get("T_ref_cond_sat_l [°C]") or result.get("T3_star [°C]", np.nan)
-    T3 = result.get("T_ref_exp_in [°C]") or result.get("T3 [°C]", np.nan)
-    T4 = result.get("T_ref_exp_out [°C]") or result.get("T4 [°C]", np.nan)
+    T1_star = _first_present(result, "T_ref_evap_sat [°C]", "T1_star [°C]")
+    T1 = _first_present(result, "T_ref_cmp_in [°C]", "T1 [°C]")
+    T2 = _first_present(result, "T_ref_cmp_out [°C]", "T2 [°C]")
+    T2_star = _first_present(result, "T_ref_cond_sat_v [°C]", "T2_star [°C]")
+    T3_star = _first_present(result, "T_ref_cond_sat_l [°C]", "T3_star [°C]")
+    T3 = _first_present(result, "T_ref_exp_in [°C]", "T3 [°C]")
+    T4 = _first_present(result, "T_ref_exp_out [°C]", "T4 [°C]")
 
     if np.isnan(s1_star) and not np.isnan(s1):
         s1_star, T1_star = s1, T1
