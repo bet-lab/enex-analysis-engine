@@ -9,7 +9,7 @@ and natural convection driven by buoyancy forces.
 import math
 import numbers
 import sys
-from decimal import Decimal, localcontext
+from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from fractions import Fraction
 
 import numpy as np
@@ -30,6 +30,11 @@ _RA_TURBULENT_LO, _RA_TURBULENT_HI = 1e7 * (1.0 - _RA_BAND), 1e7 * (1.0 + _RA_BA
 # Below this the exact Ra rounds to a finite float; above it the floating Ra may be
 # finite while the exact value rounds to infinity, so the exact path decides.
 _RA_FINITE_HI = _HUGE * (1.0 - _RA_BAND)
+
+# Diagnostics format exact values in this context, never in the caller's: six significant
+# digits, the default exponent limits and rounding, and no traps, so a caller who traps
+# Inexact or Rounded, or narrows the precision or exponent range, gets the same message.
+_DIAGNOSTIC_CONTEXT = Context(prec=6, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, traps=[], flags=[])
 
 
 def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
@@ -252,11 +257,14 @@ def _require_positive(**quantities):
 
 
 def _approximately(q):
-    """Format the non-negative Fraction ``q`` to six digits, also beyond the float range."""
+    """Format the non-negative Fraction ``q`` to six digits, also beyond the float range.
+
+    Runs in ``_DIAGNOSTIC_CONTEXT`` whatever the caller's Decimal context, so
+    formatting a diagnostic cannot itself raise a Decimal signal.
+    """
     if q == 0:
         return "0"
-    with localcontext() as ctx:
-        ctx.prec = 6
+    with localcontext(_DIAGNOSTIC_CONTEXT):
         return f"{Decimal(q.numerator) / Decimal(q.denominator):.5e}"
 
 

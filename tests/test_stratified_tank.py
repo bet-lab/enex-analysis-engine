@@ -1,5 +1,6 @@
 """Construction, conductance and energy-balance contracts for StratifiedTankTDMA."""
 
+import decimal
 import math
 import sys
 import warnings
@@ -1072,6 +1073,26 @@ def test_subnormal_derived_geometry_is_outside_the_supported_domain(overrides, m
     assert np.all(calc_node_UA_arr(N=1, **{**geometry, **overrides}) > 0.0)
     with pytest.raises(ValueError, match=match):
         make_tank(1, **overrides)
+
+
+@pytest.mark.parametrize("narrow", [False, True], ids=["inexact-and-rounded-trapped", "also-prec-1-and-Emax-1"])
+def test_diagnostics_do_not_depend_on_the_callers_decimal_context(narrow):
+    """H = r0 = 1e-108: the same ValueError and message under a caller context that traps Inexact and Rounded.
+
+    The exact value in the message was formatted in the caller's context, so
+    a trap raised decimal.Inexact instead of the ValueError.
+    """
+    with pytest.raises(ValueError) as default:
+        make_tank(1, H=1e-108, r0=1e-108)
+    with decimal.localcontext() as ctx:
+        ctx.traps[decimal.Inexact] = ctx.traps[decimal.Rounded] = True
+        if narrow:
+            ctx.prec, ctx.Emax, ctx.Emin = 1, 1, -1
+        with pytest.raises(ValueError) as caller:
+            make_tank(1, H=1e-108, r0=1e-108)
+    assert type(caller.value) is type(default.value) is ValueError
+    assert str(caller.value) == str(default.value)
+    assert "V = 5e-324 m^3 (exact value about 3.14159e-324 m^3)" in str(default.value)
 
 
 def test_subnormal_reference_conductance_is_allowed():
