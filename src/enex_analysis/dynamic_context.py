@@ -1972,6 +1972,9 @@ class UVLampAdapter:
     RESULT_COLUMNS: tuple[str, ...] = ("E_uv [W]",)
     """Result column the lamp owns (declared at run start, see :func:`_declared_columns`)."""
 
+    _schedule: PeriodicSchedule
+    """Switching schedule of the last accepted ratings (set by :meth:`check_ratings`)."""
+
     def __init__(self, lamp: Any) -> None:
         """Wrap ``lamp`` and build its switching schedule (see :meth:`check_ratings`)."""
         self.lamp = lamp
@@ -1979,6 +1982,11 @@ class UVLampAdapter:
 
     def check_ratings(self) -> None:
         """Validate the lamp's current ratings and rebuild its switching schedule.
+
+        Inside a model's configuration check the new schedule, like the
+        stored floats, is put back if a later check fails
+        (:func:`restored_on_failure`), so the adapter keeps the schedule of
+        its last accepted configuration.
 
         Raises
         ------
@@ -2013,7 +2021,7 @@ class UVLampAdapter:
             for i in range(n):
                 start = interval * (i + 1) + i * exposure
                 windows.append((start, min(P, start + exposure), watts))
-        self._schedule = PeriodicSchedule.from_windows(windows, P)
+        set_restorable(self, "_schedule", PeriodicSchedule.from_windows(windows, P))
 
     def breakpoints(self, t0: float, t1: float) -> list[float]:
         """Instants in ``(t0, t1)`` [s] where the lamp switches."""
@@ -2234,20 +2242,24 @@ def celsius_K(name: str, value: Any) -> float:
     return float(cu.C2K(real_number(name, value)))
 
 
+_ABSENT = object()
+"""Marks an attribute :func:`set_restorable` created, so that undoing it removes the attribute."""
+
 _STORE_JOURNAL: contextvars.ContextVar[list[tuple[Any, str, Any]] | None] = contextvars.ContextVar(
     "_STORE_JOURNAL", default=None
 )
-"""Attributes :func:`store_real_numbers` replaced inside :func:`restored_on_failure` (owner, name, old value)."""
+"""Attributes replaced by :func:`set_restorable` inside :func:`restored_on_failure` (owner, name, old value)."""
 
 
 @contextmanager
 def restored_on_failure() -> Iterator[None]:
-    """Undo every attribute :func:`store_real_numbers` replaced in the block if the block raises.
+    """Undo every attribute :func:`set_restorable` replaced in the block if the block raises.
 
     A configuration check stores floats owner by owner (the model, then its
-    collector, lamp, PV and battery) and range-checks some of them only
-    later, so a failure after an earlier store would leave that owner's
-    numbers converted.  Inside this block each replacement is recorded and,
+    collector, lamp, PV and battery), range-checks some of them only later
+    and rebuilds a lamp adapter's switching schedule, so a failure after an
+    earlier step would leave that owner changed.  Inside this block each
+    replacement is recorded and,
     on any exception, put back in reverse order before the exception
     propagates: a rejected configuration leaves every attribute as it was.
     A nested block joins the outer one.  Effects: none when the block passes.
@@ -2261,10 +2273,26 @@ def restored_on_failure() -> Iterator[None]:
         yield
     except BaseException:
         for owner, attr, old in reversed(journal):
-            setattr(owner, attr, old)
+            if old is _ABSENT:
+                delattr(owner, attr)
+            else:
+                setattr(owner, attr, old)
         raise
     finally:
         _STORE_JOURNAL.reset(token)
+
+
+def set_restorable(owner: Any, attr: str, value: Any) -> None:
+    """``setattr(owner, attr, value)``, undone if the enclosing :func:`restored_on_failure` block raises.
+
+    Outside such a block it is a plain assignment.  Every state a
+    configuration check changes goes through here; an attribute that did not
+    exist before is removed again.
+    """
+    journal = _STORE_JOURNAL.get()
+    if journal is not None:
+        journal.append((owner, attr, getattr(owner, attr, _ABSENT)))
+    setattr(owner, attr, value)
 
 
 def store_real_numbers(
@@ -2300,11 +2328,8 @@ def store_real_numbers(
     }
     if check is not None:
         check(values)
-    journal = _STORE_JOURNAL.get()
     for attr, value in values.items():
-        if journal is not None:
-            journal.append((owner, attr, getattr(owner, attr)))
-        setattr(owner, attr, value)
+        set_restorable(owner, attr, value)
     return values
 
 
