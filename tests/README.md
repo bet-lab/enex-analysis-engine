@@ -32,8 +32,10 @@ tests; missing embedded TMHP is an import failure, not a skip.
   claim support for compact N-1 inputs.
 - `simulate_ashp_step` used to assign an unused `Q_iu` attribute and read
   total keys the models never set (issue #15). It now passes `abs(load)` to
-  `Q_r_int`, returns an all-zero Off row inside the 100 W deadband without
-  evaluating the heat pump, and maps `E_tot`, `X_in_tot` and `X_out_tot` to
+  `Q_r_int`, returns an Off row inside the 100 W deadband without evaluating
+  the heat pump (every operating output, power, flow, ratio and exergy, is 0;
+  inputs such as `T0`, `Q_r_max` and `COP_ref` and the derived temperatures
+  keep their values), and maps `E_tot`, `X_in_tot` and `X_out_tot` to
   the model's compressor-plus-fan power, `X_in` and `X_out`. The worker tests
   pin that contract; `tests/test_ashp_contracts.py` pins the heat-pump energy,
   exergy, Off and idempotency contracts.

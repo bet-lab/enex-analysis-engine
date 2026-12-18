@@ -59,7 +59,8 @@ def simulate_ashp_step(args):
     Returns
     -------
     dict
-        Every scalar attribute of the solved model plus ``Hour`` (one-based),
+        Every scalar attribute of the solved model (inputs, derived
+        temperatures and outputs) plus ``Hour`` (one-based),
         ``Mode`` (``"Cooling"``, ``"Heating"`` or ``"Off"``),
         ``X_Eff_percent`` and the totals ``E_tot`` (compressor plus both
         fans [W]), ``X_in_tot`` (= ``X_in``) and ``X_out_tot`` (= ``X_out``).
@@ -71,8 +72,10 @@ def simulate_ashp_step(args):
     In Cooling/Heating the model's ``Q_r_int`` is ``abs(q_load)``: the
     refrigerant-side indoor coil heat.  The net heat delivered to room air,
     including the indoor fan's heat, is reported as ``Q_a_int``.  Off
-    (``abs(q_load) < 100`` W) does not evaluate the heat pump; every power,
-    exergy and ratio in the row is 0.  A failing operating point (for example
+    (``abs(q_load) < 100`` W) does not evaluate the heat pump; every operating
+    output in the row (power, flow, ``COP``, ``COP_sys``, ``X_eff``, exergy and
+    the totals) is 0, while the inputs (``T0``, ``Q_r_max``, ``COP_ref``, ...)
+    and the derived temperatures keep their values.  A failing operating point (for example
     a COP outside its physical range) returns an error row with ``Error`` and
     ``E_tot = 0``; a NaN or infinite ``q_load`` returns one whose ``Error``
     names the caller's signed value (``q_load must be finite, got -inf W``).
