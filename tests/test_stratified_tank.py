@@ -2,13 +2,14 @@
 
 import math
 import warnings
+from fractions import Fraction
 
 import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from enex_analysis.tank_stratification_model import StratifiedTankTDMA
+from enex_analysis.tank_stratification_model import StratifiedTankTDMA, calc_node_UA_arr
 from enex_analysis.tmhp.constants import c_w, k_w, rho_w
 
 # Geometry used throughout: 1 m tall, 0.2 m inner radius, steel shell, foam insulation.
@@ -90,6 +91,73 @@ def test_invalid_layer_count_is_rejected(n):
     """N must be a positive integer."""
     with pytest.raises(ValueError, match="N"):
         make_tank(n)
+
+
+INVALID_GEOMETRY = [
+    pytest.param("H", 1 + 2j, "complex", id="complex-H"),
+    pytest.param("k_shell", np.complex128(25 + 9j), "complex", id="numpy-complex-k_shell"),
+    pytest.param("r0", np.complex128(0.2), "complex", id="numpy-complex-r0"),
+    pytest.param("H", np.array([1.0, 1.0]), "H", id="array-H"),
+    pytest.param("h_w", True, "h_w", id="bool-h_w"),
+    pytest.param("H", 2**60 + 1, "exactly", id="non-representable-H"),
+    pytest.param("x_ins", math.nan, "x_ins", id="nan-x_ins"),
+    pytest.param("H", 0.0, "H must be a positive", id="zero-H"),
+    pytest.param("r0", -0.2, "r0 must be a positive", id="negative-r0"),
+    pytest.param("x_shell", -0.001, "x_shell must be a non-negative", id="negative-x_shell"),
+    pytest.param("x_ins", -0.001, "x_ins must be a non-negative", id="negative-x_ins"),
+    pytest.param("k_shell", 0.0, "k_shell must be at least 1e-10", id="zero-k_shell"),
+    pytest.param("k_ins", -0.03, "k_ins must be at least 1e-10", id="negative-k_ins"),
+    pytest.param("k_ins", 1e-13, "floor tmhp", id="k_ins-below-tmhp-floor"),
+    pytest.param("h_w", 1e-11, "h_w must be at least 1e-10", id="h_w-below-tmhp-floor"),
+    pytest.param("h_o", 0.0, "h_o must be at least 1e-10", id="zero-h_o"),
+    pytest.param("r0", 1e-200, "a_in = 0.0", id="radius-area-underflows"),
+    pytest.param("r0", 1e200, "no finite wall conductance", id="radius-area-overflows"),
+    pytest.param("H", 1e-320, "ua_side = 0.0", id="subnormal-height"),
+]
+
+
+@pytest.mark.parametrize(("name", "value", "match"), INVALID_GEOMETRY)
+def test_invalid_geometry_is_rejected_by_both_entry_points(name, value, match):
+    """Dimensions, conductivities and films are normalized to positive finite floats first.
+
+    Formerly np.complex128 kept its real part with a warning, 1 + 2j leaked a
+    TypeError, r0 = 1e-200 a ZeroDivisionError, and k_ins = 1e-13 gave a side wall
+    floored by TMHP at 1e-10 next to unfloored end discs.
+    """
+    geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
+    with pytest.raises(ValueError, match=match):
+        calc_node_UA_arr(N=3, **{**geometry, name: value})
+    with pytest.raises(ValueError, match=match):
+        make_tank(3, **{name: value})
+
+
+def test_tmhp_floor_itself_is_accepted():
+    """1e-10, the floor itself, gives the same coefficients to side wall and end discs."""
+    geometry = {k: v for k, v in GEOMETRY.items() if k != "C_d_mix"}
+    tank = make_tank(3, k_ins=1e-10, h_o=1e-10)
+    expected, _ = analytic_total_ua(**{**geometry, "k_ins": 1e-10, "h_o": 1e-10})
+    np.testing.assert_allclose(tank.UA.sum(), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "convert",
+    [np.float16, np.float32, np.float64, Fraction],
+    ids=["float16", "float32", "float64", "Fraction"],
+)
+def test_low_precision_geometry_computes_in_double(convert):
+    """H = np.float16(1) used to overflow the capacity in half precision; now it is 1.0 exactly."""
+    reference = make_tank(3)
+    tank = make_tank(3, H=convert(1), x_shell=convert(0.5) / 64)
+    expected = make_tank(3, x_shell=0.5 / 64)
+    np.testing.assert_array_equal(tank.UA, expected.UA)
+    assert (tank.V, tank.dh, tank.A) == (expected.V, expected.dh, expected.A)
+    assert type(tank.H) is float and type(tank.V) is float
+    T = [320.0, 315.0, 310.0]
+    np.testing.assert_array_equal(
+        tank.update_tank_temp(T, 60.0, 290.0, 0.0, 293.0, 281.0),
+        expected.update_tank_temp(T, 60.0, 290.0, 0.0, 293.0, 281.0),
+    )
+    assert reference.V == expected.V
 
 
 # ---------------------------------------------------------------------------
@@ -557,28 +625,38 @@ def test_valid_loop_nodes_without_flow_change_nothing():
 
 
 @pytest.mark.parametrize(
-    "bad",
+    ("bad", "match"),
     [
-        pytest.param({"loop_outlet_node": 2, "loop_inlet_node": 2, "dV_loop": 2e-4}, id="equal-loop-nodes"),
-        pytest.param({"loop_outlet_node": 2, "loop_inlet_node": 7, "dV_loop": 2e-4}, id="inlet-out-of-range"),
-        pytest.param({"T0": np.nan}, id="nan-T0"),
-        pytest.param({"T": np.full(5, 315 + 3j)}, id="complex-profile"),
-        pytest.param({"heater_capacity": 500.0, "heater_node": None}, id="heater-without-node"),
-        # Adiabatic, no flow, dt = 1e300: the matrix tends to the singular conduction
-        # Laplacian, so the step fails inside the solve, after every input check.
-        pytest.param({"dt": 1e300, "dV_use": 0.0, "UA": np.zeros(5)}, id="singular-solve"),
+        pytest.param({"loop_outlet_node": 2, "loop_inlet_node": 2, "dV_loop": 2e-4}, "distinct", id="equal-loop-nodes"),
+        pytest.param(
+            {"loop_outlet_node": 2, "loop_inlet_node": 7, "dV_loop": 2e-4}, "loop_inlet_node", id="inlet-out-of-range"
+        ),
+        pytest.param({"T0": np.nan}, "T0", id="nan-T0"),
+        pytest.param({"T": np.full(5, 315 + 3j)}, "complex", id="complex-profile"),
+        pytest.param({"heater_capacity": 500.0, "heater_node": None}, "heater_node", id="heater-without-node"),
+        # Adiabatic, no flow, dt = 1e300: C·V/dt is lost against the conduction terms when
+        # the coefficients are assembled, so the solver rejects row 0, after every input check.
+        pytest.param(
+            {"dt": 1e300, "dV_use": 0.0, "UA": np.zeros(5)},
+            "row 0 of the matrix is not strictly diagonally dominant",
+            id="solver-rejects",
+        ),
     ],
 )
-def test_failed_step_leaves_cached_state_unchanged(bad):
-    """G_use, G_loop, k_eff, K_eff and T0 change only when a step succeeds."""
+def test_failed_step_leaves_cached_state_unchanged(bad, match):
+    """G_use, G_loop, k_eff, K_eff and T0 change only when a step succeeds.
+
+    The failing call uses another profile and another T0, so publishing either
+    before the solve would show; the solver's rejection is a ValueError.
+    """
     tank = make_tank(5)
-    good = {"T": np.linspace(340.0, 300.0, 5), "T0": 280.0}
-    tank.update_tank_temp(good["T"], 60.0, T_MAINS, 1e-4, T_AMB, good["T0"], 1, 0.0, 1, 5, 1e-4, 0.0)
+    tank.update_tank_temp(np.linspace(340.0, 300.0, 5), 60.0, T_MAINS, 1e-4, T_AMB, 280.0, 1, 0.0, 1, 5, 1e-4, 0.0)
     before = {name: np.copy(getattr(tank, name)) for name in ("G_use", "G_loop", "k_eff", "K_eff", "T0")}
-    args = {**good, "heater_node": 1, "heater_capacity": 0.0, "dt": 30.0, "dV_use": 3e-4, **bad}
+    args = {"T": np.linspace(300.0, 350.0, 5), "T0": 285.0, "heater_node": 1, "heater_capacity": 0.0}
+    args.update({"dt": 30.0, "dV_use": 3e-4, **bad})
     if "UA" in args:
         tank.UA = args["UA"]
-    with pytest.raises((ValueError, np.linalg.LinAlgError)):
+    with pytest.raises(ValueError, match=match):
         tank.update_tank_temp(
             args["T"],
             args["dt"],
@@ -595,6 +673,54 @@ def test_failed_step_leaves_cached_state_unchanged(bad):
         )
     for name, value in before.items():
         np.testing.assert_array_equal(getattr(tank, name), value, err_msg=name)
+
+
+def test_successful_step_caches_each_flow_and_the_reference_temperature():
+    """G_use and G_loop are cached from their own flows, k_eff and K_eff from the old profile."""
+    tank = make_tank(5)
+    T = np.linspace(340.0, 300.0, 5)
+    tank.update_tank_temp(T, 60.0, T_MAINS, 1e-4, T_AMB, 279.0, None, None, 1, 5, 2.5e-4, 0.0)
+    assert tank.G_use == c_w * rho_w * 1e-4
+    assert tank.G_loop == c_w * rho_w * 2.5e-4
+    assert tank.T0 == 279.0
+    expected = [tank.effective_conductivity(T[i], T[i + 1]) for i in range(4)]
+    np.testing.assert_array_equal(tank.k_eff, expected)
+    np.testing.assert_array_equal(tank.K_eff, np.array(expected) * tank.A / tank.dh)
+
+
+@pytest.mark.parametrize(
+    "node",
+    [Fraction(3, 2), np.timedelta64(1, "ns"), np.timedelta64(1, "D"), np.datetime64(1, "D"), Fraction(2, 1) + 0.5],
+    ids=["fraction", "timedelta-ns", "timedelta-days", "datetime", "fraction-plus-float"],
+)
+@pytest.mark.parametrize("which", ["heater_node", "loop_outlet_node", "loop_inlet_node"])
+def test_durations_and_fractional_reals_are_not_node_numbers(node, which):
+    """np.timedelta64(1, 'ns') is a NumPy integer and used to select node 1; Fraction(3, 2) raised TypeError."""
+    tank = make_tank(3)
+    kwargs = {"heater_node": 2, "heater_capacity": 100.0, "loop_outlet_node": 1, "loop_inlet_node": 3}
+    kwargs[which] = node
+    with pytest.raises(ValueError, match=which):
+        tank.update_tank_temp([320.0, 315.0, 310.0], 60.0, T_MAINS, 0.0, T_AMB, T_AMB, dV_loop=1e-4, **kwargs)
+
+
+def test_equal_loop_nodes_without_flow_are_only_range_checked():
+    """With dV_loop = 0 the loop is absent; equal in-range node numbers change nothing."""
+    tank = make_tank(3)
+    T = [320.0, 315.0, 310.0]
+    base = tank.update_tank_temp(T, 60.0, T_MAINS, 0.0, T_AMB, T_AMB)
+    np.testing.assert_array_equal(tank.update_tank_temp(T, 60.0, T_MAINS, 0.0, T_AMB, T_AMB, None, 0.0, 2, 2), base)
+
+
+@pytest.mark.parametrize("dt", [1e200, 1e300])
+def test_single_node_has_no_coupling_to_lose_at_extreme_dt(dt):
+    """N = 1 keeps its margin C·V/dt at any dt; adiabatic and without flow it keeps its temperature."""
+    tank = make_tank(1)
+    tank.UA = np.zeros(1)
+    np.testing.assert_allclose(tank.update_tank_temp([345.0], dt, T_MAINS, 0.0, T_AMB, T_AMB), [345.0], rtol=1e-15)
+    multi = make_tank(2)
+    multi.UA = np.zeros(2)
+    with pytest.raises(ValueError, match="row 0 of the matrix is not strictly diagonally dominant"):
+        multi.update_tank_temp([345.0, 300.0], dt, T_MAINS, 0.0, T_AMB, T_AMB)
 
 
 def test_first_failed_step_sets_no_cache():

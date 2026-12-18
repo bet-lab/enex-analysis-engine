@@ -29,6 +29,10 @@ def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     disc area ``π r0²``; insulation and outer film over the outer disc area
     ``π (r0 + x_shell + x_ins)²``.
 
+    Every input is converted to a Python float first (exactly; ``bool``,
+    complex, non-finite and non-representable values are refused), so the
+    arithmetic does not depend on the input type.
+
     Parameters
     ----------
     H : float
@@ -40,9 +44,12 @@ def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     x_shell, x_ins : float
         Shell and insulation thickness [m], ≥ 0.
     k_shell, k_ins : float
-        Shell and insulation conductivity [W/(m·K)], > 0.
+        Shell and insulation conductivity [W/(m·K)], ≥ 1e-10.
     h_w, h_o : float
-        Water-side and ambient-side film coefficients [W/(m²·K)], > 0.
+        Water-side and ambient-side film coefficients [W/(m²·K)], ≥ 1e-10.
+        1e-10 is the floor the pinned TMHP side-wall calculation applies to
+        conductivities and films; smaller values are refused so that the side
+        wall and the end discs use the same coefficients.
 
     Returns
     -------
@@ -53,37 +60,41 @@ def calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     Raises
     ------
     ValueError
-        If ``N`` is not a positive integer or a dimension or coefficient is
-        out of range.
+        If ``N`` is not a positive integer, an input is not a real number
+        exactly representable in float64 or out of range, or a derived area,
+        layer height or conductance is not finite and positive (e.g. a radius
+        so small that ``π r0²`` underflows).
     """
-    N = _validate_layer_count(N)
-    for name, value in (("H", H), ("r0", r0), ("k_shell", k_shell), ("k_ins", k_ins), ("h_w", h_w), ("h_o", h_o)):
-        if not (math.isfinite(value) and value > 0.0):
-            raise ValueError(f"{name} must be a positive finite number, got {value}")
-    for name, value in (("x_shell", x_shell), ("x_ins", x_ins)):
-        if not (math.isfinite(value) and value >= 0.0):
-            raise ValueError(f"{name} must be a non-negative finite number, got {value}")
-
-    dz = H / N
-    r1 = r0 + x_shell
-    r2 = r1 + x_ins
-    ua_side = calc_UA_tank_arr(
-        [2.0 * r0, 2.0 * r1],
-        [2.0 * r1, 2.0 * r2],
-        [dz, dz],
-        [k_shell, k_ins],
-        h_w,
-        h_o,
+    N, H, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o = _tank_inputs(
+        H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o
     )
+    try:
+        dz = H / N
+        r1 = r0 + x_shell
+        r2 = r1 + x_ins
+        a_in = math.pi * r0**2
+        a_out = math.pi * r2**2
+        _require_positive(
+            dz=dz, a_in=a_in, a_out=a_out, a_side_in=math.pi * 2.0 * r0 * dz, a_side_out=math.pi * 2.0 * r2 * dz
+        )
+        ua_side = calc_UA_tank_arr(
+            [2.0 * r0, 2.0 * r1],
+            [2.0 * r1, 2.0 * r2],
+            [dz, dz],
+            [k_shell, k_ins],
+            h_w,
+            h_o,
+        )
+        r_cap = 1.0 / (h_w * a_in) + x_shell / (k_shell * a_in) + x_ins / (k_ins * a_out) + 1.0 / (h_o * a_out)
+        ua_cap = 1.0 / r_cap
+    except ArithmeticError as exc:  # ZeroDivisionError, or OverflowError from a float power
+        raise ValueError(f"the tank dimensions give no finite wall conductance ({type(exc).__name__})") from None
+    _require_positive(ua_side=ua_side, ua_cap=ua_cap)
 
-    a_in = math.pi * r0**2
-    a_out = math.pi * r2**2
-    r_cap = 1.0 / (h_w * a_in) + x_shell / (k_shell * a_in) + x_ins / (k_ins * a_out) + 1.0 / (h_o * a_out)
-    ua_cap = 1.0 / r_cap
-
-    ua = np.full(N, float(ua_side))
+    ua = np.full(N, ua_side)
     ua[0] += ua_cap
     ua[-1] += ua_cap
+    _require_positive(UA=float(ua.max()))
     return ua
 
 
@@ -138,6 +149,55 @@ def _validate_layer_count(N):
     if isinstance(N, bool) or not isinstance(N, numbers.Integral) or N < 1:
         raise ValueError(f"N must be an integer number of layers >= 1, got {N!r}")
     return int(N)
+
+
+# ``tmhp.heat_transfer.calc_UA_tank_arr`` replaces conductivities and film
+# coefficients below this value by it; the end discs here use the values as given.
+_TMHP_FLOOR = 1e-10
+
+
+def _tank_inputs(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
+    """Return ``N`` as an int and the other tank inputs as Python floats, or raise ValueError.
+
+    Each must be a real number that float64 represents exactly (``_finite_real``),
+    not a ``bool``: ``H`` and ``r0`` positive, ``x_shell`` and ``x_ins``
+    non-negative, ``k_shell``, ``k_ins``, ``h_w`` and ``h_o`` at least 1e-10, the
+    floor that the pinned TMHP side-wall calculation applies, so that side wall
+    and end discs use the same values. Arithmetic then runs in Python floats,
+    whatever the input type (a float16 dimension no longer overflows).
+    """
+    values = [_validate_layer_count(N)]
+    for name, value, low in (
+        ("H", H, 0.0),
+        ("r0", r0, 0.0),
+        ("x_shell", x_shell, None),
+        ("x_ins", x_ins, None),
+        ("k_shell", k_shell, _TMHP_FLOOR),
+        ("k_ins", k_ins, _TMHP_FLOOR),
+        ("h_w", h_w, _TMHP_FLOOR),
+        ("h_o", h_o, _TMHP_FLOOR),
+    ):
+        if isinstance(value, bool | np.bool_):
+            raise ValueError(f"{name} must be a real number, got {value!r}")
+        x = _finite_real(name, value)
+        if low is None and not x >= 0.0:
+            raise ValueError(f"{name} must be a non-negative finite number, got {value!r}")
+        if low == 0.0 and not x > 0.0:
+            raise ValueError(f"{name} must be a positive finite number, got {value!r}")
+        if low == _TMHP_FLOOR and not x >= low:
+            raise ValueError(
+                f"{name} must be at least 1e-10, the floor tmhp.heat_transfer.calc_UA_tank_arr "
+                f"applies to conductivities and film coefficients, got {value!r}"
+            )
+        values.append(x)
+    return values
+
+
+def _require_positive(**quantities):
+    """Raise ValueError unless every derived quantity is a finite positive number."""
+    for name, value in quantities.items():
+        if not (math.isfinite(value) and value > 0.0):
+            raise ValueError(f"the tank dimensions give {name} = {value!r}; it must be finite and positive")
 
 
 class StratifiedTankTDMA:
@@ -301,19 +361,26 @@ class StratifiedTankTDMA:
         Raises
         ------
         ValueError
-            If ``N`` is not an integer ≥ 1 or a dimension, conductivity or
-            film coefficient is out of range (see ``calc_node_UA_arr``).
+            As ``calc_node_UA_arr``, or if the cross-section, layer volume,
+            node heat capacity ``C·V`` or reference conductance ``K`` is not
+            finite and positive.
         """
-        N = _validate_layer_count(N)
+        N, H, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o = _tank_inputs(
+            H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o
+        )
         self.UA = calc_node_UA_arr(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o)
         self.H = H
         self.D = 2 * r0
         self.N = N
-        self.A = np.pi * (self.D**2) / 4.0
+        try:
+            self.A = np.pi * (self.D**2) / 4.0
+        except OverflowError:
+            self.A = math.inf
         self.dh = H / N
         self.V = self.A * self.dh
         self.K = k_w * self.A / self.dh
         self.C = c_w * rho_w
+        _require_positive(A=self.A, dh=self.dh, V=self.V, capacity=self.C * self.V, K=self.K)
         self.C_d_mix = C_d_mix
 
         # Water transport properties (for effective conductivity calculation)
@@ -446,12 +513,13 @@ class StratifiedTankTDMA:
             such as ``5.0`` are accepted, fractional values are rejected.
         heater_capacity : float, optional
             Heater thermal output [W]. ``None`` means 0 W. A non-zero value
-            requires ``heater_node``.
+            requires ``heater_node``; 0 W needs no node.
         loop_outlet_node : int, optional
             1-based node index where the external loop leaves the tank.
         loop_inlet_node : int, optional
-            1-based node index where the external loop returns; must differ
-            from ``loop_outlet_node``.
+            1-based node index where the external loop returns. With
+            ``dV_loop > 0`` it must differ from ``loop_outlet_node``; with zero
+            flow the two node numbers are only range-checked and may be equal.
         dV_loop : float, optional
             External loop volumetric flow rate [m³/s], ≥ 0. A positive value
             requires both loop nodes.
@@ -478,11 +546,18 @@ class StratifiedTankTDMA:
             are missing or equal while ``dV_loop > 0``; or ``Q_loop`` is
             non-zero without loop flow. These inputs would otherwise drop,
             move or corrupt a source or sink silently. Also raised by the
-            solver (``enex_analysis.tdma``) when the matrix is not strictly
-            row diagonally dominant, its error bound reaches 1 or its a priori
-            solution bound overflows. Every row margin is ``C·V/dt + UA > 0``
-            in exact arithmetic, so this needs an extreme ``dt``: with
-            ``dt = 1e300`` and ``UA = 0`` the margin is lost to rounding.
+            solver (``enex_analysis.tdma``) when the assembled matrix fails
+            its checks: strict row dominance with margins of at least 2⁻¹⁰²²,
+            an error bound below 1, no overflow. In exact arithmetic the row
+            margin of node i is ``C·V/dt + UA_i``, plus ``G_use`` for the bottom
+            node (mains water enters at the known ``T_in``), so it is at least
+            ``C·V/dt + UA_i > 0``. The solver checks the assembled (rounded)
+            coefficients exactly, and that positive margin is lost to rounding
+            against the conduction and flow terms only for an extreme ``dt``
+            with coupled nodes: a 1 m tank of radius 0.2 m with ``N ≥ 2``,
+            ``UA = 0``, no flow and ``dt = 1e200`` raises (row 0 is not
+            dominant), whereas a single node has no coupling and is solved at
+            any ``dt`` that keeps ``C·V/dt ≥ 2⁻¹⁰²²``.
 
         Notes
         -----
