@@ -26,9 +26,11 @@ from ._quality import (
     normalize_day,
     read_cached_frame,
     require_filled,
+    require_unique_times,
     require_within_days,
     to_local_index,
     warn_if_mostly_missing,
+    write_cache_atomically,
 )
 from ._response import Page, collect_pages, envelope, member, page_number, rows, total_count
 
@@ -46,7 +48,23 @@ CACHE_DIR = Path("00_data/.api_cache")
 # days; they are never read.
 # v8: files written by v7 may hold an msr_dt of ten or eleven digits read with a guessed
 # time (strptime's one-digit fields); they are never read.
-CACHE_VERSION = "v8"
+# v9: files written by v8 may hold times read from a field that is not a measurement time
+# (``updateTime``, picked as the first field whose name held "date" or "time"), readings of
+# rows spelling the temperature differently replaced by interpolated values, an answer whose
+# repeated times were collapsed keeping the first row, an inf filled between extreme values,
+# or only the first rows of an interrupted write; they are never read.
+CACHE_VERSION = "v9"
+# The measurement-time layouts the service is known to use, as (fields, how they are read).
+# An answer must use exactly one of them; any other field (``updateTime``, ...) is ignored.
+TIME_SCHEMES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("msrDate", "msrTime"), "date + hour"),
+    (("MSR_DATE", "MSR_TIME"), "date + hour"),
+    (("msrDate",), "full date and time"),
+    (("MSR_DATE",), "full date and time"),
+    (("msr_dt",), "YYYYMMDDHHMM"),
+)
+# Names under which the service reports the water temperature (°C); an answer uses exactly one.
+TEMPERATURE_FIELDS = ("M38", "m38", "ITEM_TEMP")
 PAGE_SIZE = 999
 REQUEST_TIMEOUT_S = 30
 URL = "https://apis.data.go.kr/1480523/WaterQualityService/getRealTimeWaterQualityList"
@@ -73,9 +91,9 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
     failure or a non-200 status; ``ServiceResponseError`` (a ``ValueError``) on
     an undecodable body, a service error code, a body of an unexpected shape,
     a total count or page number that is not a whole number in range, a page
-    that reports another page number than requested or repeats an earlier
-    page, or a number of rows different from the announced total (a partial
-    answer); ``ValueError`` on an answer that announces and holds no rows. No
+    that reports another page number than requested, or a number of rows
+    different from the announced total (a partial answer); ``ValueError`` on
+    an answer that announces and holds no rows. No
     message or exception chain contains the key: the request URL is never
     shown, and a service error is reported by its result code with a message
     written in this package, never with text from the response.
@@ -113,37 +131,58 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
     return all_items
 
 
-def _parse_timestamps(df: pd.DataFrame) -> pd.DatetimeIndex:
-    """Return the measurement time of each row (``Asia/Seoul``), trying the known column layouts.
+def _schemes_text() -> str:
+    """Return the accepted time schemes as text for error messages."""
+    return "; ".join(f"{' + '.join(fields)} ({form})" for fields, form in TIME_SCHEMES)
 
-    Layouts: ``msrDate`` + ``msrTime`` (a date and an hour, joined as
-    ``<date> <HH>:00:00``); a single ``msrDate`` (or ``MSR_DATE``) holding a
-    full date and time; ``msr_dt`` as exactly twelve digits
-    ``YYYYMMDDHHMM``; otherwise the first column whose name contains
-    ``date`` or ``time``, which must also hold a full date and time.
 
-    Raises ``ValueError`` when no date column can be found, a date or hour
-    field is missing or blank (checked separately, before they are joined, and
-    named with the row positions), a time is not a full date and time (a
-    clock or a date alone is never completed), or a time cannot be placed
-    (see :func:`~enex_analysis.external_api._quality.to_local_index`).
+def _time_scheme(columns) -> tuple[str, ...]:
+    """Return the fields of the one time scheme an answer uses, or raise ``ValueError``.
+
+    ``columns`` are the field names of all rows. The known time fields among
+    them must be exactly the fields of one entry of :data:`TIME_SCHEMES`:
+    none, a part of a scheme (``MSR_TIME`` alone) or fields of two schemes
+    (``msrDate`` with ``msr_dt``) is an error naming the known fields found
+    and the accepted schemes. Fields outside the schemes are not considered.
     """
-    for date_col, time_col in (("msrDate", "msrTime"), ("MSR_DATE", "MSR_TIME")):
-        if date_col in df.columns and time_col in df.columns:
-            # Each part is checked on its own: a blank hour must not be padded to "00" (midnight).
-            require_filled(df[date_col], date_col, "NIER")
-            require_filled(df[time_col], time_col, "NIER")
-            dates = df[date_col].astype(object).map(lambda v: str(v).strip())
-            hours = df[time_col].astype(object).map(lambda v: str(v).strip().zfill(2))
-            return to_local_index(dates + " " + hours + ":00:00", TIMEZONE)
-        if date_col in df.columns:
-            return to_local_index(df[date_col], TIMEZONE)
-    if "msr_dt" in df.columns:
-        return to_local_index(df["msr_dt"], TIMEZONE, compact=True)
-    time_cols = [c for c in df.columns if "date" in c.lower() or "time" in c.lower()]
-    if not time_cols:
-        raise ValueError("Could not find a measurement time column in NIER API response")
-    return to_local_index(df[time_cols[0]], TIMEZONE)
+    known = sorted({field for fields, _ in TIME_SCHEMES for field in fields} & {str(c) for c in columns})
+    for fields, _ in TIME_SCHEMES:
+        if sorted(fields) == known:
+            return fields
+    found = ", ".join(known) if known else "none"
+    raise ValueError(
+        f"NIER answer does not use exactly one measurement-time scheme (time fields found: {found}); "
+        f"accepted, exactly one of: {_schemes_text()}. No other field is read as the measurement time."
+    )
+
+
+def _parse_timestamps(df: pd.DataFrame) -> pd.DatetimeIndex:
+    """Return the measurement time of each row (``Asia/Seoul``) from the one scheme the answer uses.
+
+    Schemes (:data:`TIME_SCHEMES`): ``msrDate`` + ``msrTime`` or ``MSR_DATE``
+    + ``MSR_TIME`` (a date and an hour, joined as ``<date> <HH>:00:00``); a
+    single ``msrDate`` or ``MSR_DATE`` holding a full date and time; ``msr_dt``
+    as exactly twelve digits ``YYYYMMDDHHMM``. No other field (``updateTime``,
+    anything whose name merely contains "date" or "time") is read.
+
+    Raises ``ValueError`` when the answer uses none or more than one scheme
+    (see :func:`_time_scheme`), a date or hour field is missing or blank
+    (checked separately, before they are joined, and named with the row
+    positions), a time is not a full date and time (a clock or a date alone
+    is never completed), or a time cannot be placed (see
+    :func:`~enex_analysis.external_api._quality.to_local_index`).
+    """
+    fields = _time_scheme(df.columns)
+    if len(fields) == 2:
+        date_col, time_col = fields
+        # Each part is checked on its own: a blank hour must not be padded to "00" (midnight).
+        require_filled(df[date_col], date_col, "NIER")
+        require_filled(df[time_col], time_col, "NIER")
+        dates = df[date_col].astype(object).map(lambda v: str(v).strip())
+        hours = df[time_col].astype(object).map(lambda v: str(v).strip().zfill(2))
+        return to_local_index(dates + " " + hours + ":00:00", TIMEZONE)
+    (field,) = fields
+    return to_local_index(df[field], TIMEZONE, compact=field == "msr_dt")
 
 
 def build_nier_frame(
@@ -157,8 +196,9 @@ def build_nier_frame(
     Parameters
     ----------
     items:
-        Row dictionaries with a time column and a water-temperature column
-        (``M38``, ``m38`` or ``ITEM_TEMP``, in °C).
+        Row dictionaries with the fields of one time scheme
+        (:data:`TIME_SCHEMES`) and one water-temperature field, the same in
+        every row: ``M38``, ``m38`` or ``ITEM_TEMP`` (°C).
     station_code:
         Used only in messages.
     max_gap_hours:
@@ -171,19 +211,23 @@ def build_nier_frame(
     Returns
     -------
     pandas.DataFrame
-        Index: the measurement times (``datetime64[ns, Asia/Seoul]``), sorted,
-        first row kept when a time repeats. Times with a UTC offset are
+        Index: the measurement times (``datetime64[ns, Asia/Seoul]``),
+        sorted; every time occurs once. Times with a UTC offset are
         converted; times without one are local. Columns: ``Ts_C``, ``Ts_K`` (NaN where unknown),
         ``Ts_missing`` (no finite numeric raw reading: blank, text, ``±inf`` and
-        booleans count as missing), ``Ts_filled`` (interpolated).
+        booleans count as missing), ``Ts_filled`` (interpolated). No value is
+        ``inf``.
 
     Raises
     ------
     ValueError
-        If there is no temperature column, every reading is missing, a date
-        or hour field is blank, a time is missing, is not a full date and
-        time or cannot be placed, or, with ``days``, a time lies outside the
-        requested days.
+        If no temperature field, or more than one of ``M38``, ``m38`` and
+        ``ITEM_TEMP``, occurs in the rows (rows are never merged across
+        names), every reading is missing, the answer does not use exactly one
+        time scheme, a date or hour field is blank, a time is missing, is not
+        a full date and time or cannot be placed, a time occurs more than once
+        (see :func:`~enex_analysis.external_api._quality.require_unique_times`),
+        or, with ``days``, a time lies outside the requested days.
 
     Effects
     -------
@@ -191,14 +235,20 @@ def build_nier_frame(
     missing (measured before filling).
     """
     df = pd.DataFrame(items)
-    temp_col = next((c for c in ("M38", "m38", "ITEM_TEMP") if c in df.columns), None)
-    if temp_col is None:
-        raise ValueError("Could not dynamically find water temperature column in NIER API response")
+    present = [c for c in TEMPERATURE_FIELDS if c in df.columns]
+    if len(present) != 1:
+        found = ", ".join(present) if present else "none"
+        raise ValueError(
+            f"NIER answer must name the water temperature with exactly one of {', '.join(TEMPERATURE_FIELDS)} "
+            f"in every row (found: {found}); rows spelled differently are not merged."
+        )
+    (temp_col,) = present
 
     stamps = _parse_timestamps(df)
     if days is not None:
         require_within_days(stamps, days, TIMEZONE, "NIER")
-    df = df.assign(_t=stamps).drop_duplicates("_t").set_index("_t").sort_index()
+    require_unique_times(stamps, "NIER")
+    df = df.assign(_t=stamps).set_index("_t").sort_index()
 
     # A non-finite or boolean reading is not an observation: it is missing like a blank.
     raw = finite_readings(df[temp_col])
@@ -247,9 +297,13 @@ def get_nier_water_temp(
     frame; caches written by earlier format versions, including v3 files that
     may hold over-bridged gaps, v4 files that may hold unchecked values, v6
     files that may hold a repeated page, completed times or rows outside the
-    requested days, and v7 files that may hold a misread ``msr_dt``, are not
-    reused) and may issue HTTP requests. Nothing is
-    written when the answer is refused.
+    requested days, v7 files that may hold a misread ``msr_dt`` and v8 files
+    that may hold times read from ``updateTime``, merged temperature fields,
+    collapsed repeated times or ``inf``, are not reused) and may issue HTTP
+    requests. On a cache hit no key is needed and nothing is requested. The
+    file is written to a temporary name and renamed when complete, so an
+    interrupted write leaves no cache behind. Nothing is written when the
+    answer is refused.
     A cache file whose ``Ts_C`` is entirely NaN is treated as a miss: it is
     deleted (with a log warning) and the data are fetched again.
 
@@ -281,5 +335,5 @@ def get_nier_water_temp(
     items = _fetch_nier_items(start_day, end_day, station_code, key)
     frame = build_nier_frame(items, station_code=station_code, max_gap_hours=max_gap_hours, days=(start_day, end_day))
     frame.index.name = "datetime"
-    frame.to_csv(cache_path)
+    write_cache_atomically(frame, cache_path)
     return frame

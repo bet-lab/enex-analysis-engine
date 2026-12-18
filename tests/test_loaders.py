@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 import warnings
 from typing import Any
@@ -10,7 +11,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from enex_analysis.external_api import ServiceResponseError, kma_loader, nier_loader
+from enex_analysis.external_api import MissingApiKeyError, ServiceResponseError, kma_loader, nier_loader
+from enex_analysis.external_api._response import Page, collect_pages
 
 
 class FakeResponse:
@@ -487,7 +489,7 @@ def test_slash_dates_are_normalized_for_the_cache_and_the_request(kma_http, nier
     http = kma_http([kma_page([kma_item(0, 0.0, 0), kma_item(1, 1.0, 0)])])
     kma_loader.get_kma_weather_data("2024/01/01", "2024/01/02")
     assert (http.calls[0]["params"]["startDt"], http.calls[0]["params"]["endDt"]) == ("20240101", "20240102")
-    assert [p.name for p in tmp_path.glob("kma_*")] == ["kma_v7_108_2024-01-01_2024-01-02_gap3.0_nopos.csv"]
+    assert [p.name for p in tmp_path.glob("kma_*")] == ["kma_v8_108_2024-01-01_2024-01-02_gap3.0_nopos.csv"]
     kma_loader.get_kma_weather_data("2024-01-01", "20240102")
     assert len(http.calls) == 1
 
@@ -495,7 +497,7 @@ def test_slash_dates_are_normalized_for_the_cache_and_the_request(kma_http, nier
     nier_loader.get_nier_water_temp("2024/01/01", "2024/01/02")
     params = http_n.calls[0]["params"]
     assert (params["startDate"], params["endDate"]) == ("20240101000000", "20240102235959")
-    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v8_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
+    assert [p.name for p in tmp_path.glob("nier_*")] == ["nier_v9_S04005_2024-01-01_2024-01-02_gap3.0.csv"]
 
 
 def test_unparseable_date_is_a_value_error(kma_http):
@@ -569,7 +571,7 @@ def test_kma_time_off_the_hourly_grid_is_rejected_not_dropped(kma_http, tmp_path
     """An hourly KMA row at 01:30 is not silently discarded by the hourly reindex."""
     items = [kma_item(0, 1.0, 0), {"tm": "2024-01-01 01:30", "ta": "20", "icsr": "0"}, kma_item(2, 3.0, 0)]
     kma_http([kma_page(items)])
-    with pytest.raises(ValueError, match=r"not on the hour.*2024-01-01 01:30"):
+    with pytest.raises(ValueError, match=r"not on the hour at row 1 \(2024-01-01T01:30:00\+09:00\)"):
         kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
     assert list(tmp_path.iterdir()) == []
 
@@ -949,17 +951,19 @@ def two_row_pages(monkeypatch):
 
 @pytest.mark.parametrize(
     "numbers",
-    [(1, 1), (None, None), (1, 3), ("1", "1")],
-    ids=["first-page-twice-numbered-1", "first-page-twice-unnumbered", "second-page-numbered-3", "text-numbers"],
+    [(1, 1), (1, 3), ("1", "1")],
+    ids=["first-page-twice-numbered-1", "second-page-numbered-3", "text-numbers"],
 )
-def test_page_that_repeats_or_misnumbers_an_earlier_page_is_rejected_and_not_cached(
+def test_page_numbered_differently_from_the_page_asked_for_is_rejected_and_not_cached(
     loader, tmp_path, two_row_pages, numbers
 ):
-    """A page served again, or numbered differently from the page asked for, is not a new page.
+    """A page that reports another number than the page asked for is not that page.
 
     Before, four rows announced and the first two served twice (both pages
     numbered 1) passed the row count; the repeated times were then dropped as
-    duplicates and two rows were cached as the complete answer.
+    duplicates and two rows were cached as the complete answer. An unnumbered
+    page served again is refused by its repeated measurement times instead
+    (see ``test_repeated_measurement_time_is_rejected_naming_the_time_and_rows``).
     """
     load, page, item, install = loader
     key = random_key()
@@ -1056,12 +1060,45 @@ def test_time_without_a_full_date_and_clock_is_rejected_naming_the_row(service, 
 
 @pytest.mark.parametrize("stamp", ["11:00", "11", "2024-01-01"], ids=["clock", "hour", "date"])
 def test_nier_single_time_field_must_hold_a_full_date_and_time(nier_http, tmp_path, stamp):
-    """A NIER answer whose only time field is ``msrTime`` (or ``msrDate``) needs a full date and time in it."""
-    field = "msrDate" if "-" in stamp else "msrTime"
-    nier_http([nier_page(time_rows("nier", ["2024-01-01 00:00", stamp], field))])
+    """A NIER answer whose only time field is ``msrDate`` needs a full date and time in it."""
+    nier_http([nier_page(time_rows("nier", ["2024-01-01 00:00", stamp], "msrDate"))])
     with pytest.raises(ValueError, match=r"row 1\b"):
         nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("stamp", ["2024-01-01 01:00", "11:00", "11"], ids=["full", "clock", "hour"])
+def test_nier_hour_field_without_its_date_field_is_not_a_time_scheme(nier_http, tmp_path, stamp):
+    """``msrTime`` alone is not a scheme: even a full date and time in it is refused, naming the field.
+
+    Before, it was read as the first field whose name held "time".
+    """
+    nier_http([nier_page(time_rows("nier", ["2024-01-01 00:00", stamp], "msrTime"))])
+    with pytest.raises(ValueError, match=r"time fields found: msrTime\)"):
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_caches_of_the_previous_format_are_not_reused(kma_http, nier_http, tmp_path):
+    """KMA v7 and NIER v8 files may hold collapsed repeated times or ``inf``; they are never read.
+
+    Each stale file holds one row where the answer has three, and an ``inf``
+    irradiance or temperature; the loaders fetch and return the fresh answer.
+    """
+    (tmp_path / "kma_v7_108_2024-01-01_2024-01-01_gap3.0_nopos.csv").write_text(
+        "datetime,T0_K,ghi,T0_missing,T0_filled,ghi_missing,ghi_night_assumed\n"
+        "2024-01-01 00:00:00+09:00,274.15,inf,False,False,False,False\n"
+    )
+    (tmp_path / "nier_v8_S04005_2024-01-01_2024-01-01_gap3.0.csv").write_text(
+        "datetime,Ts_C,Ts_K,Ts_missing,Ts_filled\n2024-01-01 00:00:00+09:00,inf,inf,False,True\n"
+    )
+    http = kma_http([kma_page([kma_item(h, h + 1.0, 0) for h in range(3)])])
+    kma = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    http_n = nier_http([nier_page([nier_item(h, h + 1.0) for h in range(3)])])
+    nier = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert len(http.calls) == len(http_n.calls) == 1
+    assert len(kma) == len(nier) == 3
+    assert np.isfinite(kma["ghi"]).all() and np.isfinite(nier["Ts_C"]).all()
 
 
 @pytest.mark.parametrize(
@@ -1236,3 +1273,322 @@ def test_nier_v7_cache_that_may_hold_a_misread_compact_time_is_not_reused(nier_h
     with pytest.raises(ValueError, match=r"row 1\b"):
         nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
     assert len(http.calls) == 1
+
+
+# ------------------------------------------------------------- exact NIER fields
+
+
+@pytest.mark.parametrize("order", ["update-first", "measurement-first"])
+def test_nier_update_time_is_never_read_as_the_measurement_time(nier_http, tmp_path, order):
+    """``updateTime`` is not a measurement field: an answer with only ``msrTime`` and ``updateTime`` is refused.
+
+    Before, the first field whose name held ``date`` or ``time`` was read; with
+    ``updateTime`` first, two hourly measurements became one 12:00 row.
+    """
+    rows = []
+    for hour in (0, 1):
+        fields = [("updateTime", "2024-01-01 12:00"), ("msrTime", f"2024-01-01 {hour:02d}:00")]
+        rows.append(dict(fields if order == "update-first" else fields[::-1], M38=str(hour + 3)))
+    nier_http([nier_page(rows)])
+    with pytest.raises(ValueError, match=r"msrTime.*msrDate \+ msrTime") as caught:
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert "updateTime" not in str(caught.value) and "12:00" not in str(caught.value)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("fields", "named"),
+    [
+        ({"msrDate": "2024-01-01 00:00", "msr_dt": "202401010000"}, ["msrDate", "msr_dt"]),
+        ({"msrDate": "2024-01-01", "msrTime": "0", "MSR_DATE": "2024-01-01 00:00"}, ["MSR_DATE", "msrDate", "msrTime"]),
+        ({"MSR_TIME": "0"}, ["MSR_TIME"]),
+        ({"date": "2024-01-01 00:00"}, []),
+        ({"updateTime": "2024-01-01 00:00"}, []),
+    ],
+    ids=["two-schemes", "pair-and-single", "hour-without-date", "generic-date", "update-time-only"],
+)
+def test_nier_answer_must_use_exactly_one_known_time_scheme(nier_http, tmp_path, fields, named):
+    """None, or more than one, of the recognised time schemes is an error naming the fields found."""
+    nier_http([nier_page([{**fields, "M38": "1"}])])
+    with pytest.raises(ValueError, match="accepted") as caught:
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    message = str(caught.value)
+    assert all(name in message for name in named)
+    assert "msr_dt" in message and "MSR_DATE + MSR_TIME" in message
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("M38", "m38"), ("M38", "ITEM_TEMP"), ("m38", "ITEM_TEMP")],
+)
+def test_nier_rows_naming_the_temperature_differently_are_refused(nier_http, tmp_path, first, second):
+    """Exactly one of ``M38``, ``m38``, ``ITEM_TEMP`` may occur in an answer; a mix is not merged or guessed.
+
+    Before, the first name present was used for every row, so the 6 °C reading
+    of a row spelled ``m38`` was replaced by an interpolated 3 °C.
+    """
+    rows = [
+        {"msrDate": "2024-01-01", "msrTime": "0", first: "2"},
+        {"msrDate": "2024-01-01", "msrTime": "1", second: "6"},
+        {"msrDate": "2024-01-01", "msrTime": "2", first: "4"},
+    ]
+    nier_http([nier_page(rows)])
+    with pytest.raises(ValueError, match="temperature") as caught:
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert first in str(caught.value) and second in str(caught.value)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["M38", "m38", "ITEM_TEMP"])
+def test_nier_each_temperature_name_alone_is_read(nier_http, name):
+    """Any one of the three names, used by every row, is the water temperature."""
+    nier_http([nier_page([{"msrDate": "2024-01-01", "msrTime": str(h), name: str(h + 5)} for h in range(3)])])
+    df = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    assert df["Ts_C"].tolist() == [5.0, 6.0, 7.0]
+
+
+# ------------------------------------------------------------- repeated times
+
+
+def repeated_time_pages(item, page, case: str) -> list[dict]:
+    """Return the served pages of a two-row-page answer whose rows repeat a measurement time."""
+    a, b = item(0, 1.0), item(1, 2.0)
+    numeric = dict(a), dict(b)
+    for row in numeric:
+        for field in ("ta", "M38"):
+            if field in row:
+                row[field] = float(row[field])
+    pages = {
+        "reversed-replay": [[a, b], [b, a]],
+        "numeric-replay": [[a, b], list(numeric)],
+        "a-b-a": [[a], [b], [a]],
+        "last-repeats-previous-last": [[a, b], [b]],
+        "within-one-page": [[a, b, a]],
+    }[case]
+    total = sum(len(rows) for rows in pages)
+    return [page(rows, total=total) for rows in pages]
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["reversed-replay", "numeric-replay", "a-b-a", "last-repeats-previous-last", "within-one-page"],
+)
+def test_repeated_measurement_time_is_rejected_naming_the_time_and_rows(loader, tmp_path, monkeypatch, case):
+    """A measurement time that occurs twice in an answer, on any page, is refused; nothing is cached.
+
+    Before, an unnumbered first page served again in reverse order, or with
+    ``1`` written as ``1.0``, passed the page check, and the repeated times
+    were dropped keeping the first row, so two rows were cached as the
+    complete four-row answer.
+    """
+    load, page, item, install = loader
+    monkeypatch.setattr(kma_loader, "PAGE_SIZE", 2)
+    monkeypatch.setattr(nier_loader, "PAGE_SIZE", 2)
+    http = install(repeated_time_pages(item, page, case))
+    with pytest.raises(ValueError, match=r"repeat.*2024-01-01T0[01]:00:00\+09:00 at rows \d, \d"):
+        load("2024-01-01", "2024-01-01")
+    assert len(http.calls) >= 1
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_repeated_time_message_names_both_positions(kma_http, tmp_path):
+    """The message gives the repeated time and the 0-based positions of every row holding it."""
+    kma_http([kma_page([kma_item(0, 1.0, 0), kma_item(1, 2.0, 0), kma_item(0, 1.0, 0)])])
+    with pytest.raises(ValueError, match=r"2024-01-01T00:00:00\+09:00 at rows 0, 2"):
+        kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_same_instant_written_with_an_offset_is_a_repeat(kma_http, tmp_path):
+    """``2024-01-01T00:00+09:00`` and ``2023-12-31T15:00:00Z`` are one instant: a repeat, not two hours."""
+    rows = [
+        {"tm": "2024-01-01T00:00+09:00", "ta": "1", "icsr": "0"},
+        {"tm": "2023-12-31T15:00:00Z", "ta": "9", "icsr": "0"},
+    ]
+    kma_http([kma_page(rows)])
+    with pytest.raises(ValueError, match="repeat"):
+        kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_b_a_pages_are_refused_by_the_repeated_time_rule():
+    """Three one-row pages A, B, A (unnumbered) reach the announced total; the repeated time refuses them."""
+    pages = [kma_page([kma_item(h, h + 1.0, 0)], total=3) for h in (0, 1, 0)]
+    items = collect_pages("KMA", lambda n: Page(pages[n - 1]["response"]["body"]["items"]["item"], 3, None))
+    with pytest.raises(ValueError, match="repeat"):
+        kma_loader.build_kma_frame(items)
+
+
+# ------------------------------------------------------------- atomic cache files
+
+
+def failing_writes(monkeypatch, directory, after_lines: int = 2):
+    """Make every file opened for writing in ``directory`` fail with ENOSPC after ``after_lines`` lines."""
+    import builtins
+    import errno
+    from pathlib import Path
+
+    real_open = builtins.open
+
+    class Stopped:
+        def __init__(self, handle):
+            self.handle = handle
+            self.lines = 0
+
+        def __getattr__(self, name):
+            return getattr(self.handle, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.handle.close()
+            return False
+
+        def __iter__(self):
+            return iter(self.handle)
+
+        def write(self, text):
+            if self.lines >= after_lines:
+                raise OSError(errno.ENOSPC, "simulated full disk")
+            self.lines += text.count("\n")
+            return self.handle.write(text)
+
+    def stopping_open(file, mode="r", *args, **kwargs):
+        handle = real_open(file, mode, *args, **kwargs)
+        inside = isinstance(file, (str, Path)) and Path(file).resolve().parent == Path(directory).resolve()
+        return Stopped(handle) if inside and any(m in mode for m in "wax") else handle
+
+    monkeypatch.setattr(builtins, "open", stopping_open)
+
+
+@pytest.mark.parametrize("service", ["kma", "nier"])
+def test_interrupted_cache_write_leaves_no_cache_to_read(kma_http, nier_http, tmp_path, monkeypatch, service):
+    """A write that fails part-way (a full disk) leaves no cache file: the next call fetches again.
+
+    Before, the loaders wrote the final file directly; after an ``OSError``
+    on the second row the next call without a key read the one-row file as
+    the complete answer.
+    """
+    if service == "kma":
+        install, load = kma_http, kma_loader.get_kma_weather_data
+        page = kma_page([kma_item(h, h + 1.0, 0) for h in range(3)])
+    else:
+        install, load = nier_http, nier_loader.get_nier_water_temp
+        page = nier_page([nier_item(h, h + 1.0) for h in range(3)])
+    install([page])
+    with monkeypatch.context() as patched:
+        failing_writes(patched, tmp_path)
+        with pytest.raises(OSError, match="simulated full disk"):
+            load("2024-01-01", "2024-01-01", api_key="test-key")
+    assert list(tmp_path.iterdir()) == []
+    monkeypatch.delenv("KMA_API_KEY")
+    monkeypatch.delenv("NIER_API_KEY")
+    with pytest.raises(MissingApiKeyError):
+        load("2024-01-01", "2024-01-01")
+
+
+@pytest.mark.parametrize("service", ["kma", "nier"])
+def test_cache_file_appears_only_complete(kma_http, nier_http, tmp_path, service):
+    """After a successful call the directory holds exactly the one cache file, with every row."""
+    if service == "kma":
+        kma_http([kma_page([kma_item(h, h + 1.0, 0) for h in range(3)])])
+        kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    else:
+        nier_http([nier_page([nier_item(h, h + 1.0) for h in range(3)])])
+        nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+    files = list(tmp_path.iterdir())
+    assert len(files) == 1 and files[0].suffix == ".csv"
+    assert len(pd.read_csv(files[0])) == 3
+
+
+# ------------------------------------------------------------- finite results
+
+
+def test_kma_large_irradiance_converts_without_overflow(kma_http):
+    """1e303 MJ/m² converts to about 2.78e305 W/m²: the factor is applied as one number, so nothing overflows.
+
+    Before, MJ were turned into J first and the intermediate 1e309 became ``inf``.
+    """
+    kma_http([kma_page([kma_item(0, 5.0, 1e303)])])
+    df = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert np.isfinite(df["ghi"].iloc[0])
+    assert df["ghi"].iloc[0] == pytest.approx(1e303 * (1e6 / 3600.0), rel=1e-12)
+    assert not df["ghi_missing"].iloc[0]
+
+
+def test_kma_irradiance_whose_conversion_is_not_finite_is_missing(kma_http):
+    """A finite reading whose W/m² value exceeds the float range is missing, never ``inf``."""
+    kma_http([kma_page([kma_item(0, 5.0, 1e307), kma_item(1, 5.0, 1.0)])])
+    df = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert np.isnan(df["ghi"].iloc[0]) and bool(df["ghi_missing"].iloc[0])
+    assert df["ghi"].iloc[1] == pytest.approx(1e6 / 3600.0)
+    assert np.isfinite(df["ghi"].dropna()).all()
+
+
+@pytest.mark.parametrize("service", ["kma", "nier"])
+def test_interpolating_between_extreme_finite_values_stays_finite(kma_http, nier_http, monkeypatch, service):
+    """The midpoint of -1e308 and +1e308 is 0, filled; no ``inf`` is stored as a value or a fill.
+
+    Before, ``numpy.interp`` formed the difference 2e308, which overflows, and stored ``inf`` flagged as filled.
+    """
+    if service == "kma":
+        kma_http([kma_page([kma_item(0, -1e308, 0), kma_item(1, None, 0), kma_item(2, 1e308, 0)])])
+        df = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+        values, filled = df["T0_K"] - 273.15, df["T0_filled"]
+    else:
+        nier_http([nier_page([nier_item(0, -1e308), nier_item(1, None), nier_item(2, 1e308)])])
+        df = nier_loader.get_nier_water_temp("2024-01-01", "2024-01-01")
+        values, filled = df["Ts_C"], df["Ts_filled"]
+    assert np.isfinite(df.select_dtypes("number")).all().all()
+    assert values.iloc[1] == pytest.approx(0.0, abs=1e-6)
+    assert filled.tolist() == [False, True, False]
+
+
+def test_interpolation_is_exact_between_ordinary_values():
+    """The convex form gives the same weights as linear interpolation: 1 h into a 3 h gap from 0 to 3 is 1."""
+    from enex_analysis.external_api._quality import interpolate_limited
+
+    index = pd.date_range("2024-01-01", periods=4, freq="h", tz="Asia/Seoul")
+    values, filled = interpolate_limited(pd.Series([0.0, np.nan, np.nan, 3.0], index=index), 3.0)
+    assert values.tolist() == pytest.approx([0.0, 1.0, 2.0, 3.0], abs=1e-12)
+    assert filled.tolist() == [False, True, True, False]
+
+
+# ------------------------------------------------------------- KMA time messages
+
+
+@pytest.mark.parametrize(
+    ("stamp", "shown"),
+    [
+        ("2024-01-01 01:00:00.500", "01:00:00.500"),
+        ("2024-01-01T00:00:00.000000001", "00:00:00.000000001"),
+        ("2024-01-01 00:30", "00:30:00"),
+    ],
+    ids=["half-second", "one-nanosecond", "half-hour"],
+)
+def test_kma_time_off_the_hour_is_named_with_its_row_and_fraction(kma_http, tmp_path, stamp, shown):
+    """The message names the 0-based row and the time with its fractional seconds, so the cause is visible.
+
+    Before, ``01:00:00.500`` was shown as ``01:00:00`` (an apparently valid hour) with no row.
+    """
+    kma_http([kma_page([kma_item(0, 1.0, 0), {"tm": stamp, "ta": "2", "icsr": "0"}])])
+    with pytest.raises(ValueError, match=rf"not on the hour.*row 1 \(2024-01-01T{re.escape(shown)}"):
+        kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_kma_time_with_a_negative_offset_is_converted_to_seoul(kma_http):
+    """``2023-12-31T10:00:00-05:00`` is 2024-01-01 00:00 in Seoul: the sign of the offset is honoured."""
+    kma_http([kma_page([{"tm": "2023-12-31T10:00:00-05:00", "ta": "2", "icsr": "0"}])])
+    df = kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert df.index[0] == pd.Timestamp("2024-01-01 00:00", tz="Asia/Seoul")
+
+
+def test_kma_answer_with_no_tm_in_any_row_says_so(kma_http, tmp_path):
+    """No row carries ``tm``: the message says none of the rows has it, with their count."""
+    kma_http([kma_page([{"ta": "1", "icsr": "0"}, {"ta": "2", "icsr": "0"}])])
+    with pytest.raises(ValueError, match=r"none of the 2 rows .*'tm'"):
+        kma_loader.get_kma_weather_data("2024-01-01", "2024-01-01")
+    assert list(tmp_path.iterdir()) == []

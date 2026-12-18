@@ -27,9 +27,11 @@ from ._quality import (
     missing_fraction,
     normalize_day,
     read_cached_frame,
+    require_unique_times,
     require_within_days,
     to_local_index,
     warn_if_mostly_missing,
+    write_cache_atomically,
 )
 from ._response import Page, collect_pages, envelope, member, page_number, rows, total_count
 
@@ -45,7 +47,14 @@ CACHE_DIR = Path("00_data/.api_cache")
 # v7: files written by v6 may hold a repeated page cached as a complete answer, a clock-only
 # or date-only time completed with the run date or midnight, or rows outside the requested
 # days; they are never read.
-CACHE_VERSION = "v7"
+# v8: files written by v7 may hold an answer whose repeated times were collapsed keeping the
+# first row (a page served again in another order or number spelling, cached as complete),
+# an irradiance of inf from an overflowing unit conversion, an inf filled between extreme
+# temperatures, or only the first rows of an interrupted write; they are never read.
+CACHE_VERSION = "v8"
+# MJ/m² accumulated over one hour to mean W/m²: one factor, applied once, so a large finite
+# reading is not pushed through an intermediate in J/m² that overflows.
+MJ_PER_HOUR_TO_W = cu.MJ2J * cu.s2h
 PAGE_SIZE = 999
 REQUEST_TIMEOUT_S = 30
 URL = "https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList"
@@ -72,9 +81,9 @@ def _fetch_kma_items(start_date: str, end_date: str, stn_id: int, api_key: str) 
     failure or a non-200 status; ``ServiceResponseError`` (a ``ValueError``) on
     an undecodable body, a service error code, a body of an unexpected shape,
     a total count or page number that is not a whole number in range, a page
-    that reports another page number than requested or repeats an earlier
-    page, or a number of rows different from the announced total (a partial
-    answer); ``ValueError`` on an answer that announces and holds no rows. No
+    that reports another page number than requested, or a number of rows
+    different from the announced total (a partial answer); ``ValueError`` on
+    an answer that announces and holds no rows. No
     message or exception chain contains the key: the request URL is never
     shown, and a service error is reported by its result code with a message
     written in this package, never with text from the response.
@@ -170,8 +179,9 @@ def build_kma_frame(
         with a UTC offset are converted; times without one are local. Columns: ``T0_K``, ``ghi`` (W/m²,
         NaN when unknown), ``T0_missing`` (no finite numeric raw reading: blank,
         text, ``±inf`` and booleans count as missing), ``T0_filled``
-        (interpolated), ``ghi_missing`` (no finite, non-negative numeric raw irradiance),
-        ``ghi_night_assumed``.
+        (interpolated), ``ghi_missing`` (no finite, non-negative numeric raw
+        irradiance, or one whose value in W/m² is not a finite number),
+        ``ghi_night_assumed``. No value is ``inf``.
 
     Raises
     ------
@@ -179,8 +189,11 @@ def build_kma_frame(
         If no row has a ``tm`` field, no temperature was read at all, a time
         is missing, is not a full date and time or cannot be placed (see
         :func:`~enex_analysis.external_api._quality.to_local_index`), a time
-        is not on the hour (it would vanish from the hourly grid), or, with
-        ``days``, a time lies outside the requested days.
+        is not on the hour (it would vanish from the hourly grid; the message
+        names the row and the time with its fractional seconds), a time
+        occurs more than once (see
+        :func:`~enex_analysis.external_api._quality.require_unique_times`), or,
+        with ``days``, a time lies outside the requested days.
 
     Effects
     -------
@@ -189,19 +202,25 @@ def build_kma_frame(
     """
     df = pd.DataFrame(items)
     if "tm" not in df.columns:
-        raise ValueError("KMA response has no 'tm' (measurement time) field in any row; cannot place the readings.")
+        raise ValueError(
+            f"KMA response: none of the {len(df)} rows has a 'tm' (measurement time) field; cannot place the readings."
+        )
     stamps = to_local_index(df["tm"], TIMEZONE)
     if days is not None:
         require_within_days(stamps, days, TIMEZONE, "KMA")
-    off_grid = (stamps.minute != 0) | (stamps.second != 0) | (stamps.microsecond != 0) | (stamps.nanosecond != 0)
-    if off_grid.any():
-        shown = ", ".join(t.strftime("%Y-%m-%d %H:%M:%S") for t in stamps[off_grid][:5])
+    off_grid = np.flatnonzero(
+        (stamps.minute != 0) | (stamps.second != 0) | (stamps.microsecond != 0) | (stamps.nanosecond != 0)
+    )
+    if len(off_grid):
+        # isoformat keeps every fraction digit, down to the nanosecond: 01:00:00.500 is not shown as 01:00:00.
+        shown = ", ".join(f"row {i} ({stamps[i].isoformat()})" for i in off_grid[:5])
         raise ValueError(
-            f"KMA hourly times are not on the hour: {shown}"
-            + (f" and {int(off_grid.sum()) - 5} more" if off_grid.sum() > 5 else "")
-            + "; the hourly grid would drop them."
+            f"KMA hourly times are not on the hour at {shown}"
+            + (f" and {len(off_grid) - 5} more" if len(off_grid) > 5 else "")
+            + " (0-based positions in the response); the hourly grid would drop them."
         )
-    df = df.assign(_t=stamps).drop_duplicates("_t").set_index("_t").sort_index()
+    require_unique_times(stamps, "KMA")
+    df = df.assign(_t=stamps).set_index("_t").sort_index()
     # The grid is built on absolute (zone-aware) times, so a daylight-saving
     # change never creates a non-existent or doubled hour.
     grid = pd.date_range(df.index.min(), df.index.max(), freq="h")
@@ -218,8 +237,10 @@ def build_kma_frame(
     raw_icsr = finite_readings(df["icsr"]) if "icsr" in df.columns else pd.Series(np.nan, index=df.index)
     # Negative values are missing-data sentinels; non-finite and boolean ones are not observations.
     raw_icsr = raw_icsr.where(raw_icsr >= 0)
-    ghi_missing = raw_icsr.isna()
-    ghi = raw_icsr * cu.MJ2J * cu.s2h
+    ghi = raw_icsr * MJ_PER_HOUR_TO_W
+    # A finite reading above about 6.5e305 MJ/m² has no finite W/m² value: it is missing, never inf.
+    ghi = ghi.where(np.isfinite(ghi))
+    ghi_missing = ghi.isna()
     night = pd.Series(False, index=df.index)
     if latitude is not None and longitude is not None:
         night = pd.Series(_assume_night(df.index, latitude, longitude), index=df.index) & ghi_missing
@@ -274,9 +295,13 @@ def get_kma_weather_data(
     ``max_gap_hours`` and the position, so a call with other options never
     reuses another call's frame; caches written by earlier format versions,
     including v3 files that may hold over-bridged gaps, v4 files that may hold
-    unchecked values and v6 files that may hold a repeated page, completed
-    times or rows outside the requested days, are not reused) and may issue
-    HTTP requests. Nothing is written when the answer is refused.
+    unchecked values, v6 files that may hold a repeated page, completed
+    times or rows outside the requested days, and v7 files that may hold
+    collapsed repeated times or ``inf``, are not reused) and may issue
+    HTTP requests. On a cache hit no key is needed and nothing is requested.
+    The file is written to a temporary name and renamed when complete, so an
+    interrupted write leaves no cache behind. Nothing is written when the
+    answer is refused.
 
     Raises
     ------
@@ -306,5 +331,5 @@ def get_kma_weather_data(
         items, max_gap_hours=max_gap_hours, latitude=latitude, longitude=longitude, days=(start_day, end_day)
     )
     frame.index.name = "datetime"
-    frame.to_csv(cache_path)
+    write_cache_atomically(frame, cache_path)
     return frame

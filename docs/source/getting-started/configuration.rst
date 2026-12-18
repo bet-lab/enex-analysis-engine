@@ -90,16 +90,18 @@ git-ignored; ``.env.example`` lists the variables. The package does not read
 Do not pass a key literal as ``api_key=`` in code or notebooks that are
 committed.
 
-A missing key raises ``MissingApiKeyError`` before any request is sent. Both
+A call answered from the cache needs no key and sends no request; a key is
+needed only on a cache miss. A missing key then raises ``MissingApiKeyError``
+before any request is sent. Both
 services take the key in the request URL, so a failed request is reported as
 ``ServiceConnectionError`` (transport failure or non-200 status; a
 ``ConnectionError``) or ``ServiceResponseError`` (a ``ValueError``: a service
 error code, an unreadable body, a body that is not the expected JSON object, a
 ``totalCount`` that is not a whole number from 0 to 10,000,000 (``true`` and
 ``false`` are not counts), a partial answer whose rows do not add up to the
-``totalCount`` of the first page, a page that reports a ``pageNo`` other than
-the page requested, or a page whose rows repeat an earlier page; such an answer
-is never returned or cached). Their messages name only the
+``totalCount`` of the first page, or a page that reports a ``pageNo`` other
+than the page requested; such an answer is never returned or cached). Their
+messages name only the
 service, the exception class, the HTTP status, or the service's result code
 with a fixed description written in this package (for example ``KMA API error 30: service
 key is not registered``); text the service sends back is never shown, and no
@@ -116,7 +118,8 @@ as an empty, malformed or ambiguous CSV (a record with more or fewer fields
 than the header, empty trailing fields included, or a repeated column name),
 an unsupported compression (tar, zstd, an encrypted zip member or a zip
 method other than stored, deflate, bzip2 or lzma), a C0 control character other
-than tab, CR and LF, a missing required column, an ambiguous temperature column,
+than tab, CR and LF, a missing required column (a weather profile needs a
+column named exactly ``기온(°C)``),
 a profile present in more than one compressed form, or a
 non-numeric, boolean or non-finite value) instead of simulating with
 placeholder weather. Error messages name only the file's base name, never its
@@ -128,7 +131,11 @@ report, and values that are not finite numbers (``inf``, text, and the
 booleans ``true``/``false``), are NaN and flagged in ``*_missing`` columns, and
 only short interior gaps (``max_gap_hours``, default 3 h) are interpolated and
 flagged ``*_filled``; a gap whose two bracketing observations are exactly
-``max_gap_hours`` apart is bridged, whatever rows come before it.
+``max_gap_hours`` apart is bridged, whatever rows come before it. No returned
+or cached value is ``inf``: a filled value lies between its two finite
+observations (the midpoint of -1e308 and 1e308 is 0), and a finite reading
+whose converted value is not finite (a KMA irradiance above about 6.5e305
+MJ/m², whose W/m² value exceeds the float range) is missing, not ``inf``.
 
 A measurement time must be a full date and clock time: ``YYYY-MM-DD HH:MM``
 with optional seconds and fraction (``2024-01-01 13:00``,
@@ -136,24 +143,40 @@ with optional seconds and fraction (``2024-01-01 13:00``,
 and an optional ``Z`` or ``±HH:MM`` offset (times with one are converted to
 Asia/Seoul, times without one are Asia/Seoul wall-clock times; a column may not
 mix the two). Each row is parsed on its own, so rows may differ in fraction and
-offset spelling. NIER rows are read from ``msrDate`` plus an hour in
-``msrTime``, from ``msr_dt`` as exactly twelve digits ``YYYYMMDDHHMM``, or from
-a single field holding a full date and time. A clock
+offset spelling. Fields are matched by exact name. NIER times come from
+exactly one of these schemes, and an answer must use exactly one: ``msrDate``
+plus an hour in ``msrTime``, ``MSR_DATE`` plus ``MSR_TIME``, ``msrDate`` alone
+or ``MSR_DATE`` alone holding a full date and time, or ``msr_dt`` as exactly
+twelve digits ``YYYYMMDDHHMM``. An answer with none of them, or with the fields
+of two (``msrDate`` and ``msr_dt``), raises ``ValueError`` naming the time
+fields found; no other field (``updateTime``, any name that merely contains
+"date" or "time") is read as the measurement time. The NIER water temperature
+is ``M38``, ``m38`` or ``ITEM_TEMP``, and exactly one of these names may occur
+in an answer; rows spelling it differently are refused, not merged. A clock
 alone (``11:00``), a date alone (``2024-01-01``) or a bare hour is never
 completed with the run date or midnight. Every time must also fall, after
 conversion to Asia/Seoul, on one of the requested days (``start_date`` to
 ``end_date`` inclusive); a stray row means the service answered another query,
-so the whole answer is refused rather than trimmed.
+so the whole answer is refused rather than trimmed. A measurement time may
+occur only once in an answer, across all pages and compared as an instant
+(``2024-01-01T00:00+09:00`` and ``2023-12-31T15:00Z`` are the same time): a
+repeat, whether a page served again in any order or with numbers spelled
+differently (``1`` and ``1.0``) or two readings for one hour, raises
+``ValueError`` naming the time and the row positions, and nothing is cached.
 
 A row whose measurement time is missing, incomplete or cannot be read, a NIER
 row whose date or hour field is blank (each is checked before they are joined,
 so a blank hour is never read as midnight), a row outside the requested days,
 or a KMA time that is not on the hour, raises ``ValueError`` naming the row
-position instead of being dropped; so does a KMA answer in which no row has a
-``tm`` time field. Nothing is cached when a loader raises. Cache files carry
-the format version in their name (``v7`` for KMA, ``v8`` for NIER); files of earlier versions are never
-read, because they may hold answers the current checks refuse. They are read
-back with their times parsed as ISO 8601 entry by entry, so fractional seconds
-survive the round trip.
+position instead of being dropped (an off-hour KMA time is shown with all its
+fractional seconds, for example ``01:00:00.500``); a KMA answer in which none
+of the rows has a ``tm`` time field raises ``ValueError`` saying so. Nothing is
+cached when a loader raises. A cache file is written under a temporary name in
+the cache directory and renamed when complete, so a write that fails part-way
+(a full disk) leaves no cache file behind and the next call fetches again.
+Cache files carry the format version in their name (``v8`` for KMA, ``v9`` for
+NIER); files of earlier versions are never read, because they may hold
+answers the current checks refuse. They are read back with their times parsed
+as ISO 8601 entry by entry, so fractional seconds survive the round trip.
 
 See the :doc:`../guides/user-guide` for the models and their results.

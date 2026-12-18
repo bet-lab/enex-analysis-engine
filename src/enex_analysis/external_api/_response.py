@@ -11,7 +11,6 @@ nor ``__context__``.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Callable, Mapping
 from typing import Any, NamedTuple
@@ -108,11 +107,6 @@ class Page(NamedTuple):
     number: int | None = None
 
 
-def _fingerprint(items: list[dict]) -> str:
-    """Return a text that is equal for two pages exactly when their rows are equal (order included)."""
-    return json.dumps(items, sort_keys=True, default=repr, ensure_ascii=False)
-
-
 def collect_pages(service: str, fetch_page: Callable[[int], Page]) -> list[dict]:
     """Request pages ``1, 2, ...`` until the announced total is reached, and return all rows.
 
@@ -125,14 +119,14 @@ def collect_pages(service: str, fetch_page: Callable[[int], Page]) -> list[dict]
     announces ``0`` and holds no rows returns ``[]``.
 
     Each page must also be the page asked for: a reported page number other
-    than ``n``, or rows identical to those of an earlier page (the same page
-    served again), raises ``ServiceResponseError`` before anything is
-    returned. This is a transport check on whole pages; repeated measurement
-    times inside the rows are left to the frame builders.
+    than ``n`` raises ``ServiceResponseError`` before anything is returned.
+    Rows are not compared here. A page served again (in the same or another
+    order, or with numbers spelled differently) repeats measurement times,
+    and the frame builders refuse any answer in which a time occurs twice
+    (:func:`~enex_analysis.external_api._quality.require_unique_times`).
     """
     collected: list[dict] = []
     announced: int | None = None
-    seen: set[str] = set()
     page = 1
     while True:
         items, total, number = fetch_page(page)
@@ -144,10 +138,6 @@ def collect_pages(service: str, fetch_page: Callable[[int], Page]) -> list[dict]
             )
         if not items:
             break
-        fingerprint = _fingerprint(items)
-        if fingerprint in seen:
-            raise ServiceResponseError(f"{service} response repeats an earlier page; nothing is returned or cached")
-        seen.add(fingerprint)
         collected.extend(items)
         if len(collected) >= announced:
             break

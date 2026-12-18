@@ -8,8 +8,11 @@ reconstructed so a caller can exclude them.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
+import tempfile
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -166,6 +169,55 @@ def require_within_days(stamps: pd.DatetimeIndex, days: tuple[str, str], timezon
         )
 
 
+def require_unique_times(stamps: pd.DatetimeIndex, service: str) -> None:
+    """Raise ``ValueError`` if a measurement time occurs more than once in an answer.
+
+    ``stamps`` are the aware times of every row of every page, in response
+    order. Times are compared as instants, so ``2024-01-01T00:00+09:00`` and
+    ``2023-12-31T15:00Z`` are the same time. A repeated time means the answer
+    holds a page served again (in any order or number spelling) or two
+    readings for one instant; which one is right is not guessed, so the whole
+    answer is refused. The message names up to five repeated times (ISO 8601
+    with the Asia/Seoul or given offset) and the 0-based row positions of each.
+    Pure.
+    """
+    index = pd.DatetimeIndex(stamps)
+    repeated = index.duplicated(keep=False)
+    if not repeated.any():
+        return
+    positions: dict[pd.Timestamp, list[int]] = {}
+    for position in np.flatnonzero(repeated):
+        positions.setdefault(index[position], []).append(int(position))
+    shown = "; ".join(
+        f"{stamp.isoformat()} at rows {', '.join(str(i) for i in rows)}" for stamp, rows in list(positions.items())[:5]
+    )
+    more = f" and {len(positions) - 5} more repeated times" if len(positions) > 5 else ""
+    raise ValueError(
+        f"{service} answer repeats a measurement time: {shown}{more} (0-based positions in the response, all pages); "
+        "which reading is right cannot be told, so nothing is returned or cached."
+    )
+
+
+def write_cache_atomically(frame: pd.DataFrame, path: Path) -> None:
+    """Write ``frame`` as CSV to ``path`` so that ``path`` either does not exist or holds the whole frame.
+
+    The rows are written to a temporary file in the same directory, which is
+    closed and then renamed onto ``path`` with ``os.replace`` (atomic on one
+    file system). If anything fails before the rename (a full disk, an
+    interrupted write), the temporary file is removed and the error is
+    raised; no partial cache is ever left under the final name.
+    """
+    path = Path(path)
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
+    os.close(descriptor)
+    try:
+        frame.to_csv(temporary)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
 def require_filled(values: pd.Series, field: str, service: str) -> None:
     """Raise ``ValueError`` if any entry of ``values`` is missing (``None``, NaN) or blank text.
 
@@ -272,7 +324,11 @@ def interpolate_limited(series: pd.Series, max_gap_hours: float) -> tuple[pd.Ser
     (values, filled)
         ``values`` is a copy of ``series`` with the bridgeable gaps filled;
         ``filled`` is a boolean series, ``True`` where a value was
-        reconstructed.
+        reconstructed. A filled value is ``(1 - w) * left + w * right``
+        with ``0 < w < 1``, so it lies between the two finite observations
+        and is itself finite (the midpoint of -1e308 and 1e308 is 0, not
+        the ``inf`` that ``right - left`` would give). A reconstructed
+        value that is not finite is left missing and not flagged as filled.
 
     Raises
     ------
@@ -314,7 +370,17 @@ def interpolate_limited(series: pd.Series, max_gap_hours: float) -> tuple[pd.Ser
     observed_v = values.to_numpy()[~missing]
     gap_t = stamps[missing]
 
-    reconstructed = np.interp(gap_t, observed_t, observed_v)
+    # Convex combination of the two bracketing observations: never forms their difference, so it
+    # cannot overflow (numpy.interp computes ``right - left``, which is inf for -1e308 and 1e308).
+    before = np.clip(right - 1, 0, len(observed_t) - 1)
+    after = np.clip(right, 0, len(observed_t) - 1)
+    span_t = observed_t[after] - observed_t[before]
+    weight = np.divide(gap_t - observed_t[before], span_t, out=np.zeros_like(gap_t), where=span_t > 0)
+    with np.errstate(over="ignore", invalid="ignore"):
+        reconstructed = (1.0 - weight) * observed_v[before] + weight * observed_v[after]
+    # Bounded by the two observations, so finite; a value that is not (a rounding at the edge of
+    # the float range) is left missing and unfilled rather than stored as inf.
+    bridge &= np.isfinite(reconstructed)
     positions = np.flatnonzero(missing)[bridge]
     values.iloc[positions] = reconstructed[bridge]
     filled.iloc[positions] = True
