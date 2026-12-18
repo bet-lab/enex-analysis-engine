@@ -2000,3 +2000,21 @@ def test_paging_compares_instants_not_wall_clock_times_at_a_daylight_saving_chan
     assert len(http.calls) == 3
     expected = pd.DatetimeIndex(stamps, tz="UTC").tz_convert("Asia/Seoul")
     assert set(expected).issubset(set(df.index))
+
+
+# ------------------------------------------------------------ cache written in UTC
+
+
+def test_time_in_seouls_local_mean_time_is_read_back_from_the_cache(service):
+    """1907-12-01 00:00 (Seoul local mean time, +08:27:52 in pandas 3) is cached and read back.
+
+    The cache is written in UTC and converted back to Asia/Seoul on reading.
+    Before, pandas 3 wrote the offset with seconds, which is not ISO 8601
+    text the reader accepts, so every call after the first failed.
+    """
+    name, load, page, install = service
+    install([page(time_rows(name, ["1907-12-01 00:00", "1907-12-01 01:00"]))])
+    fresh = load("1907-12-01", "1907-12-01")
+    cached = load("1907-12-01", "1907-12-01")
+    assert len(fresh) == 2
+    assert_same_frame(cached, fresh)

@@ -268,8 +268,14 @@ def write_cache_atomically(frame: pd.DataFrame, path: Path) -> None:
     (closing its descriptor, a full disk, an interrupted write, the rename),
     the temporary file is removed and the error is raised; no partial cache
     is ever left under the final name, and no temporary file is left beside it.
+    A zone-aware ``DatetimeIndex`` is written in UTC (``+00:00``), which
+    :func:`read_cached_frame` converts back to the zone: offsets with
+    seconds (Seoul's local mean time before 1908 is +08:27:52 in pandas 3)
+    are not ISO 8601 text that the reader could parse.
     """
     path = Path(path)
+    if isinstance(frame.index, pd.DatetimeIndex) and frame.index.tz is not None:
+        frame = frame.set_axis(frame.index.tz_convert("UTC"))
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
     try:
         os.close(descriptor)
