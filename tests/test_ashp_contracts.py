@@ -180,3 +180,87 @@ def test_unit_energy_balances_include_fan_heat(outdoor, load, heating):
         assert model.Q_a_int == pytest.approx(model.Q_a_ext + model.E_tot, rel=1e-9)
     else:
         assert model.Q_a_ext == pytest.approx(model.Q_a_int + model.E_tot, rel=1e-9)
+
+
+def _component_entropy_generation(model: object, heating: bool) -> dict[str, float]:
+    """Entropy generation [W/K] of each control volume from its boundary flows."""
+    from enex_analysis.tmhp.constants import c_a, rho_a
+
+    m = model  # short alias, attributes only
+    g_int = c_a * rho_a * m.dV_int * math.log(m.T_a_int_out_K / m.T_a_int_in_K)
+    g_ext = c_a * rho_a * m.dV_ext * math.log(m.T_a_ext_out_K / m.T_a_ext_in_K)
+    if heating:
+        s_int = g_int - m.Q_r_int / m.T_r_int_K
+        s_r = m.Q_r_int / m.T_r_int_K - m.Q_r_ext / m.T_r_ext_K
+        s_ext = g_ext + m.Q_r_ext / m.T_r_ext_K
+    else:
+        s_int = g_int + m.Q_r_int / m.T_r_int_K
+        s_r = m.Q_r_ext / m.T_r_ext_K - m.Q_r_int / m.T_r_int_K
+        s_ext = g_ext - m.Q_r_ext / m.T_r_ext_K
+    # Exhaust air at T_a_ext_out relaxes to T0 in the environment.
+    q_exh = c_a * rho_a * m.dV_ext * (m.T_a_ext_out_K - m.T0_K)
+    s_exh = q_exh / m.T0_K - g_ext
+    return {"X_c_int": s_int, "X_c_r": s_r, "X_c_ext": s_ext, "X_c_exh": s_exh}
+
+
+@settings(max_examples=60, derandomize=True, deadline=None)
+@given(
+    outdoor=st.floats(min_value=-10.0, max_value=40.0),
+    load=st.floats(min_value=100.0, max_value=20000.0),
+    heating=st.booleans(),
+)
+@example(outdoor=32.0, load=6000.0, heating=False)
+@example(outdoor=0.0, load=6000.0, heating=True)
+def test_exergy_destruction_is_nonnegative_and_equals_t0_sgen(outdoor, load, heating):
+    """Each component destroys T0*Sgen >= 0 and the parts add up to the total X_c.
+
+    Cooling X_c used to exceed the component sum by the outdoor exhaust-air
+    exergy (124.60 W in the default case); it is now its own component.
+    """
+    model = AirSourceHeatPump_heating() if heating else AirSourceHeatPump_cooling()
+    model.T0 = outdoor
+    model.Q_r_int = load
+    model.system_update()
+    generation = _component_entropy_generation(model, heating)
+    for name, s_gen in generation.items():
+        destruction = getattr(model, name)
+        assert destruction >= -1e-9
+        assert destruction == pytest.approx(model.T0_K * s_gen, rel=1e-7, abs=1e-6)
+    parts = sum(getattr(model, name) for name in generation)
+    assert model.X_c == pytest.approx(parts, rel=1e-12, abs=1e-9)
+    assert model.X_in == pytest.approx(model.X_out + model.X_c, rel=1e-12)
+
+
+@pytest.mark.parametrize("cls", MODELS)
+def test_exergy_balance_dictionary_closes_with_inlet_air_as_input(cls):
+    """Inlet air sat on the output side, leaving a -2*X_inlet residual (-290.79 W default cooling)."""
+    model = _solved(cls)
+    balance = model.exergy_balance
+    assert "$X_{a,int,in}$" in balance["internal unit"]["in"]
+    assert "$X_{a,int,in}$" not in balance["internal unit"]["out"]
+    assert "$X_{a,ext,in}$" in balance["external unit"]["in"]
+    assert "$X_{a,ext,in}$" not in balance["external unit"]["out"]
+    for name, ledger in balance.items():
+        residual = sum(ledger["in"].values()) - sum(ledger["con"].values()) - sum(ledger["out"].values())
+        assert residual == pytest.approx(0.0, abs=1e-9), name
+    destroyed = sum(v for ledger in balance.values() for v in ledger["con"].values())
+    assert destroyed == pytest.approx(model.X_c, rel=1e-12)
+
+
+@pytest.mark.parametrize("cls", MODELS)
+def test_off_state_is_all_zero_and_finite(cls):
+    model = _solved(cls, load=0.0)
+    assert model.hp_is_on is False
+    for name in ("E_cmp", "E_fan_int", "E_fan_ext", "E_tot", "Q_r_ext", "Q_a_int", "Q_a_ext", "dV_int", "dV_ext"):
+        assert getattr(model, name) == 0.0, name
+    for name in ("X_in", "X_out", "X_c", "X_c_int", "X_c_r", "X_c_ext", "X_c_exh", "X_eff", "COP", "COP_sys"):
+        assert getattr(model, name) == 0.0, name
+    values = [v for ledger in model.exergy_balance.values() for part in ledger.values() for v in part.values()]
+    assert values
+    assert all(v == 0.0 for v in values)
+
+
+@pytest.mark.parametrize("cls", MODELS)
+def test_negative_load_is_rejected(cls):
+    with pytest.raises(ValueError, match="Q_r_int"):
+        _solved(cls, load=-500.0)

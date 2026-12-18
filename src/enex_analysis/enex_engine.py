@@ -119,6 +119,119 @@ def _air_flow_with_fan_heat(fan, coil_heat_to_air, dT_air, unit):
     raise ValueError(f"{unit} air flow with fan heat did not converge (last {dV} m3/s)")
 
 
+_OFF_ZERO = (
+    "COP",
+    "COP_sys",
+    "E_cmp",
+    "Q_r_ext",
+    "dV_int",
+    "dV_ext",
+    "E_fan_int",
+    "E_fan_ext",
+    "Q_a_int",
+    "Q_a_ext",
+    "E_tot",
+    "X_r_int",
+    "X_r_ext",
+)
+
+
+def _start_update(hp):
+    """Derive temperatures and handle the Off state; return True when the heat pump runs.
+
+    ``Q_r_int == 0`` is Off: the heat pump is not evaluated and every power,
+    flow, ratio and exergy term is exactly 0 (never NaN).
+    """
+    hp._derive_temperatures()
+    if not hp.Q_r_int >= 0:
+        raise ValueError(
+            f"{type(hp).__name__}: Q_r_int={hp.Q_r_int} W must be a non-negative magnitude; "
+            "the class sets the mode (cooling or heating)"
+        )
+    hp.hp_is_on = hp.Q_r_int > 0
+    if not hp.hp_is_on:
+        for name in _OFF_ZERO:
+            setattr(hp, name, 0.0)
+        _air_exergy_and_balance(hp)
+    return hp.hp_is_on
+
+
+def _air_exergy(dV, T_K, T0_K):
+    """Flow exergy rate [W] of an air stream at ``T_K`` relative to the dead state ``T0_K``."""
+    return c_a * rho_a * dV * ((T_K - T0_K) - T0_K * math.log(T_K / T0_K))
+
+
+def _air_exergy_and_balance(hp):
+    """Air exergies, component destructions and the exergy-balance dictionary.
+
+    Expects ``X_r_int`` and ``X_r_ext`` (exergy carried by the refrigerant heat
+    at the indoor and outdoor coils) and all flows and powers to be set.
+    Components: internal unit, refrigerant loop, external unit and the mixing
+    of the outdoor exhaust air with the environment.  Their destructions add
+    up to ``X_c = X_in - X_out``.  ``X_eff = X_out / X_in`` is unchanged.
+    """
+    hp.X_a_int_in = _air_exergy(hp.dV_int, hp.T_a_int_in_K, hp.T0_K)
+    hp.X_a_int_out = _air_exergy(hp.dV_int, hp.T_a_int_out_K, hp.T0_K)
+    hp.X_a_ext_in = _air_exergy(hp.dV_ext, hp.T_a_ext_in_K, hp.T0_K)
+    hp.X_a_ext_out = _air_exergy(hp.dV_ext, hp.T_a_ext_out_K, hp.T0_K)
+
+    # Internal unit
+    hp.X_in_int = hp.E_fan_int + hp.X_r_int
+    hp.X_out_int = hp.X_a_int_out - hp.X_a_int_in
+    hp.X_c_int = hp.X_in_int - hp.X_out_int
+
+    # Closed refrigerant loop
+    hp.X_in_r = hp.E_cmp
+    hp.X_out_r = hp.X_r_int + hp.X_r_ext
+    hp.X_c_r = hp.X_in_r - hp.X_out_r
+
+    # External unit
+    hp.X_in_ext = hp.E_fan_ext + hp.X_r_ext
+    hp.X_out_ext = hp.X_a_ext_out - hp.X_a_ext_in
+    hp.X_c_ext = hp.X_in_ext - hp.X_out_ext
+
+    # Exhaust air leaving the external unit relaxes to T0 in the environment
+    hp.X_c_exh = hp.X_a_ext_out - hp.X_a_ext_in
+
+    # Total exergy of ASHP
+    hp.X_in = hp.E_fan_int + hp.E_cmp + hp.E_fan_ext
+    hp.X_out = hp.X_a_int_out - hp.X_a_int_in
+    hp.X_c = hp.X_in - hp.X_out
+    hp.X_eff = hp.X_out / hp.X_in if hp.hp_is_on else 0.0
+
+    ## Exergy Balance ========================================
+    hp.exergy_balance = {
+        "internal unit": {
+            "in": {
+                "$E_{f,int}$": hp.E_fan_int,
+                "$X_{r,int}$": hp.X_r_int,
+                "$X_{a,int,in}$": hp.X_a_int_in,
+            },
+            "con": {"$X_{c,int}$": hp.X_c_int},
+            "out": {"$X_{a,int,out}$": hp.X_a_int_out},
+        },
+        "refrigerant loop": {
+            "in": {"$E_{cmp}$": hp.E_cmp},
+            "con": {"$X_{c,r}$": hp.X_c_r},
+            "out": {"$X_{r,int}$": hp.X_r_int, "$X_{r,ext}$": hp.X_r_ext},
+        },
+        "external unit": {
+            "in": {
+                "$E_{f,ext}$": hp.E_fan_ext,
+                "$X_{r,ext}$": hp.X_r_ext,
+                "$X_{a,ext,in}$": hp.X_a_ext_in,
+            },
+            "con": {"$X_{c,ext}$": hp.X_c_ext},
+            "out": {"$X_{a,ext,out}$": hp.X_a_ext_out},
+        },
+        "exhaust air mixing": {
+            "in": {"$X_{a,ext,out}$": hp.X_a_ext_out},
+            "con": {"$X_{c,exh}$": hp.X_c_exh},
+            "out": {"$X_{a,ext,in}$": hp.X_a_ext_in},
+        },
+    }
+
+
 # class - AirSourceHeatPump
 @dataclass
 class AirSourceHeatPump_cooling:
@@ -185,7 +298,8 @@ class AirSourceHeatPump_cooling:
     def system_update(self):
         # Inputs stay in °C; every Kelvin value is recomputed, so repeated
         # calls and changed inputs give the same result as a fresh instance.
-        self._derive_temperatures()
+        if not _start_update(self):
+            return
 
         # others
         self.COP = calc_ASHP_cooling_COP(
@@ -215,101 +329,9 @@ class AirSourceHeatPump_cooling:
         self.COP_sys = self.Q_r_int / (self.E_fan_int + self.E_fan_ext + self.E_cmp)
 
         # exergy result
-        self.X_a_int_in = (
-            c_a
-            * rho_a
-            * self.dV_int
-            * ((self.T_a_int_in_K - self.T0_K) - self.T0_K * math.log(self.T_a_int_in_K / self.T0_K))
-        )
-        self.X_a_int_out = (
-            c_a
-            * rho_a
-            * self.dV_int
-            * ((self.T_a_int_out_K - self.T0_K) - self.T0_K * math.log(self.T_a_int_out_K / self.T0_K))
-        )
-        self.X_a_ext_in = (
-            c_a
-            * rho_a
-            * self.dV_ext
-            * ((self.T_a_ext_in_K - self.T0_K) - self.T0_K * math.log(self.T_a_ext_in_K / self.T0_K))
-        )
-        self.X_a_ext_out = (
-            c_a
-            * rho_a
-            * self.dV_ext
-            * ((self.T_a_ext_out_K - self.T0_K) - self.T0_K * math.log(self.T_a_ext_out_K / self.T0_K))
-        )
-
         self.X_r_int = -self.Q_r_int * (1 - self.T0_K / self.T_r_int_K)
         self.X_r_ext = self.Q_r_ext * (1 - self.T0_K / self.T_r_ext_K)
-
-        # Internal unit of ASHP
-        self.X_in_int = self.E_fan_int + self.X_r_int
-        self.X_out_int = self.X_a_int_out - self.X_a_int_in
-        self.X_c_int = self.X_in_int - self.X_out_int
-
-        # Closed refrigerant loop system of ASHP
-        self.X_in_r = self.E_cmp
-        self.X_out_r = self.X_r_int + self.X_r_ext
-        self.X_c_r = self.X_in_r - self.X_out_r
-
-        # External unit of ASHP
-        self.X_in_ext = self.E_fan_ext + self.X_r_ext
-        self.X_out_ext = self.X_a_ext_out - self.X_a_ext_in
-        self.X_c_ext = self.X_in_ext - self.X_out_ext
-
-        # Total exergy of ASHP
-        self.X_in = self.E_fan_int + self.E_cmp + self.E_fan_ext
-        self.X_out = self.X_a_int_out - self.X_a_int_in
-        self.X_c = self.X_in - self.X_out
-
-        self.X_eff = self.X_out / self.X_in
-
-        ## Exergy Balance ========================================
-        self.exergy_balance = {}
-        # Internal Unit
-        self.exergy_balance["internal unit"] = {
-            "in": {
-                "$E_{f,int}$": self.E_fan_int,
-                "$X_{r,int}$": self.X_r_int,
-            },
-            "con": {
-                "$X_{c,int}$": self.X_c_int,
-            },
-            "out": {
-                "$X_{a,int,out}$": self.X_a_int_out,
-                "$X_{a,int,in}$": self.X_a_int_in,
-            },
-        }
-
-        # Refrigerant
-        self.exergy_balance["refrigerant loop"] = {
-            "in": {
-                "$E_{cmp}$": self.E_cmp,
-            },
-            "con": {
-                "$X_{c,r}$": self.X_c_r,
-            },
-            "out": {
-                "$X_{r,int}$": self.X_r_int,
-                "$X_{r,ext}$": self.X_r_ext,
-            },
-        }
-
-        # External Unit
-        self.exergy_balance["external unit"] = {
-            "in": {
-                "$E_{f,ext}$": self.E_fan_ext,
-                "$X_{r,ext}$": self.X_r_ext,
-            },
-            "con": {
-                "$X_{c,ext}$": self.X_c_ext,
-            },
-            "out": {
-                "$X_{a,ext,out}$": self.X_a_ext_out,
-                "$X_{a,ext,in}$": self.X_a_ext_in,
-            },
-        }
+        _air_exergy_and_balance(self)
 
 
 @dataclass
@@ -366,7 +388,8 @@ class AirSourceHeatPump_heating:
     def system_update(self):
         # Inputs stay in °C; every Kelvin value is recomputed, so repeated
         # calls and changed inputs give the same result as a fresh instance.
-        self._derive_temperatures()
+        if not _start_update(self):
+            return
 
         # others
         self.COP = calc_ASHP_heating_COP(T0=self.T0_K, Q_r_int=self.Q_r_int, Q_r_max=self.Q_r_max)  # COP [-]
@@ -390,102 +413,9 @@ class AirSourceHeatPump_heating:
         self.COP_sys = self.Q_r_int / (self.E_fan_int + self.E_fan_ext + self.E_cmp)
 
         # exergy result
-        self.X_a_int_in = (
-            c_a
-            * rho_a
-            * self.dV_int
-            * ((self.T_a_int_in_K - self.T0_K) - self.T0_K * math.log(self.T_a_int_in_K / self.T0_K))
-        )
-        self.X_a_int_out = (
-            c_a
-            * rho_a
-            * self.dV_int
-            * ((self.T_a_int_out_K - self.T0_K) - self.T0_K * math.log(self.T_a_int_out_K / self.T0_K))
-        )
-        self.X_a_ext_in = (
-            c_a
-            * rho_a
-            * self.dV_ext
-            * ((self.T_a_ext_in_K - self.T0_K) - self.T0_K * math.log(self.T_a_ext_in_K / self.T0_K))
-        )
-        self.X_a_ext_out = (
-            c_a
-            * rho_a
-            * self.dV_ext
-            * ((self.T_a_ext_out_K - self.T0_K) - self.T0_K * math.log(self.T_a_ext_out_K / self.T0_K))
-        )
-
         self.X_r_int = self.Q_r_int * (1 - self.T0_K / self.T_r_int_K)
         self.X_r_ext = -self.Q_r_ext * (1 - self.T0_K / self.T_r_ext_K)
-
-        # Internal unit of ASHP
-        self.X_in_int = self.E_fan_int + self.X_r_int
-        self.X_out_int = self.X_a_int_out - self.X_a_int_in
-        self.X_c_int = self.E_fan_int + self.X_r_int - (self.X_a_int_out - self.X_a_int_in)
-
-        # Refrigerant loop of ASHP
-        self.X_in_r = self.E_cmp
-        self.X_out_r = self.X_r_int + self.X_r_ext
-        self.X_c_r = self.E_cmp - (self.X_r_int + self.X_r_ext)
-
-        # External unit of ASHP
-        self.X_in_ext = self.E_fan_ext + self.X_r_ext
-        self.X_out_ext = self.X_a_ext_out - self.X_a_ext_in
-        self.X_c_ext = self.E_fan_ext + self.X_r_ext - (self.X_a_ext_out - self.X_a_ext_in)
-
-        # Total exergy of ASHP
-        self.X_in = self.E_fan_int + self.E_cmp + self.E_fan_ext
-        self.X_out = self.X_a_int_out - self.X_a_int_in
-        self.X_c = self.X_in - self.X_out
-
-        self.X_eff = self.X_out / self.X_in
-
-        ## Exergy Balance ========================================
-        self.exergy_balance = {}
-
-        # Internal Unit of ASHP
-        self.exergy_balance["internal unit"] = {
-            "in": {
-                "$E_{f,int}$": self.E_fan_int,
-                "$X_{r,int}$": self.X_r_int,
-            },
-            "con": {
-                "$X_{c,int}$": self.X_c_int,
-            },
-            "out": {
-                "$X_{a,int,out}$": self.X_a_int_out,
-                "$X_{a,int,in}$": self.X_a_int_in,
-            },
-        }
-
-        # Refrigerant loop of ASHP
-        self.exergy_balance["refrigerant loop"] = {
-            "in": {
-                "$E_{cmp}$": self.E_cmp,
-            },
-            "con": {
-                "$X_{c,r}$": self.X_c_r,
-            },
-            "out": {
-                "$X_{r,int}$": self.X_r_int,
-                "$X_{r,ext}$": self.X_r_ext,
-            },
-        }
-
-        # External Unit of ASHP
-        self.exergy_balance["external unit"] = {
-            "in": {
-                "$E_{f,ext}$": self.E_fan_ext,
-                "$X_{r,ext}$": self.X_r_ext,
-            },
-            "con": {
-                "$X_{c,ext}$": self.X_c_ext,
-            },
-            "out": {
-                "$X_{a,ext,out}$": self.X_a_ext_out,
-                "$X_{a,ext,in}$": self.X_a_ext_in,
-            },
-        }
+        _air_exergy_and_balance(self)
 
 
 # class - GroundSourceHeatPump
