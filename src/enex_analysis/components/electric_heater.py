@@ -112,7 +112,7 @@ def _conduction_share(b, power, total):
     w = b / total
     if w >= sys.float_info.min:
         return w * power
-    return product_quotient(b, power, total)
+    return product_quotient((b, power), (total,))
 
 
 def _trial_point(T_hs, who, lower, upper):
@@ -505,9 +505,9 @@ class ElectricHeater:
                 f"by C*V/dt * ulp(T_hb) = {shift:.3g} W)"
             )
         if body_residual > body_tolerance and shift > body_tolerance:
-            # C*V * ulp(T_hb) / limit from mantissas and exponents: a*dt*ulp(T_hb) underflowed to 0 s for c = 1e-318,
-            # dt = 1e-320 s and E_heater = 1e-15 W, whose step is 1.77e-308 s.
-            equal_step = product_quotient(self.C * self.V, spacing, body_tolerance)
+            # C*V * ulp(T_hb) / limit as its exact value rounded once: a*dt*ulp(T_hb) underflowed to 0 s for
+            # c = 1e-318, dt = 1e-320 s and E_heater = 1e-15 W, whose step is 1.77e-308 s.
+            equal_step = product_quotient((self.C * self.V, spacing), (body_tolerance,))
             where = (
                 f"equals the limit at dt = {equal_step:.3g} s at this spacing"
                 if math.isfinite(equal_step)

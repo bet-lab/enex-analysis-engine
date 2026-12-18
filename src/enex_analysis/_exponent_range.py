@@ -1,39 +1,49 @@
 """Products and quotients evaluated over the whole float64 exponent range."""
 
 import math
+from collections.abc import Iterable
 
 
-def product_quotient(x: float, y: float, z: float) -> float:
-    """``x*y/z`` that underflows or overflows only with its value.
+def product_quotient(factors: Iterable[float], divisors: Iterable[float] = ()) -> float:
+    """The exact value of ``prod(factors)/prod(divisors)`` rounded once to float64.
 
-    ``x*y`` can overflow or lose its digits as a subnormal, and ``x/z`` or ``y/z`` can do the same, although the
-    value of ``x*y/z`` is an ordinary float64.  Here each argument is split into its mantissa in [0.5, 1) and its binary
-    exponent (:func:`math.frexp`, exact also for subnormal arguments), the mantissas are multiplied and divided, which
-    gives a number in (0.25, 2) that neither underflows nor overflows, and the exponents are added; one
-    :func:`math.ldexp` then scales the result.
+    Evaluated one operation at a time, a product or quotient of several floats can overflow or lose its digits as a
+    subnormal in an intermediate result although its value is an ordinary float64 (``1e-200*1e-200/1e-300``), and
+    each operation rounds again.  Here every argument is taken as the exact rational number it is
+    (:meth:`float.as_integer_ratio`), the numerator and denominator are multiplied out as integers, and one integer
+    true division (which CPython rounds correctly, to the nearest float64 with ties to even, subnormals included)
+    gives the result.  So the result underflows or overflows only with the value itself.
 
-    Arguments: finite floats of either sign, subnormal ones included, and ``z != 0``.  A zero ``x`` or ``y`` returns
-    the signed zero of ``x*y/z``; ``z == 0`` raises :class:`ZeroDivisionError` as ``x*y/z`` does.  Non-finite
-    arguments are not supported.
+    Arguments: finite floats of either sign, subnormal ones included; a non-finite argument raises the
+    :class:`OverflowError` or :class:`ValueError` of :meth:`float.as_integer_ratio`.
 
-    Result and error, with ``u = 2**-53``: the two mantissa operations round once each, so before the scaling the
-    result is the exact value times ``(1 + d1)*(1 + d2)`` with ``|d1|, |d2| <= u``.
-
-    * Normal result: the scaling is exact, so the relative error is at most ``2*u + u**2`` (about 2.2e-16).
-    * Subnormal result: the scaling rounds again, to the subnormal spacing 2**-1074, adding at most half of it
-      (2**-1075) to the absolute error; the two roundings need not give the correctly rounded value.  Below half the
-      smallest subnormal the result is a zero of the value's sign.
-    * Overflow: when the rounded result reaches 2**1024 the signed infinity is returned (:func:`math.ldexp` raises
-      :class:`OverflowError`).  That happens only where the exact value is at least ``2**1024/(1 + u)**2``, i.e. it
-      overflows or is within two roundings of doing so; the caller's finiteness check then names it.
+    * A zero factor returns a zero with the sign of the product of the arguments' signs, as evaluating the
+      expression in float64 does (``-0.0`` counts as negative); a zero divisor raises :class:`ZeroDivisionError`.
+    * A value below half the smallest subnormal rounds to a zero of the value's sign.
+    * A value that rounds to 2**1024 or beyond returns the infinity of its sign (the integer division raises
+      :class:`OverflowError` there); the caller's finiteness check then names it.
     """
-    if x == 0 or y == 0:
-        return x * y / z
-    x_mantissa, x_exponent = math.frexp(x)
-    y_mantissa, y_exponent = math.frexp(y)
-    z_mantissa, z_exponent = math.frexp(z)
-    mantissa = x_mantissa * y_mantissa / z_mantissa
+    numerator = denominator = 1
+    negative = False
+    zero = False
+    for value in factors:
+        if value == 0:
+            zero = True
+            negative ^= math.copysign(1.0, value) < 0
+            continue
+        top, bottom = value.as_integer_ratio()
+        numerator *= top
+        denominator *= bottom
+    for value in divisors:
+        if value == 0:
+            raise ZeroDivisionError("product_quotient: a divisor is zero")
+        top, bottom = value.as_integer_ratio()
+        numerator *= bottom
+        denominator *= top
+    if zero:
+        negative ^= (numerator < 0) != (denominator < 0)
+        return -0.0 if negative else 0.0
     try:
-        return math.ldexp(mantissa, x_exponent + y_exponent - z_exponent)
+        return numerator / denominator
     except OverflowError:
-        return math.copysign(math.inf, mantissa)
+        return math.inf if (numerator > 0) == (denominator > 0) else -math.inf

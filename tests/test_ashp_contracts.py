@@ -1050,8 +1050,8 @@ def test_the_coil_change_matches_the_exact_value_on_every_branch(T_in, delta, T_
     (``g`` by its series for ``|r| <= 0.5``, from the ratio of the kelvin temperatures for ``r <= -0.5``) and
     ``D - T0_K*log1p(r)`` for ``r > 0.5``, where the two parts of the split are far larger than the change.  Each case
     is compared with the 750-digit Decimal value at the same inlet kelvin temperature and dead state (at 100 digits
-    ``1 + r`` is 1 for ``r = -2.6e-324``).  The first term ``D*(T_in - T0)/T_in_K`` is formed from mantissas and
-    exponents, so neither a subnormal ``r`` (air cooled by 2.6e-18 K at 1e306 C against a 3e306 C dead state) nor an
+    ``1 + r`` is 1 for ``r = -2.6e-324``).  The first term ``D*(T_in - T0)/T_in_K`` is its exact value rounded once,
+    so neither a subnormal ``r`` (air cooled by 2.6e-18 K at 1e306 C against a 3e306 C dead state) nor an
     overflowing ``D*(T_in - T0)`` (-1e10 K times 1e300 K, a first term of -1e10 K) or quotient enters it."""
     from types import SimpleNamespace
 
@@ -1196,7 +1196,7 @@ def test_a_failed_rerun_keeps_nothing_of_an_earlier_successful_run(cls, change, 
 def test_a_stream_exergy_near_the_dead_state_is_formed_without_squaring_past_float64(T, difference):
     """For ``-0.5 < x <= 0.5`` the stream exergy is ``(T - T0)**2/T0_K`` times the series of ``(x - log1p(x))/x**2``;
     at ``T0 = 1e200`` C an offset of 2e199 K squares to 4e398 past float64, while the exergy is 2.3e198 W per unit
-    flow and heat capacity.  The square over ``T0_K`` is formed from mantissas and exponents.  No model input reaches
+    flow and heat capacity.  The square over ``T0_K`` is its exact value rounded once.  No model input reaches
     such an offset inside the branch (the cooling COP correlation squares the temperatures and overflows above about
     1.3e154 C), so the helper is called directly; the expected value is the 100-digit Decimal of
     ``c_a*rho_a*((T - T0) - T0_K*ln(T_K/T0_K))``."""
@@ -1554,7 +1554,7 @@ def test_a_coil_change_whose_offset_ratio_is_subnormal_keeps_its_first_term(dT_a
     """Cooling room air 1e306 C below a 3e306 C dead state (``COP_ref = 4e304``, ``Q_r_int = 1e-36`` W) by 2.6e-18 K:
     ``r = D/T_in_K`` is -2.6e-324 and rounds to -4.94e-324, and the first term ``r*(T_in - T0)`` came out 9.88e-18 K
     instead of 5.2e-18 K (``X_out = 3.8e-36`` W, ``X_eff = 1.840``, ``X_c = -1.7e-36`` W).  By 1e-18 K ``r`` is -0 and
-    ``X_out`` was 0.  The first term is ``D*(T_in - T0)/T_in_K`` from mantissas and exponents.  The expected values
+    ``X_out`` was 0.  The first term is ``D*(T_in - T0)/T_in_K`` rounded once from its exact value.  The expected values
     keep the model's flow and powers and take the signed offset as the temperature change (750-digit Decimals: at 100
     digits ``1 + r`` is 1)."""
     model = _model(

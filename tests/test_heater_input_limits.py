@@ -471,8 +471,8 @@ def test_a_conduction_ratio_below_the_smallest_float_keeps_the_conduction_heat(m
     ],
 )
 def test_the_conduction_terms_keep_their_size_when_the_ratio_is_subnormal(a, b, energy):
-    """``w*E_heater`` with ``w`` below the smallest normal float is formed from the mantissas and exponents of ``b``,
-    ``E_heater`` and ``a + b``, so it underflows or overflows only with its value: neither ``b*E_heater`` nor
+    """``w*E_heater`` with ``w`` below the smallest normal float is the exact value of ``b*E_heater/(a + b)`` rounded
+    once, so it underflows or overflows only with its value: neither ``b*E_heater`` nor
     ``E_heater/(a + b)`` alone has that property (the fourth case divides 1e300 W by 3e-10 W/K, and in the fifth
     ``b*E_heater`` is 8.6e-317 W, a subnormal, of a 2.9e-307 W share).  ``a*w`` is ``min(a,
     b)`` times ``max(a, b)/(a + b)``, a factor in [0.5, 1].  At a trial surface equal to ``T_hb_old`` the conduction

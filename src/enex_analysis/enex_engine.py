@@ -588,7 +588,7 @@ def _air_exergy(dV, T, T_K, difference, T0, T0_K, stream, hp):
         exergy = c_a * rho_a * dV * T0_K * (x - math.log1p(x))
     elif x > -0.5:
         form = "(T - T0)**2/T0_K/x**2*(x - log1p(x)), the series"
-        square = product_quotient(difference, difference, T0_K)
+        square = product_quotient((difference, difference), (T0_K,))
         exergy = c_a * rho_a * dV * (square * _log1p_remainder_over_r_squared(x))
     else:
         # 1 + x keeps only the digits of T_K/T0_K above the float64 spacing at 1: take the log of the ratio.
@@ -666,7 +666,7 @@ def _air_exergy_change(dV, T_in, D, T_out_K, T0, T0_K, stream, hp):
         form = "D - T0_K*log1p(r)"
         per_flow = D - T0_K * math.log1p(r)
     else:
-        first = product_quotient(D, T_in - T0, T_in_K)
+        first = product_quotient((D, T_in - T0), (T_in_K,))
         if r > -0.5:
             form = "D*(T_in - T0)/T_in_K + T0_K*(r - log1p(r))"
             per_flow = first + (T0_K * r) * (r * _log1p_remainder_over_r_squared(r))
@@ -756,13 +756,13 @@ def _refrigerant_exergy(hp, heat, name):
     """``heat*(T_r - T0)/T_r_K`` [W] at the refrigerant temperature ``name`` (``"T_r_int"`` or ``"T_r_ext"``).
 
     The exergy of heat at ``T_r`` is ``heat*(1 - T0_K/T_r_K)``; written as ``heat*(T_r - T0)/T_r_K`` its offset from
-    the dead state is formed from the inputs (:func:`_offset_from_dead_state`) and the product and quotient from
-    mantissas and exponents (:func:`product_quotient`).  From the stored kelvin temperatures the offset was lost where
+    the dead state is formed from the inputs (:func:`_offset_from_dead_state`) and the product and quotient are
+    rounded once from their exact value (:func:`product_quotient`).  From the stored kelvin temperatures the offset was lost where
     the refrigerant temperature rounds to the dead state: cooling at ``T0 = 1e40`` °C and ``Q_r_int = 1e-16`` W with
     ``dT_r_ext = 2e20`` K stores ``T_r_ext_K = T0_K``, ``X_r_ext`` was 0 instead of 82.6 W and the outdoor
     destruction -20.62 W instead of +61.98 W.
     """
-    return product_quotient(heat, _offset_from_dead_state(hp, name), getattr(hp, f"{name}_K"))
+    return product_quotient((heat, _offset_from_dead_state(hp, name)), (getattr(hp, f"{name}_K"),))
 
 
 def _require_finite_results(hp, results):

@@ -748,8 +748,8 @@ def test_a_step_that_equals_the_body_limit_below_the_smallest_normal_float_is_gi
     """At ``c = 1e-318`` J/kgK, ``dt = 1e-320`` s and ``E_heater = 1e-15`` W the body balance limit is 1e-22 W and the
     storage sensitivity 1.77e-10 W, so the step at which they are equal, ``C*V * ulp(T_hb) / 1e-22`` = 1.77e-308 s, is
     a positive float64.  Formed as ``C*V/dt * dt * ulp(T_hb)`` the product underflowed first and the message gave ``dt
-    = 0 s``, a step the input check rejects.  The step is now assembled from mantissas and exponents (50 steps are
-    enough to reach the message)."""
+    = 0 s``, a step the input check rejects.  The step is now the exact value rounded once (50 steps are enough to
+    reach the message)."""
     import enex_analysis.components.electric_heater as module
 
     monkeypatch.setattr(module, "_MAX_STEPS", 50)
