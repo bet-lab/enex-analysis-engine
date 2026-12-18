@@ -227,6 +227,11 @@ class SubsystemExergy:
         Exergy entering the tank boundary (e.g. collector return flow).
     X_out_tank_add : pd.Series | float
         Exergy leaving the tank boundary (e.g. water drawn to the collector).
+
+    The three ledger terms are signed (a device may return exergy) but
+    must be finite real numbers or Series of them on the piece rows; the
+    host checks them on every run before it sums them, naming the
+    subsystem and the term.
     """
 
     columns: dict
@@ -234,6 +239,10 @@ class SubsystemExergy:
     X_tot_add: object = 0.0
     X_in_tank_add: object = 0.0
     X_out_tank_add: object = 0.0
+
+
+LEDGER_TERMS: tuple[str, ...] = ("X_tot_add", "X_in_tank_add", "X_out_tank_add")
+"""The signed exergy terms a :class:`SubsystemExergy` adds to the host ledgers."""
 
 
 class Subsystem(Protocol):
@@ -265,18 +274,25 @@ class Subsystem(Protocol):
       heat enters the tank energy balance once.  It must not increase with
       the tank temperature: then the step balance strictly increases in the
       end temperature and has at most one root (see
-      :func:`check_makeup_against_bypass`).  A root exists when the balance
-      is also continuous and changes sign over the solver's bracket; a heat
-      that jumps can step over zero, and the run then stops at the residual
-      check (``RuntimeError``).  Neither is checked in advance; the UV lamp
-      (constant power) and the tank-loop collector (``G (T_out − T_tank)``,
-      continuous and falling as the tank warms) satisfy both.
+      :func:`check_makeup_against_bypass`).  Continuity of the balance and
+      a sign change over the solver's bracket suffice for a root to exist;
+      continuity is not required and neither is checked in advance.  A heat
+      that jumps can step over zero; the run then stops at the residual
+      check (``RuntimeError``) only if the residual at the accepted end
+      temperature exceeds the energy tolerance, so a small jump is accepted
+      (see :func:`check_makeup_against_bypass`).  The UV lamp (constant
+      power) and the tank-loop collector (``G (T_out − T_tank)``, continuous
+      and falling as the tank warms) satisfy both.  The value (or the
+      callable's result) must be a finite real number; the solver checks
+      every value it evaluates and stops with a ``ValueError`` naming the
+      subsystem and the term.
     - ``"E_subsystem"``: purchased electricity [W], a number or a callable
       ``f(T_tank_K, dV_tank_w_in) -> W`` (e.g. a pump whose running time
       depends on the makeup flow).  It enters the input ledgers
       ``E_tot``/``X_tot`` once and never the tank energy balance directly;
       electricity that ends up as heat in the tank must also appear in
-      ``Q_contribution`` (or in the makeup inlet temperature).
+      ``Q_contribution`` (or in the makeup inlet temperature).  Checked like
+      ``Q_contribution``: a finite real number.
     - ``"T_tank_w_in_override_K"``: ``None``, a number, or a callable
       ``f(T_tank_K, dV_tank_w_in) -> K`` giving the makeup inlet temperature
       (e.g. after a mains preheater).  At most one subsystem may return a
@@ -285,7 +301,8 @@ class Subsystem(Protocol):
       the valve can mix (bypass below the service target) the override must
       not lie below the bypass at any tank temperature the solver evaluates
       (bracket points included); the solver checks every value it evaluates
-      and stops with a ``ValueError`` naming the subsystem.  Like
+      (a finite real number above 0 K, and this bound) and stops with a
+      ``ValueError`` naming the subsystem.  Like
       ``Q_contribution``, the heat the override adds above the bypass,
       ``ρc · dV_tank_w_in · (T_in − T_sup)``, must not increase with the tank
       temperature, or the balance can fall and have several roots (a
@@ -991,9 +1008,26 @@ def valve_hot_fraction(T_hot_K: float, T_cold_K: float, T_target_K: float) -> fl
     return min(1.0, (T_target_K - T_cold_K) / den)
 
 
-def _evaluate(value: Any, T_K: float, dV_in: float) -> float:
-    """Evaluate a subsystem coupling term that is a number or ``f(T_tank_K, dV_in)``."""
+def _evaluate(value: Any, T_K: float, dV_in: float, name: str, term: str) -> float:
+    """Evaluate the coupling term ``term`` of subsystem ``name``: a number or ``f(T_tank_K, dV_in)``.
+
+    The result is checked as returned, before it is used: it must be a
+    finite real number (:func:`is_real_number`), so a text, ``bool``, time
+    span, complex or ``None`` result, or a NaN or infinite heat or
+    electricity, stops the run here, naming the device and the term, instead
+    of being converted (``float(np.timedelta64(3000, 'ns'))`` is 3,000) or
+    published with a converged solver.
+
+    Raises
+    ------
+    ValueError
+        If the result is not a finite real number.
+    """
     out = value(T_K, dV_in) if callable(value) else value
+    if not (is_real_number(out) and math.isfinite(out)):
+        raise ValueError(
+            f"subsystem {name!r} returned {term} = {out!r} ({type(out).__name__}); it must be a finite real number"
+        )
     return float(out)
 
 
@@ -1047,15 +1081,19 @@ def tank_mass_energy_residual(
     for name, s in inputs.sub_states.items():
         override = s.get("T_tank_w_in_override_K")
         if override is not None:
-            T_in = _evaluate(override, T_end_K, dV_in)
+            T_in = _evaluate(override, T_end_K, dV_in, name, "T_tank_w_in_override_K")
+            if not T_in > 0:
+                raise ValueError(
+                    f"subsystem {name!r} returned T_tank_w_in_override_K = {T_in!r} K; it must be above 0 K"
+                )
             check_makeup_against_bypass(
                 inputs.T_sup_K,
                 T_in,
                 inputs.T_mix_target_K,
                 f"makeup inlet T_tank_w_in_override_K of subsystem {name!r}",
             )
-        Q_sub[name] = _evaluate(s.get("Q_contribution", 0.0), T_end_K, dV_in)
-        E_sub[name] = _evaluate(s.get("E_subsystem", 0.0), T_end_K, dV_in)
+        Q_sub[name] = _evaluate(s.get("Q_contribution", 0.0), T_end_K, dV_in, name, "Q_contribution")
+        E_sub[name] = _evaluate(s.get("E_subsystem", 0.0), T_end_K, dV_in, name, "E_subsystem")
 
     Q_loss = tank.UA * (T_end_K - inputs.T_amb_K)
     heat = Q_source + sum(Q_sub.values()) + RHO_C_W * (dV_in * T_in - dV_out * T_end_K) - Q_loss
@@ -1371,24 +1409,29 @@ def _device_exergy(name: str, sub: Any, df: pd.DataFrame, T0_K: pd.Series) -> Su
         raise
 
 
-def _declared_destruction(name: str, value: Any, df: pd.DataFrame) -> pd.Series:
-    """A subsystem's declared destruction ``Xc`` as a Series on the piece rows, checked.
+def _declared_series(name: str, label: str, value: Any, df: pd.DataFrame) -> pd.Series:
+    """A term ``label`` that subsystem ``name`` declares in its exergy, as a finite Series on the piece rows.
+
+    Shared by the destruction ``Xc`` and the signed ledger terms
+    ``X_tot_add``, ``X_in_tank_add`` and ``X_out_tank_add``: the value is
+    checked as given, before any conversion or sum (which would drop an
+    imaginary part, turn a timestamp or ``True`` into a number, or publish
+    NaN with a converged solver).
 
     Raises
     ------
     ValueError
-        If ``Xc`` is neither a real number (:func:`is_real_number`: a Boolean
-        or a NumPy time span such as ``np.timedelta64(5, 'ns')`` is not) nor a
-        Series of real numbers on the rows' index (a Boolean, complex,
-        date/time or object Series is rejected before any conversion, which
-        would drop an imaginary part or turn a timestamp into a number), is
-        not finite, or is negative beyond
-        :data:`DESTRUCTION_TOL_W` (the message names the subsystem).
+        If the value is neither a real number (:func:`is_real_number`: a
+        Boolean or a NumPy time span such as ``np.timedelta64(5, 'ns')`` is
+        not) nor a Series of real numbers on the rows' index (a Boolean,
+        complex, date/time or object Series is rejected), or is not finite;
+        the message names the subsystem and the term
+        (``subsystem 'meter' declares its X_tot_add ...``).
     """
     if isinstance(value, pd.Series):
         if not value.index.equals(df.index):
             raise ValueError(
-                f"subsystem {name!r} declares its destruction Xc on an index other than the run's piece rows "
+                f"subsystem {name!r} declares its {label} on an index other than the run's piece rows "
                 f"({len(value)} values for {len(df)} rows)"
             )
         dtype = value.dtype
@@ -1397,28 +1440,43 @@ def _declared_destruction(name: str, value: Any, df: pd.DataFrame) -> pd.Series:
         )
         if not real:
             raise ValueError(
-                f"subsystem {name!r} declares its destruction Xc with dtype {dtype}; give real numbers [W] "
+                f"subsystem {name!r} declares its {label} with dtype {dtype}; give real numbers [W] "
                 "(not Boolean, complex, date/time or object values)"
             )
         try:
             arr = value.to_numpy(dtype=float)
         except (TypeError, ValueError):
-            raise ValueError(f"subsystem {name!r} declares a non-numeric destruction Xc") from None
+            raise ValueError(f"subsystem {name!r} declares its {label} with non-numeric values") from None
     elif is_real_number(value):
         arr = np.full(len(df), float(value))
     else:
         raise ValueError(
-            f"subsystem {name!r} declares its destruction Xc as {type(value).__name__}; give a pandas "
+            f"subsystem {name!r} declares its {label} as {type(value).__name__}; give a pandas "
             "Series on the run's piece rows or a number [W]"
         )
     if not np.isfinite(arr).all():
-        raise ValueError(f"subsystem {name!r} declares a destruction Xc that is not finite")
+        raise ValueError(f"subsystem {name!r} declares its {label} with values that are not finite")
+    return pd.Series(arr, index=df.index)
+
+
+def _declared_destruction(name: str, value: Any, df: pd.DataFrame) -> pd.Series:
+    """A subsystem's declared destruction ``Xc`` as a Series on the piece rows, checked.
+
+    Raises
+    ------
+    ValueError
+        As :func:`_declared_series` (a real number or a Series of real
+        numbers on the rows' index, finite), or if it is negative beyond
+        :data:`DESTRUCTION_TOL_W` (the message names the subsystem).
+    """
+    series = _declared_series(name, "destruction Xc", value, df)
+    arr = series.to_numpy()
     if (arr < -DESTRUCTION_TOL_W).any():
         raise ValueError(
             f"subsystem {name!r} declares a negative destruction Xc (lowest {arr.min():.6g} W) beyond the "
             f"round-off tolerance {DESTRUCTION_TOL_W} W"
         )
-    return pd.Series(arr, index=df.index)
+    return series
 
 
 def _aggregate_subsystem_exergy(
@@ -1447,7 +1505,10 @@ def _aggregate_subsystem_exergy(
     ValueError
         If a subsystem without its own exergy model reports heat different from
         its electricity (the default in-tank electrical-load rule cannot apply),
-        if its declared destruction is invalid (:func:`_declared_destruction`),
+        if its declared destruction is invalid (:func:`_declared_destruction`)
+        or a ledger term ``X_tot_add``/``X_in_tank_add``/``X_out_tank_add``
+        is not a finite real number or Series of them on the rows
+        (:func:`_declared_series`; signed values are allowed),
         if its ``calc_exergy`` reads a column nobody reported
         (:func:`_device_exergy`), if a subsystem exergy column is one of the
         host's ``reserved`` columns or a result column of any subsystem, if it
@@ -1475,6 +1536,7 @@ def _aggregate_subsystem_exergy(
             xin = xin + E
             continue
         destruction = _declared_destruction(name, ex.Xc, df)
+        ledger = {term: _declared_series(name, term, getattr(ex, term), df) for term in LEDGER_TERMS}
         shadow = sorted(c for c in ex.columns if c in reserved)
         if shadow:
             raise ValueError(
@@ -1504,9 +1566,9 @@ def _aggregate_subsystem_exergy(
         written.update(dict.fromkeys(ex.columns, name))
         for col, s in ex.columns.items():
             df[col] = s
-        tot = tot + ex.X_tot_add
-        xin = xin + ex.X_in_tank_add
-        xout = xout + ex.X_out_tank_add
+        tot = tot + ledger["X_tot_add"]
+        xin = xin + ledger["X_in_tank_add"]
+        xout = xout + ledger["X_out_tank_add"]
         xc = xc + destruction
     columns.exergy.update(written)
     return tot, xin, xout, xc
@@ -2949,12 +3011,24 @@ class StorageTankModel:
         Gathers the draw schedule, the heat-source windows and every
         subsystem offering ``breakpoints``; instants closer than
         :data:`BREAKPOINT_TOL_S` are merged.
+
+        Raises
+        ------
+        ValueError
+            If a subsystem returns a breakpoint that is not a finite real
+            number (checked as returned, naming the subsystem).
         """
         cuts = list(draw.breakpoints(t0, t1))
         cuts += window_breakpoints(self._source_windows(), t0, t1)
-        for sub in self._subsystems.values():
+        for name, sub in self._subsystems.items():
             if hasattr(sub, "breakpoints"):
-                cuts += [float(t) for t in sub.breakpoints(t0, t1)]
+                for t in sub.breakpoints(t0, t1):
+                    if not (is_real_number(t) and math.isfinite(t)):
+                        raise ValueError(
+                            f"subsystem {name!r} returned a breakpoint {t!r} ({type(t).__name__}); "
+                            "it must be a finite real number [s]"
+                        )
+                    cuts.append(float(t))
         merged: list[float] = []
         for t in sorted(cuts):
             if t0 + BREAKPOINT_TOL_S < t < t1 - BREAKPOINT_TOL_S and (not merged or t - merged[-1] > BREAKPOINT_TOL_S):
