@@ -25,9 +25,15 @@ Any other combination of lengths (including one compact and one padded array)
 raises ``ValueError``.
 
 Singularity test. Each equation is first divided by the power of two nearest
-above its largest coefficient (row equilibration). This is exact in binary
-arithmetic, does not change the solution, and makes the test independent of
-the units of each equation: ``1e-310 · I x = 1e-310 · 1`` solves to ``x = 1``.
+above its largest coefficient (row equilibration). This does not change the
+solution and makes the test independent of the units of each equation:
+``1e-310 · I x = 1e-310 · 1`` solves to ``x = 1``. The scaling is exact unless
+a row spans more than the floating-point exponent range, so that a scaled
+coefficient or right-hand side would fall into the subnormal range (losing
+digits) or the right-hand side would overflow. Such a system is still tested
+on the equilibrated matrix, but its solution is computed from the unscaled
+equations with a second factorization, so no digit of ``x`` is lost and a
+finite solution is not turned into an overflow.
 The equilibrated matrix ``A`` is treated as singular when LAPACK meets an exact
 zero pivot or when its reciprocal condition number in the ∞-norm,
 ``rcond = 1 / (‖A‖∞ ‖A⁻¹‖∞)``, is below ``N · eps`` (``eps`` = 2.2e-16 for
@@ -180,6 +186,19 @@ def _normalize_tridiagonal(a, b, c, d):
     return lower.copy(), main.copy(), upper.copy(), rhs.copy()
 
 
+class _Equilibrated(NamedTuple):
+    """A row-equilibrated system (see ``_equilibrate_rows``)."""
+
+    lower: np.ndarray
+    main: np.ndarray
+    upper: np.ndarray
+    rhs: np.ndarray
+    value: float | None
+    exact: bool
+    rhs_norm: tuple[float, int]
+    shift: np.ndarray
+
+
 def _equilibrate_rows(lower, main, upper, rhs, entry=None):
     """Scale every equation by a power of two so that its largest coefficient lies in [0.5, 1).
 
@@ -193,11 +212,14 @@ def _equilibrate_rows(lower, main, upper, rhs, entry=None):
 
     Returns
     -------
-    tuple
-        ``(lower, main, upper, rhs, value)`` scaled; ``value`` is None when
-        ``entry`` is None. Scaling by powers of two is exact unless a
-        coefficient underflows, which only happens to coefficients far below
-        ``eps`` times the largest one of their row.
+    _Equilibrated
+        The scaled ``lower``, ``main``, ``upper``, ``rhs`` and ``value``
+        (None without ``entry``); ``exact``, True when every scaled number
+        scales back to its original (no subnormal rounding, no overflow), so
+        that the scaled system can be solved in place of the original; and
+        ``rhs_norm = (m, e)`` with ``‖R d‖∞ = m · 2**e`` computed without
+        rounding, for the solution bound ``‖x‖∞ / ‖R d‖∞``; ``shift``, the
+        power of two applied to each row (``R = diag(2**shift)``).
 
     Raises
     ------
@@ -213,18 +235,20 @@ def _equilibrate_rows(lower, main, upper, rhs, entry=None):
     if zero_rows.size:
         raise np.linalg.LinAlgError(f"matrix is singular: row {int(zero_rows[0])} has no non-zero coefficient")
     shift = -np.frexp(row_max)[1]
-    value = None if entry is None else float(np.ldexp(float(entry[2]), int(shift[entry[0]])))
-    # A right-hand side entry overflows only when |d_i| / max_j |A_ij| exceeds the
-    # float range, i.e. when the solution does too; the solve then reports it.
-    with np.errstate(over="ignore"):
-        scaled_rhs = np.ldexp(rhs, shift)
-    return (
-        np.ldexp(lower, shift[1:]),
-        np.ldexp(main, shift),
-        np.ldexp(upper, shift[:-1]),
-        scaled_rhs,
-        value,
-    )
+    parts = [(lower, shift[1:]), (main, shift), (upper, shift[:-1]), (rhs, shift)]
+    if entry is not None:
+        parts.append((np.array([float(entry[2])]), shift[entry[0] : entry[0] + 1]))
+    with np.errstate(over="ignore", under="ignore"):
+        scaled = [np.ldexp(values, k) for values, k in parts]
+        exact = all(np.array_equal(np.ldexp(s, -k), values) for s, (values, k) in zip(scaled, parts, strict=True))
+    # ‖R d‖∞ as mantissa and exponent: max_i |m_i| 2**(e_i + shift_i), free of under- and overflow.
+    mantissa, exponent = np.frexp(np.abs(rhs))
+    total = np.where(mantissa > 0.0, exponent.astype(np.int64) + shift, np.int64(-(2**62)))
+    top = int(np.argmax(total))
+    tied = total == total[top]
+    rhs_norm = (float(mantissa[tied].max()), int(total[top]))
+    value = None if entry is None else float(scaled[4][0])
+    return _Equilibrated(scaled[0], scaled[1], scaled[2], scaled[3], value, exact, rhs_norm, shift)
 
 
 class _Factorization(NamedTuple):
@@ -297,25 +321,46 @@ def _tridiagonal_factor(lower, main, upper):
     return _Factorization(solve, anorm, _inverse_norm_from(float(rcond), anorm, d))
 
 
-def _with_solution_bound(inverse_norm, x, rhs):
-    """Raise a lower bound on ``‖A⁻¹‖∞`` with ``‖x‖∞ / ‖d‖∞`` for ``A x = d``, ``d ≠ 0``."""
-    rhs_norm = float(np.abs(rhs).max())
-    if rhs_norm > 0.0:
-        return max(inverse_norm, float(np.abs(x).max()) / rhs_norm)
+def _with_solution_bound(inverse_norm, x, rhs_norm):
+    """Raise a lower bound on ``‖A⁻¹‖∞`` with ``‖x‖∞ / ‖d‖∞`` for ``A x = d``, ``d ≠ 0``.
+
+    ``rhs_norm`` is ``(m, e)`` with ``‖d‖∞ = m · 2**e`` (``m = 0`` for d = 0),
+    so that the ratio is formed without under- or overflow; a ratio beyond
+    the float range becomes ``inf``.
+    """
+    mantissa, exponent = rhs_norm
+    if mantissa > 0.0:
+        x_mantissa, x_exponent = np.frexp(float(np.abs(x).max()))
+        with np.errstate(over="ignore"):
+            ratio = float(np.ldexp(x_mantissa / mantissa, int(x_exponent) - exponent))
+        return max(inverse_norm, ratio)
     return inverse_norm
 
 
-def _checked_solve(factorization, rhs, what):
-    """Apply a factorization, or raise LinAlgError if the matrix is singular to working precision."""
+def _checked_solve(factorization, rhs_norm, what, solve, rhs):
+    """Solve with ``solve(rhs)`` after the singularity test of ``factorization``.
+
+    ``factorization`` is the factored equilibrated matrix and ``rhs_norm`` the
+    norm of its right-hand side (``_Equilibrated.rhs_norm``). ``solve`` and
+    ``rhs`` give the system actually solved: the equilibrated one or, when
+    equilibration was not exact, the unscaled one; both have the same solution.
+
+    Raises
+    ------
+    numpy.linalg.LinAlgError
+        If the matrix is singular to working precision or the solution is not
+        finite.
+    """
     n = rhs.size
     threshold = _singular_threshold(n)
-    solve, anorm, inverse_norm = factorization
-    if solve is None or not 1.0 / (anorm * inverse_norm) >= threshold:
+    _, anorm, inverse_norm = factorization
+    if factorization.solve is None or solve is None or not 1.0 / (anorm * inverse_norm) >= threshold:
         raise np.linalg.LinAlgError(f"{what} is singular to working precision")
-    x = np.array(solve(rhs), dtype=float).reshape(n)
+    with np.errstate(over="ignore", invalid="ignore"):
+        x = np.array(solve(rhs), dtype=float).reshape(n)
     if not np.all(np.isfinite(x)):
         raise np.linalg.LinAlgError(f"{what} solve produced non-finite values")
-    rcond = 1.0 / (anorm * _with_solution_bound(inverse_norm, x, rhs))
+    rcond = 1.0 / (anorm * _with_solution_bound(inverse_norm, x, rhs_norm))
     if not rcond >= threshold:
         raise np.linalg.LinAlgError(
             f"{what} is singular to working precision "
@@ -332,8 +377,12 @@ def _solve_compact(lower, main, upper, rhs):
     numpy.linalg.LinAlgError
         If the matrix is singular to working precision.
     """
-    lower, main, upper, rhs, _ = _equilibrate_rows(lower, main, upper, rhs)
-    return _checked_solve(_tridiagonal_factor(lower, main, upper), rhs, "tri-diagonal matrix")
+    eq = _equilibrate_rows(lower, main, upper, rhs)
+    factorization = _tridiagonal_factor(eq.lower, eq.main, eq.upper)
+    if eq.exact:
+        return _checked_solve(factorization, eq.rhs_norm, "tri-diagonal matrix", factorization.solve, eq.rhs)
+    unscaled = _tridiagonal_factor(lower, main, upper)
+    return _checked_solve(factorization, eq.rhs_norm, "tri-diagonal matrix", unscaled.solve, rhs)
 
 
 def TDMA(a, b, c, d):
@@ -394,14 +443,18 @@ def _apply_with_entry(lower, main, upper, row, col, value, x):
     return y
 
 
-def _sherman_morrison(lower, main, upper, rhs, row, col, value):
+def _sherman_morrison(eq, row, col, original=None):
     """Off-band update by Sherman–Morrison, or None when it cannot be trusted.
 
-    Works on an equilibrated system. With ``A y = d``, ``A z = e_row``,
+    ``eq`` is the equilibrated system (``_equilibrate_rows`` with the entry);
+    every test below runs on it. With ``A y = d``, ``A z = e_row``,
     ``Aᵀ w = e_col`` and ``δ = 1 + value · z[col]``, the updated matrix
     ``A' = A + value · e_row e_colᵀ`` has ``A'⁻¹ = A⁻¹ - (value / δ) z wᵀ`` and
-    ``x = y - (value · y[col] / δ) z``. Returns None, so that the caller
-    falls back to dense LU, when any of these fails:
+    ``x = y - (value · y[col] / δ) z``. ``y`` and ``x`` are the same vectors
+    for the scaled and the unscaled system; when the scaling was not exact,
+    ``original = (lower, main, upper, rhs, value)`` is given and they are
+    computed from the unscaled one. Returns None, so that the caller falls
+    back to dense LU, when any of these fails:
 
     - ``A`` passes the singularity test of the module docstring, with the
       extra lower bounds ``‖A⁻¹‖∞ ≥ ‖y‖∞/‖d‖∞``, ``‖z‖∞`` (column ``row`` of
@@ -412,11 +465,12 @@ def _sherman_morrison(lower, main, upper, rhs, row, col, value):
       ``‖w‖₁ / |δ|`` (``A'⁻¹ e_row = z / δ``, ``e_colᵀ A'⁻¹ = wᵀ / δ``) and
       ``‖x‖∞ / ‖d‖∞``. Rounding leaves ``δ`` near ``eps`` instead of 0 when
       ``A'`` is singular; these bounds then exceed ``1 / (N eps ‖A'‖∞)``;
-    - ``x`` satisfies the updated equations to a normwise backward error of
-      ``_RESIDUAL_TOL_FACTOR · N · eps``::
+    - ``x`` satisfies the equilibrated equations to a normwise backward error
+      of ``_RESIDUAL_TOL_FACTOR · N · eps``::
 
-          ‖A' x - d‖∞ ≤ tol · (‖A'‖∞ ‖x‖∞ + ‖d‖∞)
+          ‖R (A' x - d)‖∞ ≤ tol · (‖R A'‖∞ ‖x‖∞ + ‖R d‖∞)
     """
+    lower, main, upper, value = eq.lower, eq.main, eq.upper, eq.value
     n = main.size
     threshold = _singular_threshold(n)
     solve, anorm, inverse_norm = _tridiagonal_factor(lower, main, upper)
@@ -426,20 +480,33 @@ def _sherman_morrison(lower, main, upper, rhs, row, col, value):
     unit_row[row] = 1.0
     unit_col = np.zeros(n)
     unit_col[col] = 1.0
-    y = np.asarray(solve(rhs), dtype=float).reshape(n)
     z = np.asarray(solve(unit_row), dtype=float).reshape(n)
     w = np.asarray(solve(unit_col, transpose=True), dtype=float).reshape(n)
-    if not (np.all(np.isfinite(y)) and np.all(np.isfinite(z)) and np.all(np.isfinite(w))):
+    # The system x is computed from: the equilibrated one, or the unscaled one.
+    if original is None:
+        x_lower, x_main, x_upper, x_rhs, x_value = lower, main, upper, eq.rhs, value
+        x_solve, x_z = solve, z
+    else:
+        x_lower, x_main, x_upper, x_rhs, x_value = original
+        x_solve = _tridiagonal_factor(x_lower, x_main, x_upper).solve
+        if x_solve is None:
+            return None
+        x_z = np.asarray(x_solve(unit_row), dtype=float).reshape(n)
+    with np.errstate(over="ignore", invalid="ignore"):
+        y = np.asarray(x_solve(x_rhs), dtype=float).reshape(n)
+    if not all(np.all(np.isfinite(v)) for v in (y, z, w, x_z)):
         return None
     z_norm = float(np.abs(z).max())
     w_norm = float(np.abs(w).sum())
-    inverse_norm = max(_with_solution_bound(inverse_norm, y, rhs), z_norm, w_norm)
+    inverse_norm = max(_with_solution_bound(inverse_norm, y, eq.rhs_norm), z_norm, w_norm)
     if not 1.0 / (anorm * inverse_norm) >= threshold:
         return None
     denom = 1.0 + value * z[col]
-    if not np.isfinite(denom) or denom == 0.0:
+    x_denom = 1.0 + x_value * x_z[col]
+    if not (np.isfinite(denom) and np.isfinite(x_denom)) or denom == 0.0 or x_denom == 0.0:
         return None
-    x = y - (value * y[col] / denom) * z
+    with np.errstate(over="ignore", invalid="ignore"):
+        x = y - (x_value * y[col] / x_denom) * x_z
     if not np.all(np.isfinite(x)):
         return None
     updated_inverse_norm = max(
@@ -447,7 +514,7 @@ def _sherman_morrison(lower, main, upper, rhs, row, col, value):
         z_norm / abs(denom),
         w_norm / abs(denom),
     )
-    updated_inverse_norm = _with_solution_bound(updated_inverse_norm, x, rhs)
+    updated_inverse_norm = _with_solution_bound(updated_inverse_norm, x, eq.rhs_norm)
     row_sums = np.abs(main)
     row_sums[:-1] += np.abs(upper)
     row_sums[1:] += np.abs(lower)
@@ -455,9 +522,12 @@ def _sherman_morrison(lower, main, upper, rhs, row, col, value):
     updated_anorm = float(row_sums.max())
     if not 1.0 / (updated_anorm * updated_inverse_norm) >= threshold:
         return None
-    residual = _apply_with_entry(lower, main, upper, row, col, value, x) - rhs
-    scale = updated_anorm * np.abs(x).max() + np.abs(rhs).max()
-    if np.abs(residual).max() > _RESIDUAL_TOL_FACTOR * threshold * scale:
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        residual = _apply_with_entry(x_lower, x_main, x_upper, row, col, x_value, x) - x_rhs
+        if original is not None:
+            residual = np.ldexp(residual, eq.shift)
+        scale = updated_anorm * np.abs(x).max() + float(np.ldexp(eq.rhs_norm[0], eq.rhs_norm[1]))
+    if not np.abs(residual).max() <= _RESIDUAL_TOL_FACTOR * threshold * scale:
         return None
     return x
 
@@ -524,13 +594,20 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     if col == row + 1:
         upper[row] += value
         return _solve_compact(lower, main, upper, rhs)
-    lower, main, upper, rhs, value = _equilibrate_rows(lower, main, upper, rhs, (row, col, value))
-    x = _sherman_morrison(lower, main, upper, rhs, row, col, value)
+    eq = _equilibrate_rows(lower, main, upper, rhs, (row, col, value))
+    original = None if eq.exact else (lower, main, upper, rhs, value)
+    x = _sherman_morrison(eq, row, col, original)
     if x is not None:
         return x
-    matrix = _tridiagonal_dense(lower, main, upper)
-    matrix[row, col] += value
-    return _checked_solve(_dense_factor(matrix), rhs, "tri-diagonal matrix with the extra coefficient")
+    matrix = _tridiagonal_dense(eq.lower, eq.main, eq.upper)
+    matrix[row, col] += eq.value
+    factorization = _dense_factor(matrix)
+    what = "tri-diagonal matrix with the extra coefficient"
+    if eq.exact:
+        return _checked_solve(factorization, eq.rhs_norm, what, factorization.solve, eq.rhs)
+    unscaled = _tridiagonal_dense(lower, main, upper)
+    unscaled[row, col] += value
+    return _checked_solve(factorization, eq.rhs_norm, what, _dense_factor(unscaled).solve, rhs)
 
 
 def _add_loop_advection_terms(a, b, c, d, in_idx, out_idx, G_loop, Q_loop):

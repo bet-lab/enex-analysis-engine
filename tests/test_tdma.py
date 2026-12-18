@@ -431,3 +431,53 @@ def test_non_numeric_coefficients_are_rejected():
         TDMA([], ["2"], [], [1.0])
     with pytest.raises(ValueError, match="real numbers"):
         TDMA([], np.array([2.0, "x"], dtype=object)[:1], [], np.array(["x"], dtype=object))
+
+
+# Rows that span more than the exponent range: full scaling would round 1e-300 next to
+# 1e300 to zero (x[0] = 2e-292 instead of 1e-292) or overflow a right-hand side whose
+# solution 2**1023 is finite. Such systems are tested scaled but solved unscaled.
+_S = 0.75 * 2.0**-1000
+INEXACT_SCALING = [
+    pytest.param(([0.0], [1e300, 1.0], [1e-300], [2e8, 1e308]), None, [1e-292, 1e308], id="underflow-tdma"),
+    pytest.param(
+        ([0.0, 0.0, 0.0], [1e300, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0], [2e8, 0.0, 0.0, 1e308]),
+        (0, 3, 1e-300),
+        [1e-292, 0.0, 0.0, 1e308],
+        id="underflow-sherman-morrison",
+    ),
+    pytest.param(
+        ([1e300, 1.0], [0.0, 0.0, 1.0], [0.0, 1e-300], [1e308, 2e8, 1e308]),
+        (0, 2, 1.0),
+        [1e-292, 0.0, 1e308],
+        id="underflow-dense",
+    ),
+    pytest.param(
+        ([_S, 0.0], [_S, _S, _S], [0.0, _S], [0.75 * 2.0**23, 2.25 * 2.0**23, 0.75 * 2.0**23]),
+        None,
+        [2.0**1023] * 3,
+        id="overflow-tdma",
+    ),
+    pytest.param(
+        ([_S, 0.0, 0.0], [_S] * 4, [0.0, _S, 0.0], [0.75 * 2.0**23, 2.25 * 2.0**23, 0.75 * 2.0**23, 1.5 * 2.0**23]),
+        (3, 0, _S),
+        [2.0**1023] * 4,
+        id="overflow-sherman-morrison",
+    ),
+]
+
+
+@pytest.mark.parametrize(("system", "entry", "expected"), INEXACT_SCALING)
+def test_rows_beyond_the_exponent_range_are_solved_without_losing_digits(system, entry, expected):
+    """Equilibration must not flush a coefficient to zero nor overflow a finite solution."""
+    lower, main, upper, rhs = (np.asarray(v, dtype=float) for v in system)
+    assert not tdma._equilibrate_rows(lower, main, upper, rhs, entry).exact
+    actual = TDMA(*system) if entry is None else solve_tridiagonal_with_entry(*system, *entry)
+    np.testing.assert_allclose(actual, expected, rtol=1e-14, atol=0)
+
+
+def test_ordinary_systems_are_equilibrated_exactly():
+    """Heat-balance matrices stay on the single-factorization path."""
+    rng = np.random.default_rng(3)
+    lower, upper = -rng.uniform(0, 5, 99), -rng.uniform(0, 5, 99)
+    main = np.r_[0.0, -lower] + np.r_[-upper, 0.0] + rng.uniform(1e-3, 10.0, 100)
+    assert tdma._equilibrate_rows(lower, main, upper, rng.uniform(-1e3, 1e3, 100), (99, 0, -1.0)).exact
