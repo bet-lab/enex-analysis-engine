@@ -92,7 +92,7 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 - `heater_capacity` [W], `V_tank_full` [m³], `T_sup_w_C` (밸브 우회 상수 온도) [°C], `T_tank_w_lower_bound_C`·`T_tank_w_upper_bound_C` (온도조절기 하한·상한) [°C], `T_tank_w_in_C` (보충수 입구) [°C], `T_mix_w_out_C` (급탕 목표) [°C], `dV_mix_w_out_max` (사용 비율 1일 때 급탕 유량) [m³/s] — 필수.
 - `UA_tank` [W/K] (기본 0), `on_schedule` (`{"winter": [(시작_h, 끝_h), …]}`, 기본 하루 종일).
 - 벽 열용량: `C_tank_empty` [J/K] 는 수위에 비례하지 않는 벽 열용량입니다. `M_tank_empty` [kg] 는 `c_tank_wall` [J/(kg·K)] 와 함께 줄 때만 열용량(`M·c`)으로 더해지며, 물의 비열을 곱하지 않습니다. `c_tank_wall` 없이 `M_tank_empty` 만 주면 `ValueError` 입니다.
-- 보충 정책: `tank_always_full` (기본 `True`), `prevent_simultaneous_flow` (기본 **`False`**), `dV_tank_w_in_refill` [m³/s], `tank_level_lower_bound`·`tank_level_upper_bound` (기본 0.2·0.8), `tank_level_min` (기본 0.05). 지연 보충 모드(`prevent_simultaneous_flow=True` 또는 `tank_always_full=False`)에서는 양수 `dV_tank_w_in_refill` 이 없으면 생성 시 `ValueError` 입니다.
+- 보충 정책: `tank_always_full` (기본 `True`), `prevent_simultaneous_flow` (기본 **`False`**), `dV_tank_w_in_refill` [m³/s], `tank_level_lower_bound`·`tank_level_upper_bound` (기본 0.2·0.8), `tank_level_min` (기본 0.05). 지연 보충 모드(`prevent_simultaneous_flow=True` 또는 `tank_always_full=False`)에서는 양수 `dV_tank_w_in_refill` 이 없으면 생성 시 `ValueError` 입니다. `tank_always_full=False` 에서 `tank_level_lower_bound` 가 `tank_level_min` 보다 낮아도 `ValueError` 입니다(유출이 `tank_level_min` 에서 멈춰 보충이 시작되지 않으므로).
 - `subsystems` — `{이름: 서브시스템}` (예: TMHP `UVLamp`). 결합 계약은 아래 동적 절을 따릅니다.
 - `C_tank` 속성은 가득 찬 탱크의 총 열용량 `C_wall + ρ c V_full` [J/K] 입니다.
 
@@ -122,7 +122,7 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 
 #### 정적/동적 해석 메서드
 - `analyze_steady(T0, Q_heat_target, return_dict=True)`: `Q_heat_target` [W] 은 물에 전달하는 열입니다. 100 W 이하는 정지 상태입니다. 켜진 경우 연소실 유량을 목표 열에서 `dV = Q / (ρ c (T_set − T_sup))` 로, 급탕 유량을 밸브 비율에서 구하므로 에너지·엔트로피·엑서지 수지가 닫힙니다.
-- `analyze_dynamic(simulation_period_sec, dt_s, dhw_usage_schedule, T0_schedule, heater_capacity_const=None, heater_capacity_schedule=None, result_save_csv_path=None)`: `dhw_usage_schedule` 은 매일 반복됩니다. 용량 인자는 물에 전달하는 최대 열 [W] (연료 입력이 아님)이며 둘 중 하나만 줄 수 있습니다. 용량이 수요보다 작으면 출구·급탕 온도는 유지하고 급탕 유량을 줄이며, 부족분을 `dV_w_serv_unmet [m3/s]` 와 `Q_w_serv_unmet [W]` (상수 기준 급탕 열)로 보고합니다.
+- `analyze_dynamic(simulation_period_sec, dt_s, dhw_usage_schedule, T0_schedule, heater_capacity_const=None, heater_capacity_schedule=None, result_save_csv_path=None)`: `dhw_usage_schedule` 은 매일 반복됩니다. 용량 인자는 물에 전달하는 최대 열 [W] (연료 입력이 아님)이며 둘 중 하나만 줄 수 있습니다. 용량이 수요보다 작으면 출구·급탕 온도는 유지하고 급탕 유량을 줄이며, 부족분을 `dV_w_serv_unmet [m3/s]` 와 `Q_w_serv_unmet [W]` 로 보고합니다. `Q_w_serv_unmet` 은 목표 급탕 열 `ρ c dV_req (T_serv − T_sup)` 에서 실제로 공급한 열을 뺀 값이라, `T_comb_setpoint` 가 `T_serv_w` 보다 낮아 덜 데운 물도 부족 열로 셉니다. `T_comb_setpoint ≤ T_sup_w` 이면 생성 시 `ValueError` 입니다.
 
 #### 주요 출력 속성 (결과 DataFrame 내)
 - **에너지 항목**: `E_NG` (가스 입력), `Q_exh` (배기 손실), `Q_w_comb_out`·`Q_w_sup` (연소실 출입 물의 에너지)
@@ -462,7 +462,7 @@ $$P = \frac{\Delta P \cdot \dot{V}}{\eta}$$
 |---|---|---|
 | `True` | `False` (기본) | 같은 스텝에서 보충 = 유출, 수위 1 유지 (`tank_level_init` 은 1 이어야 함) |
 | `True` | `True` | 급탕 중에는 보충 없음; 급탕이 없을 때 `min(dV_tank_w_in_refill, 부족 부피/dt)` 로 가득 찰 때까지 (부분 보충) |
-| `False` | 둘 다 | 수위가 `tank_level_lower_bound` 아래로 내려가면 `tank_level_upper_bound` 까지 `min(rate, 부족 부피/dt)` 로 보충; `True` 면 급탕 중 보충 중지 |
+| `False` | 둘 다 | 수위가 `tank_level_lower_bound` 이하가 되면 `tank_level_upper_bound` 까지 `min(rate, 부족 부피/dt)` 로 보충; `True` 면 급탕 중 보충 중지 |
 
 모든 모드에서 유출은 `tank_level_min` 위의 물로 제한됩니다. 공급하지 못한 급탕은 `dV_mix_w_out_unmet [m3/s]` (요청 `dV_mix_w_out_req` − 공급 `dV_mix_w_out`)와 `Q_mix_w_out_unmet [W]` (상수 기준 목표 급탕 열 − 실제 공급 열)로 보고합니다. 탱크 온도가 목표보다 낮아 생기는 온도 부족도 `Q_mix_w_out_unmet` 에 들어갑니다.
 
