@@ -14,6 +14,22 @@ def _real(name, value):
     return float(value)
 
 
+def _step(value):
+    """``value`` as a non-negative Python ``int``: a Python int or a NumPy integer scalar.
+
+    The step was only unboxed, so ``(nan, 0, 20)`` gave ``Hour: nan``, ``array([2])`` gave
+    ``Hour: array([3])`` and ``True`` gave hour 2.
+    """
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        raise TypeError(
+            f"simulate_ashp_step: step must be an integer (a Python int or a NumPy integer scalar), "
+            f"got {type(value).__name__} {value!r}"
+        )
+    if value < 0:
+        raise ValueError(f"simulate_ashp_step: step must be non-negative, got {value}")
+    return int(value)
+
+
 def _builtin(value):
     """A NumPy scalar as the equivalent Python scalar; other values unchanged."""
     return value.item() if isinstance(value, np.generic) else value
@@ -25,7 +41,9 @@ def simulate_ashp_step(args):
     Parameters
     ----------
     args : tuple
-        ``(step, q_load, t0_val)``: zero-based step index, requested load
+        ``(step, q_load, t0_val)``: zero-based step index (a non-negative
+        Python int or NumPy integer scalar; ``bool``, floats and arrays raise
+        :class:`TypeError`, a negative step :class:`ValueError`), requested load
         [W] (positive = cooling, negative = heating) and outdoor/dead-state
         temperature [°C].  ``q_load`` and ``t0_val`` may be any real number,
         NumPy scalars included; they are converted to Python ``float``.
@@ -54,7 +72,7 @@ def simulate_ashp_step(args):
     step, q_load, t0_val = args
     # NumPy scalars (np.float32, np.int64, ...) are not Python floats; normalise
     # them so the model state and the row are the same for every input type.
-    step = _builtin(step)
+    step = _step(step)
     q_load = _real("q_load", q_load)
     t0_val = _real("t0_val", t0_val)
 
