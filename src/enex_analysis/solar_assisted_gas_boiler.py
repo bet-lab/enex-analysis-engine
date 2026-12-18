@@ -1,69 +1,50 @@
-"""Solar-assisted gas boiler — dynamic hot-water tank model.
+"""Solar-assisted gas boiler — public alias of :class:`GasBoilerTank` with a collector.
 
-System chain (with tank):
-    STC → Combustion Chamber → Hot Water Tank → Mixing Valve → Service
+System chain (tank circuit)::
 
-The solar thermal collector (STC) is injected as a
-``Subsystem`` (from ``subsystems.py``).  The combustion
-chamber supplements/replaces solar heat as needed.
-The STC's ``mode`` (``tank_circuit`` / ``mains_preheat``)
-determines whether it operates on the tank loop or the
-mains water supply.
+    tank ⇄ solar collector loop;  combustor → tank → three-way valve → service
 
-Exergy topology (5 components):
-    1. NG chemical exergy, exhaust exergy
-    2. STC exergy (via ``calc_exergy()`` protocol)
-    3. Tank — stored, loss, destruction
-    4. Mixing — destruction
-    5. System total — NG + STC pump electricity
+or (mains preheat)::
+
+    mains → solar collector → tank ← combustor;  tank → three-way valve → service
+
+All physics lives in :class:`enex_analysis.gas_boiler_tank.GasBoilerTank`;
+this subclass keeps the historical constructor (``preheat_schedule`` and
+constructor-level irradiance schedules) and positional ``analyze_dynamic``
+signature.
 """
 
 from __future__ import annotations
 
-import math
-from dataclasses import dataclass
-
-import numpy as np
 import pandas as pd
-from tqdm import tqdm
 
-from .dynamic_context import (
-    ControlState,
-    StepContext,
-    Subsystem,
-    determine_heat_source_on_off,
-    determine_tank_refill_flow,
-    tank_mass_energy_residual,
-)
-from .enex_functions import (
-    calc_mixing_valve_flows,
-    calc_mixing_valve_temp,
-)
-from .tmhp import calc_util as cu
-from .tmhp.constants import c_w, ex_eff_NG, rho_w
-from .tmhp.dhw import build_dhw_usage_ratio
-from .tmhp.heat_transfer import calc_simple_tank_UA
-from .tmhp.thermodynamics import (
-    calc_exergy_flow,
-    convert_electricity_to_exergy,
-)
+from .gas_boiler_tank import GasBoilerTank
 
 
-@dataclass
-class SolarAssistedGasBoiler:
-    """Gas boiler with solar thermal collector assist.
+class SolarAssistedGasBoiler(GasBoilerTank):
+    """Gas boiler with a solar thermal collector (``tank_circuit`` or ``mains_preheat``).
 
-    The STC is passed as the ``stc`` constructor argument
-    and registered via the ``Subsystem`` protocol.
+    Parameters are those of :class:`GasBoilerTank` plus
+
+    preheat_schedule : list of (start_h, end_h), optional
+        Collector pump windows; default ``[(6, 18)]``.
+    I_DN_schedule, I_dH_schedule : array-like, optional
+        Default irradiance schedules [W/m²] used when ``analyze_dynamic`` is
+        called without them.
+
+    Raises
+    ------
+    ValueError
+        For an unsupported ``stc_mode`` or any :class:`GasBoilerTank` error.
     """
+
+    _progress_desc = "SolarAssistedGasBoiler Simulating"
 
     def __init__(
         self,
-        # 1. Combustion ------------------------------------
         eta_comb: float = 0.9,
         T_exh: float = 70.0,
         burner_capacity: float = 15000.0,
-        # 2. Tank geometry / insulation --------------------
         r0: float = 0.2,
         H: float = 0.8,
         x_shell: float = 0.01,
@@ -71,294 +52,63 @@ class SolarAssistedGasBoiler:
         k_shell: float = 25,
         k_ins: float = 0.03,
         h_o: float = 15,
-        # 3. Temperature set-points ------------------------
         T_tank_w_upper_bound: float = 65.0,
         T_tank_w_lower_bound: float = 60.0,
         T_mix_w_out: float = 45.0,
         T_sup_w: float = 10.0,
         dV_mix_w_out_max: float = 0.001,
-        # 4. Tank water level management -------------------
         tank_always_full: bool = True,
         tank_level_lower_bound: float = 0.5,
         tank_level_upper_bound: float = 1.0,
-        dV_tank_w_in_refill: float = 0.001,
+        dV_tank_w_in_refill: float | None = 0.001,
         prevent_simultaneous_flow: bool = False,
-        # 5. Operating schedule ----------------------------
         on_schedule: list[tuple[float, float]] | None = None,
-        # 6. STC subsystem (required) ----------------------
         stc=None,
-        # 7. UV lamp subsystem -----------------------------
         uv=None,
-        # 8. STC placement mode ----------------------------
         stc_mode: str = "tank_circuit",
-        # 9. Preheat schedule ------------------------------
         preheat_schedule: list[tuple[float, float]] | None = None,
-        # 10. Solar schedules (irradiance) -----------------
         I_DN_schedule=None,
         I_dH_schedule=None,
+        tank_level_min: float = 0.05,
+        C_tank_wall: float = 0.0,
     ):
-        if on_schedule is None:
-            on_schedule = [(0.0, 24.0)]
-        if preheat_schedule is None:
-            preheat_schedule = [(6.0, 18.0)]
-
-        # --- 1. Combustion ---
-        if eta_comb <= 0 or eta_comb > 1:
-            raise ValueError(
-                f"eta_comb must be in (0, 1], got {eta_comb}",
-            )
-        self.eta_comb: float = eta_comb
-        self.T_exh: float = T_exh
-        self.T_exh_K: float = cu.C2K(T_exh)
-        self.burner_capacity: float = burner_capacity
-
-        # --- 2. Tank ---
-        self.tank_physical: dict = {
-            "r0": r0,
-            "H": H,
-            "x_shell": x_shell,
-            "x_ins": x_ins,
-            "k_shell": k_shell,
-            "k_ins": k_ins,
-            "h_o": h_o,
-        }
-        self.UA_tank: float = calc_simple_tank_UA(
-            **self.tank_physical,
+        """Build the shared gas-tank model with the collector on ``preheat_schedule``."""
+        self.preheat_schedule: list[tuple[float, float]] = (
+            list(preheat_schedule) if preheat_schedule is not None else [(6.0, 18.0)]
         )
-        self.V_tank_full: float = math.pi * r0**2 * H
-        self.C_tank: float = c_w * rho_w * self.V_tank_full
-
-        # --- 3. Temperature set-points ---
-        self.T_tank_w_upper_bound: float = T_tank_w_upper_bound
-        self.T_tank_w_lower_bound: float = T_tank_w_lower_bound
-        self.T_sup_w: float = T_sup_w
-        self.T_sup_w_K: float = cu.C2K(T_sup_w)
-        self.T_tank_w_in_K: float = cu.C2K(T_sup_w)
-        self.T_mix_w_out: float = T_mix_w_out
-        self.T_mix_w_out_K: float = cu.C2K(T_mix_w_out)
-        self.dV_mix_w_out_max: float = dV_mix_w_out_max
-
-        # --- 4. Tank water level ---
-        self.tank_always_full: bool = tank_always_full
-        self.tank_level_lower_bound: float = tank_level_lower_bound
-        self.tank_level_upper_bound: float = tank_level_upper_bound
-        self.dV_tank_w_in_refill: float = dV_tank_w_in_refill
-        self.prevent_simultaneous_flow: bool = prevent_simultaneous_flow
-
-        # --- 5. Operating schedule ---
-        self.on_schedule: list[tuple[float, float]] = on_schedule
-
-        # --- 6/7. STC + UV subsystems ---
-        self._subsystems: dict[str, Subsystem] = {}
-        self.use_stc: bool = stc is not None
-        self.stc_mode: str = stc_mode
-        if self.use_stc:
-            self._subsystems["stc"] = stc  # type: ignore[assignment]
-        if uv is not None:
-            self._subsystems["uv"] = uv  # type: ignore[assignment]
-
-        # --- 9. Preheat schedule ---
-        self.preheat_schedule: list[tuple[float, float]] = preheat_schedule
-
-        # --- 10. Solar schedules ---
+        super().__init__(
+            eta_comb=eta_comb,
+            T_exh=T_exh,
+            burner_capacity=burner_capacity,
+            r0=r0,
+            H=H,
+            x_shell=x_shell,
+            x_ins=x_ins,
+            k_shell=k_shell,
+            k_ins=k_ins,
+            h_o=h_o,
+            T_tank_w_upper_bound=T_tank_w_upper_bound,
+            T_tank_w_lower_bound=T_tank_w_lower_bound,
+            T_mix_w_out=T_mix_w_out,
+            T_sup_w=T_sup_w,
+            dV_mix_w_out_max=dV_mix_w_out_max,
+            tank_always_full=tank_always_full,
+            tank_level_lower_bound=tank_level_lower_bound,
+            tank_level_upper_bound=tank_level_upper_bound,
+            dV_tank_w_in_refill=dV_tank_w_in_refill,
+            prevent_simultaneous_flow=prevent_simultaneous_flow,
+            on_schedule=on_schedule,
+            stc=stc,
+            uv=uv,
+            stc_mode=stc_mode,
+            stc_schedule=self.preheat_schedule,
+            tank_level_min=tank_level_min,
+            C_tank_wall=C_tank_wall,
+        )
         self.I_DN_schedule = I_DN_schedule
         self.I_dH_schedule = I_dH_schedule
 
-        # --- Flow-rate sync ---
-        self.dV_tank_w_in: float = 0.0
-        self.dV_tank_w_out: float = 0.0
-        self.dV_mix_sup_w_in: float = 0.0
-        self.dV_mix_w_out: float = 0.0
-
-    # =============================================================
-    # Steady-state performance
-    # =============================================================
-
-    def _calc_state(
-        self,
-        T_tank_w: float,
-        T0: float,
-        burner_on: bool,
-    ) -> dict:
-        """Evaluate combustion + tank at a given operating point.
-
-        Parameters
-        ----------
-        T_tank_w : float
-            Tank water temperature [°C].
-        T0 : float
-            Dead-state temperature [°C].
-        burner_on : bool
-            Whether the burner is firing.
-
-        Returns
-        -------
-        dict
-            Performance dictionary.
-        """
-        T_tank_w_K: float = cu.C2K(T_tank_w)
-        T0_K: float = cu.C2K(T0)
-
-        Q_tank_loss: float = self.UA_tank * (T_tank_w_K - T0_K)
-
-        # Combustion: fuel → useful heat
-        Q_comb_w: float = self.burner_capacity if burner_on else 0.0
-        E_NG: float = Q_comb_w / self.eta_comb if burner_on else 0.0
-        Q_exh: float = (1 - self.eta_comb) * E_NG if burner_on else 0.0
-
-        # NG effective temperature for exergy
-        T_NG_K: float = T0_K / max(
-            1e-6,
-            1 - ex_eff_NG,
-        )
-
-        # Mixing valve
-        dV_mix_w_out_val: float = self.dV_mix_w_out
-        if dV_mix_w_out_val == 0:
-            T_mix_w_out_val: float = np.nan
-        else:
-            mix: dict = calc_mixing_valve_temp(
-                T_tank_w_K,
-                self.T_sup_w_K,
-                self.T_mix_w_out_K,
-            )
-            T_mix_w_out_val = mix["T_mix_w_out"]
-
-        mix_state = calc_mixing_valve_temp(T_tank_w_K, self.T_sup_w_K, self.T_mix_w_out_K)
-        alp = mix_state["alp"]
-        flows = calc_mixing_valve_flows(dV_mix_w_out_val, alp)
-        dV_tank_w_out: float = flows["dV_hot_in"]
-        dV_tank_w_in: float = self.dV_tank_w_in
-        dV_mix_sup_w_in: float = flows["dV_cold_in"]
-
-        return {
-            "burner_is_on": burner_on,
-            "T_tank_w [°C]": T_tank_w,
-            "T_sup_w [°C]": self.T_sup_w,
-            "T_tank_w_in [°C]": cu.K2C(
-                self.T_tank_w_in_K,
-            ),
-            "T_mix_w_out [°C]": T_mix_w_out_val,
-            "T_exh [°C]": self.T_exh,
-            "T0 [°C]": T0,
-            "dV_mix_w_out [m3/s]": (dV_mix_w_out_val if dV_mix_w_out_val > 0 else np.nan),
-            "dV_tank_w_out [m3/s]": (dV_tank_w_out if dV_tank_w_out > 0 else np.nan),
-            "dV_tank_w_in [m3/s]": (dV_tank_w_in if dV_tank_w_in > 0 else np.nan),
-            "dV_mix_sup_w_in [m3/s]": (dV_mix_sup_w_in if dV_mix_sup_w_in > 0 else np.nan),
-            "E_NG [W]": E_NG,
-            "Q_comb_w [W]": Q_comb_w,
-            "Q_exh [W]": Q_exh,
-            "Q_tank_loss [W]": Q_tank_loss,
-            "T_NG [K]": T_NG_K,
-            "E_tot [W]": E_NG,
-        }
-
-    # =============================================================
-    # Dynamic simulation helpers
-    # =============================================================
-
-    def _determine_burner_state(
-        self,
-        ctx: StepContext,
-        is_on_prev: bool,
-    ) -> tuple[bool, dict, float]:
-        """Burner on/off + state evaluation.
-
-        Parameters
-        ----------
-        ctx : StepContext
-            Current-step immutable context.
-        is_on_prev : bool
-            Burner state at previous step.
-
-        Returns
-        -------
-        tuple[bool, dict, float]
-            ``(is_on, result, Q_heat_source)``.
-        """
-        T_tank_w: float = cu.K2C(ctx.T_tank_w_K)
-
-        is_on: bool = determine_heat_source_on_off(
-            T_tank_w_C=T_tank_w,
-            T_lower=self.T_tank_w_lower_bound,
-            T_upper=self.T_tank_w_upper_bound,
-            is_on_prev=is_on_prev,
-            hour_of_day=ctx.hour_of_day,
-            on_schedule=self.on_schedule,
-        )
-
-        # Mixing valve flows
-        mix_state = calc_mixing_valve_temp(ctx.T_tank_w_K, self.T_sup_w_K, self.T_mix_w_out_K)
-        alp = mix_state["alp"]
-        flows = calc_mixing_valve_flows(ctx.dV_mix_w_out, alp)
-        self.dV_mix_w_out = ctx.dV_mix_w_out
-        self.dV_tank_w_out = flows["dV_hot_in"]
-        self.dV_mix_sup_w_in = flows["dV_cold_in"]
-
-        result: dict = self._calc_state(
-            T_tank_w,
-            ctx.T0,
-            is_on,
-        )
-
-        Q_heat_source: float = result.get(
-            "Q_comb_w [W]",
-            0.0,
-        )
-
-        return is_on, result, Q_heat_source
-
-    def _assemble_core_results(
-        self,
-        ctx: StepContext,
-        ctrl: ControlState,
-        T_solved_K: float,
-        level_solved: float,
-        ier: int,
-    ) -> dict:
-        """Build result dict at solved state."""
-        mix_state = calc_mixing_valve_temp(T_solved_K, self.T_sup_w_K, self.T_mix_w_out_K)
-        alp = mix_state["alp"]
-        flows = calc_mixing_valve_flows(ctx.dV_mix_w_out, alp)
-        dV_tank_w_out: float = flows["dV_hot_in"]
-        dV_tank_w_in: float = dV_tank_w_out if ctrl.dV_tank_w_in_ctrl is None else ctrl.dV_tank_w_in_ctrl
-
-        self.dV_tank_w_out = dV_tank_w_out
-        self.dV_tank_w_in = dV_tank_w_in
-        self.dV_mix_w_out = ctx.dV_mix_w_out
-        self.dV_mix_sup_w_in = flows["dV_cold_in"]
-
-        T_mix_w_out_val: float = (
-            calc_mixing_valve_temp(
-                T_solved_K,
-                self.T_sup_w_K,
-                self.T_mix_w_out_K,
-            )["T_mix_w_out"]
-            if ctx.dV_mix_w_out > 0
-            else np.nan
-        )
-
-        r: dict = {}
-        r.update(ctrl.result)
-        r.update(
-            {
-                "burner_is_on": ctrl.is_on,
-                "Q_tank_loss [W]": (self.UA_tank * (T_solved_K - ctx.T0_K)),
-                "T_tank_w [°C]": cu.K2C(T_solved_K),
-                "T_mix_w_out [°C]": T_mix_w_out_val,
-            }
-        )
-
-        if not self.tank_always_full or (self.tank_always_full and self.prevent_simultaneous_flow):
-            r["tank_level [-]"] = level_solved
-
-        return r
-
-    # =============================================================
-    # Main dynamic simulation
-    # =============================================================
-
-    def analyze_dynamic(
+    def analyze_dynamic(  # type: ignore[override]
         self,
         simulation_period_sec: int,
         dt_s: int,
@@ -369,326 +119,22 @@ class SolarAssistedGasBoiler:
         I_dH_schedule=None,
         tank_level_init: float = 1.0,
         result_save_csv_path: str | None = None,
+        T_sup_w_schedule=None,
     ) -> pd.DataFrame:
-        """Run dynamic simulation with STC + gas boiler.
+        """Run :meth:`GasBoilerTank.analyze_dynamic` with the historical argument order.
 
-        Parameters
-        ----------
-        simulation_period_sec : int
-            Total simulation duration [s].
-        dt_s : int
-            Time step size [s].
-        T_tank_w_init_C : float
-            Initial tank temperature [°C].
-        dhw_usage_schedule : array-like
-            DHW usage schedule.
-        T0_schedule : array-like
-            Outdoor temperature per step [°C].
-        I_DN_schedule : array-like, optional
-            Direct-normal irradiance per step [W/m²].
-        I_dH_schedule : array-like, optional
-            Diffuse-horizontal irradiance [W/m²].
-        tank_level_init : float
-            Initial tank level (0–1).
-        result_save_csv_path : str | None
-            Optional CSV output path.
-
-        Returns
-        -------
-        pd.DataFrame
+        Irradiance schedules default to the constructor's, then to zero.
+        Raises as :meth:`GasBoilerTank.analyze_dynamic`.
         """
-        from scipy.optimize import fsolve
-
-        time: np.ndarray = np.arange(
-            0,
+        return super().analyze_dynamic(
             simulation_period_sec,
             dt_s,
-        )
-        tN: int = len(time)
-
-        T0_schedule = np.array(T0_schedule)
-        if len(T0_schedule) != tN:
-            raise ValueError(
-                f"T0_schedule length ({len(T0_schedule)}) != time length ({tN})",
-            )
-
-        # Use constructor schedules as fallback
-        if I_DN_schedule is None:
-            I_DN_schedule = self.I_DN_schedule if self.I_DN_schedule is not None else np.zeros(tN)
-        if I_dH_schedule is None:
-            I_dH_schedule = self.I_dH_schedule if self.I_dH_schedule is not None else np.zeros(tN)
-        I_DN_schedule = np.array(I_DN_schedule)
-        I_dH_schedule = np.array(I_dH_schedule)
-
-        self.time: np.ndarray = time
-        self.dt: int = dt_s
-
-        self.w_use_frac = build_dhw_usage_ratio(
+            T_tank_w_init_C,
             dhw_usage_schedule,
-            time,
+            T0_schedule,
+            tank_level_init,
+            result_save_csv_path,
+            I_DN_schedule=I_DN_schedule if I_DN_schedule is not None else self.I_DN_schedule,
+            I_dH_schedule=I_dH_schedule if I_dH_schedule is not None else self.I_dH_schedule,
+            T_sup_w_schedule=T_sup_w_schedule,
         )
-
-        T_tank_w_K: float = cu.C2K(T_tank_w_init_C)
-        tank_level: float = tank_level_init
-        is_refilling: bool = False
-        is_on_prev: bool = False
-        results_data: list[dict] = []
-
-        for n in tqdm(
-            range(tN),
-            desc="SolarAssistedGasBoiler Simulating",
-        ):
-            t_s: float = time[n]
-            hr: float = t_s * cu.s2h
-            hour_of_day: float = (t_s % (24 * cu.h2s)) * cu.s2h
-
-            # Preheat window check
-            preheat_on: bool = False
-            if self.use_stc:
-                for start_h, end_h in self.preheat_schedule:
-                    if start_h <= hour_of_day < end_h:
-                        preheat_on = True
-                        break
-
-            ctx: StepContext = StepContext(
-                n=n,
-                current_time_s=t_s,
-                current_hour=hr,
-                hour_of_day=hour_of_day,
-                T0=T0_schedule[n],
-                T0_K=cu.C2K(T0_schedule[n]),
-                activation_flags={"stc_preheat": preheat_on},
-                T_tank_w_K=T_tank_w_K,
-                tank_level=tank_level,
-                dV_mix_w_out=(self.w_use_frac[n] * self.dV_mix_w_out_max),
-                I_DN=float(I_DN_schedule[n]),
-                I_dH=float(I_dH_schedule[n]),
-            )
-
-            # --- Phase A: control decisions ---
-            is_on, result, Q_heat_source = self._determine_burner_state(
-                ctx,
-                is_on_prev,
-            )
-            is_on_prev = is_on
-
-            dV_tank_w_in_ctrl, is_refilling = determine_tank_refill_flow(
-                dt=dt_s,
-                tank_level=ctx.tank_level,
-                dV_tank_w_out=self.dV_tank_w_out,
-                V_tank_full=self.V_tank_full,
-                tank_always_full=self.tank_always_full,
-                prevent_simultaneous_flow=(self.prevent_simultaneous_flow),
-                tank_level_lower_bound=(self.tank_level_lower_bound),
-                tank_level_upper_bound=(self.tank_level_upper_bound),
-                dV_tank_w_in_refill=(self.dV_tank_w_in_refill or 0.0),
-                is_refilling=is_refilling,
-            )
-
-            ctrl: ControlState = ControlState(
-                is_on=is_on,
-                Q_heat_source=Q_heat_source,
-                dV_tank_w_in_ctrl=dV_tank_w_in_ctrl,
-                result=result,
-            )
-
-            # --- Phase A-2: subsystem step ---
-            sub_states: dict[str, dict] = {}
-            for name, sub in self._subsystems.items():
-                sub_states[name] = sub.step(
-                    ctx,
-                    ctrl,
-                    dt_s,
-                    self.T_tank_w_in_K,
-                )
-
-            # --- Phase B: implicit solve ---
-            sol, _info, ier, _msg = fsolve(
-                tank_mass_energy_residual,
-                [ctx.T_tank_w_K, ctx.tank_level],
-                args=(
-                    ctx,
-                    ctrl,
-                    dt_s,
-                    self.T_tank_w_in_K,
-                    self.T_sup_w_K,
-                    self.T_mix_w_out_K,
-                    self.C_tank,
-                    self.UA_tank,
-                    self.V_tank_full,
-                    self._subsystems,
-                    sub_states,
-                ),
-                full_output=True,
-            )
-
-            T_tank_w_K = sol[0]
-            tank_level = max(0.001, min(1.0, sol[1]))
-
-            # --- Phase C: core + subsystem results ---
-            r: dict = self._assemble_core_results(
-                ctx,
-                ctrl,
-                T_tank_w_K,
-                tank_level,
-                ier,
-            )
-            for name, sub in self._subsystems.items():
-                r.update(
-                    sub.assemble_results(
-                        ctx,
-                        ctrl,
-                        sub_states[name],
-                        T_tank_w_K,
-                    )
-                )
-            results_data.append(r)
-
-        results_df: pd.DataFrame = pd.DataFrame(
-            results_data,
-        )
-        results_df = self.postprocess_exergy(results_df)
-        if result_save_csv_path:
-            results_df.to_csv(
-                result_save_csv_path,
-                index=False,
-            )
-        return results_df
-
-    # =============================================================
-    # Exergy post-processing
-    # =============================================================
-
-    def postprocess_exergy(
-        self,
-        df: pd.DataFrame,
-    ) -> pd.DataFrame:
-        """Compute solar-gas-boiler exergy variables.
-
-        Exergy topology (5 components):
-
-        1. NG chemical exergy, exhaust exergy
-        2. STC exergy via ``calc_exergy()`` protocol
-        3. Water exergy (tank inlet/outlet, mixing valve)
-        4. Heat loss / stored / tank destruction
-        5. Exergetic efficiency
-
-        Parameters
-        ----------
-        df : pd.DataFrame
-            Result DataFrame from ``analyze_dynamic()``.
-
-        Returns
-        -------
-        pd.DataFrame
-            DataFrame with exergy columns appended.
-        """
-        df = df.copy()
-
-        T0_K = cu.C2K(df["T0 [°C]"])
-        T_tank_K = cu.C2K(df["T_tank_w [°C]"])
-
-        # ── 1. NG exergy ───────────────────────────────────
-        df["X_NG [W]"] = ex_eff_NG * df["E_NG [W]"]
-
-        # ── 2. Exhaust exergy ──────────────────────────────
-        T_exh_K = cu.C2K(df["T_exh [°C]"])
-        df["X_exh [W]"] = df["Q_exh [W]"] * (1 - T0_K / T_exh_K)
-
-        # ── 3. Combustion heat exergy ──────────────────────
-        df["X_comb_w [W]"] = df["Q_comb_w [W]"] * (1 - T0_K / T_tank_K)
-
-        # ── 4. Electricity = exergy (UV, STC pump) ────────
-        df = convert_electricity_to_exergy(df)
-
-        # ── 5. Water exergy ────────────────────────────────
-        df["X_tank_w_in [W]"] = calc_exergy_flow(
-            c_w * rho_w * df["dV_tank_w_in [m3/s]"].fillna(0),
-            cu.C2K(df["T_tank_w_in [°C]"]),
-            T0_K,
-        )
-        df["X_tank_w_out [W]"] = calc_exergy_flow(
-            c_w * rho_w * df["dV_tank_w_out [m3/s]"].fillna(0),
-            T_tank_K,
-            T0_K,
-        )
-        df["X_mix_w_out [W]"] = calc_exergy_flow(
-            c_w * rho_w * df["dV_mix_w_out [m3/s]"].fillna(0),
-            cu.C2K(df["T_mix_w_out [°C]"]),
-            T0_K,
-        )
-        df["X_mix_sup_w_in [W]"] = calc_exergy_flow(
-            c_w * rho_w * df["dV_mix_sup_w_in [m3/s]"].fillna(0),
-            cu.C2K(df["T_sup_w [°C]"]),
-            T0_K,
-        )
-
-        # ── 6. Heat loss exergy ────────────────────────────
-        df["X_tank_loss [W]"] = df["Q_tank_loss [W]"] * (1 - T0_K / T_tank_K)
-
-        # ── 7. Tank stored exergy ──────────────────────────
-        tank_level = df["tank_level [-]"] if "tank_level [-]" in df.columns else 1.0
-        C_tank_actual = self.C_tank * tank_level
-        T_tank_K_prev = T_tank_K.shift(1)
-        df["Xst_tank [W]"] = (1 - T0_K / T_tank_K) * C_tank_actual * (T_tank_K - T_tank_K_prev) / self.dt
-        df.loc[df.index[0], "Xst_tank [W]"] = 0.0
-
-        # ── 8. Subsystem exergy (STC protocol) ─────────────
-        X_sub_tot_add = 0.0
-        X_sub_in_tank_add = 0.0
-        X_sub_out_tank_add = 0.0
-
-        for _name, sub in self._subsystems.items():
-            if hasattr(sub, "calc_exergy"):
-                ex_res = sub.calc_exergy(df, T0_K)
-                if ex_res is not None:
-                    for col_name, s in ex_res.columns.items():
-                        df[col_name] = s
-                    X_sub_tot_add = X_sub_tot_add + ex_res.X_tot_add  # type: ignore[operator]
-                    X_sub_in_tank_add = (
-                        X_sub_in_tank_add + ex_res.X_in_tank_add  # type: ignore[operator]
-                    )
-                    X_sub_out_tank_add = (
-                        X_sub_out_tank_add + ex_res.X_out_tank_add  # type: ignore[operator]
-                    )
-
-        # ── 9. Total exergy input ──────────────────────────
-        X_tot = df["X_NG [W]"].fillna(0)
-        if "X_uv [W]" in df.columns:
-            X_tot = X_tot + df["X_uv [W]"].fillna(0)
-        X_tot = X_tot + X_sub_tot_add
-        df["X_tot [W]"] = X_tot
-
-        # ── 10. Component exergy destruction ───────────────
-        # Xc = ΣX_in − ΣX_out ≥ 0 (2nd law)
-
-        # 10a. Combustion chamber
-        df["Xc_comb [W]"] = (
-            df["X_NG [W]"].fillna(0)
-            + df["X_tank_w_in [W]"].fillna(0)
-            - df["X_comb_w [W]"].fillna(0)
-            - df["X_exh [W]"].fillna(0)
-        )
-
-        # 10b. Mixing valve
-        df["Xc_mix [W]"] = (
-            df["X_tank_w_out [W]"].fillna(0) + df["X_mix_sup_w_in [W]"].fillna(0) - df["X_mix_w_out [W]"].fillna(0)
-        )
-
-        # 10c. Storage tank
-        X_in_tank = df["X_comb_w [W]"].fillna(0) + df["X_tank_w_in [W]"].fillna(0)
-        if "X_uv [W]" in df.columns:
-            X_in_tank = X_in_tank + df["X_uv [W]"].fillna(0)
-        X_in_tank = X_in_tank + X_sub_in_tank_add
-
-        X_out_tank = df["X_tank_loss [W]"] + df["Xst_tank [W]"]
-        if "X_tank_w_out [W]" in df.columns:
-            X_out_tank = X_out_tank + df["X_tank_w_out [W]"].fillna(0)
-        X_out_tank = X_out_tank + X_sub_out_tank_add
-
-        df["Xc_tank [W]"] = X_in_tank - X_out_tank
-
-        # ── 11. Exergetic efficiency ───────────────────────
-        df["X_eff_sys [-]"] = df["X_comb_w [W]"].fillna(0) / df["X_tot [W]"].replace(0, np.nan)
-
-        return df

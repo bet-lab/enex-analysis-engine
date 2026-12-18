@@ -1,37 +1,84 @@
-"""Shared dynamic simulation context and control helpers.
+"""Shared dynamic simulation engine for fully mixed hot-water storage tanks.
 
-Provides reusable dataclasses and pure functions that form the
-backbone of time-stepping heat-pump simulations.  Extracted from
-``AirSourceHeatPumpBoiler`` so that ``GroundSourceHeatPumpBoiler``
-and future models can share the same infrastructure.
+This module holds everything the dynamic tank models (``ElectricBoiler`` and
+its hybrids, ``GasBoilerTank`` and ``SolarAssistedGasBoiler``) share:
+
+* per-step context and control containers (:class:`StepContext`,
+  :class:`ControlState`);
+* the tank description (:class:`TankProperties`) and makeup policy
+  (:class:`RefillPolicy`, :class:`MakeupPlan`);
+* the implicit per-step solve (:func:`tank_mass_energy_residual`,
+  :func:`solve_tank_step`), which returns one :class:`TankStepState` from which
+  every result column of the step is built;
+* the single subsystem coupling contract (:class:`Subsystem`) and adapters for
+  the TMHP ``SolarThermalCollector`` in the two supported placements;
+* exergy post-processing of the tank, valve and subsystems; and
+* :class:`StorageTankModel`, the time-stepping driver.
+
+Tank model
+----------
+The tank is a single fully mixed node with a wall at the water temperature.
+Its heat capacity at fill level ``L`` is ``C(L) = C_wall + ρ c V_full L``.
+Each step of width ``dt`` is integrated with backward Euler::
+
+    C(L1) T1 − C(L0) T0 = dt [Q_source + Q_sub + ρ c (V̇_in T_in − V̇_out T1) − UA (T1 − T_amb)]
+    (L1 − L0) V_full     = dt (V̇_in − V̇_out)
+
+The hot-water withdrawal ``V̇_out`` follows the three-way valve at the solved
+temperature ``T1`` and is limited to the water above the minimum level.  Any
+service demand that cannot be met is reported as unmet flow and unmet heat.
+
+Exergy
+------
+Specific thermal exergy is ``b(T) = T − T0 − T0 ln(T/T0)`` per unit heat
+capacity.  Stored exergy over a step is ``(B_end − B_start)/dt`` with
+``B = C(L) b(T)``, both inventories evaluated with the dead state of that step.
+When the dead state changes between steps, the inventory revaluation caused by
+the change of ``T0`` is therefore *not* reported as storage; each step's
+balance is closed at its own dead state.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
+import numpy as np
+import pandas as pd
+from scipy.optimize import brentq
+from tqdm import tqdm
+
+from .tmhp import calc_util as cu
 from .tmhp.constants import c_w, rho_w
+from .tmhp.dhw import build_dhw_usage_ratio
 
 if TYPE_CHECKING:
-    import pandas as pd
+    from collections.abc import Sequence
+
+RHO_C_W: float = rho_w * c_w
+"""Volumetric heat capacity of water [J/(m³·K)]."""
+
+SECONDS_PER_DAY: int = 86400
+LEVEL_TOL: float = 1e-9
+"""Tolerance for level comparisons in the makeup controller [-]."""
 
 
 # ------------------------------------------------------------------
-# Per-timestep immutable context
+# Per-timestep context
 # ------------------------------------------------------------------
 
 
 @dataclass
 class StepContext:
-    """Per-timestep immutable context (time, environment, demand).
+    """Per-timestep context (time, environment, demand, start-of-step state).
 
     Attributes
     ----------
     n : int
         Current step index.
     current_time_s : float
-        Elapsed simulation time [s].
+        Elapsed simulation time at the start of the step [s].
     current_hour : float
         Elapsed simulation time [h].
     hour_of_day : float
@@ -41,21 +88,21 @@ class StepContext:
     T0_K : float
         Dead-state temperature [K].
     activation_flags : dict[str, bool]
-        Per-subsystem schedule activation flags for this step.
-        e.g. ``{"stc": True}`` when the STC preheat window is active.
-        An empty dict means no subsystem has a schedule constraint.
+        Free-form per-step flags for subsystems (unused by the core models).
     T_tank_w_K : float
-        Current tank water temperature [K].
+        Tank water temperature at the start of the step [K].
     tank_level : float
-        Fractional tank fill level (0–1).
+        Fractional tank fill level at the start of the step (0–1).
     dV_mix_w_out : float
-        Service water draw-off flow rate [m³/s].
+        Requested service (mixed) water flow [m³/s].
     I_DN : float
-        Direct-normal irradiance on collector plane [W/m²].
+        Direct-normal irradiance on the collector plane [W/m²].
     I_dH : float
         Diffuse-horizontal irradiance [W/m²].
     T_sup_w_K : float
-        Mains water supply temperature [K].
+        Mains water temperature of this step [K].
+    dt_s : float
+        Step width [s].
     """
 
     n: int
@@ -64,195 +111,118 @@ class StepContext:
     hour_of_day: float
     T0: float
     T0_K: float
-    activation_flags: dict  # dict[str, bool] — subsystem schedule keys e.g. {"stc": True}
+    activation_flags: dict
     T_tank_w_K: float
     tank_level: float
     dV_mix_w_out: float
     I_DN: float = 0.0
     I_dH: float = 0.0
-    T_sup_w_K: float = 288.15  # Mains supply water [K]
-
-
-# ------------------------------------------------------------------
-# Control decisions produced by Phase-A helpers
-# ------------------------------------------------------------------
+    T_sup_w_K: float = 288.15
+    dt_s: float = 0.0
 
 
 @dataclass
 class ControlState:
-    """Heat-source control decisions for one timestep.
-
-    Model-agnostic container: any boiler model populates
-    these fields in its Phase-A helper.  Subsystem states
-    are managed separately via ``sub_states: dict[str, dict]``.
+    """Heat-source and makeup decisions taken at the start of a step.
 
     Attributes
     ----------
     is_on : bool
-        Whether the heat source is running.
+        Whether the heat source is enabled by its controller.
     Q_heat_source : float
-        Net heat delivered to the tank from the heat
-        source [W].
+        Heat-source capacity offered to the tank this step [W]; the delivered
+        step average may be lower when the thermostat switches off within the step.
     dV_tank_w_in_ctrl : float | None
-        Refill flow rate [m³/s].  ``None`` = always-full
-        sentinel (inflow resolved inside residual).
+        Makeup flow limit [m³/s]: ``None`` when makeup equals withdrawal
+        (always-full tank), ``0.0`` when no makeup is allowed, otherwise the
+        refill rate.
     result : dict
-        Full result dictionary from the model's
-        ``_calc_state``.  Contents are model-specific.
+        Free-form model-specific values (kept for subclasses).
+    makeup_plan : MakeupPlan | None
+        The full makeup decision for the step.
     """
 
     is_on: bool
     Q_heat_source: float
     dV_tank_w_in_ctrl: float | None
     result: dict = field(default_factory=dict)
-
-
-# ------------------------------------------------------------------
-# Subsystem exergy result (AND type, immutable)
-# ------------------------------------------------------------------
+    makeup_plan: MakeupPlan | None = None
 
 
 @dataclass(frozen=True)
 class SubsystemExergy:
-    """Subsystem-specific exergy calculation results.
-
-    Each subsystem's ``calc_exergy()`` returns this object
-    so that the host boiler can merge subsystem columns into
-    the result DataFrame and adjust system-level totals.
+    """Subsystem-specific exergy results merged by the host model.
 
     Attributes
     ----------
     columns : dict[str, pd.Series]
         Exergy columns to append (key = column name).
     X_tot_add : pd.Series | float
-        Additive contribution to system total exergy input
-        ``X_tot [W]`` (e.g. pump electricity).
+        Purchased exergy added to the system input ``X_tot [W]`` (e.g. pump electricity).
     X_in_tank_add : pd.Series | float
-        Additive exergy entering the tank boundary
-        (e.g. heated return water in ``tank_circuit``).
+        Exergy entering the tank boundary (e.g. collector return flow).
     X_out_tank_add : pd.Series | float
-        Additive exergy leaving the tank boundary
-        (e.g. water drawn to STC in ``tank_circuit``).
+        Exergy leaving the tank boundary (e.g. water drawn to the collector).
     """
 
-    columns: dict  # dict[str, pd.Series]
-    X_tot_add: object = 0.0  # pd.Series | float
-    X_in_tank_add: object = 0.0  # pd.Series | float
-    X_out_tank_add: object = 0.0  # pd.Series | float
-
-
-# ------------------------------------------------------------------
-# Subsystem Protocol
-# ------------------------------------------------------------------
+    columns: dict
+    X_tot_add: object = 0.0
+    X_in_tank_add: object = 0.0
+    X_out_tank_add: object = 0.0
 
 
 class Subsystem(Protocol):
-    """Pluggable subsystem interface.
+    """The single coupling contract between a tank model and a subsystem.
 
-    Each subsystem computes its contribution for a single
-    timestep and assembles result columns for the output
-    DataFrame.  New subsystems (PV, battery, …) implement
-    this protocol and register with the boiler model.
+    The host calls :meth:`step` exactly once per time step before solving the
+    tank, :meth:`assemble_results` exactly once after the solve, and
+    :meth:`calc_exergy` once during post-processing.
+
+    ``step`` returns a dict with
+
+    - ``"Q_contribution"``: heat delivered to the tank water [W].  Either a
+      number, or a callable ``f(T_tank_K, dV_tank_w_in) -> W`` evaluated by
+      the solver at the end-of-step tank temperature and makeup flow.  This
+      heat enters the tank energy balance once.
+    - ``"E_subsystem"``: purchased electricity [W] (a number).  It enters the
+      input ledgers ``E_tot``/``X_tot`` once and never the tank energy balance
+      directly; electricity that ends up as heat in the tank must also appear
+      in ``Q_contribution``.
+    - ``"T_tank_w_in_override_K"``: ``None``, a number, or a callable
+      ``f(T_tank_K, dV_tank_w_in) -> K`` giving the makeup inlet temperature
+      (e.g. after a mains preheater).
+
+    Before :meth:`assemble_results` the host stores the solved state under the
+    key ``"solved"`` of the step dict (keys ``T_tank_K``, ``dV_tank_w_in``,
+    ``dV_tank_w_out``, ``T_tank_w_in_K``).
+
+    A subsystem whose ``calc_exergy`` is missing or returns ``None`` is treated
+    as an electrical load dissipated inside the tank: its electricity is the
+    exergy it delivers to the tank, and its heat must equal its electricity.
     """
 
-    def step(
-        self,
-        ctx: StepContext,
-        ctrl: ControlState,
-        dt: float,
-        T_tank_w_in_K: float,
-    ) -> dict:
-        """Compute subsystem state for this timestep.
-
-        Parameters
-        ----------
-        ctx : StepContext
-            Current-step immutable context.
-        ctrl : ControlState
-            Heat-source control decisions.
-        dt : float
-            Time-step size [s].
-        T_tank_w_in_K : float
-            Mains water inlet temperature [K].
-
-        Returns
-        -------
-        dict
-            Must include at least:
-
-            - ``'Q_contribution'`` (float):
-                Net energy contribution to tank [W].
-            - ``'E_subsystem'`` (float):
-                Electrical power consumed [W].
-            - ``'T_tank_w_in_override_K'`` (float | None):
-                If the subsystem modifies the tank inlet
-                temperature (e.g. mains preheat), provide
-                the heated temperature [K].
-                ``None`` means no modification.
-        """
+    def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
+        """Compute the subsystem's coupling terms for one step (see class doc)."""
         ...
 
-    def assemble_results(
-        self,
-        ctx: StepContext,
-        ctrl: ControlState,
-        step_state: dict,
-        T_solved_K: float,
-    ) -> dict:
-        """Build result columns for DataFrame output.
-
-        Parameters
-        ----------
-        ctx : StepContext
-            Current-step immutable context.
-        ctrl : ControlState
-            HP control decisions.
-        step_state : dict
-            Dict returned by ``step()``.
-        T_solved_K : float
-            Solved tank temperature [K].
-
-        Returns
-        -------
-        dict
-            Keyed result entries for the output DataFrame.
-        """
+    def assemble_results(self, ctx: StepContext, ctrl: ControlState, step_state: dict, T_solved_K: float) -> dict:
+        """Return result columns for the step from the solved state."""
         ...
 
-    def calc_exergy(
-        self,
-        df: pd.DataFrame,
-        T0_K: pd.Series,
-    ) -> SubsystemExergy | None:
-        """Compute subsystem-level exergy items."""
-        ...
-
-    def calc_performance(self, **kwargs) -> dict:
-        """Calculate performance at a specific condition."""
+    def calc_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> SubsystemExergy | None:
+        """Return subsystem exergy columns and its contributions to the host ledgers."""
         ...
 
 
 # ------------------------------------------------------------------
-# Pure helper functions
+# Controllers
 # ------------------------------------------------------------------
 
 
-def check_hp_schedule_active(
-    hour: float,
-    hp_on_schedule: list[tuple[float, float]],
-) -> bool:
-    """Check whether current hour falls within HP operating schedule.
+def check_hp_schedule_active(hour: float, hp_on_schedule: list[tuple[float, float]]) -> bool:
+    """Return whether ``hour`` lies in one of the ``(start_h, end_h)`` windows.
 
-    Parameters
-    ----------
-    hour : float
-        Current time of day [h] (0.0–24.0).
-    hp_on_schedule : list of tuple
-        List of ``(start_hour, end_hour)`` operating windows.
-
-    Returns
-    -------
-    bool
+    Windows are half-open ``[start, end)``; no side effects.
     """
     return any(start_hour <= hour < end_hour for start_hour, end_hour in hp_on_schedule)
 
@@ -265,27 +235,11 @@ def determine_heat_source_on_off(
     hour_of_day: float,
     on_schedule: list[tuple[float, float]],
 ) -> bool:
-    """Hysteresis-based heat-source on/off decision.
+    """Hysteresis thermostat with an operating schedule.
 
-    Parameters
-    ----------
-    T_tank_w_C : float
-        Current tank water temperature [°C].
-    T_lower : float
-        Lower hysteresis bound [°C].
-    T_upper : float
-        Upper hysteresis bound [°C].
-    is_on_prev : bool
-        Heat-source state at the previous timestep.
-    hour_of_day : float
-        Hour within the day (0–24).
-    on_schedule : list[tuple[float, float]]
-        Active operating windows ``(start_h, end_h)``.
-
-    Returns
-    -------
-    bool
-        Whether the heat source should run this timestep.
+    Preconditions: ``T_lower <= T_upper`` [°C].
+    Result: on at or below ``T_lower``, off at or above ``T_upper``, previous
+    state in between, and always off outside ``on_schedule``.  No side effects.
     """
     if T_tank_w_C <= T_lower:
         is_on: bool = True
@@ -293,192 +247,1026 @@ def determine_heat_source_on_off(
         is_on = False
     else:
         is_on = is_on_prev
+    return is_on and check_hp_schedule_active(hour_of_day, on_schedule)
 
-    return is_on and check_hp_schedule_active(
-        hour_of_day,
-        on_schedule,
-    )
+
+# ------------------------------------------------------------------
+# Tank description and makeup policy
+# ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TankProperties:
+    """Physical description of a fully mixed tank.
+
+    Attributes
+    ----------
+    V_full : float
+        Water volume when full [m³]; must be positive.
+    C_wall : float
+        Heat capacity of the shell, held at the water temperature [J/K]; ≥ 0.
+    UA : float
+        Loss coefficient to the dead-state air [W/K]; ≥ 0.
+    level_min : float
+        Minimum fill level kept in the tank (heater and outlet stay covered);
+        in ``(0, 1)``.  Withdrawal stops at this level.
+
+    Raises
+    ------
+    ValueError
+        If any attribute is outside its range.
+    """
+
+    V_full: float
+    C_wall: float
+    UA: float
+    level_min: float
+
+    def __post_init__(self) -> None:
+        """Validate the ranges documented on the class."""
+        if not self.V_full > 0:
+            raise ValueError(f"V_tank_full must be positive, got {self.V_full}")
+        if self.C_wall < 0:
+            raise ValueError(f"tank wall heat capacity must be >= 0, got {self.C_wall}")
+        if self.UA < 0:
+            raise ValueError(f"UA_tank must be >= 0, got {self.UA}")
+        if not 0.0 < self.level_min < 1.0:
+            raise ValueError(f"tank_level_min must be in (0, 1), got {self.level_min}")
+
+    def heat_capacity(self, level: float) -> float:
+        """Total heat capacity ``C_wall + ρ c V_full · level`` [J/K] at fill ``level``."""
+        return self.C_wall + RHO_C_W * self.V_full * level
+
+
+@dataclass(frozen=True)
+class RefillPolicy:
+    """How makeup water enters the tank.
+
+    Modes
+    -----
+    ``tank_always_full=True, prevent_simultaneous_flow=False``
+        Makeup equals withdrawal in the same step; the level stays at 1.
+    ``tank_always_full=True, prevent_simultaneous_flow=True``
+        No makeup while water is drawn; otherwise refill at
+        ``min(dV_refill, missing volume / dt)`` back to full.
+    ``tank_always_full=False``
+        Level band: refilling starts below ``level_lower`` and continues up to
+        ``level_upper`` at ``min(dV_refill, missing volume / dt)``; with
+        ``prevent_simultaneous_flow`` it pauses while water is drawn.
+
+    Raises
+    ------
+    ValueError
+        If a delayed-makeup mode lacks a positive ``dV_refill`` or the level
+        band is not ``0 < level_lower < level_upper <= 1``.
+    """
+
+    tank_always_full: bool
+    prevent_simultaneous_flow: bool
+    dV_refill: float | None
+    level_lower: float
+    level_upper: float
+
+    def __post_init__(self) -> None:
+        """Validate the policy as described on the class."""
+        delayed = self.prevent_simultaneous_flow or not self.tank_always_full
+        if delayed and (self.dV_refill is None or not self.dV_refill > 0):
+            raise ValueError(
+                "dV_tank_w_in_refill must be a positive refill rate [m3/s] when "
+                "prevent_simultaneous_flow=True or tank_always_full=False, got "
+                f"{self.dV_refill!r}"
+            )
+        if not self.tank_always_full and not 0.0 < self.level_lower < self.level_upper <= 1.0:
+            raise ValueError(
+                "tank level band must satisfy 0 < tank_level_lower_bound < tank_level_upper_bound <= 1, "
+                f"got ({self.level_lower}, {self.level_upper})"
+            )
+
+
+@dataclass(frozen=True)
+class MakeupPlan:
+    """Makeup decision for one step.
+
+    Attributes
+    ----------
+    kind : str
+        ``"match_outflow"`` (inflow = withdrawal), ``"none"`` (no inflow) or
+        ``"fill"`` (refill towards ``target_level`` at most at ``rate``).
+    rate : float
+        Maximum refill flow for ``"fill"`` [m³/s].
+    target_level : float
+        Level the refill aims for [-].
+    """
+
+    kind: str
+    rate: float = 0.0
+    target_level: float = 1.0
+
+    @property
+    def control_flow(self) -> float | None:
+        """Legacy ``ControlState.dV_tank_w_in_ctrl`` value for this plan."""
+        if self.kind == "match_outflow":
+            return None
+        return self.rate if self.kind == "fill" else 0.0
+
+    def expects_inflow(self, draw_requested: bool) -> bool:
+        """Whether this plan delivers a positive makeup flow in the step.
+
+        ``"fill"`` plans are only created when the level is below the target,
+        so they always deliver; ``"match_outflow"`` delivers when water is drawn.
+        """
+        return self.kind == "fill" or (self.kind == "match_outflow" and draw_requested)
+
+    def inflow(self, dV_out: float, level0: float, V_full: float, dt: float) -> float:
+        """Makeup flow [m³/s] for a given withdrawal.
+
+        Result: ``dV_out`` for ``match_outflow``; 0 for ``none``; for ``fill``
+        ``min(rate, (target − level0) V_full / dt + dV_out)``, so a refill
+        stops exactly at the target (partial refill within the step).
+        """
+        if self.kind == "match_outflow":
+            return dV_out
+        if self.kind == "fill":
+            missing = (self.target_level - level0) * V_full / dt + dV_out
+            return min(self.rate, max(0.0, missing))
+        return 0.0
+
+    def outflow_capacity(self, level0: float, level_min: float, V_full: float, dt: float) -> float:
+        """Largest withdrawal [m³/s] that keeps the end-of-step level at or above ``level_min``."""
+        if self.kind == "match_outflow":
+            return math.inf
+        avail = max(0.0, (level0 - level_min) * V_full / dt)
+        return avail + (self.rate if self.kind == "fill" else 0.0)
 
 
 def determine_tank_refill_flow(
-    dt: float,
-    tank_level: float,
-    dV_tank_w_out: float,
-    V_tank_full: float,
-    tank_always_full: bool,
-    prevent_simultaneous_flow: bool,
-    tank_level_lower_bound: float,
-    tank_level_upper_bound: float,
-    dV_tank_w_in_refill: float,
+    policy: RefillPolicy,
+    level0: float,
+    draw_requested: bool,
     is_refilling: bool,
-) -> tuple[float | None, bool]:
-    """Determine refill flow rate from current level and operational mode.
+) -> tuple[MakeupPlan, bool]:
+    """Decide the makeup plan of a step from the start-of-step level.
 
-    Pure tank-level management: all subsystem-specific flow
-    overrides (e.g. STC mains-preheat forced refill) are the
-    responsibility of the scenario class via
-    ``_run_subsystems`` / ``ctrl.dV_tank_w_in_ctrl``.
-
-    Parameters
-    ----------
-    dt : float
-        Time-step size [s].
-    tank_level : float
-        Current fractional tank level (0–1).
-    dV_tank_w_out : float
-        Current outflow rate [m³/s].
-    V_tank_full : float
-        Tank full volume [m³].
-    tank_always_full : bool
-        Whether the tank is forced to stay full.
-    prevent_simultaneous_flow : bool
-        Exclusive-flow mode flag.
-    tank_level_lower_bound : float
-        Level lower bound for refill trigger.
-    tank_level_upper_bound : float
-        Level upper bound for refill cut-off.
-    dV_tank_w_in_refill : float
-        Refill flow rate [m³/s].
-    is_refilling : bool
-        Whether we are currently in a refill cycle.
-
-    Returns
-    -------
-    tuple[float | None, bool]
-        ``(dV_tank_w_in, is_refilling)``.
-        ``None`` means always-full sentinel (no PSF).
+    Preconditions: ``policy`` is valid; ``level0`` is the start-of-step level.
+    Result: ``(plan, is_refilling)`` where ``is_refilling`` is the level-band
+    hysteresis state after the start-of-step check (it is cleared after the
+    solve by :func:`update_refill_state`).  No side effects.
     """
-    lv: float = tank_level
-    if not tank_always_full or (tank_always_full and prevent_simultaneous_flow):
-        lv = max(
-            0.0,
-            tank_level - (dV_tank_w_out * dt) / V_tank_full,
-        )
+    if policy.tank_always_full and not policy.prevent_simultaneous_flow:
+        return MakeupPlan("match_outflow"), False
+    rate = float(policy.dV_refill or 0.0)
+    if policy.tank_always_full:
+        if draw_requested or level0 >= 1.0 - LEVEL_TOL:
+            return MakeupPlan("none"), False
+        return MakeupPlan("fill", rate, 1.0), True
+    if not is_refilling and level0 < policy.level_lower - LEVEL_TOL:
+        is_refilling = True
+    if is_refilling and level0 >= policy.level_upper - LEVEL_TOL:
+        is_refilling = False
+    if not is_refilling or (policy.prevent_simultaneous_flow and draw_requested):
+        return MakeupPlan("none"), is_refilling
+    return MakeupPlan("fill", rate, policy.level_upper), is_refilling
 
-    dV_tank_w_in: float = 0.0
 
-    if tank_always_full and prevent_simultaneous_flow:
-        if dV_tank_w_out > 0:
-            is_refilling = False
-        elif lv < 1.0:
-            req: float = (1.0 - lv) * V_tank_full
-            if dV_tank_w_in_refill * dt <= req:
-                dV_tank_w_in = dV_tank_w_in_refill
-    elif tank_always_full:
-        return None, is_refilling  # sentinel
+def update_refill_state(policy: RefillPolicy, level_end: float, is_refilling: bool) -> bool:
+    """Clear the refill hysteresis once the end-of-step level reaches the target."""
+    if policy.tank_always_full:
+        return False
+    return is_refilling and level_end < policy.level_upper - LEVEL_TOL
+
+
+# ------------------------------------------------------------------
+# Per-step solve
+# ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TankStepInputs:
+    """Everything the per-step tank solve needs, fixed during the solve.
+
+    Temperatures are absolute [K], flows [m³/s], ``dt`` [s].  ``sub_states``
+    maps subsystem names to the dicts their ``step`` returned.
+    """
+
+    tank: TankProperties
+    T_start_K: float
+    level_start: float
+    dt: float
+    plan: MakeupPlan
+    dV_mix_req: float
+    T_sup_K: float
+    T_makeup_K: float
+    T_mix_target_K: float
+    T_amb_K: float
+    sub_states: dict
+
+
+@dataclass(frozen=True)
+class TankStepState:
+    """One consistent tank state: every flow and temperature at the same ``T_end_K``.
+
+    ``r_energy`` [J] and ``r_mass`` [m³] are the unscaled residuals of the
+    backward-Euler energy and mass balances (zero for an accepted step).
+    ``Q_sub``/``E_sub`` map subsystem names to their heat and electricity [W].
+    """
+
+    T_start_K: float
+    level_start: float
+    T_end_K: float
+    level_end: float
+    dt: float
+    alp: float
+    dV_mix_req: float
+    dV_mix_served: float
+    dV_mix_unmet: float
+    dV_tank_out: float
+    dV_tank_in: float
+    dV_mix_cold: float
+    T_sup_K: float
+    T_in_K: float
+    T_mix_K: float
+    T_amb_K: float
+    Q_source: float
+    Q_sub: dict
+    E_sub: dict
+    Q_loss: float
+    Q_unmet: float
+    r_energy: float
+    r_mass: float
+
+    def solved(self) -> dict:
+        """Solved values handed to subsystems before ``assemble_results``."""
+        return {
+            "T_tank_K": self.T_end_K,
+            "dV_tank_w_in": self.dV_tank_in,
+            "dV_tank_w_out": self.dV_tank_out,
+            "T_tank_w_in_K": self.T_in_K,
+        }
+
+
+def valve_hot_fraction(T_hot_K: float, T_cold_K: float, T_target_K: float) -> float:
+    """Hot-water fraction of an ideal three-way valve, clipped to [0, 1].
+
+    A hot source at or below the cold supply delivers hot water only (fraction 1).
+    """
+    den = T_hot_K - T_cold_K
+    if den <= 1e-9:
+        return 1.0
+    return min(1.0, max(0.0, (T_target_K - T_cold_K) / den))
+
+
+def _evaluate(value: Any, T_K: float, dV_in: float) -> float:
+    """Evaluate a subsystem coupling term that is a number or ``f(T_tank_K, dV_in)``."""
+    out = value(T_K, dV_in) if callable(value) else value
+    return float(out)
+
+
+def tank_mass_energy_residual(T_end_K: float, inputs: TankStepInputs, Q_source: float) -> TankStepState:
+    """Evaluate the tank step at a candidate end temperature.
+
+    Preconditions: ``T_end_K > 0``; ``inputs`` describe a valid start state.
+    Result: a :class:`TankStepState` whose flows, level, valve state, makeup
+    inlet temperature and subsystem heat are all evaluated at ``T_end_K``,
+    together with the unscaled energy and mass residuals.  Withdrawal is
+    limited so that the end level never falls below ``tank.level_min``.
+    No side effects (subsystem callables must be pure).
+    """
+    tank = inputs.tank
+    dt = inputs.dt
+    D = inputs.dV_mix_req
+    alp = valve_hot_fraction(T_end_K, inputs.T_sup_K, inputs.T_mix_target_K)
+    want_out = alp * D
+    cap = inputs.plan.outflow_capacity(inputs.level_start, tank.level_min, tank.V_full, dt)
+    limited = want_out > cap
+    dV_out = cap if limited else want_out
+    dV_in = inputs.plan.inflow(dV_out, inputs.level_start, tank.V_full, dt)
+    level_end = inputs.level_start + (dV_in - dV_out) * dt / tank.V_full
+
+    served = (dV_out / alp if alp > 0 else D) if limited else D
+    cold = served - dV_out
+    if served > 0:
+        T_mix = T_end_K if alp >= 1.0 else alp * T_end_K + (1.0 - alp) * inputs.T_sup_K
+        delivered = served * (T_mix - inputs.T_sup_K)
     else:
-        lo: float = tank_level_lower_bound
-        hi: float = tank_level_upper_bound
-        if not is_refilling and lv < lo - 1e-6:
-            is_refilling = True
-        if is_refilling:
-            req = (hi - lv) * V_tank_full
-            if dV_tank_w_in_refill * dt <= req:
-                dV_tank_w_in = dV_tank_w_in_refill
-            chk: float = lv + dV_tank_w_in * dt / V_tank_full
-            if chk >= hi - 1e-6:
-                is_refilling = False
+        T_mix = math.nan
+        delivered = 0.0
+    Q_unmet = max(0.0, RHO_C_W * (D * (inputs.T_mix_target_K - inputs.T_sup_K) - delivered))
 
-    return dV_tank_w_in, is_refilling
-
-
-def tank_mass_energy_residual(
-    x: list[float],
-    ctx: StepContext,
-    ctrl: ControlState,
-    dt: float,
-    T_tank_w_in_K: float,
-    T_sup_w_K: float,
-    T_mix_w_out_K: float,
-    C_tank: float,
-    UA_tank: float,
-    V_tank_full: float,
-    subsystems: dict[str, Subsystem],
-    sub_states: dict[str, dict],
-) -> list[float]:
-    """Energy and mass balance residuals at T^{n+1}.
-
-    The 3-way mixing valve ratio α(T) makes the outflow a
-    nonlinear function of T^{n+1}, requiring ``fsolve``.
-
-    Subsystem energy contributions and tank-inlet temperature
-    overrides are read from ``sub_states``.
-
-    Parameters
-    ----------
-    x : list[float]
-        ``[T_next_K, level_next]``.
-    ctx : StepContext
-        Current-step immutable context.
-    ctrl : ControlState
-        Current-step HP control decisions.
-    dt : float
-        Time-step size [s].
-    T_tank_w_in_K : float
-        Mains water inlet temperature [K].
-    T_sup_w_K : float
-        Mains water supply temperature [K] (for mixing valve).
-    T_mix_w_out_K : float
-        Target mixing-valve outlet temperature [K].
-    C_tank : float
-        Tank thermal capacitance [J/K].
-    UA_tank : float
-        Tank overall heat-loss coefficient [W/K].
-    V_tank_full : float
-        Tank full volume [m³].
-    subsystems : dict[str, Subsystem]
-        Registered subsystem instances.
-    sub_states : dict[str, dict]
-        Per-subsystem state dicts from ``step()``.
-
-    Returns
-    -------
-    list[float]
-        ``[r_energy, r_mass]``.
-    """
-    T_next: float = x[0]
-    level_next: float = x[1]
-
-    den: float = max(1e-6, T_next - T_sup_w_K)
-    alp: float = min(
-        1.0,
-        max(0.0, (T_mix_w_out_K - T_sup_w_K) / den),
-    )
-    dV_tank_w_out: float = alp * ctx.dV_mix_w_out
-    dV_tank_w_in: float = dV_tank_w_out if ctrl.dV_tank_w_in_ctrl is None else ctrl.dV_tank_w_in_ctrl
-
-    r_mass: float = level_next - ctx.tank_level - (dV_tank_w_in - dV_tank_w_out) * dt / V_tank_full
-
-    C_curr: float = C_tank * max(0.001, ctx.tank_level)
-    C_next: float = C_tank * max(0.001, level_next)
-    Q_loss: float = UA_tank * (T_next - ctx.T0_K)
-
-    # Effective tank inlet temperature
-    # (subsystems may override, e.g. mains preheat)
-    T_in_eff: float = T_tank_w_in_K
-    for s in sub_states.values():
-        override: float | None = s.get(
-            "T_tank_w_in_override_K",
-        )
+    T_in = inputs.T_makeup_K
+    Q_sub: dict[str, float] = {}
+    E_sub: dict[str, float] = {}
+    for name, s in inputs.sub_states.items():
+        override = s.get("T_tank_w_in_override_K")
         if override is not None:
-            T_in_eff = override
+            T_in = _evaluate(override, T_end_K, dV_in)
+        Q_sub[name] = _evaluate(s.get("Q_contribution", 0.0), T_end_K, dV_in)
+        E_sub[name] = float(s.get("E_subsystem", 0.0))
+
+    Q_loss = tank.UA * (T_end_K - inputs.T_amb_K)
+    heat = Q_source + sum(Q_sub.values()) + RHO_C_W * (dV_in * T_in - dV_out * T_end_K) - Q_loss
+    r_energy = (
+        tank.heat_capacity(level_end) * T_end_K - tank.heat_capacity(inputs.level_start) * inputs.T_start_K - dt * heat
+    )
+    r_mass = (level_end - inputs.level_start) * tank.V_full - (dV_in - dV_out) * dt
+    return TankStepState(
+        T_start_K=inputs.T_start_K,
+        level_start=inputs.level_start,
+        T_end_K=T_end_K,
+        level_end=level_end,
+        dt=dt,
+        alp=alp,
+        dV_mix_req=D,
+        dV_mix_served=served,
+        dV_mix_unmet=D - served,
+        dV_tank_out=dV_out,
+        dV_tank_in=dV_in,
+        dV_mix_cold=cold,
+        T_sup_K=inputs.T_sup_K,
+        T_in_K=T_in,
+        T_mix_K=T_mix,
+        T_amb_K=inputs.T_amb_K,
+        Q_source=Q_source,
+        Q_sub=Q_sub,
+        E_sub=E_sub,
+        Q_loss=Q_loss,
+        Q_unmet=Q_unmet,
+        r_energy=r_energy,
+        r_mass=r_mass,
+    )
+
+
+def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepState:
+    """Solve the step for a fixed heat-source rate and verify the accepted state.
+
+    Brackets the energy residual (expanding until it changes sign), finds the
+    root with Brent's method and then re-checks the *unscaled* residuals and
+    the physical level bounds.
+
+    Raises
+    ------
+    RuntimeError
+        If no bracket is found, the root finder reports non-convergence, the
+        energy or mass residual exceeds its tolerance, or the level leaves
+        ``[level_min, 1]``.
+    """
+
+    def f(T: float) -> float:
+        return tank_mass_energy_residual(T, inputs, Q_source).r_energy
+
+    temps = [inputs.T_start_K, inputs.T_amb_K, inputs.T_makeup_K, inputs.T_sup_K]
+    lo, hi = min(temps) - 1.0, max(temps) + 1.0
+    lo = max(lo, 1.0)
+    for _ in range(80):
+        if f(hi) > 0:
             break
+        hi += max(10.0, hi - lo)
+    else:
+        raise RuntimeError("tank solver could not bracket the end temperature from above")
+    for _ in range(80):
+        if f(lo) < 0:
+            break
+        if lo <= 1.0:
+            raise RuntimeError("tank solver could not bracket the end temperature from below")
+        lo = max(1.0, lo - max(10.0, hi - lo))
+    else:
+        raise RuntimeError("tank solver could not bracket the end temperature from below")
 
-    Q_flow_net: float = c_w * rho_w * (dV_tank_w_in * T_in_eff - dV_tank_w_out * T_next)
+    T_end, info = brentq(f, lo, hi, xtol=1e-9, maxiter=200, full_output=True)
+    if not getattr(info, "converged", False):
+        raise RuntimeError(f"tank solver did not converge: {info}")
+    state = tank_mass_energy_residual(float(T_end), inputs, Q_source)
+    tank = inputs.tank
+    tol_e = 1e-9 * tank.heat_capacity(inputs.level_start) * inputs.T_start_K + 1e-6
+    if not abs(state.r_energy) <= tol_e:
+        raise RuntimeError(
+            f"tank energy residual {state.r_energy:.3e} J exceeds {tol_e:.3e} J at T = {state.T_end_K:.6f} K"
+        )
+    if not abs(state.r_mass) <= 1e-12 * max(1.0, tank.V_full):
+        raise RuntimeError(f"tank mass residual {state.r_mass:.3e} m3 exceeds tolerance")
+    if not (tank.level_min - 1e-12 <= state.level_end <= 1.0 + 1e-12):
+        raise RuntimeError(f"tank level {state.level_end:.12f} left [{tank.level_min}, 1]")
+    return state
 
-    # Subsystem energy contributions
-    # (e.g. STC tank-circuit heat gain, pump heat)
-    Q_sub_total: float = 0.0
-    E_sub_total: float = 0.0
+
+def solve_tank_step(inputs: TankStepInputs, Q_source: float, T_cutoff_K: float | None = None) -> TankStepState:
+    """Solve one tank step, with an optional in-step thermostat cutoff.
+
+    Preconditions: as for :func:`tank_mass_energy_residual`; ``Q_source >= 0``.
+    Result: the accepted :class:`TankStepState`.  When ``T_cutoff_K`` is given
+    and the full source rate would end the step above it, the source is
+    reduced to the step-average rate that ends exactly at ``T_cutoff_K``
+    (the thermostat switching off within the step); ``state.Q_source`` holds
+    the delivered rate.
+
+    Raises
+    ------
+    RuntimeError
+        Propagated from the solve when a step cannot be accepted.
+    """
+    state = _solve_fixed_source(inputs, Q_source)
+    if T_cutoff_K is not None and Q_source > 0 and state.T_end_K > T_cutoff_K:
+        # The residual is linear in Q_source: r(T, Q) = r(T, 0) − dt·Q.
+        r0 = tank_mass_energy_residual(T_cutoff_K, inputs, 0.0).r_energy
+        Q_needed = min(Q_source, max(0.0, r0 / inputs.dt))
+        state = _solve_fixed_source(inputs, Q_needed)
+    return state
+
+
+# ------------------------------------------------------------------
+# Exergy helpers
+# ------------------------------------------------------------------
+
+
+def flow_exergy(G: Any, T_K: Any, T0_K: Any) -> Any:
+    """Thermal flow exergy ``G [(T − T0) − T0 ln(T/T0)]`` [W] for capacity rate ``G`` [W/K].
+
+    Rows with zero flow return 0 even when ``T_K`` is NaN (no stream).
+    """
+    G_arr = np.asarray(G, dtype=float)
+    T0_arr = np.asarray(T0_K, dtype=float)
+    T_arr = np.where(G_arr > 0, np.asarray(T_K, dtype=float), T0_arr)
+    out = G_arr * ((T_arr - T0_arr) - T0_arr * np.log(T_arr / T0_arr))
+    if isinstance(G, pd.Series):
+        return pd.Series(out, index=G.index)
+    if isinstance(T_K, pd.Series):
+        return pd.Series(out, index=T_K.index)
+    return out
+
+
+def specific_exergy(T_K: Any, T0_K: Any) -> Any:
+    """Specific thermal exergy per unit heat capacity ``T − T0 − T0 ln(T/T0)`` [K]."""
+    return (T_K - T0_K) - T0_K * np.log(T_K / T0_K)
+
+
+def tank_core_exergy(df: pd.DataFrame, tank_wall_C: float, V_full: float) -> pd.DataFrame:
+    """Add tank and valve exergy columns computed from the reported row states.
+
+    Preconditions: ``df`` holds the core columns written by
+    :class:`StorageTankModel` (start/end states, flows, temperatures, ``dt``).
+    Result: ``df`` (modified in place and returned) with ``X_tank_w_in``,
+    ``X_tank_w_out``, ``X_mix_sup_w_in``, ``X_mix_w_out``, ``X_tank_loss``,
+    ``Xst_tank`` (exact inventory difference), ``Xc_mix`` and the service
+    heat ``Q_tank_w_out`` (relative to the mains) [W].
+    """
+    T0 = cu.C2K(df["T0 [°C]"])
+    T1 = cu.C2K(df["T_tank_w [°C]"])
+    Ts = cu.C2K(df["T_tank_w_start [°C]"])
+    T_sup = cu.C2K(df["T_sup_w [°C]"])
+    T_mix = cu.C2K(df["T_mix_w_out [°C]"])
+    G_in = RHO_C_W * df["dV_tank_w_in [m3/s]"]
+    G_out = RHO_C_W * df["dV_tank_w_out [m3/s]"]
+    G_cold = RHO_C_W * df["dV_mix_sup_w_in [m3/s]"]
+    G_mix = RHO_C_W * df["dV_mix_w_out [m3/s]"]
+
+    df["X_tank_w_in [W]"] = flow_exergy(G_in, cu.C2K(df["T_tank_w_in [°C]"]), T0)
+    df["X_tank_w_out [W]"] = flow_exergy(G_out, T1, T0)
+    df["X_mix_sup_w_in [W]"] = flow_exergy(G_cold, T_sup, T0)
+    df["X_mix_w_out [W]"] = flow_exergy(G_mix, T_mix, T0)
+    df["Q_tank_w_out [W]"] = (G_mix * (T_mix - T_sup)).where(G_mix > 0, 0.0)
+    df["X_tank_loss [W]"] = df["Q_tank_loss [W]"] * (1.0 - T0 / T1)
+
+    C1 = tank_wall_C + RHO_C_W * V_full * df["tank_level [-]"]
+    C0 = tank_wall_C + RHO_C_W * V_full * df["tank_level_start [-]"]
+    df["Xst_tank [W]"] = (C1 * specific_exergy(T1, T0) - C0 * specific_exergy(Ts, T0)) / df["dt [s]"]
+    df["Xc_mix [W]"] = df["X_tank_w_out [W]"] + df["X_mix_sup_w_in [W]"] - df["X_mix_w_out [W]"]
+    return df
+
+
+def aggregate_subsystem_exergy(
+    df: pd.DataFrame, subsystems: dict, T0_K: pd.Series
+) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """Merge subsystem exergy columns into ``df`` and sum their ledger contributions.
+
+    Result: ``(X_tot_add, X_in_tank_add, X_out_tank_add)`` as Series [W].
+    Effects: subsystem columns are written into ``df``.
+
+    Raises
+    ------
+    ValueError
+        If a subsystem without its own exergy model reports heat different from
+        its electricity (the default in-tank electrical-load rule cannot apply).
+    """
+    zero = pd.Series(0.0, index=df.index)
+    tot, xin, xout = zero.copy(), zero.copy(), zero.copy()
     for name, sub in subsystems.items():
-        ss: dict = sub_states.get(name, {})
-        Q_sub_total += ss.get("Q_contribution", 0.0)
-        E_sub_total += ss.get("E_subsystem", 0.0)
+        ex = sub.calc_exergy(df, T0_K) if hasattr(sub, "calc_exergy") else None
+        if ex is None:
+            E = df[f"E_sub_{name} [W]"]
+            Q = df[f"Q_sub_{name} [W]"]
+            if not np.allclose(Q.to_numpy(), E.to_numpy(), rtol=1e-12, atol=1e-9):
+                raise ValueError(
+                    f"subsystem {name!r} delivers heat different from its electricity; it must implement calc_exergy"
+                )
+            tot = tot + E
+            xin = xin + E
+            continue
+        for col, s in ex.columns.items():
+            df[col] = s
+        tot = tot + ex.X_tot_add
+        xin = xin + ex.X_in_tank_add
+        xout = xout + ex.X_out_tank_add
+    return tot, xin, xout
 
-    Q_total: float = ctrl.Q_heat_source + E_sub_total + Q_sub_total + Q_flow_net
-    r_energy: float = C_next * T_next - C_curr * ctx.T_tank_w_K - dt * (Q_total - Q_loss)
 
-    # Scale to prevent fsolve Jacobian singularity (r_energy is O(1e5) while r_mass is O(1))
-    r_energy_scaled = r_energy / C_tank
+ELECTRICITY_COLUMNS: tuple[str, ...] = ("E_heater [W]", "E_uv [W]", "E_stc_pump [W]")
+"""Electricity columns whose exergy equals their energy (allowlist; fuel columns excluded)."""
 
-    return [r_energy_scaled, r_mass]
+
+def electricity_to_exergy(df: pd.DataFrame) -> pd.DataFrame:
+    """Copy each allow-listed electricity column ``E_x [W]`` to ``X_x [W]`` (in place).
+
+    Fuel columns such as ``E_NG [W]`` are deliberately not converted: their
+    chemical exergy is not equal to their energy.
+    """
+    for col in ELECTRICITY_COLUMNS:
+        if col in df.columns:
+            df["X_" + col[2:]] = df[col]
+    return df
+
+
+# ------------------------------------------------------------------
+# Solar thermal collector adapters (TMHP SolarThermalCollector)
+# ------------------------------------------------------------------
+
+STC_MODES: tuple[str, ...] = ("tank_circuit", "mains_preheat")
+
+
+def is_solar_collector(obj: object) -> bool:
+    """Whether ``obj`` offers the TMHP ``SolarThermalCollector`` interface used here."""
+    return all(hasattr(obj, a) for a in ("calc_performance", "is_preheat_on", "E_stc_pump", "dV_stc_w"))
+
+
+class _SolarCollectorAdapter:
+    """Common parts of the two collector placements (see subclasses)."""
+
+    mode: str = ""
+
+    def __init__(self, collector: Any, schedule: Sequence[tuple[float, float]] | None = None) -> None:
+        """Wrap ``collector``; ``schedule`` (hour windows) overrides its own preheat window.
+
+        Raises
+        ------
+        TypeError
+            If ``collector`` lacks the collector interface.
+        """
+        if not is_solar_collector(collector):
+            raise TypeError(f"stc must be a SolarThermalCollector, got {type(collector)!r}")
+        self.collector = collector
+        self.schedule = list(schedule) if schedule is not None else None
+
+    def _window(self, hour_of_day: float) -> bool:
+        """Whether the pump may run at ``hour_of_day``."""
+        if self.schedule is not None:
+            return check_hp_schedule_active(hour_of_day, self.schedule)
+        return bool(self.collector.is_preheat_on(hour_of_day))
+
+    def _gains(self, ctx: StepContext, T_in_K: float, dV: float) -> bool:
+        """Whether the collector absorbs sunlight and would warm water entering at ``T_in_K``."""
+        perf = self.collector.calc_performance(ctx.I_DN, ctx.I_dH, T_in_K, ctx.T0_K, dV_stc=dV, is_active=True)
+        return perf["Q_sol_stc"] > 0 and perf["T_stc_w_out_K"] > T_in_K
+
+    def _performance(self, ctx: StepContext, T_in_K: float, dV: float) -> dict:
+        """Collector performance for an active pump."""
+        return self.collector.calc_performance(ctx.I_DN, ctx.I_dH, T_in_K, ctx.T0_K, dV_stc=dV, is_active=True)
+
+    def _columns(self, ctx: StepContext, active: bool, perf: dict | None, dV: float, T_in_K: float) -> dict:
+        """Result columns for one step; an idle collector reports zero heat and flow."""
+        cols = {
+            "stc_active [-]": active,
+            "I_DN_stc [W/m2]": ctx.I_DN,
+            "I_dH_stc [W/m2]": ctx.I_dH,
+            "I_sol_stc [W/m2]": ctx.I_DN + ctx.I_dH,
+        }
+        if not active or perf is None:
+            cols.update(
+                {
+                    "Q_sol_stc [W]": 0.0,
+                    "S_sol_stc [W/K]": 0.0,
+                    "X_sol_stc [W]": 0.0,
+                    "Q_stc_w_in [W]": 0.0,
+                    "Q_stc_w_out [W]": 0.0,
+                    "Q_stc_pump_w_out [W]": 0.0,
+                    "Q_l_stc [W]": 0.0,
+                    "dV_stc [m3/s]": 0.0,
+                    "T_stc_w_in [°C]": math.nan,
+                    "T_stc_w_out [°C]": math.nan,
+                    "T_stc_pump_w_out [°C]": math.nan,
+                    "T_stc [°C]": math.nan,
+                    "E_stc_pump [W]": 0.0,
+                }
+            )
+            return cols
+        cols.update(
+            {
+                "Q_sol_stc [W]": perf["Q_sol_stc"],
+                "S_sol_stc [W/K]": perf["S_sol_stc"],
+                "X_sol_stc [W]": perf["X_sol_stc"],
+                "Q_stc_w_in [W]": perf["Q_stc_w_in"],
+                "Q_stc_w_out [W]": perf["Q_stc_w_out"],
+                "Q_stc_pump_w_out [W]": perf["Q_stc_pump_w_out"],
+                "Q_l_stc [W]": perf["Q_l_stc"],
+                "dV_stc [m3/s]": dV,
+                "T_stc_w_in [°C]": cu.K2C(T_in_K),
+                "T_stc_w_out [°C]": cu.K2C(perf["T_stc_w_out_K"]),
+                "T_stc_pump_w_out [°C]": cu.K2C(perf["T_stc_pump_w_out_K"]),
+                "T_stc [°C]": cu.K2C(perf["T_stc_K"]),
+                "E_stc_pump [W]": float(self.collector.E_stc_pump),
+            }
+        )
+        return cols
+
+    def _exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> dict:
+        """Collector exergy columns from the reported collector states."""
+        G = RHO_C_W * df["dV_stc [m3/s]"]
+        E_pump = df["E_stc_pump [W]"]
+        T_stc = cu.C2K(df["T_stc [°C]"])
+        cols = {
+            "X_stc_w_in [W]": flow_exergy(G, cu.C2K(df["T_stc_w_in [°C]"]), T0_K),
+            "X_stc_w_out [W]": flow_exergy(G, cu.C2K(df["T_stc_w_out [°C]"]), T0_K),
+            "X_stc_pump_w_out [W]": flow_exergy(G, cu.C2K(df["T_stc_pump_w_out [°C]"]), T0_K),
+            "X_stc_pump [W]": E_pump,
+            "X_l_stc [W]": (df["Q_l_stc [W]"] * (1.0 - T0_K / T_stc)).where(G > 0, 0.0),
+        }
+        cols["Xc_stc [W]"] = (
+            df["X_sol_stc [W]"] + cols["X_stc_w_in [W]"] + E_pump - cols["X_stc_pump_w_out [W]"] - cols["X_l_stc [W]"]
+        )
+        return cols
+
+
+class SolarCollectorTankLoop(_SolarCollectorAdapter):
+    """Collector in a loop on the tank (``stc_mode="tank_circuit"``).
+
+    The pump draws tank water at the solved tank temperature at the
+    collector's loop flow ``dV_stc_w`` and returns it after the collector and
+    the pump.  The pump runs when the window is open, the sun shines and the
+    collector would warm water at the start-of-step tank temperature.
+    Heat to the tank ``G (T_return − T_tank) = G (T_out − T_tank) + E_pump`` is
+    evaluated at the end-of-step temperature.
+    """
+
+    mode = "tank_circuit"
+
+    def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
+        """Decide the pump state and return the coupling terms (see :class:`Subsystem`)."""
+        dV = float(self.collector.dV_stc_w)
+        active = self._window(ctx.hour_of_day) and self._gains(ctx, ctx.T_tank_w_K, dV)
+        if not active:
+            return {"stc_active": False, "Q_contribution": 0.0, "E_subsystem": 0.0, "T_tank_w_in_override_K": None}
+        G = RHO_C_W * dV
+
+        def heat(T_tank_K: float, _dV_in: float) -> float:
+            perf = self._performance(ctx, T_tank_K, dV)
+            return G * (perf["T_stc_pump_w_out_K"] - T_tank_K)
+
+        return {
+            "stc_active": True,
+            "Q_contribution": heat,
+            "E_subsystem": float(self.collector.E_stc_pump),
+            "T_tank_w_in_override_K": None,
+        }
+
+    def assemble_results(self, ctx: StepContext, ctrl: ControlState, step_state: dict, T_solved_K: float) -> dict:
+        """Collector columns at the solved tank temperature."""
+        dV = float(self.collector.dV_stc_w)
+        active = bool(step_state.get("stc_active", False))
+        perf = self._performance(ctx, T_solved_K, dV) if active else None
+        return self._columns(ctx, active, perf, dV, T_solved_K)
+
+    def calc_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> SubsystemExergy:
+        """Collector destruction; the loop flows cross the tank boundary."""
+        cols = self._exergy(df, T0_K)
+        return SubsystemExergy(
+            columns=cols,
+            X_tot_add=df["E_stc_pump [W]"],
+            X_in_tank_add=cols["X_stc_pump_w_out [W]"],
+            X_out_tank_add=cols["X_stc_w_in [W]"],
+        )
+
+
+class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
+    """Collector on the mains makeup line (``stc_mode="mains_preheat"``).
+
+    The collector carries exactly the tank makeup flow of the step; its
+    post-pump outlet is the tank inlet.  The pump runs when makeup flows, the
+    window is open, the sun shines and the collector would warm mains water.
+    """
+
+    mode = "mains_preheat"
+
+    def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
+        """Decide the pump state and return the inlet-temperature coupling (see :class:`Subsystem`)."""
+        plan = ctrl.makeup_plan
+        expects = plan is not None and plan.expects_inflow(ctx.dV_mix_w_out > 0)
+        dV_probe = float(self.collector.dV_stc_w)
+        active = expects and self._window(ctx.hour_of_day) and self._gains(ctx, T_tank_w_in_K, dV_probe)
+        if not active:
+            return {"stc_active": False, "Q_contribution": 0.0, "E_subsystem": 0.0, "T_tank_w_in_override_K": None}
+
+        def inlet(_T_tank_K: float, dV_in: float) -> float:
+            if dV_in <= 0:
+                raise RuntimeError("preheat collector active without makeup flow")
+            return self._performance(ctx, T_tank_w_in_K, dV_in)["T_stc_pump_w_out_K"]
+
+        return {
+            "stc_active": True,
+            "Q_contribution": 0.0,
+            "E_subsystem": float(self.collector.E_stc_pump),
+            "T_tank_w_in_override_K": inlet,
+            "T_mains_K": T_tank_w_in_K,
+        }
+
+    def assemble_results(self, ctx: StepContext, ctrl: ControlState, step_state: dict, T_solved_K: float) -> dict:
+        """Collector columns at the solved makeup flow."""
+        active = bool(step_state.get("stc_active", False))
+        if not active:
+            return self._columns(ctx, False, None, 0.0, math.nan)
+        dV = float(step_state["solved"]["dV_tank_w_in"])
+        T_mains = float(step_state["T_mains_K"])
+        return self._columns(ctx, True, self._performance(ctx, T_mains, dV), dV, T_mains)
+
+    def calc_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> SubsystemExergy:
+        """Collector destruction; the tank sees the preheated makeup as its inlet."""
+        return SubsystemExergy(columns=self._exergy(df, T0_K), X_tot_add=df["E_stc_pump [W]"])
+
+
+def make_solar_subsystem(
+    collector: Any, mode: str, schedule: Sequence[tuple[float, float]] | None = None
+) -> SolarCollectorTankLoop | SolarCollectorMainsPreheat:
+    """Wrap a TMHP collector for the given placement.
+
+    Raises
+    ------
+    ValueError
+        If ``mode`` is not one of :data:`STC_MODES`.
+    TypeError
+        If ``collector`` lacks the collector interface.
+    """
+    if mode == "tank_circuit":
+        return SolarCollectorTankLoop(collector, schedule)
+    if mode == "mains_preheat":
+        return SolarCollectorMainsPreheat(collector, schedule)
+    raise ValueError(f"stc_mode must be one of {STC_MODES}, got {mode!r}")
+
+
+def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit") -> Any:
+    """Return ``sub`` ready for the coupling contract.
+
+    A raw collector is wrapped for ``stc_mode``; objects with a ``step``
+    method are used as they are.
+
+    Raises
+    ------
+    TypeError
+        If ``sub`` implements neither interface.
+    ValueError
+        For an unsupported ``stc_mode`` of a raw collector.
+    """
+    if hasattr(sub, "step"):
+        return sub
+    if is_solar_collector(sub):
+        return make_solar_subsystem(sub, stc_mode)
+    raise TypeError(f"subsystem {sub!r} does not implement step()")
+
+
+# ------------------------------------------------------------------
+# Time-stepping driver
+# ------------------------------------------------------------------
+
+
+def _schedule(values: Any, n: int, name: str, default: float | None = None) -> np.ndarray:
+    """Return a per-step float array of length ``n``.
+
+    ``None`` gives ``default`` everywhere (or raises when there is no default).
+
+    Raises
+    ------
+    ValueError
+        If the schedule length differs from the number of steps.
+    """
+    if values is None:
+        if default is None:
+            raise ValueError(f"{name} is required")
+        return np.full(n, float(default))
+    arr = np.asarray(values, dtype=float).reshape(-1)
+    if arr.size != n:
+        raise ValueError(f"{name} length ({arr.size}) != number of time steps ({n})")
+    return arr
+
+
+class StorageTankModel:
+    """Time-stepping driver shared by the dynamic tank models.
+
+    Subclasses set, in ``__init__``: ``V_tank_full`` [m³], ``C_tank_wall``
+    [J/K], ``UA_tank`` [W/K], ``tank_level_min``, ``tank_always_full``,
+    ``prevent_simultaneous_flow``, ``dV_tank_w_in_refill``,
+    ``tank_level_lower_bound``, ``tank_level_upper_bound``, ``T_mix_w_out_K``,
+    ``dV_mix_w_out_max`` and ``_subsystems``; and implement
+    :meth:`_control`, :meth:`_source_columns` and :meth:`_mains_K`.
+
+    Each result row is built from one accepted :class:`TankStepState`; every
+    registered subsystem's ``step`` and ``assemble_results`` run exactly once
+    per step.
+    """
+
+    _progress_desc: str = "Tank simulating"
+
+    # -- configuration -----------------------------------------------------
+
+    @property
+    def C_tank(self) -> float:
+        """Total heat capacity of the full tank ``C_wall + ρ c V_full`` [J/K]."""
+        return self.C_tank_wall + RHO_C_W * self.V_tank_full
+
+    def tank_properties(self) -> TankProperties:
+        """Current tank description (validated)."""
+        return TankProperties(self.V_tank_full, self.C_tank_wall, self.UA_tank, self.tank_level_min)
+
+    def refill_policy(self) -> RefillPolicy:
+        """Current makeup policy (validated; raises ValueError when inconsistent)."""
+        return RefillPolicy(
+            tank_always_full=self.tank_always_full,
+            prevent_simultaneous_flow=self.prevent_simultaneous_flow,
+            dV_refill=self.dV_tank_w_in_refill,
+            level_lower=self.tank_level_lower_bound,
+            level_upper=self.tank_level_upper_bound,
+        )
+
+    # -- hooks --------------------------------------------------------------
+
+    def _control(self, ctx: StepContext, is_on_prev: bool) -> tuple[bool, float, float | None]:
+        """Return ``(is_on, Q_capacity [W], T_cutoff_K)`` for the step (subclass hook)."""
+        raise NotImplementedError
+
+    def _source_columns(self, ctx: StepContext, is_on: bool, Q_delivered: float) -> dict:
+        """Heat-source result columns, including ``E_tot [W]`` of the source (subclass hook)."""
+        raise NotImplementedError
+
+    def _mains_K(self) -> tuple[float, float]:
+        """Default ``(T_supply_K, T_makeup_K)`` when no supply schedule is given (subclass hook)."""
+        raise NotImplementedError
+
+    def _augment_results(self, row: dict, ctx: StepContext, state: TankStepState) -> dict:
+        """Post-solve hook for model-level columns (e.g. electricity routing)."""
+        return row
+
+    def _reset_run_state(self) -> None:
+        """Reset run-local state of the model and its devices before a run."""
+
+    # -- driver -------------------------------------------------------------
+
+    def _simulate(
+        self,
+        simulation_period_sec: float,
+        dt_s: float,
+        T_tank_w_init_C: float,
+        dhw_usage_schedule: Any,
+        T0_schedule: Any,
+        I_DN_schedule: Any = None,
+        I_dH_schedule: Any = None,
+        T_sup_w_schedule: Any = None,
+        tank_level_init: float = 1.0,
+    ) -> pd.DataFrame:
+        """Integrate the tank over the simulation period.
+
+        Preconditions: ``dt_s > 0`` divides ``simulation_period_sec``; every
+        schedule has one value per step; ``dhw_usage_schedule`` lists
+        ``(start "HH:MM", end "HH:MM", fraction)`` entries applied every day;
+        ``tank_level_init`` lies in ``[tank_level_min, 1]`` (exactly 1 for an
+        always-full tank with simultaneous makeup).
+        Result: a raw result DataFrame (one row per step) before exergy
+        post-processing.
+        Effects: sets ``self.time``, ``self.dt`` and ``self.w_use_frac``;
+        resets run-local state first, so repeated runs give identical results.
+
+        Raises
+        ------
+        ValueError
+            For invalid periods, schedules or initial states.
+        RuntimeError
+            If a step cannot be solved within tolerance.
+        """
+        if not dt_s > 0:
+            raise ValueError(f"dt_s must be positive, got {dt_s}")
+        if not simulation_period_sec > 0 or simulation_period_sec % dt_s != 0:
+            raise ValueError(
+                f"simulation_period_sec ({simulation_period_sec}) must be positive and divisible by dt_s ({dt_s})"
+            )
+        tank = self.tank_properties()
+        policy = self.refill_policy()
+        if not tank.level_min <= tank_level_init <= 1.0:
+            raise ValueError(f"tank_level_init must be in [{tank.level_min}, 1], got {tank_level_init}")
+        if policy.tank_always_full and not policy.prevent_simultaneous_flow and tank_level_init != 1.0:
+            raise ValueError("an always-full tank with simultaneous makeup must start full (tank_level_init=1)")
+        if not self.dV_mix_w_out_max >= 0:
+            raise ValueError(f"dV_mix_w_out_max must be >= 0, got {self.dV_mix_w_out_max}")
+
+        time = np.arange(0, simulation_period_sec, dt_s, dtype=float)
+        tN = len(time)
+        T0 = _schedule(T0_schedule, tN, "T0_schedule")
+        I_DN = _schedule(I_DN_schedule, tN, "I_DN_schedule", 0.0)
+        I_dH = _schedule(I_dH_schedule, tN, "I_dH_schedule", 0.0)
+        T_sup_default, T_makeup_default = self._mains_K()
+        if T_sup_w_schedule is None:
+            T_sup = np.full(tN, T_sup_default)
+            T_makeup = np.full(tN, T_makeup_default)
+        else:
+            T_sup = cu.C2K(_schedule(T_sup_w_schedule, tN, "T_sup_w_schedule"))
+            T_makeup = T_sup
+        w_use = build_dhw_usage_ratio(list(dhw_usage_schedule or []), time % SECONDS_PER_DAY)
+        if (w_use < 0).any():
+            raise ValueError("DHW usage fractions must be >= 0")
+
+        self.time = time
+        self.dt = dt_s
+        self.w_use_frac = w_use
+        self._reset_run_state()
+
+        T = float(cu.C2K(T_tank_w_init_C))
+        level = float(tank_level_init)
+        is_on_prev = False
+        is_refilling = False
+        rows: list[dict] = []
+        for n in tqdm(range(tN), desc=self._progress_desc):
+            t_s = float(time[n])
+            D = float(w_use[n] * self.dV_mix_w_out_max)
+            ctx = StepContext(
+                n=n,
+                current_time_s=t_s,
+                current_hour=t_s * cu.s2h,
+                hour_of_day=(t_s % SECONDS_PER_DAY) * cu.s2h,
+                T0=float(T0[n]),
+                T0_K=float(cu.C2K(T0[n])),
+                activation_flags={},
+                T_tank_w_K=T,
+                tank_level=level,
+                dV_mix_w_out=D,
+                I_DN=float(I_DN[n]),
+                I_dH=float(I_dH[n]),
+                T_sup_w_K=float(T_sup[n]),
+                dt_s=float(dt_s),
+            )
+            is_on, Q_cap, T_cut = self._control(ctx, is_on_prev)
+            plan, is_refilling = determine_tank_refill_flow(policy, level, D > 0, is_refilling)
+            ctrl = ControlState(is_on=is_on, Q_heat_source=Q_cap, dV_tank_w_in_ctrl=plan.control_flow, makeup_plan=plan)
+            sub_states = {
+                name: dict(sub.step(ctx, ctrl, float(dt_s), float(T_makeup[n])))
+                for name, sub in self._subsystems.items()
+            }
+            inputs = TankStepInputs(
+                tank=tank,
+                T_start_K=T,
+                level_start=level,
+                dt=float(dt_s),
+                plan=plan,
+                dV_mix_req=D,
+                T_sup_K=float(T_sup[n]),
+                T_makeup_K=float(T_makeup[n]),
+                T_mix_target_K=float(self.T_mix_w_out_K),
+                T_amb_K=ctx.T0_K,
+                sub_states=sub_states,
+            )
+            state = solve_tank_step(inputs, Q_cap, T_cut if is_on else None)
+            is_refilling = update_refill_state(policy, state.level_end, is_refilling)
+
+            row = self._core_row(ctx, state)
+            row.update(self._source_columns(ctx, is_on, state.Q_source))
+            row["E_tot [W]"] = row["E_tot [W]"] + row["E_sub [W]"]
+            for name, sub in self._subsystems.items():
+                sub_states[name]["solved"] = state.solved()
+                if hasattr(sub, "assemble_results"):
+                    row.update(sub.assemble_results(ctx, ctrl, sub_states[name], state.T_end_K))
+            rows.append(self._augment_results(row, ctx, state))
+            T, level, is_on_prev = state.T_end_K, state.level_end, is_on
+        return pd.DataFrame(rows)
+
+    def _core_row(self, ctx: StepContext, state: TankStepState) -> dict:
+        """Tank, valve, demand and solver columns of one accepted step."""
+        row = {
+            "time [s]": ctx.current_time_s,
+            "dt [s]": state.dt,
+            "T0 [°C]": ctx.T0,
+            "T_tank_w_start [°C]": cu.K2C(state.T_start_K),
+            "tank_level_start [-]": state.level_start,
+            "T_tank_w [°C]": cu.K2C(state.T_end_K),
+            "tank_level [-]": state.level_end,
+            "T_sup_w [°C]": cu.K2C(state.T_sup_K),
+            "T_tank_w_in [°C]": cu.K2C(state.T_in_K),
+            "T_mix_w_out [°C]": cu.K2C(state.T_mix_K),
+            "dV_mix_w_out_req [m3/s]": state.dV_mix_req,
+            "dV_mix_w_out [m3/s]": state.dV_mix_served,
+            "dV_mix_w_out_unmet [m3/s]": state.dV_mix_unmet,
+            "dV_tank_w_out [m3/s]": state.dV_tank_out,
+            "dV_tank_w_in [m3/s]": state.dV_tank_in,
+            "dV_mix_sup_w_in [m3/s]": state.dV_mix_cold,
+            "Q_mix_w_out_unmet [W]": state.Q_unmet,
+            "Q_tank_loss [W]": state.Q_loss,
+            "Q_sub_tank [W]": sum(state.Q_sub.values()),
+            "E_sub [W]": sum(state.E_sub.values()),
+        }
+        for name in state.Q_sub:
+            row[f"Q_sub_{name} [W]"] = state.Q_sub[name]
+            row[f"E_sub_{name} [W]"] = state.E_sub[name]
+        row["r_energy_tank [J]"] = state.r_energy
+        row["r_mass_tank [m3]"] = state.r_mass
+        row["solver_converged [-]"] = True
+        return row

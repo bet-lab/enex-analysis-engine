@@ -1,0 +1,106 @@
+"""Physics contract checks shared by the dynamic hot-water tank tests.
+
+Every check reconstructs a balance only from the reported result columns and
+the model's declared tank properties, so a passing check means the published
+row is internally consistent, not merely that the solver closed its own
+residual.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from enex_analysis.tmhp.constants import c_w, rho_w
+
+RHO_C = rho_w * c_w
+
+#: A float numpy array (numpy is not followed by the CI type check, so it is typed as Any).
+Array = Any
+
+
+def k(series: pd.Series) -> Array:
+    """Return a column in °C as an absolute-temperature array in K."""
+    return series.to_numpy(dtype=float) + 273.15
+
+
+def capacitance(model, level: np.ndarray) -> Array:
+    """Total tank heat capacity [J/K] at the given fill levels.
+
+    Precondition: the model exposes ``C_tank_wall`` [J/K] and ``V_tank_full`` [m³].
+    Result: ``C_wall + ρ c V_full · level`` for each level.
+    """
+    return model.C_tank_wall + RHO_C * model.V_tank_full * level
+
+
+def flow(df: pd.DataFrame, name: str) -> Array:
+    """Volumetric flow column [m³/s] as an array, with a missing column meaning zero."""
+    if name not in df.columns:
+        return np.zeros(len(df))
+    return df[name].fillna(0.0).to_numpy(dtype=float)
+
+
+def mass_residual(df: pd.DataFrame, model) -> Array:
+    """Per-step tank mass residual [m³] from reported levels, flows and dt.
+
+    Result: ``ΔV_stored − (V̇_in − V̇_out)·dt`` for each row; zero for a closed balance.
+    """
+    dt = df["dt [s]"].to_numpy(dtype=float)
+    stored = (df["tank_level [-]"] - df["tank_level_start [-]"]).to_numpy(dtype=float) * model.V_tank_full
+    return stored - (flow(df, "dV_tank_w_in [m3/s]") - flow(df, "dV_tank_w_out [m3/s]")) * dt
+
+
+def energy_residual(df: pd.DataFrame, model, source_col: str) -> Array:
+    """Per-step first-law residual [J] of the tank control volume.
+
+    Preconditions: rows carry start and end tank states, flows, the effective
+    makeup inlet temperature, loss, subsystem heat and the heat-source column
+    ``source_col`` [W] delivered to the water.
+    Result: ``U_end − U_start − dt·(Q_source + Q_sub + H_in − H_out − Q_loss)``
+    with ``U = C(level)·T`` and enthalpy flows ``ρ c V̇ T``.
+    """
+    dt = df["dt [s]"].to_numpy(dtype=float)
+    T1 = k(df["T_tank_w [°C]"])
+    T0 = k(df["T_tank_w_start [°C]"])
+    U1 = capacitance(model, df["tank_level [-]"].to_numpy(dtype=float)) * T1
+    U0 = capacitance(model, df["tank_level_start [-]"].to_numpy(dtype=float)) * T0
+    h_in = RHO_C * flow(df, "dV_tank_w_in [m3/s]") * k(df["T_tank_w_in [°C]"])
+    h_out = RHO_C * flow(df, "dV_tank_w_out [m3/s]") * T1
+    q = (
+        df[source_col].fillna(0.0).to_numpy(dtype=float)
+        + df["Q_sub_tank [W]"].to_numpy(dtype=float)
+        - df["Q_tank_loss [W]"].to_numpy(dtype=float)
+    )
+    return U1 - U0 - dt * (q + h_in - h_out)
+
+
+def valve_residuals(df: pd.DataFrame) -> tuple[Array, Array]:
+    """Mixing-valve mass [m³/s] and enthalpy [W] residuals from reported columns.
+
+    Rows without service flow contribute zero to both residuals.
+    """
+    hot = flow(df, "dV_tank_w_out [m3/s]")
+    cold = flow(df, "dV_mix_sup_w_in [m3/s]")
+    mixed = flow(df, "dV_mix_w_out [m3/s]")
+    t_mix = np.where(mixed > 0, k(df["T_mix_w_out [°C]"].fillna(0.0)), 0.0)
+    mass = hot + cold - mixed
+    energy = RHO_C * (hot * k(df["T_tank_w [°C]"]) + cold * k(df["T_sup_w [°C]"]) - mixed * t_mix)
+    return mass, energy
+
+
+def specific_exergy(T_K: np.ndarray, T0_K: np.ndarray) -> Array:
+    """Specific thermal exergy per unit heat capacity [K]: ``T − T0 − T0 ln(T/T0)``."""
+    return T_K - T0_K - T0_K * np.log(T_K / T0_K)
+
+
+def stored_exergy_rate(df: pd.DataFrame, model) -> Array:
+    """Exact stored-exergy rate [W] from start and end inventories at the row's dead state."""
+    T0 = k(df["T0 [°C]"])
+    dt = df["dt [s]"].to_numpy(dtype=float)
+    B1 = capacitance(model, df["tank_level [-]"].to_numpy(dtype=float)) * specific_exergy(k(df["T_tank_w [°C]"]), T0)
+    B0 = capacitance(model, df["tank_level_start [-]"].to_numpy(dtype=float)) * specific_exergy(
+        k(df["T_tank_w_start [°C]"]), T0
+    )
+    return (B1 - B0) / dt
