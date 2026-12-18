@@ -6,6 +6,7 @@ pin idempotency and outdoor-temperature consistency.
 """
 
 import math
+from decimal import Decimal, getcontext
 from typing import Any
 
 import numpy as np
@@ -523,6 +524,51 @@ def test_non_real_inputs_raise_type_error(cls, bad):
     model.T_a_room = bad
     with pytest.raises(TypeError, match="T_a_room"):
         model.system_update()
+
+
+def _decimal_air_exergy_destruction(dV: float, delta: float, T0_C: float) -> float:
+    """c*rho*dV*T0*(x - ln(1 + x)) with x = delta/T0, in 60-digit Decimal arithmetic."""
+    getcontext().prec = 60
+    T0 = Decimal(T0_C) + Decimal("273.15")
+    x = Decimal(delta) / T0
+    return float(Decimal(c_a) * Decimal(rho_a) * Decimal(dV) * T0 * (x - (1 + x).ln()))
+
+
+@pytest.mark.parametrize("kind", [float, np.float16, np.float32, np.float64], ids=lambda kind: kind.__name__)
+@pytest.mark.parametrize("dT_a_ext", [0.05, 0.3, 1.0])
+def test_exhaust_mixing_destruction_is_positive_and_matches_the_log1p_value(kind, dT_a_ext):
+    """Small air temperature changes lost every digit: X_c_exh = -0.000250 W instead of +0.00219 W.
+
+    The old form ``(T - T0) - T0*log(T/T0)`` subtracts two numbers of 0.05 K / 273 K relative size;
+    ``x - log1p(x)`` with ``x = (T - T0)/T0`` keeps them.
+    """
+    model = _model(AirSourceHeatPump_heating, {"T0": kind(0), "Q_r_int": 100.0, "dT_a_ext": kind(dT_a_ext)})
+    model.system_update()
+    assert model.X_c_exh > 0.0
+    expected = _decimal_air_exergy_destruction(model.dV_ext, -model.dT_a_ext, 0.0)
+    assert model.X_c_exh == pytest.approx(expected, rel=1e-9)
+    assert model.X_c == pytest.approx(model.X_c_int + model.X_c_r + model.X_c_ext + model.X_c_exh, abs=1e-9, rel=1e-9)
+
+
+@settings(max_examples=40, derandomize=True, deadline=None)
+@given(
+    outdoor=st.floats(min_value=-25.0, max_value=40.0),
+    load=st.floats(min_value=1.0, max_value=20000.0),
+    dT_ext=st.sampled_from([0.02, 0.05, 0.1, 0.5, 2.0, 10.0]),
+    heating=st.booleans(),
+)
+def test_exhaust_mixing_destruction_is_never_negative_and_the_ledger_closes(outdoor, load, dT_ext, heating):
+    cls = AirSourceHeatPump_heating if heating else AirSourceHeatPump_cooling
+    model = _model(cls, {"T0": outdoor, "Q_r_int": load, "dT_a_ext": dT_ext})
+    try:
+        model.system_update()
+    except ValueError:
+        return  # outside the correlation, the fan catalog or the lift limit
+    assert model.X_c_exh >= 0.0
+    scale = max(model.E_tot, 1.0)
+    assert model.X_c == pytest.approx(
+        model.X_c_int + model.X_c_r + model.X_c_ext + model.X_c_exh, abs=1e-9 * scale, rel=1e-9
+    )
 
 
 def test_cooling_cop_of_exactly_zero_is_rejected():

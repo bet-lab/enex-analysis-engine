@@ -235,9 +235,20 @@ def _start_update(hp):
     return hp.hp_is_on
 
 
-def _air_exergy(dV, T_K, T0_K):
-    """Flow exergy rate [W] of an air stream at ``T_K`` relative to the dead state ``T0_K``."""
-    return c_a * rho_a * dV * ((T_K - T0_K) - T0_K * math.log(T_K / T0_K))
+def _air_exergy(dV, T, T0, T0_K):
+    """Flow exergy rate [W] of an air stream at ``T`` [°C] relative to the dead state ``T0`` [°C].
+
+    ``c_a*rho_a*dV*((T - T0) - T0_K*ln(T_K/T0_K))`` written with
+    ``x = (T - T0)/T0_K`` as ``c_a*rho_a*dV*T0_K*(x - log1p(x))``.  The
+    temperature difference is taken in Celsius, and ``x - log1p(x)`` is about
+    ``x**2/2``: the old form subtracted two numbers of size ``T - T0`` to get
+    one of size ``(T - T0)**2/(2*T0_K)`` and lost the leading digits, so 0.05 K
+    of exhaust air (T0 = 0 °C, 100 W) gave 0.00219235 W only to 3e-9 relative
+    and, with NumPy float32 inputs, -0.00025 W.  ``x - log1p(x) >= 0``, so
+    the destruction by mixing with the environment is never negative.
+    """
+    x = (T - T0) / T0_K
+    return c_a * rho_a * dV * T0_K * (x - math.log1p(x))
 
 
 def _air_exergy_and_balance(hp):
@@ -249,10 +260,10 @@ def _air_exergy_and_balance(hp):
     of the outdoor exhaust air with the environment.  Their destructions add
     up to ``X_c = X_in - X_out``.  ``X_eff = X_out / X_in`` is unchanged.
     """
-    hp.X_a_int_in = _air_exergy(hp.dV_int, hp.T_a_int_in_K, hp.T0_K)
-    hp.X_a_int_out = _air_exergy(hp.dV_int, hp.T_a_int_out_K, hp.T0_K)
-    hp.X_a_ext_in = _air_exergy(hp.dV_ext, hp.T_a_ext_in_K, hp.T0_K)
-    hp.X_a_ext_out = _air_exergy(hp.dV_ext, hp.T_a_ext_out_K, hp.T0_K)
+    hp.X_a_int_in = _air_exergy(hp.dV_int, hp.T_a_int_in, hp.T0, hp.T0_K)
+    hp.X_a_int_out = _air_exergy(hp.dV_int, hp.T_a_int_out, hp.T0, hp.T0_K)
+    hp.X_a_ext_in = _air_exergy(hp.dV_ext, hp.T_a_ext_in, hp.T0, hp.T0_K)
+    hp.X_a_ext_out = _air_exergy(hp.dV_ext, hp.T_a_ext_out, hp.T0, hp.T0_K)
 
     # Internal unit
     hp.X_in_int = hp.E_fan_int + hp.X_r_int
