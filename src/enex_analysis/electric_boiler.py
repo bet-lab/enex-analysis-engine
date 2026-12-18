@@ -160,8 +160,13 @@ class ElectricBoiler(StorageTankModel):
 
     @property
     def T_sup_w_K(self) -> float:
-        """Mains (valve bypass) temperature [K], derived from ``T_sup_w`` [°C]."""
-        return cu.C2K(self.T_sup_w)
+        """Mains (valve bypass) temperature [K], derived from ``T_sup_w`` [°C].
+
+        Converted like the makeup (:func:`celsius_K`), so equal °C values give
+        equal K values whatever their numeric type (a float32 mains is not
+        rounded above the same float32 makeup).
+        """
+        return celsius_K("T_sup_w_C", self.T_sup_w)
 
     @T_sup_w_K.setter
     def T_sup_w_K(self, value: float) -> None:

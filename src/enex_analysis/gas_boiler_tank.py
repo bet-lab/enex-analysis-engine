@@ -241,12 +241,12 @@ class GasBoilerTank(StorageTankModel):
     @property
     def T_exh_K(self) -> float:
         """Exhaust temperature [K], derived from ``T_exh`` [°C]."""
-        return cu.C2K(self.T_exh)
+        return celsius_K("T_exh", self.T_exh)
 
     @property
     def T_sup_w_K(self) -> float:
-        """Mains temperature [K], derived from ``T_sup_w`` [°C]."""
-        return cu.C2K(self.T_sup_w)
+        """Mains temperature [K], derived from ``T_sup_w`` [°C] like every °C input (:func:`celsius_K`)."""
+        return celsius_K("T_sup_w", self.T_sup_w)
 
     @T_sup_w_K.setter
     def T_sup_w_K(self, value: float) -> None:
@@ -260,7 +260,7 @@ class GasBoilerTank(StorageTankModel):
         value below the mains is rejected at the next run or snapshot (see
         :func:`enex_analysis.dynamic_context.check_makeup_against_bypass`).
         """
-        return cu.C2K(self.T_sup_w) if self._T_makeup_K is None else self._T_makeup_K
+        return self.T_sup_w_K if self._T_makeup_K is None else self._T_makeup_K
 
     @T_tank_w_in_K.setter
     def T_tank_w_in_K(self, value: float) -> None:
@@ -269,7 +269,7 @@ class GasBoilerTank(StorageTankModel):
     @property
     def T_mix_w_out_K(self) -> float:
         """Service target [K], derived from ``T_mix_w_out`` [°C]."""
-        return cu.C2K(self.T_mix_w_out)
+        return celsius_K("T_mix_w_out", self.T_mix_w_out)
 
     @T_mix_w_out_K.setter
     def T_mix_w_out_K(self, value: float) -> None:

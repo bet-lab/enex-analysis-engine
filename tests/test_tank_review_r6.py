@@ -474,6 +474,21 @@ def test_non_real_celsius_temperatures_changed_after_construction_are_named(make
         one_step(m, T_init=45.0)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float16, np.int32, float], ids=lambda t: t.__name__)
+@pytest.mark.parametrize("celsius", [5.0, 6.48, 15.1, 39.99])
+def test_equal_mains_and_makeup_of_any_numeric_type_are_accepted(dtype, celsius):
+    """Mains and makeup given as the same °C value are converted the same way: with the makeup through
+    ``celsius_K`` and the mains through float32 arithmetic, 6.48 °C float32 rounded the mains above the
+    makeup and was rejected as cold makeup (stop review of 026f949)."""
+    v = dtype(celsius)
+    m = _boiler(T_sup_w_C=v, T_tank_w_in_C=v)
+    assert m.T_sup_w_K == m.T_tank_w_in_K
+    g = GasBoilerTank(T_sup_w=v)
+    g.T_tank_w_in_K = g.T_tank_w_in_K
+    g.validate_configuration()
+    assert g.T_sup_w_K == g.T_tank_w_in_K
+
+
 @pytest.mark.parametrize("args", [(True, 20.0, 0.0), (45.0, "20", 0.0), (45.0, 20.0, None)], ids=repr)
 def test_non_real_steady_inputs_are_named(args):
     with pytest.raises(ValueError, match=r"(T_tank_w|T0|Q_heat_target) must be a real number"):
