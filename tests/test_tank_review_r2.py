@@ -222,14 +222,7 @@ TMHP_UV = importlib.import_module("tmhp.subsystems").UVLamp
     "lamp_cls",
     [
         pytest.param(enex_analysis.tmhp.subsystems.UVLamp, id="enex_analysis.tmhp"),
-        pytest.param(
-            TMHP_UV,
-            id="tmhp",
-            marks=pytest.mark.skipif(
-                TMHP_UV is not enex_analysis.tmhp.subsystems.UVLamp,
-                reason="needs the import-identity fix of PR #19",
-            ),
-        ),
+        pytest.param(TMHP_UV, id="tmhp"),
     ],
 )
 @pytest.mark.parametrize("dt", [60, 300, 3600, 7200])
