@@ -766,10 +766,14 @@ def test_an_integer_beyond_the_float_range_is_a_named_error():
             dc.real_array("T0_schedule", values)
 
 
-@pytest.mark.parametrize("instants", [None, 300.0, "300"], ids=repr)
+@pytest.mark.parametrize("instants", [None, 300.0, "300", b"600"], ids=repr)
 def test_device_breakpoints_must_be_a_collection_of_instants(instants):
-    """None or a bare number raised an unnamed TypeError; a text was read character by character."""
-    with pytest.raises(ValueError, match=r"subsystem 'clock' returned"):
+    """None or a bare number raised an unnamed TypeError; a text was read character by character.
+
+    Bytes iterate as integers: ``b"600"`` would be read as instants 54, 48 and
+    48 s and accepted, so text and bytes are refused as a whole.
+    """
+    with pytest.raises(ValueError, match=r"subsystem 'clock' returned breakpoints = .*it must return a collection"):
         one_step(_boiler(subsystems={"clock": _Breaks(instants)}), T_init=45.0, dt=600)
 
 
