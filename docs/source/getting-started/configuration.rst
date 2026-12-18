@@ -74,6 +74,20 @@ environment. No credentials or data paths are built into the package.
    * - ``ENEX_ANNUAL_DATA_PATH``
      - Annual result table served by the ``/annual-data`` and ``/cycle-diagram`` routes.
 
+Keep the values in a local ``.env`` file at the repository root. The file is
+git-ignored; ``.env.example`` lists the variables. The package does not read
+``.env`` by itself, so load it when you run a script or notebook:
+
+.. code-block:: bash
+
+   cp .env.example .env          # then fill in the values
+   git check-ignore -v .env      # confirms .env will not be committed
+   uv run --env-file .env python my_script.py
+   uv run --env-file .env jupyter lab
+
+Do not pass a key literal as ``api_key=`` in code or notebooks that are
+committed.
+
 A missing key raises ``MissingApiKeyError`` before any request is sent. The API
 answers a missing data file with an explicit HTTP error (503 not configured,
 404 file not found, 422 unusable content) instead of simulating with
