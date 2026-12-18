@@ -323,7 +323,9 @@ class GasBoilerTank(StorageTankModel):
     ) -> dict | pd.DataFrame:
         """Fixed-capacity steady snapshot of the burner at a given tank temperature.
 
-        Result: the burner fires at ``burner_capacity`` iff ``Q_heat_target > 0``;
+        Result: the burner fires at ``burner_capacity`` iff ``Q_heat_target > 0``
+        (compared as the float of the checked argument; the target only
+        decides this and is not reported in the snapshot);
         no tank balance is solved, no water flows (flows and the mixed
         temperature are NaN, the inlet is the mains) and the loss is reported
         as 0.  The exergy columns of the snapshot follow its state columns

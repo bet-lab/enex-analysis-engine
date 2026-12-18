@@ -271,8 +271,10 @@ class ElectricBoiler(StorageTankModel):
         """Fixed-capacity steady snapshot.
 
         Result: computed from the arguments and ratings as Python floats (the
-        arguments are checked as given, then converted); the heater is on at full capacity iff ``Q_heat_target > 0``
-        (no modulation); no tank balance is solved and the loss is reported as 0.
+        arguments are checked as given, then converted, and only the floats
+        are used); the heater is on at full capacity iff the float
+        ``Q_heat_target > 0`` (no modulation; the target only decides this and
+        is not reported in the snapshot); no tank balance is solved and the loss is reported as 0.
         The exergy columns of the snapshot follow its state columns
         (``Xst_tank = 0``: a snapshot has no start state; flow terms are NaN
         because a snapshot has no flows), except for a model with subsystems,

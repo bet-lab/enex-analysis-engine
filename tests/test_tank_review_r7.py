@@ -340,7 +340,7 @@ def test_numeric_schedules_of_numpy_and_python_numbers_are_accepted():
 def test_draw_fractions_and_hour_windows_are_checked_before_conversion(value):
     with pytest.raises(ValueError, match=r"dhw_usage_schedule\[0\] fraction must be a real number"):
         _boiler().analyze_dynamic(600, 600, 45.0, [("00:00", "24:00", value)], [20.0])
-    with pytest.raises(ValueError, match=r"on_schedule: start hour must be a real number"):
+    with pytest.raises(ValueError, match=r"on_schedule\[0\] start hour must be a real number"):
         _boiler(on_schedule={"winter": [(value, 24.0)]})
 
 

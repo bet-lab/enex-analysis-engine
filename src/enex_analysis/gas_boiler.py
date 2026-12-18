@@ -15,6 +15,7 @@ from .dynamic_context import (
     PeriodicSchedule,
     celsius_K,
     dhw_schedule,
+    period_and_step,
     real_array,
     real_number,
     store_real_numbers,
@@ -494,17 +495,17 @@ class GasBoiler:
         ------
         ValueError
             For an invalid configuration (:meth:`validate_configuration`), a
-            non-divisible period, a schedule element or capacity that is not
+            period or step that is not a real number, not finite and > 0 or
+            not divisible (checked as given before any arithmetic, then used
+            as the Python numbers of ``period_and_step``), a schedule
+            element or capacity that is not
             a real number (checked as given, naming the schedule and the first
             offending index), mismatched schedules, negative or
             non-finite capacities or dead-state temperatures, or both
             capacity arguments at once.
         """
         self.validate_configuration()
-        if not (math.isfinite(dt_s) and dt_s > 0):
-            raise ValueError(f"dt_s must be positive, got {dt_s}")
-        if simulation_period_sec % dt_s != 0:
-            raise ValueError("simulation_period_sec must be divisible by dt_s")
+        simulation_period_sec, dt_s = period_and_step(simulation_period_sec, dt_s)
         if dhw_usage_schedule is None or len(dhw_usage_schedule) == 0:
             raise ValueError("dhw_usage_schedule must be provided")
         if heater_capacity_const is not None and heater_capacity_schedule is not None:

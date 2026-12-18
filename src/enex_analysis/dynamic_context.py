@@ -537,19 +537,46 @@ def hour_window_schedule(windows: Sequence[tuple[float, float]]) -> PeriodicSche
     return PeriodicSchedule.from_windows(out, SECONDS_PER_DAY)
 
 
+def window_hours(name: str, windows: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The ``(start_h, end_h)`` windows as Python floats, each hour checked as given.
+
+    The type is checked before the conversion (:func:`real_number`), so
+    ``True`` is not hour 1 and a NumPy ``float16`` hour is not compared at
+    its own precision.
+
+    Raises
+    ------
+    ValueError
+        If a window is not a pair or an hour is not a real number; the
+        message names ``name`` and the window index (``on_schedule[1] start
+        hour must be a real number``).
+    """
+    out = []
+    for i, window in enumerate(windows):
+        try:
+            a, b = window
+        except (TypeError, ValueError):
+            raise ValueError(f"{name}[{i}] must be a (start hour, end hour) pair, got {window!r}") from None
+        out.append((real_number(f"{name}[{i}] start hour", a), real_number(f"{name}[{i}] end hour", b)))
+    return out
+
+
 def check_hour_windows(name: str, windows: Sequence[tuple[float, float]]) -> None:
     """Check configured operating windows as :func:`hour_window_schedule` reads them.
+
+    The windows are checked, not stored: they are kept as given and read as
+    the Python floats of :func:`_window_key` wherever they are used.
 
     Raises
     ------
     ValueError
         If a window is not a pair of finite real hours (the type is checked
-        before the conversion, :func:`real_number`); the message names ``name``.
+        before the conversion, :func:`window_hours`); the message names
+        ``name`` and the window index.
     """
-    try:
-        hour_window_schedule([(real_number("start hour", a), real_number("end hour", b)) for a, b in windows])
-    except (TypeError, ValueError) as err:
-        raise ValueError(f"{name}: {err}") from None
+    for i, (a, b) in enumerate(window_hours(name, windows)):
+        if not (math.isfinite(a) and math.isfinite(b)):
+            raise ValueError(f"{name}[{i}] hours must be finite, got ({a}, {b})")
 
 
 def window_fraction(windows: Sequence[tuple[float, float]], t_s: float, dt: float) -> float:
@@ -593,9 +620,18 @@ def _cached_hour_schedule(windows: tuple) -> PeriodicSchedule:
 def check_hp_schedule_active(hour: float, hp_on_schedule: list[tuple[float, float]]) -> bool:
     """Return whether ``hour`` lies in one of the ``(start_h, end_h)`` windows.
 
-    Windows are half-open ``[start, end)``; no side effects.
+    Windows are half-open ``[start, end)``; the hour and the windows are
+    checked as given and compared as Python floats (:func:`real_number`,
+    :func:`window_hours`); no side effects.
+
+    Raises
+    ------
+    ValueError
+        If the hour or a window hour is not a real number (the message names
+        ``hour`` or ``on_schedule[i]``).
     """
-    return any(start_hour <= hour < end_hour for start_hour, end_hour in hp_on_schedule)
+    hour = real_number("hour", hour)
+    return any(start_hour <= hour < end_hour for start_hour, end_hour in window_hours("on_schedule", hp_on_schedule))
 
 
 def determine_heat_source_on_off(
@@ -612,8 +648,20 @@ def determine_heat_source_on_off(
     Result: on at or below ``T_lower``, off at or above ``T_upper``, previous
     state in between, and always off outside ``on_schedule``.  Both bounds are
     compared with the tolerance :data:`THERMOSTAT_TOL_K`, so a temperature that
-    lies a round-off below ``T_upper`` counts as reaching it.  No side effects.
+    lies a round-off below ``T_upper`` counts as reaching it.  Every number
+    is checked as given and compared as its Python float
+    (:func:`real_number`): a NumPy ``float16`` bound of 50 °C would round
+    50.01 °C down to it.  No side effects.
+
+    Raises
+    ------
+    ValueError
+        If a temperature, the hour or a window hour is not a real number
+        (the message names it, ``on_schedule[i]`` for a window).
     """
+    T_tank_w_C = real_number("T_tank_w_C", T_tank_w_C)
+    T_lower = real_number("T_lower", T_lower)
+    T_upper = real_number("T_upper", T_upper)
     if T_tank_w_C <= T_lower + THERMOSTAT_TOL_K:
         is_on: bool = True
     elif T_tank_w_C >= T_upper - THERMOSTAT_TOL_K:
@@ -626,6 +674,25 @@ def determine_heat_source_on_off(
 # ------------------------------------------------------------------
 # Tank description and makeup policy
 # ------------------------------------------------------------------
+
+
+def _store_float_fields(obj: Any, names: Sequence[str], optional: Sequence[str] = ()) -> None:
+    """Check the fields ``names`` of the frozen dataclass ``obj`` as given and store their Python floats.
+
+    Runs first in ``__post_init__``, before any range check reads a field: a
+    NumPy ``float16`` field would round the other operand of a comparison
+    to its own precision, and ``True`` would count as 1.  A field listed in
+    ``optional`` may be ``None`` and is then kept.
+
+    Raises
+    ------
+    ValueError
+        If a field is not a real number (``"{field} must be a real number"``).
+    """
+    for name in names:
+        value = getattr(obj, name)
+        if not (name in optional and value is None):
+            object.__setattr__(obj, name, real_number(name, value))
 
 
 @dataclass(frozen=True)
@@ -647,7 +714,8 @@ class TankProperties:
     Raises
     ------
     ValueError
-        If any attribute is outside its range.
+        If an attribute is not a real number (checked as given; the numbers
+        are stored as Python floats) or is outside its range.
     """
 
     V_full: float
@@ -656,7 +724,8 @@ class TankProperties:
     level_min: float
 
     def __post_init__(self) -> None:
-        """Validate the ranges documented on the class."""
+        """Store the numbers as Python floats (checked as given), then validate the ranges documented on the class."""
+        _store_float_fields(self, ("V_full", "C_wall", "UA", "level_min"))
         if not (math.isfinite(self.V_full) and self.V_full > 0):
             raise ValueError(f"V_tank_full must be positive and finite, got {self.V_full}")
         if not (math.isfinite(self.C_wall) and self.C_wall >= 0):
@@ -695,7 +764,9 @@ class RefillPolicy:
     Raises
     ------
     ValueError
-        If a delayed-makeup mode lacks a positive ``dV_refill``, the level
+        If a number is not a real number (checked as given; ``dV_refill``
+        may be ``None``; the numbers are stored as Python floats), a
+        delayed-makeup mode lacks a positive ``dV_refill``, the level
         band is not ``0 < level_lower < level_upper <= 1``, or ``level_lower``
         lies below ``level_min`` (withdrawal stops at ``level_min``, so such a
         trigger could never be reached and the tank would never refill).
@@ -709,7 +780,8 @@ class RefillPolicy:
     level_min: float = 0.0
 
     def __post_init__(self) -> None:
-        """Validate the policy as described on the class."""
+        """Store the numbers as Python floats (checked as given), then validate the policy as described on the class."""
+        _store_float_fields(self, ("dV_refill", "level_lower", "level_upper", "level_min"), optional=("dV_refill",))
         delayed = self.prevent_simultaneous_flow or not self.tank_always_full
         if delayed and (self.dV_refill is None or not self.dV_refill > 0):
             raise ValueError(
@@ -742,11 +814,21 @@ class MakeupPlan:
         Maximum refill flow for ``"fill"`` [m³/s].
     target_level : float
         Level the refill aims for [-].
+
+    Raises
+    ------
+    ValueError
+        If ``rate`` or ``target_level`` is not a real number (checked as
+        given; both are stored as Python floats).
     """
 
     kind: str
     rate: float = 0.0
     target_level: float = 1.0
+
+    def __post_init__(self) -> None:
+        """Store ``rate`` and ``target_level`` as Python floats, checked as given."""
+        _store_float_fields(self, ("rate", "target_level"))
 
     @property
     def control_flow(self) -> float | None:
@@ -768,8 +850,24 @@ class MakeupPlan:
 
         Result: ``dV_out`` for ``match_outflow``; 0 for ``none``; for ``fill``
         ``min(rate, (target − level0) V_full / dt + dV_out)``, so a refill
-        stops exactly at the target (partial refill within the step).
+        stops exactly at the target (partial refill within the step).  The
+        arguments are checked as given and used as their Python floats
+        (:func:`real_number`).
+
+        Raises
+        ------
+        ValueError
+            If an argument is not a real number (the message names it).
         """
+        return self._inflow(
+            real_number("dV_out", dV_out),
+            real_number("level0", level0),
+            real_number("V_full", V_full),
+            real_number("dt", dt),
+        )
+
+    def _inflow(self, dV_out: float, level0: float, V_full: float, dt: float) -> float:
+        """:meth:`inflow` for Python floats (the solver's inner loop)."""
         if self.kind == "match_outflow":
             return dV_out
         if self.kind == "fill":
@@ -778,7 +876,24 @@ class MakeupPlan:
         return 0.0
 
     def outflow_capacity(self, level0: float, level_min: float, V_full: float, dt: float) -> float:
-        """Largest withdrawal [m³/s] that keeps the end-of-step level at or above ``level_min``."""
+        """Largest withdrawal [m³/s] that keeps the end-of-step level at or above ``level_min``.
+
+        The arguments are checked as given and used as their Python floats.
+
+        Raises
+        ------
+        ValueError
+            If an argument is not a real number (the message names it).
+        """
+        return self._outflow_capacity(
+            real_number("level0", level0),
+            real_number("level_min", level_min),
+            real_number("V_full", V_full),
+            real_number("dt", dt),
+        )
+
+    def _outflow_capacity(self, level0: float, level_min: float, V_full: float, dt: float) -> float:
+        """:meth:`outflow_capacity` for Python floats (the solver's inner loop)."""
         if self.kind == "match_outflow":
             return math.inf
         avail = max(0.0, (level0 - level_min) * V_full / dt)
@@ -796,8 +911,15 @@ def determine_tank_refill_flow(
     Preconditions: ``policy`` is valid; ``level0`` is the start-of-step level.
     Result: ``(plan, is_refilling)`` where ``is_refilling`` is the level-band
     hysteresis state after the start-of-step check (it is cleared after the
-    solve by :func:`update_refill_state`).  No side effects.
+    solve by :func:`update_refill_state`).  ``level0`` is checked as given
+    and compared as its Python float (:func:`real_number`).  No side effects.
+
+    Raises
+    ------
+    ValueError
+        If ``level0`` is not a real number.
     """
+    level0 = real_number("level0", level0)
     if policy.tank_always_full and not policy.prevent_simultaneous_flow:
         return MakeupPlan("match_outflow"), False
     rate = float(policy.dV_refill or 0.0)
@@ -815,7 +937,16 @@ def determine_tank_refill_flow(
 
 
 def update_refill_state(policy: RefillPolicy, level_end: float, is_refilling: bool) -> bool:
-    """Clear the refill hysteresis once the end-of-step level reaches the target."""
+    """Clear the refill hysteresis once the end-of-step level reaches the target.
+
+    ``level_end`` is checked as given and compared as its Python float.
+
+    Raises
+    ------
+    ValueError
+        If ``level_end`` is not a real number.
+    """
+    level_end = real_number("level_end", level_end)
     if policy.tank_always_full:
         return False
     return is_refilling and level_end < policy.level_upper - LEVEL_TOL
@@ -836,7 +967,9 @@ class TankStepInputs:
     Raises
     ------
     ValueError
-        If the makeup is colder than the valve bypass while the valve can mix
+        If a number is not a real number (checked as given; the numbers are
+        stored as Python floats before any check reads them), the makeup is
+        colder than the valve bypass while the valve can mix
         (:func:`check_makeup_against_bypass`), or more than one subsystem
         overrides the makeup inlet temperature (see :func:`inlet_override_owner`).
     """
@@ -854,7 +987,11 @@ class TankStepInputs:
     sub_states: dict
 
     def __post_init__(self) -> None:
-        """Reject makeup colder than the bypass and a piece in which two subsystems override the makeup inlet."""
+        """Store the numbers as Python floats, then reject makeup colder than the bypass and two inlet overrides."""
+        _store_float_fields(
+            self,
+            ("T_start_K", "level_start", "dt", "dV_mix_req", "T_sup_K", "T_makeup_K", "T_mix_target_K", "T_amb_K"),
+        )
         check_makeup_against_bypass(self.T_sup_K, self.T_makeup_K, self.T_mix_target_K)
         inlet_override_owner(self.sub_states)
 
@@ -897,9 +1034,14 @@ def check_makeup_against_bypass(
     Raises
     ------
     ValueError
-        If ``T_sup_K < T_target_K`` and ``T_makeup_K < T_sup_K``; the message
-        names ``what``, both temperatures and the reason.
+        If a temperature is not a real number (checked as given and compared
+        as its Python float), or ``T_sup_K < T_target_K`` and
+        ``T_makeup_K < T_sup_K``; the message names ``what``, both
+        temperatures and the reason.
     """
+    T_sup_K = real_number("T_sup_K", T_sup_K)
+    T_makeup_K = real_number(what, T_makeup_K)
+    T_target_K = real_number("T_target_K", T_target_K)
     if T_sup_K < T_target_K and T_makeup_K < T_sup_K:
         raise ValueError(
             f"{what} ({cu.K2C(T_makeup_K):.6g} °C) lies below the valve bypass (mains) temperature T_sup_w "
@@ -1039,6 +1181,8 @@ def tank_mass_energy_residual(
     Preconditions: ``T_end_K > 0``; ``inputs`` describe a valid start state;
     ``alp``, when given, is the valve hot fraction of ``T_end_K`` (see
     :func:`_solve_on_valve_fraction`, which locates the root in that variable).
+    ``T_end_K``, ``Q_source`` and ``alp`` are checked as given
+    (:func:`real_number`) and only their Python floats are used.
     Result: a :class:`TankStepState` whose flows, level, valve state, makeup
     inlet temperature and subsystem heat are all evaluated at ``T_end_K``
     (and the valve at ``alp``, by default :func:`valve_hot_fraction` of
@@ -1049,20 +1193,33 @@ def tank_mass_energy_residual(
     Raises
     ------
     ValueError
-        If a subsystem's makeup inlet override evaluates below the valve
-        bypass while the valve can mix (:func:`check_makeup_against_bypass`;
-        the message names the subsystem).
+        If a number is not a real number, a subsystem returns a heat,
+        electricity or makeup inlet temperature that is not a finite real
+        number (an inlet temperature also above 0 K), or a subsystem's makeup
+        inlet override evaluates below the valve bypass while the valve can
+        mix (:func:`check_makeup_against_bypass`; the messages name the
+        subsystem).
     """
+    return _tank_residual(
+        real_number("T_end_K", T_end_K),
+        inputs,
+        real_number("Q_source", Q_source),
+        None if alp is None else real_number("alp", alp),
+    )
+
+
+def _tank_residual(T_end_K: float, inputs: TankStepInputs, Q_source: float, alp: float | None = None) -> TankStepState:
+    """:func:`tank_mass_energy_residual` for Python floats (the solvers' inner loop)."""
     tank = inputs.tank
     dt = inputs.dt
     D = inputs.dV_mix_req
     if alp is None:
         alp = valve_hot_fraction(T_end_K, inputs.T_sup_K, inputs.T_mix_target_K)
     want_out = alp * D
-    cap = inputs.plan.outflow_capacity(inputs.level_start, tank.level_min, tank.V_full, dt)
+    cap = inputs.plan._outflow_capacity(inputs.level_start, tank.level_min, tank.V_full, dt)
     limited = want_out > cap
     dV_out = cap if limited else want_out
-    dV_in = inputs.plan.inflow(dV_out, inputs.level_start, tank.V_full, dt)
+    dV_in = inputs.plan._inflow(dV_out, inputs.level_start, tank.V_full, dt)
     level_end = inputs.level_start + (dV_in - dV_out) * dt / tank.V_full
 
     served = (dV_out / alp if alp > 0 else D) if limited else D
@@ -1151,7 +1308,7 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     """
 
     def f(T: float) -> float:
-        return tank_mass_energy_residual(T, inputs, Q_source).r_energy
+        return _tank_residual(T, inputs, Q_source).r_energy
 
     temps = [inputs.T_start_K, inputs.T_amb_K, inputs.T_makeup_K, inputs.T_sup_K]
     lo, hi = min(temps) - 1.0, max(temps) + 1.0
@@ -1176,7 +1333,7 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
         raise RuntimeError(f"tank solver did not converge: {info}")
     tank = inputs.tank
     tol_e = 1e-9 * tank.heat_capacity(inputs.level_start) * inputs.T_start_K + 1e-6
-    state = tank_mass_energy_residual(float(T_end), inputs, Q_source)
+    state = _tank_residual(float(T_end), inputs, Q_source)
     if not abs(state.r_energy) <= tol_e:
         state = _solve_on_valve_fraction(inputs, Q_source, hi, lo) or state
     if not abs(state.r_energy) <= tol_e:
@@ -1224,7 +1381,7 @@ def _solve_on_valve_fraction(
         return None
 
     def g(alp: float) -> float:
-        return tank_mass_energy_residual(T_c + (T_t - T_c) / alp, inputs, Q_source, alp).r_energy
+        return _tank_residual(T_c + (T_t - T_c) / alp, inputs, Q_source, alp).r_energy
 
     alp_hi = (T_t - T_c) / (T_hi_K - T_c)
     alp_lo = 1.0 if T_lo_K is None or T_lo_K <= T_t else (T_t - T_c) / (T_lo_K - T_c)
@@ -1234,7 +1391,7 @@ def _solve_on_valve_fraction(
     if not getattr(info, "converged", False):
         return None
     alp = float(alp)
-    return tank_mass_energy_residual(T_c + (T_t - T_c) / alp, inputs, Q_source, alp)
+    return _tank_residual(T_c + (T_t - T_c) / alp, inputs, Q_source, alp)
 
 
 CUTOFF_TOL_K: float = 1e-6
@@ -1245,7 +1402,7 @@ CUTOFF_TOL_K: float = 1e-6
 def solve_tank_step(inputs: TankStepInputs, Q_source: float, T_cutoff_K: float | None = None) -> TankStepState:
     """Solve one tank step, with an optional in-step thermostat cutoff.
 
-    Preconditions: as for :func:`tank_mass_energy_residual`; ``Q_source >= 0``.
+    Preconditions: ``inputs`` as for :func:`tank_mass_energy_residual`.
     Result: the accepted :class:`TankStepState`, at the one root of the step
     balance (:func:`_solve_fixed_source`).  When ``T_cutoff_K`` is given and
     the full source rate would end the step above it, the source is reduced
@@ -1268,15 +1425,32 @@ def solve_tank_step(inputs: TankStepInputs, Q_source: float, T_cutoff_K: float |
     kept as it is), and the re-solved step ends within :data:`CUTOFF_TOL_K`
     of the bound, or, with the source off, not below it.
 
+    ``Q_source`` and ``T_cutoff_K`` are checked as given
+    (:func:`real_number`) before any arithmetic and only their Python
+    floats are used: a NumPy ``float32`` source in the Brent loop rounded
+    the balance to its own precision (and a ``float16`` one overflowed to
+    NaN).
+
     Raises
     ------
+    ValueError
+        If ``Q_source`` is not a finite real number >= 0, or ``T_cutoff_K``
+        is neither ``None`` nor a finite real number above 0 K; or as
+        :func:`tank_mass_energy_residual` for a subsystem result.
     RuntimeError
         Propagated from the solve when a step cannot be accepted, or when a
         cutoff postcondition fails.
     """
+    Q_source = real_number("Q_source", Q_source)
+    if not (math.isfinite(Q_source) and Q_source >= 0):
+        raise ValueError(f"Q_source must be finite and >= 0 W, got {Q_source}")
+    if T_cutoff_K is not None:
+        T_cutoff_K = real_number("T_cutoff_K", T_cutoff_K)
+        if not (math.isfinite(T_cutoff_K) and T_cutoff_K > 0):
+            raise ValueError(f"T_cutoff_K must be finite and above 0 K, got {T_cutoff_K}")
     state = _solve_fixed_source(inputs, Q_source)
     if T_cutoff_K is not None and Q_source > 0 and state.T_end_K > T_cutoff_K:
-        Q_needed = max(0.0, tank_mass_energy_residual(T_cutoff_K, inputs, 0.0).r_energy / inputs.dt)
+        Q_needed = max(0.0, _tank_residual(T_cutoff_K, inputs, 0.0).r_energy / inputs.dt)
         if not Q_needed < Q_source:
             if state.T_end_K - T_cutoff_K <= CUTOFF_TOL_K:
                 return replace(state, source_cut_off=True)
@@ -2289,6 +2463,38 @@ def real_array(name: str, values: Any) -> np.ndarray:
     return raw.astype(float)
 
 
+def period_and_step(simulation_period_sec: Any, dt_s: Any) -> tuple[float, float]:
+    """The simulation period and step [s], checked as given, as Python numbers.
+
+    Both are checked by type before any arithmetic (:func:`real_number`): a
+    NumPy ``float16`` step would round the period in ``period % dt``
+    (``7201 % np.float16(600)`` is ``0.0``, so 7,201 s ran as 7,200 s) and
+    overflow a one-day period, and ``True`` would count as 1.  An integer
+    (``int`` or a NumPy integer, not ``bool``) is returned as a Python
+    ``int``, so an integer grid keeps its exact integer arithmetic; any
+    other real number as a Python ``float``.  Callers use the returned
+    values everywhere (divisibility, grid, ``time``, ``dt``).
+
+    Raises
+    ------
+    ValueError
+        If either is not a real number, ``dt_s`` is not finite and > 0, or
+        ``simulation_period_sec`` is not finite and > 0 or not divisible by
+        ``dt_s``.
+    """
+
+    def exact(name: str, value: Any) -> float:
+        number = real_number(name, value)
+        return int(value) if isinstance(value, numbers.Integral) else number
+
+    period, dt = exact("simulation_period_sec", simulation_period_sec), exact("dt_s", dt_s)
+    if not (math.isfinite(dt) and dt > 0):
+        raise ValueError(f"dt_s must be finite and positive, got {dt}")
+    if not (math.isfinite(period) and period > 0) or period % dt != 0:
+        raise ValueError(f"simulation_period_sec ({period}) must be positive and divisible by dt_s ({dt})")
+    return period, dt
+
+
 def celsius_K(name: str, value: Any) -> float:
     """A temperature given in °C, checked by :func:`real_number` before it is converted to K.
 
@@ -2699,6 +2905,9 @@ class StorageTankModel:
 
         Part of :meth:`validate_configuration`, so a temperature changed after
         construction is checked too, at every dynamic run and steady snapshot.
+        Public on its own: every number it compares is checked as given and
+        compared as its Python float (:func:`real_number`), so it agrees with
+        :meth:`validate_configuration` even before the numbers are stored.
 
         Raises
         ------
@@ -2712,11 +2921,10 @@ class StorageTankModel:
             T_K = real_number(name, T_K)
             if not (math.isfinite(T_K) and T_K > 0):
                 raise ValueError(f"{name} must be finite and above 0 K (-273.15 °C), got {T_K} K")
-        if not self.T_tank_w_lower_bound <= self.T_tank_w_upper_bound:
-            raise ValueError(
-                f"T_tank_w_lower_bound ({self.T_tank_w_lower_bound} °C) must not exceed "
-                f"T_tank_w_upper_bound ({self.T_tank_w_upper_bound} °C)"
-            )
+        lower = real_number("T_tank_w_lower_bound", self.T_tank_w_lower_bound)
+        upper = real_number("T_tank_w_upper_bound", self.T_tank_w_upper_bound)
+        if not lower <= upper:
+            raise ValueError(f"T_tank_w_lower_bound ({lower} °C) must not exceed T_tank_w_upper_bound ({upper} °C)")
         T_sup_K, T_makeup_K = self._mains_K()
         check_makeup_against_bypass(T_sup_K, T_makeup_K, self.T_mix_w_out_K)
 
@@ -3051,7 +3259,9 @@ class StorageTankModel:
         """Integrate the tank over the simulation period, piece by piece.
 
         Preconditions: the configuration was validated by the caller;
-        ``dt_s > 0`` divides ``simulation_period_sec``; every
+        ``dt_s`` and ``simulation_period_sec`` are checked here first
+        (:func:`period_and_step`) and only their returned Python numbers are
+        used, in ``time`` and ``dt`` too; every
         schedule has one finite value per step (irradiance >= 0 W/m², dead
         state and mains above 0 K); ``dhw_usage_schedule`` lists
         ``(start "HH:MM", end "HH:MM", fraction)`` entries applied every day;
@@ -3079,12 +3289,7 @@ class StorageTankModel:
         RuntimeError
             If a piece cannot be solved within tolerance.
         """
-        if not (math.isfinite(dt_s) and dt_s > 0):
-            raise ValueError(f"dt_s must be positive, got {dt_s}")
-        if not simulation_period_sec > 0 or simulation_period_sec % dt_s != 0:
-            raise ValueError(
-                f"simulation_period_sec ({simulation_period_sec}) must be positive and divisible by dt_s ({dt_s})"
-            )
+        simulation_period_sec, dt_s = period_and_step(simulation_period_sec, dt_s)
         tank = self.tank_properties()
         policy = self.refill_policy()
         tank_level_init = real_number("tank_level_init", tank_level_init)
