@@ -169,3 +169,60 @@ def test_fan_curves_of_a_narrow_array_are_evaluated_in_float64(name):
         result = method(fan, flows)
         assert result.dtype == np.float64
         np.testing.assert_array_equal(result, method(fan, flows.astype(float)))
+
+
+# --- One input rule: real scalars, or arrays of integers and floats ------------------------
+
+
+NON_REAL_SCALARS = [True, np.True_, "1", np.complex128(1 + 2j), None, np.array(1.0)]
+
+
+@pytest.mark.parametrize("bad", NON_REAL_SCALARS, ids=repr)
+def test_fan_power_rejects_a_non_real_scalar(bad):
+    """``Fan.get_power`` used a bare ``float()``: ``True`` gave 271.53 W (the power at 1 m3/s), as did ``"1"``, a
+    zero-dimensional array and ``1+2j`` (imaginary part dropped with a warning)."""
+    with pytest.raises(TypeError, match="dV_fan"):
+        FAN.get_power(FAN.fan1, bad)
+
+
+NON_REAL_ARRAYS = [np.array([True]), np.array(["1"]), np.array([1 + 2j]), [True, 1.5], [1.5, "2"]]
+
+
+@pytest.mark.parametrize("bad", NON_REAL_ARRAYS, ids=repr)
+def test_fan_curves_reject_an_array_of_non_real_values(bad):
+    """``get_pressure(fan1, array([True]))`` returned 142.24 Pa: the array was cast to float64 before the check."""
+    for method in (FAN.get_pressure, FAN.get_efficiency):
+        with pytest.raises(TypeError, match="dV_fan"):
+            method(FAN.fan1, bad)
+
+
+@pytest.mark.parametrize("bad", [*NON_REAL_SCALARS[:-1], *NON_REAL_ARRAYS], ids=repr)
+def test_pump_efficiency_rejects_non_real_values(bad):
+    """``get_efficiency(pump1, array([0.001+2j]))`` returned 0.3254 with a ``ComplexWarning``."""
+    with pytest.raises(TypeError, match="dV_pmp"):
+        PUMP.get_efficiency(PUMP.pump1, bad)
+
+
+@pytest.mark.parametrize("flows", [np.array([1, 2]), np.array([1, 2], dtype=np.uint8), [1, 1.5], (1.5,)])
+def test_integer_arrays_and_sequences_of_reals_are_accepted(flows):
+    expected = FAN.get_pressure(FAN.fan1, np.array([float(q) for q in flows]))
+    result = FAN.get_pressure(FAN.fan1, flows)
+    assert result.dtype == np.float64
+    np.testing.assert_array_equal(result, expected)
+
+
+@pytest.mark.parametrize("name", ["fan1", "fan2"])
+def test_breakpoints_of_a_narrow_slope_equal_those_of_the_python_float(name):
+    """A float16 slope of 400 placed fan 1's affinity breakpoint at 0.38701171875 m3/s, 5.3e-5 m3/s below the
+    maximum of ``400*dV - P(dV)`` at 0.387065 m3/s that the float slope gives (2.9e-6 W of the maximum lost)."""
+    fan = FANS[name]
+    for kind in (np.float16, np.float32):
+        slope = kind(400.0)
+        assert FAN.monotone_breakpoints(fan, slope) == FAN.monotone_breakpoints(fan, float(slope))
+
+
+@pytest.mark.parametrize("bad", [True, "400", 1j], ids=repr)
+def test_breakpoints_reject_a_non_real_slope(bad):
+    with pytest.raises(TypeError, match="slope"):
+        FAN.monotone_breakpoints(FAN.fan1, bad)
+

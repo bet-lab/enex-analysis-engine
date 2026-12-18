@@ -11,7 +11,7 @@ try:
 except ImportError:
     dm = None
 
-from .._inputs import as_python_float
+from .._inputs import as_float64, as_python_float
 from ..enex_functions import cubic_function, quartic_function
 from ..tmhp import calc_util as cu
 
@@ -162,11 +162,11 @@ class Fan:
     def _flow_as_float64(dV_fan):
         """A scalar flow as a Python ``float``, an array as float64: the cubic is evaluated in float64.
 
-        A NumPy ``float16`` flow would otherwise carry its narrow type through the polynomial.
+        A NumPy ``float16`` flow would otherwise carry its narrow type through the polynomial.  The
+        input rule is :func:`~enex_analysis._inputs.as_float64`: real scalars, or arrays of integers or
+        floats; ``bool``, strings and complex values raise :class:`TypeError`.
         """
-        if np.ndim(dV_fan) == 0:
-            return as_python_float("dV_fan", dV_fan)
-        return np.asarray(dV_fan, dtype=float)
+        return as_float64("dV_fan", dV_fan)
 
     @staticmethod
     def _check_in_catalog(fan, dV_fan):
@@ -200,9 +200,11 @@ class Fan:
         """Fan electrical power [W] at volume flow ``dV_fan`` [m3/s].
 
         See the class docstring for the domain rules; the result is never
-        negative.
+        negative.  ``dV_fan`` must be a real scalar (:func:`~enex_analysis._inputs.as_python_float`):
+        ``bool``, strings, complex numbers and arrays raise :class:`TypeError`.  A bare ``float()``
+        used to turn ``True`` into 1 m3/s (271.53 W for fan 1).
         """
-        dV_fan = float(dV_fan)
+        dV_fan = as_python_float("dV_fan", dV_fan)
         q_min, q_max = _flow_domain(fan)
         if not (0.0 <= dV_fan <= q_max):
             raise ValueError(f"fan flow {dV_fan} m3/s must lie in [0, {q_max}] m3/s (catalog maximum)")
@@ -237,7 +239,13 @@ class Fan:
         roots of the fitted curves, so no critical point is missed: a function
         of the form ``a * dV - get_power(fan, dV)`` changes sign at most once
         between consecutive breakpoints.
+
+        ``slope`` [W/(m3/s)] is converted to a Python ``float`` first: with a
+        NumPy ``float16`` slope of 400 the affinity breakpoint of fan 1 was
+        computed in float16 (0.38701171875 instead of 0.38706478885 m3/s), so
+        the piece around it was not monotone.
         """
+        slope = as_python_float("slope", slope)
         q_min, q_max = _flow_domain(fan)
         points = {0.0, q_min, q_max}
         E_min = self.get_power(fan, q_min)

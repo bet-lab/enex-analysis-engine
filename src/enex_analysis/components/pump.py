@@ -10,7 +10,7 @@ try:
 except ImportError:
     dm = None
 
-from .._inputs import as_python_float
+from .._inputs import as_float64, as_python_float
 from ..enex_functions import cubic_function
 from ..tmhp import calc_util as cu
 
@@ -80,8 +80,9 @@ class Pump:
         """
         q_min, q_max = float(min(pump["flow rate"])), float(max(pump["flow rate"]))
         # The cubic is evaluated with the same float64 value the domain check uses: a NumPy float16
-        # flow overflowed the polynomial (NaN efficiency).  An array is widened to float64.
-        q = as_python_float("dV_pmp", dV_pmp) if np.ndim(dV_pmp) == 0 else np.asarray(dV_pmp, dtype=float)
+        # flow overflowed the polynomial (NaN efficiency).  An array is widened to float64 after its
+        # dtype is checked (``as_float64``): a complex array used to lose its imaginary part.
+        q = as_float64("dV_pmp", dV_pmp)
         if np.any(q < q_min) or np.any(q > q_max):
             raise ValueError(
                 f"pump flow {dV_pmp} m3/s is outside the catalog flow range [{q_min}, {q_max}] m3/s; "

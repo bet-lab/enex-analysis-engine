@@ -20,6 +20,36 @@ def as_python_float(name: str, value: object) -> float:
     return float(value)
 
 
+def as_float64(name: str, value: object) -> "float | np.ndarray":
+    """A real scalar as a Python ``float``, an array of real numbers as a float64 :class:`numpy.ndarray`.
+
+    One input rule for functions that take a scalar or an array (fan and pump curves):
+
+    * a scalar must be a real number, as in :func:`as_python_float` (``bool``, ``None``,
+      strings and complex numbers raise :class:`TypeError`);
+    * a NumPy array (zero-dimensional ones included) must have an integer or floating
+      dtype; its type is checked *before* it is widened to float64, since the cast
+      ``np.asarray(x, dtype=float)`` turned ``array([True])`` into 1.0 and dropped the
+      imaginary part of ``array([0.001+2j])`` with only a warning;
+    * a list or tuple is checked element by element with the scalar rule
+      (``np.asarray([True, 1.5])`` is already a float array, so its dtype cannot tell).
+
+    Anything else array-like (a pandas Series, for example) is converted with
+    :func:`numpy.asarray` and must then have an integer or floating dtype.
+    """
+    if isinstance(value, (list, tuple)):
+        items = np.asarray(value, dtype=object)
+        return np.array([as_python_float(f"{name} element", item) for item in items.ravel()]).reshape(items.shape)
+    if not isinstance(value, np.ndarray) and np.ndim(value) == 0:
+        return as_python_float(name, value)
+    array = np.asarray(value)
+    if array.dtype.kind == "O":
+        return np.array([as_python_float(f"{name} element", item) for item in array.ravel()]).reshape(array.shape)
+    if array.dtype.kind not in "iuf":
+        raise TypeError(f"{name} must hold real numbers (integer or float dtype), got an array of dtype {array.dtype}")
+    return array.astype(np.float64)
+
+
 def as_python_floats(model: object, names: tuple[str, ...]) -> None:
     """Replace the attributes ``names`` of ``model`` by the Python ``float`` of equal value.
 
