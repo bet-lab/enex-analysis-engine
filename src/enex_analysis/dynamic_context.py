@@ -2897,6 +2897,15 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
 
     Boolean columns default to ``"any"``, other non-numeric columns to
     ``"last"``.  No side effects.
+
+    The ``"sum"``, ``("flow", flow_col)`` and ``"mean"`` rules read the values
+    of the split steps' pieces as ``astype(float)`` does (``float()`` per
+    value; ``None`` and NaN are missing, NaN).  A value that cannot be read
+    that way (``pd.NA``, a string that is no number, an integer beyond the
+    float range such as ``10**400``, another object) raises ``ValueError``
+    naming the column, the rule, the step, the piece's start time and the
+    value; the flow weights of ``("flow", flow_col)`` are read the same way.
+    Pieces of steps that are not split are not read.
     """
     step = pieces["step [-]"].to_numpy()
     n = len(step)
@@ -2912,6 +2921,25 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     seg = np.repeat(np.arange(len(starts)), counts)
     dt_sum = np.bincount(seg, dt)
     rows = np.flatnonzero(split)
+    read = np.flatnonzero(np.repeat(split, counts))
+
+    def floats(name: Any, how: str) -> np.ndarray:
+        values = pieces[name].to_numpy()
+        try:
+            return values.astype(float)
+        except (TypeError, ValueError, OverflowError):
+            pass
+        out = np.full(n, np.nan)  # pieces of unsplit steps are never used
+        for i in read:
+            try:
+                out[i] = np.asarray([values[i]], dtype=object).astype(float)[0]
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError(
+                    f"column {name!r} cannot be aggregated {how} in step {step[i]}: the piece starting at "
+                    f"{pieces['time [s]'].iat[i]} s holds {_value_text(values[i])}, which float() cannot read"
+                ) from None
+        return out
+
     for col in out.columns:
         if col == "n_pieces [-]":
             continue
@@ -2930,11 +2958,11 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
             func = np.logical_or if rule == "any" else np.logical_and
             vals = func.reduceat(x.astype(bool), starts)
         else:
-            xf = x.astype(float)
+            xf = floats(col, f"by its rule {rule!r}")
             if rule == "sum":
                 vals = np.bincount(seg, xf)
             elif isinstance(rule, tuple) and rule[0] == "flow":
-                w = pieces[rule[1]].to_numpy(dtype=float) * dt
+                w = floats(rule[1], f"as the flow weight of {col!r}") * dt
                 num = np.bincount(seg, np.where(w > 0, xf * w, 0.0))
                 den = np.bincount(seg, w)
                 with np.errstate(invalid="ignore", divide="ignore"):
@@ -2950,6 +2978,15 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         column[rows] = np.asarray(vals)[rows]
         out[col] = column
     return out
+
+
+def _value_text(value: Any) -> str:
+    """``repr(value)`` (cut at 60 characters) and its type, or the type alone when ``repr`` fails."""
+    try:
+        text = repr(value)
+    except Exception:  # an integer too long to display, or a failing __repr__
+        return f"a value of type {type(value).__name__} that cannot be displayed"
+    return f"{text if len(text) <= 60 else text[:57] + '...'} ({type(value).__name__})"
 
 
 POWER_UNIT = "[W]"
