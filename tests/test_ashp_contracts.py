@@ -664,3 +664,27 @@ def test_reference_cop_is_not_checked_while_the_unit_is_off(cop_ref):
     model.system_update()
     assert model.COP == 0.0
     assert model.X_c == 0.0
+
+
+@pytest.mark.parametrize("cls", MODELS)
+@pytest.mark.parametrize("outdoor", [1e20, 1e200])
+def test_off_at_a_large_finite_temperature_is_all_zero(cls, outdoor):
+    """With zero flow ``(T - T0)/T0_K`` rounded to -1 for room air at ``T0 = 1e20`` C and ``log1p(-1)`` raised "math
+    domain error", so the runner returned an error row instead of Off.  A stream with no flow carries no exergy;
+    this is a finite input, separate from the NaN and infinite ones rejected above."""
+    model = _solved(cls, T0=outdoor, load=0.0)
+    for name in ("X_a_int_in", "X_a_int_out", "X_a_ext_in", "X_a_ext_out", "X_in", "X_out", "X_c", "X_eff"):
+        assert getattr(model, name) == 0.0, name
+    values = [v for ledger in model.exergy_balance.values() for part in ledger.values() for v in part.values()]
+    assert all(v == 0.0 for v in values)
+
+
+@pytest.mark.parametrize("outdoor", [1e20, 1e200])
+def test_the_runner_returns_an_off_row_at_a_large_finite_temperature(outdoor):
+    from enex_analysis.simulation_runner import simulate_ashp_step
+
+    row = simulate_ashp_step((0, 0.0, outdoor))
+    assert row["Mode"] == "Off"
+    assert "Error" not in row
+    assert row["E_tot"] == 0.0
+    assert row["X_in_tot"] == row["X_out_tot"] == 0.0

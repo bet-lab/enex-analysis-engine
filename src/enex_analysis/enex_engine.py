@@ -310,7 +310,9 @@ def _start_update(hp):
     the clamp, which still applies to loads above the rated capacity.
 
     ``Q_r_int == 0`` is Off: the heat pump is not evaluated and every power,
-    flow, ratio and exergy term is exactly 0 (never NaN).
+    flow, ratio and exergy term is exactly 0 (never NaN), also at a large
+    finite ``T0`` such as 1e20 °C, where the air exergy logarithm of a
+    flowing stream is undefined (see :func:`_air_exergy`).
     """
     as_python_floats(hp, hp._SCALAR_INPUTS)
     # COP_ref is not a physical operating point and Off never evaluates the correlation: it is checked by the
@@ -343,7 +345,13 @@ def _air_exergy(dV, T, T0, T0_K):
     of exhaust air (T0 = 0 °C, 100 W) gave 0.00219235 W only to 3e-9 relative
     and, with NumPy float32 inputs, -0.00025 W.  ``x - log1p(x) >= 0``, so
     the destruction by mixing with the environment is never negative.
+
+    A stream with no flow carries no exergy: ``dV == 0`` (Off) returns 0 before
+    the logarithm, which is undefined where ``x`` rounds to -1 (room air with
+    ``T0 = 1e20`` °C raised "math domain error" in Off).
     """
+    if dV == 0:
+        return 0.0
     x = (T - T0) / T0_K
     return c_a * rho_a * dV * T0_K * (x - math.log1p(x))
 
