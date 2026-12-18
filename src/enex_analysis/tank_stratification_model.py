@@ -331,15 +331,24 @@ class StratifiedTankTDMA:
         Integrates molecular conduction and buoyancy-driven natural convection
         into a single effective conductivity using the Rayleigh–Nusselt approach.
 
+        With ``dT = T_lower - T_upper`` and the node height ``dh`` as length
+        scale, ``Ra = g β |dT| dh³ / (ν α)`` where ``ν = μ_w / ρ_w`` and
+        ``α = k_w / (ρ_w c_w)``; ``k_eff = k_w · Nu``.
+
         Stable stratification (dT < 0, upper warmer):
             Convection is suppressed; heat transfer is primarily by conduction.
-            Nu ≈ 1.0 with a small correction term.
+            Nu = 1 + 0.1 · (Ra / Ra_c)^0.25 with Ra_c = 1708.
 
-        Unstable stratification (dT > 0, lower warmer):
+        Unstable stratification (dT > 0, lower warmer) and dT = 0:
             Buoyancy drives natural convection, enhancing heat transfer.
             - Ra < 1e3:  Nu = 1.0 (conduction-dominated)
             - Ra < 1e7:  Nu = 0.2 · Ra^0.25 (laminar convection)
             - Ra ≥ 1e7:  Nu = 0.1 · Ra^0.33 (turbulent convection)
+
+        The coefficients above are this model's; the references below are
+        background for the Rayleigh–Nusselt approach, not the source of a
+        specific equation. ``tests/test_stratified_tank.py`` pins hand-computed
+        values of every branch.
 
         Parameters
         ----------

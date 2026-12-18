@@ -422,6 +422,57 @@ def test_zero_heater_capacity_without_node_is_allowed():
 
 
 # ---------------------------------------------------------------------------
+# Effective conductivity against hand-calculated reference values
+# ---------------------------------------------------------------------------
+
+# Hand calculation (verify-C3/keff_hand.py), independent of effective_conductivity():
+#   ν = μ/ρ = 1e-3/1000, α = k/(ρ c) = 0.606/(1000·4186), dh = H/N = 1 m / 10,
+#   Ra = g β |ΔT| dh³ / (ν α) = 1.4027037326732676e7 · |ΔT|  (g = 9.81, β = 2.07e-4),
+#   ΔT = T_lower - T_upper; Ra_c = 1708;
+#   stable (ΔT < 0):        Nu = 1 + 0.1 (Ra / Ra_c)^0.25
+#   unstable or ΔT = 0:     Nu = 1 (Ra < 1e3), 0.2 Ra^0.25 (Ra < 1e7), 0.1 Ra^0.33 (Ra ≥ 1e7)
+#   k_eff = k_w · Nu with k_w = 0.606 W/(m·K).
+# ΔT values are exact binary fractions, so T_lower - T_upper is computed without rounding.
+K_EFF_REFERENCE = [
+    pytest.param(330.0, 330.0, 0.606, id="dT=0"),
+    pytest.param(300.0, 300.0 + 2.0**-15, 0.606, id="unstable-conduction-Ra=428"),
+    pytest.param(300.0, 300.0 + 2.0**-13, 0.7796445046367336, id="unstable-laminar-Ra=1712"),
+    pytest.param(300.0, 300.5, 6.237156037093869, id="unstable-laminar-Ra=7.01e6"),
+    pytest.param(300.0, 300.75, 12.58176604928976, id="unstable-turbulent-Ra=1.05e7"),
+    pytest.param(300.0, 340.0, 46.735961910951836, id="unstable-turbulent-Ra=5.61e8"),
+    pytest.param(300.0 + 2.0**-10, 300.0, 0.7079805046137506, id="stable-Ra=1.37e4"),
+    pytest.param(340.0, 300.0, 2.0567986526400963, id="stable-Ra=5.61e8"),
+]
+
+
+@pytest.mark.parametrize(("T_upper", "T_lower", "expected"), K_EFF_REFERENCE)
+def test_effective_conductivity_matches_hand_calculated_correlation(T_upper, T_lower, expected):
+    """k_eff of every branch equals the docstring correlation evaluated by hand."""
+    tank = make_tank(10)
+    assert tank.dh == 0.1
+    np.testing.assert_allclose(tank.effective_conductivity(T_upper, T_lower), expected, rtol=1e-12)
+
+
+def test_node_balance_uses_the_reference_conductivity():
+    """One step with a single unstable turbulent pair moves heat as K_eff from the hand value.
+
+    Two adiabatic nodes, no flow: (C V/dt)(T'_0 - T_0) = K (T'_1 - T'_0) with
+    K = k_eff · A / dh and k_eff from K_EFF_REFERENCE, solved here in closed form.
+    """
+    tank = make_tank(2, H=0.2)  # dh = 0.1 m as in the reference table
+    tank.UA = np.zeros(2)
+    T = np.array([300.0, 340.0])
+    dt = 600.0
+    cap = tank.C * tank.V / dt
+    K = 46.735961910951836 * tank.A / 0.1
+    # cap (T'_0 - T_0) = K (T'_1 - T'_0); cap (T'_1 - T_1) = -K (T'_1 - T'_0)
+    delta = (T[1] - T[0]) / (1.0 + 2.0 * K / cap)
+    mean = T.mean()
+    expected = np.array([mean - delta / 2.0, mean + delta / 2.0])
+    np.testing.assert_allclose(tank.update_tank_temp(T, dt, T_MAINS, 0.0, T_AMB, T_AMB), expected, rtol=1e-12)
+
+
+# ---------------------------------------------------------------------------
 # Complex, NaN and unused-but-given inputs; instance state after a failed step
 # ---------------------------------------------------------------------------
 
