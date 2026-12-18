@@ -1790,7 +1790,24 @@ COLLECTOR_NUMBERS: tuple[str, ...] = (
     "x_air_stc",
     "x_ins_stc",
 )
-"""TMHP collector coefficients that the adapter checks as real numbers and stores as floats (no range check)."""
+"""TMHP collector coefficients that the adapter checks as real numbers and stores as floats.
+
+Those of :data:`COLLECTOR_RANGES` are also range-checked; ``A_stc``,
+``stc_tilt`` and ``stc_azimuth`` are not read by the TMHP performance
+calculation and are only type-checked."""
+
+COLLECTOR_RANGES: dict[str, tuple[str, Callable[[float], bool]]] = {
+    "A_stc_pipe": ("finite and > 0 m2", lambda v: math.isfinite(v) and v > 0),
+    "alpha_stc": ("finite and in (0, 1]", lambda v: 0 < v <= 1),
+    "h_o_stc": ("finite and > 0 W/m2K", lambda v: math.isfinite(v) and v > 0),
+    "h_r_stc": ("finite and > 0 W/m2K", lambda v: math.isfinite(v) and v > 0),
+    "k_ins_stc": ("finite and > 0 W/mK", lambda v: math.isfinite(v) and v > 0),
+    "x_air_stc": ("finite and > 0 m", lambda v: math.isfinite(v) and v > 0),
+    "x_ins_stc": ("finite and > 0 m", lambda v: math.isfinite(v) and v > 0),
+}
+"""Physical ranges of the collector coefficients the TMHP performance calculation reads: the absorbed
+solar ``I A_pipe alpha`` decides whether the collector gains (a NaN would read as no sun), and the film
+coefficients, insulation conductivity and thicknesses are divisors or terms of its resistance network."""
 
 
 def is_solar_collector(obj: object) -> bool:
@@ -1875,9 +1892,11 @@ class _SolarCollectorAdapter:
         itself, so a rating changed after construction is checked before it
         is used.  The loop flow, pump power and the TMHP collector
         coefficients (:data:`COLLECTOR_NUMBERS`, those the collector has) are
-        checked as given and stored back on the collector as Python floats
-        (:func:`store_real_numbers`), so the collector's own performance
-        calculation uses the floats too.
+        checked as given; one that is not a plain Python ``float`` or ``int``
+        is stored back on the collector as its Python float
+        (:func:`store_real_numbers` with ``device``), so the collector's own
+        performance calculation uses the floats too, and a plain-number
+        class default is not shadowed by an instance attribute.
 
         Raises
         ------
@@ -1886,13 +1905,25 @@ class _SolarCollectorAdapter:
             ``dV_stc_w`` is not positive and finite, the operating window
             (``stc_schedule``, else the collector's preheat hours) holds a
             non-finite or non-real hour, the pump power ``E_stc_pump`` is
-            negative or not finite, or ``T_max_C`` is not finite.
+            negative or not finite, a coefficient of :data:`COLLECTOR_RANGES`
+            that the collector has lies outside its range (the message names
+            it: ``collector h_o_stc must be finite and > 0 W/m2K``), or the
+            adapter's ``T_max_C`` (read again at every check, so a value
+            changed after construction is checked and stored as its Python
+            float) is not a finite real number.
         """
+        T_max_C = real_number("T_stc_w_max_C", self.T_max_C)
+        if not math.isfinite(T_max_C):
+            raise ValueError(f"T_stc_w_max_C must be finite, got {T_max_C}")
+        self.T_max_C = T_max_C
         collector = self.collector
         fields = {"dV_stc_w": "collector loop flow dV_stc_w", "E_stc_pump": "collector pump power E_stc_pump"}
         fields |= {name: f"collector {name}" for name in COLLECTOR_NUMBERS if hasattr(collector, name)}
 
         def check(values: dict[str, float]) -> None:
+            for name, (rule, valid) in COLLECTOR_RANGES.items():
+                if name in values and not valid(values[name]):
+                    raise ValueError(f"collector {name} must be {rule}, got {values[name]}")
             dV, E = values["dV_stc_w"], values["E_stc_pump"]
             if not (math.isfinite(dV) and dV > 0):
                 raise ValueError(f"collector loop flow dV_stc_w must be positive and finite, got {dV}")
@@ -1902,10 +1933,8 @@ class _SolarCollectorAdapter:
             )
             if not (math.isfinite(E) and E >= 0):
                 raise ValueError(f"collector pump power E_stc_pump must be finite and >= 0, got {E}")
-            if not math.isfinite(self.T_max_C):
-                raise ValueError(f"T_stc_w_max_C must be finite, got {self.T_max_C}")
 
-        store_real_numbers(collector, fields, check=check)
+        store_real_numbers(collector, fields, check=check, device=True)
 
     def _windows(self) -> list[tuple[float, float]]:
         """The pump's operating hour windows."""
@@ -1922,13 +1951,30 @@ class _SolarCollectorAdapter:
         return window_breakpoints(self._windows(), t0, t1)
 
     def _gains(self, ctx: StepContext, T_in_K: float, dV: float) -> bool:
-        """Whether the collector absorbs sunlight and would warm water entering at ``T_in_K``."""
-        perf = self.collector.calc_performance(ctx.I_DN, ctx.I_dH, T_in_K, ctx.T0_K, dV_stc=dV, is_active=True)
+        """Whether the collector absorbs sunlight and would warm water entering at ``T_in_K``.
+
+        Raises
+        ------
+        ValueError
+            As :meth:`_performance`: a NaN must not read as a collector without sun.
+        """
+        perf = self._performance(ctx, T_in_K, dV)
         return perf["Q_sol_stc"] > 0 and perf["T_stc_w_out_K"] > T_in_K
 
     def _performance(self, ctx: StepContext, T_in_K: float, dV: float) -> dict:
-        """Collector performance while the pump runs at ``dV``."""
-        return self.collector.calc_performance(ctx.I_DN, ctx.I_dH, T_in_K, ctx.T0_K, dV_stc=dV, is_active=True)
+        """Collector performance while the pump runs at ``dV``.
+
+        Raises
+        ------
+        ValueError
+            If a number the collector returns is not a finite real number
+            (``collector performance Q_sol_stc is not finite``).
+        """
+        perf: dict = self.collector.calc_performance(ctx.I_DN, ctx.I_dH, T_in_K, ctx.T0_K, dV_stc=dV, is_active=True)
+        for key, value in perf.items():
+            if not (is_real_number(value) and math.isfinite(value)):
+                raise ValueError(f"collector performance {key} is not finite: {value!r} ({type(value).__name__})")
+        return perf
 
     def _check_temperature(self, perf: dict) -> None:
         """Reject a collector outlet above the maximum operating temperature.

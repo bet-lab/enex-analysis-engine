@@ -103,8 +103,10 @@ class GasBoiler:
             If a number is not a real number (``bool``, ``str``, ``None``,
             complex, NumPy time spans; the message names it), ``eta_comb`` is
             not in (0, 1], a temperature is not finite and above 0 K,
-            ``T_comb_setpoint`` does not exceed ``T_sup_w``, or the service
-            flow ``dV_w_serv_m3s`` is not finite and >= 0.
+            ``T_comb_setpoint`` does not exceed ``T_sup_w``, the service
+            flow ``dV_w_serv_m3s`` is not finite and >= 0, or the firing
+            threshold ``Q_comb_load_threshold`` [W] (a steady target heat at or
+            below it leaves the boiler off) is not finite and >= 0.
         """
         store_real_numbers(self, {name: name for name in self.NUMBER_FIELDS})
         if not 0 < self.eta_comb <= 1:
@@ -117,6 +119,8 @@ class GasBoiler:
             raise ValueError(f"T_comb_setpoint ({self.T_comb_setpoint} °C) must exceed T_sup_w ({self.T_sup_w} °C)")
         if not (math.isfinite(self.dV_w_serv_m3s) and self.dV_w_serv_m3s >= 0):
             raise ValueError(f"dV_w_serv_m3s must be finite and >= 0, got {self.dV_w_serv_m3s}")
+        if not (math.isfinite(self.Q_comb_load_threshold) and self.Q_comb_load_threshold >= 0):
+            raise ValueError(f"Q_comb_load_threshold must be finite and >= 0, got {self.Q_comb_load_threshold}")
 
     @staticmethod
     def _calc_mixing_flow_context(
@@ -409,7 +413,8 @@ class GasBoiler:
     ) -> dict | pd.DataFrame:
         """Steady snapshot that delivers ``Q_heat_target`` [W] to the water.
 
-        Result: for ``Q_heat_target`` above the 100 W firing threshold the
+        Result: for ``Q_heat_target`` above the firing threshold
+        ``Q_comb_load_threshold`` (100 W unless changed) the
         combustor flow is derived from the target heat
         (``dV = Q / (ρ c (T_set − T_sup))``) and the service flow from the valve,
         so energy, entropy and exergy balances close; otherwise the off state.
