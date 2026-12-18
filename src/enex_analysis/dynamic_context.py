@@ -2490,15 +2490,36 @@ def real_array(name: str, values: Any) -> np.ndarray:
     of ``complex(20, nan)`` drops the imaginary part.  An array whose dtype
     holds no real numbers (Boolean, complex, time span, date, text) is
     rejected as a whole; an object array or a Python sequence is checked
-    element by element (:func:`real_number`).  No range or finiteness check.
+    element by element (:func:`is_real_number`), a sequence before any
+    array is built, so a nested list or array, or a 0-d array, is rejected
+    as an element rather than converted.  A NumPy masked array with masked
+    entries is rejected (its hidden payload is not a schedule value); one
+    without masked entries is its data.  A single number is a one-element
+    schedule.  No range or finiteness check.
 
     Raises
     ------
     ValueError
-        Naming ``name`` and the first offending index.
+        Naming ``name`` and the first offending index
+        (``T0_schedule[2] is masked``, ``T0_schedule[0] must be a real
+        number``), or the dtype of an array holding no real numbers.
     """
-    typed = isinstance(values, (np.ndarray, pd.Series, pd.Index))
-    raw = (np.asarray(values) if typed else np.asarray(values, dtype=object)).reshape(-1)
+    if isinstance(values, np.ma.MaskedArray):
+        hidden = np.flatnonzero(np.ma.getmaskarray(values).reshape(-1))
+        if hidden.size:
+            raise ValueError(f"{name}[{hidden[0]}] is masked; give a schedule without masked entries")
+        values = np.ma.getdata(values)
+    if isinstance(values, (np.ndarray, pd.Series, pd.Index)):
+        raw = np.asarray(values).reshape(-1)
+    else:
+        # A Python sequence is checked element by element before any array is built: building an
+        # object array from [np.array([np.timedelta64(20, 'ns')])] already turns the inner array into
+        # an integer, so a nested or 0-d array is rejected as the element it is.
+        items = [values] if isinstance(values, (str, bytes)) or not np.iterable(values) else list(values)
+        for i, v in enumerate(items):
+            if not is_real_number(v):
+                raise ValueError(f"{name}[{i}] must be a real number, got {v!r} ({type(v).__name__})")
+        return np.array(items, dtype=float)
     if raw.dtype.kind in _NON_REAL_KINDS:
         bad = raw[0] if raw.size else None
         raise ValueError(f"{name} must hold real numbers, got dtype {raw.dtype} ({name}[0] = {bad!r})")
