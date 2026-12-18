@@ -44,8 +44,15 @@ and exergy rates, duties) are time averages ``Σ x_k dt_k / dt``; tank states
 are those at the start of the first and the end of the last piece; stream
 temperatures are averages weighted by their flow, so every energy balance of
 the row closes with the reported columns; residuals are summed.  Each piece's
-exergy balance closes on its own and the step's is their time average.  The
-pieces of the last run are kept as ``model.pieces``.
+exergy balance closes on its own and the step's is their time average.
+
+Every exergy column is computed once, inside the run, from the run's own
+piece states; no function takes a result frame back as input.  The pieces
+of the last successful run are kept as the read-only diagnostic
+``model.pieces`` (a failed run leaves them, and every other result of the
+previous run, unchanged).  The device configuration (subsystems, PV,
+collector ratings, lamp switching) is read from the model's public
+attributes and validated at the start of every run.
 
 Exergy
 ------
@@ -213,13 +220,21 @@ class Subsystem(Protocol):
 
     The host calls :meth:`step` exactly once per piece of a time step (see the
     module docstring) before solving the tank, :meth:`assemble_results`
-    exactly once after that piece's solve, and :meth:`calc_exergy` once during
-    post-processing of the piece rows.  A subsystem whose behaviour follows a
+    exactly once after that piece's solve, and :meth:`calc_exergy` once per
+    run on the run's own piece rows (one row per piece, host and device
+    columns).  A subsystem whose behaviour follows a
     time schedule offers ``breakpoints(t0, t1) -> list[float]``: the instants
     in ``(t0, t1)`` [s] where it changes; the host splits the step there, so
     within one ``step`` call the schedule is constant (evaluate it at
     ``ctx.mid_time_s``).  ``assemble_results`` columns and ``calc_exergy``
     columns must not reuse a column the host reports (``ValueError``).
+    A subsystem reports the same ``assemble_results`` columns in every piece
+    of a run, and ``calc_exergy`` reads only columns the host or a device
+    reports; otherwise the run stops with a ``ValueError`` naming the
+    subsystem and the column.  An optional ``aggregation`` dict sets how a
+    step row aggregates the subsystem's own columns (rules of
+    :func:`_aggregate_pieces`); a ``("flow", column)`` weight must be a
+    reported column.
 
     ``step`` returns a dict with
 
@@ -583,11 +598,15 @@ class RefillPolicy:
         Makeup equals withdrawal in the same step; the level stays at 1.
     ``tank_always_full=True, prevent_simultaneous_flow=True``
         No makeup while water is drawn; otherwise refill at
-        ``min(dV_refill, missing volume / dt)`` back to full.
+        ``min(dV_refill, missing volume / dt)`` back to full (no water is
+        drawn while it refills).
     ``tank_always_full=False``
         Level band: refilling starts once the level is at or below
         ``level_lower`` and continues up to ``level_upper`` at
-        ``min(dV_refill, missing volume / dt)``; with
+        ``min(dV_refill, missing volume / dt + dV_out)``, the missing volume
+        being ``(level_upper − level_start) V_full`` and ``dV_out`` the
+        withdrawal of the same piece, so the level ends at ``level_upper``
+        when the rate allows (see :meth:`MakeupPlan.inflow`); with
         ``prevent_simultaneous_flow`` it pauses while water is drawn.
 
     Raises
@@ -1093,13 +1112,13 @@ def specific_exergy(T_K: Any, T0_K: Any) -> Any:
     return (T_K - T0_K) - T0_K * np.log(T_K / T0_K)
 
 
-def tank_core_exergy(df: pd.DataFrame, tank_wall_C: float, V_full: float) -> pd.DataFrame:
-    """Add tank and valve exergy columns computed from the reported row states.
+def _tank_core_exergy(df: pd.DataFrame, tank_wall_C: float, V_full: float, *, snapshot: bool) -> pd.DataFrame:
+    """Add tank and valve exergy columns computed from the run's own row states.
 
-    Preconditions: ``df`` holds the core columns written by
-    :class:`StorageTankModel` (start/end states, flows, temperatures, ``dt``).
-    A steady snapshot (``analyze_steady`` rows) has no start state: its
-    ``Xst_tank`` is 0.
+    Preconditions: ``df`` holds the core columns the model wrote itself: the
+    pieces of a run (start/end states, flows, temperatures, ``dt``) or, with
+    ``snapshot``, the one row of a steady snapshot, which has no start state
+    and therefore ``Xst_tank = 0``.
     Result: ``df`` (modified in place and returned) with ``X_tank_w_in``,
     ``X_tank_w_out``, ``X_mix_sup_w_in``, ``X_mix_w_out``, ``X_tank_loss``,
     ``Xst_tank`` (exact inventory difference), ``Xc_mix`` and the service
@@ -1121,58 +1140,104 @@ def tank_core_exergy(df: pd.DataFrame, tank_wall_C: float, V_full: float) -> pd.
     df["Q_tank_w_out [W]"] = (G_mix * (T_mix - T_sup)).where(G_mix > 0, 0.0)
     df["X_tank_loss [W]"] = df["Q_tank_loss [W]"] * (1.0 - T0 / T1)
 
-    if "T_tank_w_start [°C]" in df.columns:
+    if snapshot:
+        df["Xst_tank [W]"] = 0.0
+    else:
         Ts = cu.C2K(df["T_tank_w_start [°C]"])
         C1 = tank_wall_C + RHO_C_W * V_full * df["tank_level [-]"]
         C0 = tank_wall_C + RHO_C_W * V_full * df["tank_level_start [-]"]
         df["Xst_tank [W]"] = (C1 * specific_exergy(T1, T0) - C0 * specific_exergy(Ts, T0)) / df["dt [s]"]
-    else:
-        df["Xst_tank [W]"] = 0.0
     df["Xc_mix [W]"] = df["X_tank_w_out [W]"] + df["X_mix_sup_w_in [W]"] - df["X_mix_w_out [W]"]
     return df
 
 
-def aggregate_subsystem_exergy(
+@dataclass
+class _RunColumns:
+    """Owners of the result and exergy columns of one run (run-local, never kept on the model).
+
+    Attributes
+    ----------
+    result : dict[str, str]
+        Result column → subsystem reporting it: declared for the built-in
+        devices at run start (:func:`_declared_columns`), learned from a
+        custom device the first time it reports the column in the run.
+    reported : dict[str, frozenset[str]]
+        Subsystem → the result columns it reported in the run's first piece
+        (a device reports the same columns in every piece).
+    converted : dict[str, str | None]
+        Exergy column the host derives from an electricity column → owner of
+        that electricity (``None`` for the host).
+    exergy : dict[str, str]
+        Subsystem exergy column → subsystem.
+    """
+
+    result: dict[str, str] = field(default_factory=dict)
+    reported: dict[str, frozenset[str]] = field(default_factory=dict)
+    converted: dict[str, str | None] = field(default_factory=dict)
+    exergy: dict[str, str] = field(default_factory=dict)
+
+
+def _device_exergy(name: str, sub: Any, df: pd.DataFrame, T0_K: pd.Series) -> SubsystemExergy | None:
+    """``sub.calc_exergy(df, T0_K)`` (``None`` without one), naming a column the device lacks.
+
+    Raises
+    ------
+    ValueError
+        If the device reads a column that no device and not the host reported
+        in the run (instead of the ``KeyError`` the frame raises).
+    """
+    if not hasattr(sub, "calc_exergy"):
+        return None
+    try:
+        return sub.calc_exergy(df, T0_K)
+    except KeyError as err:
+        missing = err.args[0] if err.args else None
+        if isinstance(missing, str) and missing not in df.columns:
+            raise ValueError(
+                f"subsystem {name!r} reads the column {missing!r} for its exergy, which no device reported in this run"
+            ) from None
+        raise
+
+
+def _aggregate_subsystem_exergy(
     df: pd.DataFrame,
     subsystems: dict,
     T0_K: pd.Series,
-    reserved: frozenset[str] = frozenset(),
-    result_owners: dict[str, str] | None = None,
-    exergy_owners: dict[str, str] | None = None,
-    converted_owners: dict[str, str | None] | None = None,
+    reserved: frozenset[str],
+    columns: _RunColumns,
 ) -> tuple[pd.Series, pd.Series, pd.Series]:
-    """Merge subsystem exergy columns into ``df`` and sum their ledger contributions.
+    """Merge subsystem exergy columns into the run's piece rows and sum their ledger contributions.
 
-    ``result_owners`` maps each result column a subsystem reported from
-    ``assemble_results`` to that subsystem's name; ``converted_owners`` maps
-    each exergy column the host derived from an electricity column
-    (:meth:`StorageTankModel._electricity_exergy`) to the owner of that
-    electricity column (``None`` for the host).
+    ``columns.result`` maps each subsystem result column to its subsystem;
+    ``columns.converted`` maps each exergy column the host derived from an
+    electricity column (:meth:`StorageTankModel._electricity_exergy`) to the
+    owner of that electricity column (``None`` for the host).
 
     Result: ``(X_tot_add, X_in_tank_add, X_out_tank_add)`` as Series [W].
-    Effects: subsystem columns are written into ``df``; ``exergy_owners``
-    (if given) receives ``{exergy column: subsystem name}``.
+    Effects: subsystem columns are written into ``df``; ``columns.exergy``
+    receives ``{exergy column: subsystem name}``.
 
     Raises
     ------
     ValueError
         If a subsystem without its own exergy model reports heat different from
         its electricity (the default in-tank electrical-load rule cannot apply),
-        if a subsystem exergy column is one of the host's ``reserved`` columns
-        or a result column of any subsystem (``result_owners``), if it is an
-        exergy column the host converted from the electricity of the host or
-        of another subsystem (``converted_owners``; the owner of the
-        electricity may report the same column, e.g. the collector's
-        ``X_stc_pump``), or if two subsystems report the same exergy column
-        (one would silently replace the other).
+        if its ``calc_exergy`` reads a column nobody reported
+        (:func:`_device_exergy`), if a subsystem exergy column is one of the
+        host's ``reserved`` columns or a result column of any subsystem, if it
+        is an exergy column the host converted from the electricity of the
+        host or of another subsystem (the owner of the electricity may report
+        the same column, e.g. the collector's ``X_stc_pump``), or if two
+        subsystems report the same exergy column (one would silently replace
+        the other).
     """
-    result_owners = result_owners or {}
-    converted_owners = converted_owners or {}
+    result_owners = columns.result
+    converted_owners = columns.converted
     zero = pd.Series(0.0, index=df.index)
     tot, xin, xout = zero.copy(), zero.copy(), zero.copy()
     written: dict[str, str] = {}
     for name, sub in subsystems.items():
-        ex = sub.calc_exergy(df, T0_K) if hasattr(sub, "calc_exergy") else None
+        ex = _device_exergy(name, sub, df, T0_K)
         if ex is None:
             E = df[f"E_sub_{name} [W]"]
             Q = df[f"Q_sub_{name} [W]"]
@@ -1215,8 +1280,7 @@ def aggregate_subsystem_exergy(
         tot = tot + ex.X_tot_add
         xin = xin + ex.X_in_tank_add
         xout = xout + ex.X_out_tank_add
-    if exergy_owners is not None:
-        exergy_owners.update(written)
+    columns.exergy.update(written)
     return tot, xin, xout
 
 
@@ -1224,7 +1288,7 @@ ELECTRICITY_COLUMNS: tuple[str, ...] = ("E_heater [W]", "E_uv [W]", "E_stc_pump 
 """Electricity columns whose exergy equals their energy (allowlist; fuel columns excluded)."""
 
 
-def electricity_to_exergy(df: pd.DataFrame) -> pd.DataFrame:
+def _electricity_to_exergy(df: pd.DataFrame) -> pd.DataFrame:
     """Copy each allow-listed electricity column ``E_x [W]`` to ``X_x [W]`` (in place).
 
     Fuel columns such as ``E_NG [W]`` are deliberately not converted: their
@@ -1280,7 +1344,28 @@ class _SolarCollectorAdapter:
         "T_stc_pump_w_out [°C]": ("flow", "dV_stc [m3/s]"),
         "T_stc [°C]": ("flow", "dV_stc [m3/s]"),
     }
-    """How the step row aggregates the collector columns of its pieces (see :func:`aggregate_pieces`)."""
+    """How the step row aggregates the collector columns of its pieces (see :func:`_aggregate_pieces`)."""
+    RESULT_COLUMNS: tuple[str, ...] = (
+        "stc_active [-]",
+        "stc_duty [-]",
+        "I_DN_stc [W/m2]",
+        "I_dH_stc [W/m2]",
+        "I_sol_stc [W/m2]",
+        "Q_sol_stc [W]",
+        "S_sol_stc [W/K]",
+        "X_sol_stc [W]",
+        "Q_stc_w_in [W]",
+        "Q_stc_w_out [W]",
+        "Q_stc_pump_w_out [W]",
+        "Q_l_stc [W]",
+        "dV_stc [m3/s]",
+        "T_stc_w_in [°C]",
+        "T_stc_w_out [°C]",
+        "T_stc_pump_w_out [°C]",
+        "T_stc [°C]",
+        "E_stc_pump [W]",
+    )
+    """Result columns the collector owns (declared at run start, see :func:`_declared_columns`)."""
 
     def __init__(
         self,
@@ -1295,22 +1380,37 @@ class _SolarCollectorAdapter:
         TypeError
             If ``collector`` lacks the collector interface.
         ValueError
-            If the rated loop flow is not positive and finite, the pump power
-            is negative or not finite, or ``T_max_C`` is not finite.
+            As :meth:`check_ratings`.
         """
         if not is_solar_collector(collector):
             raise TypeError(f"stc must be a SolarThermalCollector, got {type(collector)!r}")
-        dV = float(collector.dV_stc_w)
-        if not (math.isfinite(dV) and dV > 0):
-            raise ValueError(f"collector loop flow dV_stc_w must be positive and finite, got {dV}")
-        E = float(collector.E_stc_pump)
-        if not (math.isfinite(E) and E >= 0):
-            raise ValueError(f"collector pump power E_stc_pump must be finite and >= 0, got {E}")
-        if not math.isfinite(T_max_C):
-            raise ValueError(f"T_stc_w_max_C must be finite, got {T_max_C}")
         self.collector = collector
         self.schedule = list(schedule) if schedule is not None else None
         self.T_max_C = float(T_max_C)
+        self.check_ratings()
+
+    def check_ratings(self) -> None:
+        """Check the collector's current ratings; the host calls this at the start of every run.
+
+        The adapter reads ``dV_stc_w`` and ``E_stc_pump`` from the collector
+        itself, so a rating changed after construction is checked before it
+        is used.
+
+        Raises
+        ------
+        ValueError
+            If the rated loop flow ``dV_stc_w`` is not positive and finite, the
+            pump power ``E_stc_pump`` is negative or not finite, or ``T_max_C``
+            is not finite.
+        """
+        dV = float(self.collector.dV_stc_w)
+        if not (math.isfinite(dV) and dV > 0):
+            raise ValueError(f"collector loop flow dV_stc_w must be positive and finite, got {dV}")
+        E = float(self.collector.E_stc_pump)
+        if not (math.isfinite(E) and E >= 0):
+            raise ValueError(f"collector pump power E_stc_pump must be finite and >= 0, got {E}")
+        if not math.isfinite(self.T_max_C):
+            raise ValueError(f"T_stc_w_max_C must be finite, got {self.T_max_C}")
 
     def _windows(self) -> list[tuple[float, float]]:
         """The pump's operating hour windows."""
@@ -1599,11 +1699,22 @@ class UVLampAdapter:
     power at the start of a step; this adapter reports its switching instants
     through :meth:`breakpoints`, so the host splits a step there and each
     piece sees a constant power, and the lamp energy does not depend on the
-    step width.  All electricity becomes heat in the tank.
+    step width.  All electricity becomes heat in the tank.  The switching
+    schedule is rebuilt from the lamp's current ratings at the start of every
+    run (:meth:`check_ratings`), so a lamp changed after construction is used
+    as it is.
     """
 
+    RESULT_COLUMNS: tuple[str, ...] = ("E_uv [W]",)
+    """Result column the lamp owns (declared at run start, see :func:`_declared_columns`)."""
+
     def __init__(self, lamp: Any) -> None:
-        """Validate the lamp parameters and build its switching schedule.
+        """Wrap ``lamp`` and build its switching schedule (see :meth:`check_ratings`)."""
+        self.lamp = lamp
+        self.check_ratings()
+
+    def check_ratings(self) -> None:
+        """Validate the lamp's current ratings and rebuild its switching schedule.
 
         Raises
         ------
@@ -1611,6 +1722,7 @@ class UVLampAdapter:
             For non-finite or negative ratings, a non-positive period or more
             on-time per period than the period holds.
         """
+        lamp = self.lamp
         P = float(lamp.period_sec)
         n = int(lamp.num_switching)
         exposure = float(lamp.exposure_sec)
@@ -1627,7 +1739,7 @@ class UVLampAdapter:
             for i in range(n):
                 start = interval * (i + 1) + i * exposure
                 windows.append((start, min(P, start + exposure), watts))
-        self.lamp = lamp
+        self._watts = watts
         self._schedule = PeriodicSchedule.from_windows(windows, P)
 
     def breakpoints(self, t0: float, t1: float) -> list[float]:
@@ -1642,7 +1754,7 @@ class UVLampAdapter:
     def assemble_results(self, ctx: StepContext, ctrl: ControlState, step_state: dict, T_solved_K: float) -> dict:
         """UV power column (omitted for a lamp without power, as in TMHP)."""
         E_uv = float(step_state.get("E_uv", 0.0))
-        if E_uv > 0 or float(self.lamp.lamp_watts) > 0:
+        if E_uv > 0 or self._watts > 0:
             return {"E_uv [W]": E_uv}
         return {}
 
@@ -1663,6 +1775,13 @@ def _subsystem_kind(sub: Any) -> str | None:
     if isinstance(sub, UVLampAdapter):
         return "UV lamp"
     return None
+
+
+def _declared_columns(sub: Any) -> tuple[str, ...]:
+    """Result columns a built-in device owns by its type (empty for a custom device)."""
+    if isinstance(sub, (_SolarCollectorAdapter, UVLampAdapter)):
+        return sub.RESULT_COLUMNS
+    return ()
 
 
 def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit") -> Any:
@@ -1806,50 +1925,7 @@ CORE_EXERGY_COLUMNS: frozenset[str] = frozenset(
         "Xc_mix [W]",
     }
 )
-"""Columns :func:`tank_core_exergy` writes (reserved for the host)."""
-
-CORE_INPUT_COLUMNS: tuple[str, ...] = (
-    "T0 [°C]",
-    "T_tank_w [°C]",
-    "T_sup_w [°C]",
-    "T_tank_w_in [°C]",
-    "T_mix_w_out [°C]",
-    "dV_tank_w_in [m3/s]",
-    "dV_tank_w_out [m3/s]",
-    "dV_mix_sup_w_in [m3/s]",
-    "dV_mix_w_out [m3/s]",
-    "Q_tank_loss [W]",
-)
-"""Columns :func:`tank_core_exergy` reads from every row."""
-
-CORE_DYNAMIC_INPUT_COLUMNS: tuple[str, ...] = (
-    "T_tank_w_start [°C]",
-    "tank_level_start [-]",
-    "tank_level [-]",
-    "dt [s]",
-)
-"""Further columns :func:`tank_core_exergy` reads from a dynamic row (the stored exergy)."""
-
-DYNAMIC_FRAME_COLUMNS: tuple[str, ...] = (
-    "time [s]",
-    "step [-]",
-    "n_pieces [-]",
-    "T_tank_w_start [°C]",
-    "tank_level_start [-]",
-    "dt [s]",
-)
-"""Columns only dynamic rows (pieces and steps) have; a steady snapshot has none of them."""
-
-
-def is_dynamic_frame(df: pd.DataFrame) -> bool:
-    """Whether ``df`` holds dynamic rows rather than a steady snapshot.
-
-    A frame with any of :data:`DYNAMIC_FRAME_COLUMNS` is dynamic, so a frame
-    that lost its start state is not mistaken for a snapshot (whose stored
-    exergy is 0).
-    """
-    return any(c in df.columns for c in DYNAMIC_FRAME_COLUMNS)
-
+"""Columns :func:`_tank_core_exergy` writes (reserved for the host)."""
 
 CORE_AGGREGATION: dict = {
     "time [s]": "first",
@@ -1867,11 +1943,11 @@ CORE_AGGREGATION: dict = {
     "r_mass_tank [m3]": "sum",
     "solver_converged [-]": "all",
 }
-"""How a step row aggregates the core columns of its pieces (see :func:`aggregate_pieces`)."""
+"""How a step row aggregates the core columns of its pieces (see :func:`_aggregate_pieces`)."""
 
 
-def aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.DataFrame:
-    """Aggregate piece rows (column ``step [-]``) into one row per step.
+def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.DataFrame:
+    """Aggregate the run's piece rows (column ``step [-]``) into one row per step.
 
     Preconditions: rows of one step are consecutive; ``dt [s]`` holds the
     piece widths; ``dt_s`` is the step width.
@@ -1895,8 +1971,8 @@ def aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.DataF
         all pieces agree;
     ``"ratio"``
         NaN: a ratio (efficiency) of a split row is never an average of its
-        pieces' ratios; the model recomputes it from the aggregated rates
-        (:meth:`StorageTankModel.steps_from_pieces`).
+        pieces' ratios; the run recomputes it from the aggregated rates
+        (:meth:`StorageTankModel._finalize_steps`).
 
     Boolean columns default to ``"any"``, other non-numeric columns to
     ``"last"``.  No side effects.
@@ -1961,18 +2037,23 @@ class StorageTankModel:
     Subclasses set, in ``__init__``: ``V_tank_full`` [m³], ``C_tank_wall``
     [J/K], ``UA_tank`` [W/K], ``tank_level_min``, ``tank_always_full``,
     ``prevent_simultaneous_flow``, ``dV_tank_w_in_refill``,
-    ``tank_level_lower_bound``, ``tank_level_upper_bound``, ``T_mix_w_out_K``,
-    ``dV_mix_w_out_max`` and ``_subsystems``; implement :meth:`_control`,
+    ``tank_level_lower_bound``, ``tank_level_upper_bound``, ``T_mix_w_out_K``
+    and ``dV_mix_w_out_max``; implement :meth:`_control`,
     :meth:`_source_columns`, :meth:`_mains_K`, :meth:`_source_windows`,
-    :meth:`_temperatures_K`, :meth:`_postprocess` and :meth:`_ratio_columns`;
-    and list their own result columns in ``_SOURCE_COLUMNS``,
-    ``_LEDGER_COLUMNS`` and ``_AUGMENT_COLUMNS`` (reserved: a subsystem
-    reporting one of them is rejected).
+    :meth:`_temperatures_K`, :meth:`_configured_subsystems`,
+    :meth:`_postprocess` and :meth:`_ratio_columns`; and list their own
+    result columns in ``_SOURCE_COLUMNS``, ``_LEDGER_COLUMNS`` and
+    ``_AUGMENT_COLUMNS`` (reserved: a subsystem reporting one of them is
+    rejected).
 
     Each piece row is built from one accepted :class:`TankStepState`; every
     registered subsystem's ``step`` and ``assemble_results`` run exactly once
-    per piece, and each step row aggregates its pieces
-    (:func:`aggregate_pieces`).
+    per piece, the exergy columns are computed once from the run's pieces,
+    and each step row aggregates its pieces (:func:`_aggregate_pieces`).
+    The devices are compiled from the model's public attributes at every
+    :meth:`validate_configuration` (construction, every dynamic run and every
+    steady snapshot) into ``_subsystems``; nothing is kept from an earlier
+    call except the read-only results of the last successful run.
     """
 
     _progress_desc: str = "Tank simulating"
@@ -1984,12 +2065,14 @@ class StorageTankModel:
     """Ratio columns (efficiencies) recomputed from the rates of every row (aggregation ``"ratio"``)."""
     _STEP_TOTAL_COLUMNS: tuple[str, ...] = ()
     """Sums of other columns that :meth:`_system_totals` recomputes on every row (linear, so exact on split rows)."""
-    _INPUT_COLUMNS: tuple[str, ...] = ()
-    """Model columns post-processing reads, besides :data:`CORE_INPUT_COLUMNS` (see :meth:`_input_columns`)."""
+    _subsystems: dict
+    """Devices compiled from the public configuration by the last :meth:`validate_configuration`."""
     pieces: pd.DataFrame | None = None
-    """Post-processed piece rows of the last ``analyze_dynamic`` run (column ``step [-]``)."""
+    """Read-only diagnostic: the piece rows (column ``step [-]``) of the last successful
+    ``analyze_dynamic`` run, a copy assigned only after the whole run succeeded.
+    Nothing takes it back as input; changing it changes no later result."""
     dt: float | None = None
-    """Step width of the last dynamic run [s]."""
+    """Step width of the last successful dynamic run [s]."""
 
     # -- configuration -----------------------------------------------------
 
@@ -2014,19 +2097,25 @@ class StorageTankModel:
         )
 
     def validate_configuration(self) -> None:
-        """Check the live configuration of the model.
+        """Check the live configuration of the model and compile its devices.
 
         Tank description, makeup policy, component temperatures
-        (:meth:`validate_temperatures`), the service flow and the model's own
+        (:meth:`validate_temperatures`), the service flow, the model's own
         parameters (:meth:`_validate_parameters`, e.g. heater power,
-        combustion efficiency).  Called at construction and again at every
+        combustion efficiency, PV routing) and the devices
+        (:meth:`_build_subsystems`: collector ratings, lamp switching,
+        subsystem names and kinds).  Called at construction and again at every
         dynamic run and steady snapshot, so a value changed after
-        construction is checked before it is used.
+        construction is checked, and used, from the next call on.
+        Effects: sets ``_subsystems`` to the devices compiled from the
+        current public attributes.
 
         Raises
         ------
         ValueError
             For any value outside its documented range.
+        TypeError
+            For a device that implements no supported interface.
         """
         self.tank_properties()
         self.refill_policy()
@@ -2034,9 +2123,44 @@ class StorageTankModel:
         if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
             raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
         self._validate_parameters()
+        self._subsystems = self._build_subsystems()
 
     def _validate_parameters(self) -> None:
         """Check the model's own non-temperature parameters (subclass hook; raises ValueError)."""
+
+    def _configured_subsystems(self) -> dict:
+        """``{name: device}`` from the model's public attributes (subclass hook; default none).
+
+        A device is a TMHP collector or UV lamp, an adapter of this module or
+        any object following :class:`Subsystem`.
+        """
+        return {}
+
+    def _build_subsystems(self) -> dict:
+        """Adapt, check and register the configured devices (see :meth:`_configured_subsystems`).
+
+        A raw TMHP collector or lamp is wrapped anew, so its current ratings
+        apply; an adapter of this module re-checks the ratings of the device
+        it wraps (``check_ratings``).
+
+        Raises
+        ------
+        ValueError
+            For invalid ratings (the message names the subsystem), a reserved
+            name or two devices of the same kind (:func:`register_subsystems`).
+        TypeError
+            For an object that implements no device interface.
+        """
+        built: dict = {}
+        for name, device in self._configured_subsystems().items():
+            try:
+                sub = adapt_subsystem(device)
+                if isinstance(sub, (_SolarCollectorAdapter, UVLampAdapter)):
+                    sub.check_ratings()
+            except ValueError as err:
+                raise ValueError(f"subsystem {name!r}: {err}") from None
+            built[name] = sub
+        return register_subsystems(built)
 
     @staticmethod
     def _check_steady_inputs(T_tank_w: float, T0: float, Q_heat_target: float) -> None:
@@ -2084,10 +2208,34 @@ class StorageTankModel:
             names |= set(subsystem_columns(name))
         return frozenset(names)
 
-    def _aggregation_rules(self) -> dict:
-        """Aggregation rules of the core, the model and its subsystems (see :func:`aggregate_pieces`).
+    def _declare_columns(self) -> _RunColumns:
+        """Column owners known at run start, from the configured device types.
+
+        Result: a fresh :class:`_RunColumns` with the result columns of the
+        built-in devices (:func:`_declared_columns`, which each of them must
+        report in every piece) and the exergy columns the host will derive
+        from the host's and their electricity.  Custom devices add their
+        columns during the run.
+        """
+        cols = _RunColumns()
+        for name, sub in self._subsystems.items():
+            declared = _declared_columns(sub)
+            if declared:
+                cols.result.update(dict.fromkeys(declared, name))
+                cols.reported[name] = frozenset(declared)
+        for col in ELECTRICITY_COLUMNS:
+            if col in self._SOURCE_COLUMNS:
+                cols.converted["X_" + col[2:]] = None
+            elif col in cols.result:
+                cols.converted["X_" + col[2:]] = cols.result[col]
+        return cols
+
+    def _aggregation_rules(self, columns: _RunColumns, reported: Any = None) -> dict:
+        """Aggregation rules of the core, the model and its subsystems (see :func:`_aggregate_pieces`).
 
         A subsystem's ``aggregation`` may only set rules for its own columns.
+        ``reported`` (the run's piece columns), when given, also checks that
+        every ``("flow", weight)`` rule of a subsystem weights by a reported column.
 
         Raises
         ------
@@ -2095,44 +2243,51 @@ class StorageTankModel:
             If a subsystem sets the rule of a host column, of a column another
             subsystem reports (result or exergy column, or an exergy column the
             host converted from another owner's electricity, as far as known
-            from the current run), or of a column another subsystem also sets.
+            in the run), or of a column another subsystem also sets; or if
+            it weights one of its reported columns by a column nobody reported.
         """
         rules = dict(CORE_AGGREGATION)
         rules.update(self._AGGREGATION)
         rules.update(dict.fromkeys(self._RATIO_COLUMNS, "ratio"))
-        converted = getattr(self, "_converted_owners", {})
+        converted = columns.converted
         host = self._host_columns() | set(rules) | {c for c, owner in converted.items() if owner is None}
-        reported = {
-            **getattr(self, "_result_owners", {}),
+        owners = {
+            **columns.result,
             **{c: owner for c, owner in converted.items() if owner is not None},
-            **getattr(self, "_exergy_owners", {}),
+            **columns.exergy,
         }
         setter: dict[str, str] = {}
         for name, sub in self._subsystems.items():
             sub_rules = getattr(sub, "aggregation", None) or {}
-            for col in sub_rules:
+            for col, rule in sub_rules.items():
                 if col in host:
                     raise ValueError(
                         f"subsystem {name!r} sets the aggregation of the host column {col!r}; "
                         "a subsystem may only set rules for its own columns"
                     )
-                other = setter.get(col) or reported.get(col)
+                other = setter.get(col) or owners.get(col)
                 if other is not None and other != name:
                     raise ValueError(
                         f"subsystem {name!r} sets the aggregation of column {col!r}, which belongs to "
                         f"subsystem {other!r}; a subsystem may only set rules for its own columns"
                     )
                 setter[col] = name
+                weight = rule[1] if isinstance(rule, tuple) and rule[:1] == ("flow",) else None
+                if reported is not None and col in reported and weight is not None and weight not in reported:
+                    raise ValueError(
+                        f"subsystem {name!r} weights its column {col!r} by the column {weight!r}, "
+                        "which no device reported in this run"
+                    )
             rules.update(sub_rules)
         return rules
 
-    def _electricity_exergy(self, df: pd.DataFrame) -> pd.DataFrame:
-        """:func:`electricity_to_exergy` with ownership of the columns it creates.
+    def _electricity_exergy(self, df: pd.DataFrame, columns: _RunColumns) -> pd.DataFrame:
+        """:func:`_electricity_to_exergy` with ownership of the columns it creates.
 
         Each ``X_x [W]`` derived from an electricity column ``E_x [W]`` belongs
         to the owner of ``E_x`` (a subsystem from the run's result columns, or
-        the host).  Effects: converts in place and records the owners for
-        :meth:`_subsystem_exergy` and :meth:`_aggregation_rules`.
+        the host).  Effects: converts in place and records the owners in
+        ``columns.converted`` for :meth:`_subsystem_exergy` and :meth:`_aggregation_rules`.
 
         Raises
         ------
@@ -2140,7 +2295,7 @@ class StorageTankModel:
             If a subsystem reported a result column that the conversion
             would overwrite (e.g. ``X_uv [W]`` next to a UV lamp's ``E_uv [W]``).
         """
-        result_owners = getattr(self, "_result_owners", {})
+        result_owners = columns.result
         converted: dict[str, str | None] = {}
         for col in ELECTRICITY_COLUMNS:
             if col not in df.columns:
@@ -2154,24 +2309,14 @@ class StorageTankModel:
                     "give the column its own name"
                 )
             converted[target] = result_owners.get(col)
-        self._converted_owners = converted
-        return electricity_to_exergy(df)
+        columns.converted = converted
+        return _electricity_to_exergy(df)
 
-    def _subsystem_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> tuple[pd.Series, pd.Series, pd.Series]:
-        """:func:`aggregate_subsystem_exergy` with the host's reserved columns and the run's column owners.
-
-        Effects: records the exergy column owners for :meth:`_aggregation_rules`.
-        """
-        self._exergy_owners: dict[str, str] = {}
-        return aggregate_subsystem_exergy(
-            df,
-            self._subsystems,
-            T0_K,
-            self._host_columns(),
-            getattr(self, "_result_owners", {}),
-            self._exergy_owners,
-            getattr(self, "_converted_owners", {}),
-        )
+    def _subsystem_exergy(
+        self, df: pd.DataFrame, T0_K: pd.Series, columns: _RunColumns
+    ) -> tuple[pd.Series, pd.Series, pd.Series]:
+        """:func:`_aggregate_subsystem_exergy` with the host's reserved columns and the run's column owners."""
+        return _aggregate_subsystem_exergy(df, self._subsystems, T0_K, self._host_columns(), columns)
 
     # -- hooks --------------------------------------------------------------
 
@@ -2202,8 +2347,15 @@ class StorageTankModel:
     def _reset_run_state(self) -> None:
         """Reset run-local state of the model and its devices before a run."""
 
-    def _postprocess(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Exergy columns of single-piece rows (subclass hook)."""
+    def _save_run_state(self) -> Any:
+        """Device state a run changes, restored when the run fails (subclass hook; default none)."""
+        return None
+
+    def _restore_run_state(self, saved: Any) -> None:
+        """Restore what :meth:`_save_run_state` returned after a failed run (subclass hook)."""
+
+    def _postprocess(self, df: pd.DataFrame, columns: _RunColumns, *, snapshot: bool = False) -> pd.DataFrame:
+        """Exergy columns of the run's piece rows, or of a steady snapshot row (subclass hook)."""
         raise NotImplementedError
 
     def _ratio_columns(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -2214,45 +2366,36 @@ class StorageTankModel:
         """Recompute the :attr:`_STEP_TOTAL_COLUMNS` (linear sums of other columns), in place (subclass hook)."""
         return df
 
-    def _input_columns(self, df: pd.DataFrame) -> list[str]:
-        """Columns post-processing reads from every row of ``df``.
-
-        The core tank states and flows (:data:`CORE_INPUT_COLUMNS`, with the
-        start state and step width of dynamic rows) and the model's
-        :attr:`_INPUT_COLUMNS`.
-        """
-        cols = list(CORE_INPUT_COLUMNS)
-        if is_dynamic_frame(df):
-            cols += list(CORE_DYNAMIC_INPUT_COLUMNS)
-        return cols + list(self._INPUT_COLUMNS)
-
-    def _integrated_columns(self, df: pd.DataFrame) -> set[str]:
-        """Exergy columns a split row must carry: only its pieces can give them.
-
-        Core and model exergy columns, converted electricity and the
-        subsystem exergy columns of the last post-processing, without the
-        ratios and linear totals that are recomputed from the row itself.
-        """
-        cols = set(CORE_EXERGY_COLUMNS) | set(self._LEDGER_COLUMNS) | set(getattr(self, "_exergy_owners", {}))
-        cols |= {"X_" + c[2:] for c in ELECTRICITY_COLUMNS if c in df.columns}
-        return cols - set(self._RATIO_COLUMNS) - set(self._STEP_TOTAL_COLUMNS)
-
     def _finalize_steps(self, df: pd.DataFrame) -> pd.DataFrame:
         """Linear totals and ratios of aggregated rows from their own columns (in place).
 
-        This is what a split row needs after :func:`aggregate_pieces`: its
+        This is what a split row needs after :func:`_aggregate_pieces`: its
         integrated columns are kept, sums of them and ratios are recomputed.
         """
         return self._ratio_columns(self._system_totals(df))
 
-    def _steady_postprocess_blocker(self) -> str | None:
-        """Why a steady snapshot cannot be post-processed, or ``None`` when it can."""
+    def _steady_exergy_blocker(self) -> str | None:
+        """Why a steady snapshot has no exergy columns, or ``None`` when it has them."""
         if self._subsystems:
-            return (
-                f"subsystems {sorted(self._subsystems)} have no state in a steady snapshot "
-                "(their result columns come only from analyze_dynamic)"
-            )
+            return f"subsystems {sorted(self._subsystems)} have no state in a steady snapshot"
         return None
+
+    def _steady_result(self, result: dict, return_dict: bool) -> dict | pd.DataFrame:
+        """A steady snapshot with its exergy columns, when they are defined.
+
+        Result: ``result`` followed by the exergy columns of
+        :meth:`_postprocess` (``Xst_tank = 0``: a snapshot has no start
+        state) and the ratios, as a dict or a one-row DataFrame.  A model
+        whose devices exist only in dynamic runs
+        (:meth:`_steady_exergy_blocker`) returns the snapshot without exergy
+        columns; no value is invented for them.
+        """
+        frame = pd.DataFrame([result])
+        if self._steady_exergy_blocker() is None:
+            frame = self._ratio_columns(self._postprocess(frame, _RunColumns(), snapshot=True))
+        if not return_dict:
+            return frame
+        return {**result, **{c: frame[c].tolist()[0] for c in frame.columns if c not in result}}
 
     def _thermostat(
         self,
@@ -2280,115 +2423,43 @@ class StorageTankModel:
         is_on = demand and window_open(windows, ctx)
         return is_on, (capacity if is_on else 0.0), cu.C2K(self.T_tank_w_upper_bound)
 
-    # -- exergy -------------------------------------------------------------
+    # -- run ----------------------------------------------------------------
 
-    def postprocess_exergy(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Exergy columns of a result frame; safe to call again on its own output.
-
-        Rows of a single piece (and every steady snapshot row) are recomputed
-        from their states.  A row aggregated from several pieces
-        (``n_pieces [-] > 1``) keeps the exergy columns integrated over its
-        pieces: averaged flows and temperatures cannot give them (exergy is
-        not linear in temperature), so no piece-level calculation runs on it;
-        only the linear totals and ratios of the row are recomputed from its
-        own columns (:meth:`_finalize_steps`), so an edit or a NaN in a term
-        reaches them as on a single row.  To recompute such rows from their
-        states, use :meth:`steps_from_pieces` on the piece frame
-        ``self.pieces``.  Index and row order of ``df`` are kept.
-
-        Raises
-        ------
-        ValueError
-            For a steady snapshot of a model with dynamic devices (subsystems,
-            PV routing), whose columns exist only in dynamic runs; for a frame
-            lacking a column post-processing reads (:meth:`_input_columns`;
-            a frame with any dynamic column, :func:`is_dynamic_frame`, needs
-            the whole start state, so it is never taken for a snapshot);
-            for aggregated rows that lack their integrated exergy columns; or
-            for an invalid configuration (:meth:`validate_configuration`).
-        """
-        if df.empty:
-            return df
-        self.validate_configuration()
-        if not is_dynamic_frame(df):
-            reason = self._steady_postprocess_blocker()
-            if reason is not None:
-                raise ValueError(f"postprocess_exergy does not support a steady snapshot of this model: {reason}")
-        missing = [c for c in dict.fromkeys(self._input_columns(df)) if c not in df.columns]
-        if missing:
-            raise ValueError(f"postprocess_exergy needs the columns {missing}, which the frame lacks")
-        if "n_pieces [-]" in df.columns:
-            split = np.asarray(df["n_pieces [-]"].to_numpy() > 1, dtype=bool)
-        else:
-            split = np.zeros(len(df), dtype=bool)
-        if not split.any():
-            return self._ratio_columns(self._postprocess(df))
-        lacking = sorted(self._integrated_columns(df) - set(df.columns))
-        if lacking:
-            raise ValueError(
-                f"rows aggregated from several pieces lack the exergy columns {lacking}; "
-                "recompute them from the pieces with steps_from_pieces(model.pieces)"
-            )
-        split_rows = np.flatnonzero(split)
-        single_rows = np.flatnonzero(~split)
-        fixed = self._finalize_steps(df.iloc[split_rows].copy())
-        if not single_rows.size:
-            return fixed
-        single = self._ratio_columns(self._postprocess(df.iloc[single_rows]))
-        out = pd.concat([single, fixed])
-        out = out.iloc[np.argsort(np.r_[single_rows, split_rows], kind="stable")]
-        return out[list(single.columns)]
-
-    def steps_from_pieces(self, pieces: pd.DataFrame, dt_s: float | None = None) -> pd.DataFrame:
-        """Step rows from piece rows, exactly as :meth:`analyze_dynamic` builds them.
-
-        Post-processes ``pieces`` (rows with ``step [-]``, e.g. an edited copy
-        of ``self.pieces``), aggregates them with the model's rules
-        (:func:`aggregate_pieces`) and recomputes the linear totals and ratios
-        of every split row from its aggregated rates.  Applied to the
-        unchanged ``self.pieces`` it returns the frame of the run.
-
-        ``dt_s`` defaults to the step width of the last run.
-
-        Raises
-        ------
-        ValueError
-            As :meth:`postprocess_exergy`; without a step width; or for
-            pieces lacking ``step [-]`` or their start state
-            (:data:`CORE_DYNAMIC_INPUT_COLUMNS`).
-        """
-        dt = self.dt if dt_s is None else dt_s
-        if dt is None:
-            raise ValueError("dt_s is required before a dynamic run has set the step width")
-        missing = [c for c in ("step [-]", *CORE_DYNAMIC_INPUT_COLUMNS) if c not in pieces.columns]
-        if missing:
-            raise ValueError(f"steps_from_pieces needs the piece columns {missing}, which the frame lacks")
-        return self._steps(self.postprocess_exergy(pieces), float(dt))
-
-    def _steps(self, pieces: pd.DataFrame, dt_s: float) -> pd.DataFrame:
-        """Aggregate post-processed pieces and finalize the split rows."""
-        df = aggregate_pieces(pieces, self._aggregation_rules(), dt_s)
+    def _steps(self, pieces: pd.DataFrame, dt_s: float, columns: _RunColumns) -> pd.DataFrame:
+        """Aggregate the run's post-processed pieces and finalize the split rows."""
+        df = _aggregate_pieces(pieces, self._aggregation_rules(columns, set(pieces.columns)), dt_s)
         split = df["n_pieces [-]"].to_numpy() > 1
         if split.any():
             fixed = self._finalize_steps(df.loc[split].copy())
             df.loc[split, list(fixed.columns)] = fixed
         return df
 
-    # -- driver -------------------------------------------------------------
-
     def _run_dynamic(self, simulation_period_sec: float, dt_s: float, *args: Any, **kwargs: Any) -> pd.DataFrame:
-        """Simulate, post-process the pieces and aggregate them into step rows.
+        """Simulate, compute the pieces' exergy and aggregate them into step rows.
 
-        Effects: sets ``self.pieces`` (see :meth:`_simulate` for the rest).
-        Raises as :meth:`_simulate` and :meth:`postprocess_exergy`.
+        The configuration is validated and the devices compiled from the
+        public attributes first (:meth:`validate_configuration`); the column
+        owners are declared from the configured devices (:meth:`_declare_columns`).
+        Effects: only after the whole run succeeded, sets ``pieces`` (a copy),
+        ``time``, ``dt`` and ``w_use_frac``; a run that raises leaves them and
+        the device state of :meth:`_save_run_state` as they were.
+        Raises as :meth:`validate_configuration` and :meth:`_simulate`, and
+        ``ValueError`` for a device that fails to supply a column it needs.
         """
-        self._result_owners: dict[str, str] = {}
-        self._exergy_owners = {}
-        self._converted_owners: dict[str, str | None] = {}
-        self._aggregation_rules()  # host-column and duplicate rules fail before the run
-        raw = self._simulate(simulation_period_sec, dt_s, *args, **kwargs)
-        self.pieces = self.postprocess_exergy(raw)
-        return self._steps(self.pieces, float(dt_s))
+        saved = self._save_run_state()
+        try:
+            self.validate_configuration()
+            columns = self._declare_columns()
+            self._aggregation_rules(columns)  # host-column and duplicate rules fail before the run
+            raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
+            pieces = self._ratio_columns(self._postprocess(raw, columns))
+            steps = self._steps(pieces, float(dt_s), columns)
+        except BaseException:
+            self._restore_run_state(saved)
+            raise
+        self.pieces = pieces.copy()
+        self.time, self.dt, self.w_use_frac = run
+        return steps
 
     def _breakpoints(self, draw: PeriodicSchedule, t0: float, t1: float) -> list[float]:
         """Sorted instants in ``(t0, t1)`` [s] where any schedule of the model changes.
@@ -2412,6 +2483,7 @@ class StorageTankModel:
         self,
         simulation_period_sec: float,
         dt_s: float,
+        columns: _RunColumns,
         T_tank_w_init_C: float,
         dhw_usage_schedule: Any,
         T0_schedule: Any,
@@ -2419,32 +2491,35 @@ class StorageTankModel:
         I_dH_schedule: Any = None,
         T_sup_w_schedule: Any = None,
         tank_level_init: float = 1.0,
-    ) -> pd.DataFrame:
+    ) -> tuple[pd.DataFrame, tuple[np.ndarray, float, np.ndarray]]:
         """Integrate the tank over the simulation period, piece by piece.
 
-        Preconditions: ``dt_s > 0`` divides ``simulation_period_sec``; every
+        Preconditions: the configuration was validated by the caller;
+        ``dt_s > 0`` divides ``simulation_period_sec``; every
         schedule has one finite value per step (irradiance >= 0 W/m², dead
         state and mains above 0 K); ``dhw_usage_schedule`` lists
         ``(start "HH:MM", end "HH:MM", fraction)`` entries applied every day;
         ``tank_level_init`` lies in ``[tank_level_min, 1]`` (exactly 1 for an
         always-full tank with simultaneous makeup).
-        Result: raw piece rows (column ``step [-]``) before exergy
-        post-processing.  Each step is split at the breakpoints of the draw
+        Result: ``(raw piece rows, (time, dt_s, w_use_frac))``: the piece rows
+        (column ``step [-]``) before exergy, and the step start times, step
+        width and step-average usage fractions for the model to keep after
+        the run succeeded.  Each step is split at the breakpoints of the draw
         schedule, the heat-source windows and the subsystems
         (:meth:`_breakpoints`); a piece takes the schedule values at its
         midpoint, its own thermostat and refill decisions from its start
         state, and hands its end state and thermostat cutoff to the next
         piece.  A step without breakpoints is one piece of width ``dt_s``.
-        Effects: sets ``self.time``, ``self.dt`` and ``self.w_use_frac`` (the
-        step-average usage fractions); resets run-local state first, so
-        repeated runs give identical results.
+        Effects: resets run-local device state first (:meth:`_reset_run_state`),
+        so repeated runs give identical results; records custom devices'
+        columns in ``columns``.
 
         Raises
         ------
         ValueError
-            For invalid periods, schedules, initial states or component
-            temperatures, or a subsystem reporting a reserved or another
-            subsystem's result column.
+            For invalid periods, schedules or initial states, or a subsystem
+            reporting a reserved or another subsystem's result column, or
+            different columns in different pieces.
         RuntimeError
             If a piece cannot be solved within tolerance.
         """
@@ -2454,7 +2529,6 @@ class StorageTankModel:
             raise ValueError(
                 f"simulation_period_sec ({simulation_period_sec}) must be positive and divisible by dt_s ({dt_s})"
             )
-        self.validate_configuration()
         tank = self.tank_properties()
         policy = self.refill_policy()
         if not tank.level_min <= tank_level_init <= 1.0:
@@ -2489,10 +2563,7 @@ class StorageTankModel:
         _require(np.isfinite(T_makeup) & (T_makeup > 0), "makeup temperature must be finite and above 0 K")
         draw = dhw_schedule(list(dhw_usage_schedule or []))
         reserved = self._host_columns()
-
-        self.time = time
-        self.dt = dt_s
-        self.w_use_frac = draw.step_average(time, float(dt_s))
+        w_use_frac = draw.step_average(time, float(dt_s))
         self._reset_run_state()
 
         T = float(cu.C2K(T_tank_w_init_C))
@@ -2518,6 +2589,7 @@ class StorageTankModel:
                     tank,
                     policy,
                     reserved,
+                    columns,
                     T0=float(T0[n]),
                     I_DN=float(I_DN[n]),
                     I_dH=float(I_dH[n]),
@@ -2529,7 +2601,7 @@ class StorageTankModel:
                 # A source the thermostat cut off within the piece starts the
                 # next piece off; its end temperature is the bound only to round-off.
                 T, level, is_on_prev = state.T_end_K, state.level_end, is_on and not state.source_cut_off
-        return pd.DataFrame(rows)
+        return pd.DataFrame(rows), (time, dt_s, w_use_frac)
 
     def _solve_piece(
         self,
@@ -2544,6 +2616,7 @@ class StorageTankModel:
         tank: TankProperties,
         policy: RefillPolicy,
         reserved: frozenset[str],
+        columns: _RunColumns,
         *,
         T0: float,
         I_DN: float,
@@ -2555,12 +2628,15 @@ class StorageTankModel:
 
         Result: ``(row, state, is_on, is_refilling)``; ``is_refilling`` is the
         refill hysteresis after the start-of-piece check (run state, never a
-        result column).
+        result column).  Effects: records the owners and the column set of
+        each subsystem's results in ``columns``.
 
         Raises
         ------
         ValueError
-            If a subsystem column is reserved for the host or reported by two subsystems.
+            If a subsystem column is reserved for the host or reported by two
+            subsystems, or a subsystem reports other columns than in the
+            run's first piece.
         RuntimeError
             Propagated from the tank solve.
         """
@@ -2606,26 +2682,39 @@ class StorageTankModel:
         row.update(self._source_columns(ctx, is_on, state.Q_source))
         row["E_tot [W]"] = row["E_tot [W]"] + row["E_sub [W]"]
         written: dict[str, str] = {}
+        reported: dict[str, frozenset[str]] = {}
         for name, sub in self._subsystems.items():
             sub_states[name]["solved"] = state.solved()
-            if hasattr(sub, "assemble_results"):
-                cols = sub.assemble_results(ctx, ctrl, sub_states[name], state.T_end_K)
-                shadow = sorted(c for c in cols if c in reserved or c in row and c not in written)
-                if shadow:
-                    raise ValueError(
-                        f"subsystem {name!r} reports result columns {shadow} that are reserved for the host "
-                        "model; give the subsystem its own column names"
-                    )
-                owners = {**self._result_owners, **written}
-                clash = sorted(c for c in cols if owners.get(c, name) != name)
-                if clash:
-                    raise ValueError(
-                        f"subsystems {owners[clash[0]]!r} and {name!r} both report {clash}; "
-                        "give each subsystem distinct result columns"
-                    )
-                written.update(dict.fromkeys(cols, name))
-                row.update(cols)
-        self._result_owners.update(written)
+            cols = (
+                sub.assemble_results(ctx, ctrl, sub_states[name], state.T_end_K)
+                if hasattr(sub, "assemble_results")
+                else {}
+            )
+            shadow = sorted(c for c in cols if c in reserved or c in row and c not in written)
+            if shadow:
+                raise ValueError(
+                    f"subsystem {name!r} reports result columns {shadow} that are reserved for the host "
+                    "model; give the subsystem its own column names"
+                )
+            owners = {**columns.result, **written}
+            clash = sorted(c for c in cols if owners.get(c, name) != name)
+            if clash:
+                raise ValueError(
+                    f"subsystems {owners[clash[0]]!r} and {name!r} both report {clash}; "
+                    "give each subsystem distinct result columns"
+                )
+            written.update(dict.fromkeys(cols, name))
+            reported[name] = frozenset(cols)
+            row.update(cols)
+        for name, got in reported.items():
+            first = columns.reported.setdefault(name, got)
+            if got != first:
+                raise ValueError(
+                    f"subsystem {name!r} did not report {sorted(first - got)} and reported {sorted(got - first)} "
+                    f"in the piece starting at {t_s} s, unlike its other pieces or its declared columns; "
+                    "a device reports the same result columns in every piece"
+                )
+        columns.result.update(written)
         row = self._augment_results(row, ctx, state)
         return row, state, is_on, is_refilling
 

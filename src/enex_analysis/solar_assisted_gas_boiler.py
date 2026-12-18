@@ -28,7 +28,8 @@ class SolarAssistedGasBoiler(GasBoilerTank):
     Parameters are those of :class:`GasBoilerTank` plus
 
     preheat_schedule : list of (start_h, end_h), optional
-        Collector pump windows; default ``[(6, 18)]``.
+        Collector pump windows; default ``[(6, 18)]``.  A public attribute
+        (``stc_schedule`` is the same list), read at every run.
     I_DN_schedule, I_dH_schedule : array-like, optional
         Default irradiance schedules [W/m²] used when ``analyze_dynamic`` is
         called without them.
@@ -42,6 +43,15 @@ class SolarAssistedGasBoiler(GasBoilerTank):
     """
 
     _progress_desc = "SolarAssistedGasBoiler Simulating"
+
+    @property
+    def stc_schedule(self) -> list[tuple[float, float]] | None:  # type: ignore[override]
+        """The collector pump windows: the same list as ``preheat_schedule`` (read at every run)."""
+        return self.preheat_schedule
+
+    @stc_schedule.setter
+    def stc_schedule(self, value: list[tuple[float, float]] | None) -> None:
+        self.preheat_schedule = value
 
     def __init__(
         self,
@@ -77,7 +87,7 @@ class SolarAssistedGasBoiler(GasBoilerTank):
         T_stc_w_max_C: float = STC_T_W_MAX_C,
     ):
         """Build the shared gas-tank model with the collector on ``preheat_schedule``."""
-        self.preheat_schedule: list[tuple[float, float]] = (
+        self.preheat_schedule = (
             list(preheat_schedule) if preheat_schedule is not None else [(6.0, 18.0)]
         )
         super().__init__(

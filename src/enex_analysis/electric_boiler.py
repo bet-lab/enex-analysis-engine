@@ -18,9 +18,8 @@ import pandas as pd
 from .dynamic_context import (
     StepContext,
     StorageTankModel,
-    adapt_subsystem,
-    register_subsystems,
-    tank_core_exergy,
+    _RunColumns,
+    _tank_core_exergy,
 )
 from .tmhp import calc_util as cu
 
@@ -77,7 +76,15 @@ class ElectricBoiler(StorageTankModel):
         :class:`enex_analysis.dynamic_context.Subsystem` (e.g. a TMHP ``UVLamp``,
         whose switching instants split the steps).  At most one subsystem of
         each known kind (solar collector, UV lamp); the name ``"tank"`` and
-        columns the model reports itself are reserved.
+        columns the model reports itself are reserved.  Kept as the public
+        attribute ``subsystems``; the devices and their current ratings are
+        read and checked at the start of every run.
+
+    Attributes
+    ----------
+    pieces : pandas.DataFrame or None
+        Read-only diagnostic: the piece rows of the last successful dynamic
+        run (see :class:`enex_analysis.dynamic_context.StorageTankModel`).
 
     Raises
     ------
@@ -92,7 +99,6 @@ class ElectricBoiler(StorageTankModel):
     _SOURCE_COLUMNS = ("heater_is_on", "E_heater [W]", "E_tot [W]")
     _LEDGER_COLUMNS = ("X_heater [W]", "X_tot [W]", "Xc_tank [W]", "X_eff_sys [-]")
     _RATIO_COLUMNS = ("X_eff_sys [-]",)
-    _INPUT_COLUMNS = ("E_heater [W]",)
 
     def __init__(
         self,
@@ -139,9 +145,7 @@ class ElectricBoiler(StorageTankModel):
         self.tank_level_min: float = tank_level_min
         self.M_tank_empty: float = M_tank_empty
         self.C_tank_wall: float = self._wall_capacity(M_tank_empty, C_tank_empty, c_tank_wall)
-        self._subsystems: dict = register_subsystems(
-            {name: adapt_subsystem(sub) for name, sub in (subsystems or {}).items()}
-        )
+        self.subsystems: dict = dict(subsystems or {})
         # Validate eagerly so that a bad configuration fails at construction.
         self.validate_configuration()
 
@@ -153,6 +157,10 @@ class ElectricBoiler(StorageTankModel):
     @T_sup_w_K.setter
     def T_sup_w_K(self, value: float) -> None:
         self.T_sup_w = cu.K2C(value)
+
+    def _configured_subsystems(self) -> dict:
+        """The devices of ``subsystems`` (``{name: device}``, read at every run)."""
+        return dict(self.subsystems)
 
     def _validate_parameters(self) -> None:
         """Heater power must be finite and >= 0 (checked on every call).
@@ -226,7 +234,12 @@ class ElectricBoiler(StorageTankModel):
 
         Result: the heater is on at full capacity iff ``Q_heat_target > 0``
         (no modulation); no tank balance is solved and the loss is reported as 0.
-        Returns a dict, or a one-row DataFrame when ``return_dict`` is false.
+        The exergy columns of the snapshot follow its state columns
+        (``Xst_tank = 0``: a snapshot has no start state; flow terms are NaN
+        because a snapshot has no flows), except for a model with subsystems,
+        whose devices have no steady state: its snapshot carries no exergy
+        columns.  Returns a dict, or a one-row DataFrame when ``return_dict``
+        is false (same columns, same order).
 
         Raises
         ------
@@ -240,9 +253,7 @@ class ElectricBoiler(StorageTankModel):
         result: dict = self._calc_state(T_tank_w, T0, Q_heat_target > 0)
         result["Q_tank_loss [W]"] = 0.0
         result["tank_level [-]"] = 1.0
-        if return_dict:
-            return result
-        return pd.DataFrame([result])
+        return self._steady_result(result, return_dict)
 
     # ------------------------------------------------------------------
     # Dynamic simulation hooks
@@ -282,21 +293,22 @@ class ElectricBoiler(StorageTankModel):
     # Exergy
     # ------------------------------------------------------------------
 
-    def _postprocess(self, df: pd.DataFrame) -> pd.DataFrame:
+    def _postprocess(self, df: pd.DataFrame, columns: _RunColumns, *, snapshot: bool = False) -> pd.DataFrame:
         """Exergy columns of tank, valve and subsystems (formulas documented in IO_DOCS).
 
-        Result: a copy of ``df`` with ``X_tot = E_heater + subsystem purchased
+        Result: a copy of ``df`` (the run's piece rows, or with ``snapshot``
+        the one steady row) with ``X_tot = E_heater + subsystem purchased
         exergy``, ``Xc_tank``, ``Xc_mix`` and exact ``Xst_tank``; the
-        efficiency follows in :meth:`_ratio_columns`.  Public entry point:
-        :meth:`StorageTankModel.postprocess_exergy`.
+        efficiency follows in :meth:`_ratio_columns`.  Called once per run
+        and per snapshot; nothing else computes exergy.
         """
         if df.empty:
             return df
         df = df.copy()
         T0_K = cu.C2K(df["T0 [°C]"])
-        tank_core_exergy(df, self.C_tank_wall, self.V_tank_full)
-        self._electricity_exergy(df)
-        X_sub_tot, X_sub_in, X_sub_out = self._subsystem_exergy(df, T0_K)
+        _tank_core_exergy(df, self.C_tank_wall, self.V_tank_full, snapshot=snapshot)
+        self._electricity_exergy(df, columns)
+        X_sub_tot, X_sub_in, X_sub_out = self._subsystem_exergy(df, T0_K, columns)
         df["X_tot [W]"] = df["E_heater [W]"] + X_sub_tot
         X_in_tank = df["E_heater [W]"] + df["X_tank_w_in [W]"] + X_sub_in
         X_out_tank = df["X_tank_w_out [W]"] + df["X_tank_loss [W]"] + df["Xst_tank [W]"] + X_sub_out

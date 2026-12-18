@@ -198,8 +198,6 @@ def test_pv_system_balances_close_from_independent_ledgers(soc):
     )
     np.testing.assert_allclose(df["Xc_sys_tot [W]"], inputs - outputs, rtol=1e-9, atol=1e-6)
     np.testing.assert_allclose(df["X_tot_sys [W]"], df["X_sol [W]"] + df["E_grid_import [W]"])
-    again = model.postprocess_exergy(df.copy())
-    np.testing.assert_allclose(again["Xc_sys_tot [W]"], df["Xc_sys_tot [W]"])
 
 
 def test_grid_import_is_not_inverter_output():

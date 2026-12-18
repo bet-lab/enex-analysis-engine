@@ -34,11 +34,10 @@ from .dynamic_context import (
     STC_T_W_MAX_C,
     StepContext,
     StorageTankModel,
-    adapt_subsystem,
+    _RunColumns,
+    _tank_core_exergy,
     is_solar_collector,
     make_solar_subsystem,
-    register_subsystems,
-    tank_core_exergy,
 )
 from .tmhp import calc_util as cu
 from .tmhp.constants import ex_eff_NG
@@ -91,6 +90,17 @@ class GasBoilerTank(StorageTankModel):
         stops the run with ``RuntimeError`` (default
         :data:`~enex_analysis.dynamic_context.STC_T_W_MAX_C`).
 
+    ``stc``, ``uv``, ``stc_mode``, ``stc_schedule`` and ``T_stc_w_max_C`` stay
+    public attributes; the devices, their placement, windows and ratings are
+    read and checked at the start of every run, so a change applies from the
+    next run.
+
+    Attributes
+    ----------
+    pieces : pandas.DataFrame or None
+        Read-only diagnostic: the piece rows of the last successful dynamic
+        run (see :class:`enex_analysis.dynamic_context.StorageTankModel`).
+
     Raises
     ------
     ValueError
@@ -119,7 +129,6 @@ class GasBoilerTank(StorageTankModel):
         "X_eff_sys [-]",
     )
     _RATIO_COLUMNS = ("X_eff_sys [-]",)
-    _INPUT_COLUMNS = ("E_NG [W]", "Q_exh [W]", "T_exh [°C]", "Q_comb_w [W]")
 
     def __init__(
         self,
@@ -197,21 +206,35 @@ class GasBoilerTank(StorageTankModel):
 
         self.on_schedule: list[tuple[float, float]] = on_schedule if on_schedule is not None else [(0.0, 24.0)]
 
-        if stc_mode not in STC_MODES:
-            raise ValueError(f"stc_mode must be one of {STC_MODES}, got {stc_mode!r}")
+        self.stc = stc
+        self.uv = uv
         self.stc_mode: str = stc_mode
-        self.use_stc: bool = stc is not None
-        subsystems: dict = {}
-        if stc is not None:
-            if is_solar_collector(stc):
-                subsystems["stc"] = make_solar_subsystem(stc, stc_mode, stc_schedule, T_stc_w_max_C)
-            else:
-                subsystems["stc"] = adapt_subsystem(stc)
-        if uv is not None:
-            subsystems["uv"] = adapt_subsystem(uv)
-        self._subsystems: dict = register_subsystems(subsystems)
+        self.stc_schedule: list[tuple[float, float]] | None = stc_schedule
+        self.T_stc_w_max_C: float = T_stc_w_max_C
 
         self.validate_configuration()
+
+    @property
+    def use_stc(self) -> bool:
+        """Whether a collector is configured (``stc`` is set)."""
+        return self.stc is not None
+
+    def _configured_subsystems(self) -> dict:
+        """``{"stc": collector, "uv": lamp}`` from the current attributes (read at every run).
+
+        A TMHP collector is placed by ``stc_mode`` on ``stc_schedule`` (see
+        :func:`~enex_analysis.dynamic_context.make_solar_subsystem`); any
+        other ``stc`` and the lamp are adapted as given.
+        """
+        subsystems: dict = {}
+        if self.stc is not None:
+            if is_solar_collector(self.stc):
+                subsystems["stc"] = make_solar_subsystem(self.stc, self.stc_mode, self.stc_schedule, self.T_stc_w_max_C)
+            else:
+                subsystems["stc"] = self.stc
+        if self.uv is not None:
+            subsystems["uv"] = self.uv
+        return subsystems
 
     # -- temperatures: Celsius attributes are the single source --------
 
@@ -253,8 +276,10 @@ class GasBoilerTank(StorageTankModel):
         Raises
         ------
         ValueError
-            For an invalid ``eta_comb`` or ``burner_capacity``.
+            For an invalid ``eta_comb``, ``burner_capacity`` or ``stc_mode``.
         """
+        if self.stc_mode not in STC_MODES:
+            raise ValueError(f"stc_mode must be one of {STC_MODES}, got {self.stc_mode!r}")
         if not 0 < self.eta_comb <= 1:
             raise ValueError(f"eta_comb must be in (0, 1], got {self.eta_comb}")
         if not (math.isfinite(self.burner_capacity) and self.burner_capacity >= 0):
@@ -282,7 +307,11 @@ class GasBoilerTank(StorageTankModel):
         Result: the burner fires at ``burner_capacity`` iff ``Q_heat_target > 0``;
         no tank balance is solved, no water flows (flows and the mixed
         temperature are NaN, the inlet is the mains) and the loss is reported
-        as 0.
+        as 0.  The exergy columns of the snapshot follow its state columns
+        (``Xst_tank = 0``: a snapshot has no start state; flow terms are NaN),
+        except with a collector or UV lamp, whose devices have no steady
+        state: then the snapshot carries no exergy columns.  Returns a dict,
+        or a one-row DataFrame when ``return_dict`` is false (same columns).
 
         Raises
         ------
@@ -312,9 +341,7 @@ class GasBoilerTank(StorageTankModel):
         }
         result.update(self._combustion(self.burner_capacity if on else 0.0))
         result["E_tot [W]"] = result["E_NG [W]"]
-        if return_dict:
-            return result
-        return pd.DataFrame([result])
+        return self._steady_result(result, return_dict)
 
     # =============================================================
     # Dynamic hooks
@@ -384,7 +411,8 @@ class GasBoilerTank(StorageTankModel):
         Result: per-step DataFrame including exergy columns; a step split at
         schedule breakpoints aggregates its pieces (``n_pieces [-]``, see
         :mod:`enex_analysis.dynamic_context`).
-        Effects: sets ``self.pieces``; optionally writes ``result_save_csv_path``.
+        Effects: after a successful run, sets the read-only diagnostic
+        ``self.pieces``; optionally writes ``result_save_csv_path``.
 
         Raises
         ------
@@ -412,13 +440,14 @@ class GasBoilerTank(StorageTankModel):
     # Exergy post-processing
     # =============================================================
 
-    def _postprocess(self, df: pd.DataFrame) -> pd.DataFrame:
+    def _postprocess(self, df: pd.DataFrame, columns: _RunColumns, *, snapshot: bool = False) -> pd.DataFrame:
         """Compute the gas-boiler exergy columns (topology in the module docstring).
 
-        Result: a copy of ``df`` with fuel, exhaust, combustor, tank, valve and
+        Result: a copy of ``df`` (the run's piece rows, or with ``snapshot``
+        the one steady row) with fuel, exhaust, combustor, tank, valve and
         subsystem exergy columns; ``X_tot = X_NG + subsystem purchased
-        exergy``.  The efficiency follows in :meth:`_ratio_columns`.  Public
-        entry point: :meth:`StorageTankModel.postprocess_exergy`.
+        exergy``.  The efficiency follows in :meth:`_ratio_columns`.  Called
+        once per run and per snapshot; nothing else computes exergy.
         """
         if df.empty:
             return df
@@ -429,9 +458,9 @@ class GasBoilerTank(StorageTankModel):
         df["X_NG [W]"] = ex_eff_NG * df["E_NG [W]"]
         df["X_exh [W]"] = df["Q_exh [W]"] * (1.0 - T0_K / cu.C2K(df["T_exh [°C]"]))
         df["X_comb_w [W]"] = df["Q_comb_w [W]"] * (1.0 - T0_K / T_tank_K)
-        tank_core_exergy(df, self.C_tank_wall, self.V_tank_full)
-        self._electricity_exergy(df)
-        X_sub_tot, X_sub_in, X_sub_out = self._subsystem_exergy(df, T0_K)
+        _tank_core_exergy(df, self.C_tank_wall, self.V_tank_full, snapshot=snapshot)
+        self._electricity_exergy(df, columns)
+        X_sub_tot, X_sub_in, X_sub_out = self._subsystem_exergy(df, T0_K, columns)
 
         df["X_tot [W]"] = df["X_NG [W]"] + X_sub_tot
         df["Xc_comb [W]"] = df["X_NG [W]"] - df["X_exh [W]"] - df["X_comb_w [W]"]

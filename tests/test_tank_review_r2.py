@@ -1,7 +1,7 @@
 """Regression contracts for the second review of the storage-tank engine (PR #20).
 
 Steps split at schedule breakpoints (S1–S3), UV lamps from both import paths
-(S4), reserved result columns (S5), steady post-processing with subsystems
+(S4), reserved result columns (S5), steady snapshots with subsystems
 (S6), component temperatures (S7) and the test checker itself (S8).
 """
 
@@ -211,24 +211,6 @@ def test_unsplit_steps_report_one_piece():
     assert len(model.pieces) == len(df)
 
 
-def test_postprocess_again_keeps_split_rows():
-    """Post-processing the result again keeps the piece-integrated exergy of split rows."""
-    model = preheat(preheat_end_hour=0.5, dV_stc_w=1e-5)
-    df = model.analyze_dynamic(7200, 3600, 60.0, [("00:00", "24:00", 0.1)], [20.0, 20.0], I_DN_schedule=[800.0, 800.0])
-    assert df["n_pieces [-]"].tolist() == [2, 1]
-    again = model.postprocess_exergy(df.copy())
-    pd.testing.assert_frame_equal(again[df.columns], df)
-
-
-def test_postprocess_of_split_rows_without_exergy_is_rejected():
-    """Averaged columns alone cannot give the exergy of a split row."""
-    model = preheat(preheat_end_hour=0.5, dV_stc_w=1e-5)
-    df = model.analyze_dynamic(3600, 3600, 60.0, [("00:00", "24:00", 0.1)], [20.0], I_DN_schedule=[800.0])
-    raw = df.drop(columns=["Xst_tank [W]", "Xc_tank [W]", "Xc_stc [W]"])
-    with pytest.raises(ValueError, match="pieces"):
-        model.postprocess_exergy(raw)
-
-
 # ----------------------------------------------- S4 UV lamp import identity
 
 # The vendored TMHP package is importable as top-level ``tmhp`` only after
@@ -392,7 +374,7 @@ def test_two_subsystems_reporting_one_column_in_different_steps_are_rejected():
         model.analyze_dynamic(120, 60, 45.0, [], [20.0, 20.0])
 
 
-# ------------------------------------------- S6 steady post-processing rule
+# ------------------------------------------- S6 steady snapshots with devices
 
 
 @pytest.mark.parametrize(
@@ -405,12 +387,11 @@ def test_two_subsystems_reporting_one_column_in_different_steps_are_rejected():
         pytest.param(lambda: pv_model(), id="eb-pv"),
     ],
 )
-def test_steady_postprocess_with_dynamic_devices_is_rejected(make):
-    """A steady snapshot has no subsystem or PV state: post-processing it says so instead of a KeyError."""
+def test_steady_snapshot_with_dynamic_devices_has_no_exergy(make):
+    """A steady snapshot has no subsystem or PV state, so it carries no exergy columns (none invented)."""
     model = make()
     df = model.analyze_steady(55.0, 20.0, 1000.0, return_dict=False)
-    with pytest.raises(ValueError, match="steady snapshot"):
-        model.postprocess_exergy(df)
+    assert not [c for c in df.columns if c.startswith(("X", "Q_tank_w_out"))]
 
 
 # ------------------------------------------------ S7 component temperatures
@@ -458,7 +439,7 @@ def test_invalid_gas_tank_temperatures_are_rejected(kw):
     "make, attr, value",
     [
         (lambda: GasBoilerTank(), "T_exh", -273.15),
-        (lambda: pv_model(), "_T_inv_K", -10.0),
+        (lambda: pv_model(), "T_inv_K", -10.0),
         (lambda: ElectricBoiler(**BASE), "T_tank_w_upper_bound", np.nan),
     ],
 )

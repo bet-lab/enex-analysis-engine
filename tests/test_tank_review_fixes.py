@@ -419,17 +419,6 @@ def test_invalid_dead_state_is_rejected(T0):
         ElectricBoiler(**BASE).analyze_dynamic(60, 60, 45.0, [], [T0])
 
 
-def test_system_destruction_total_does_not_skip_nan():
-    """A NaN destruction column makes the total NaN instead of being skipped."""
-    model = pv_model()
-    df = model.analyze_dynamic(120, 60, 45.0, [], [20.0, 20.0], I_DN_schedule=[0.0, 0.0])
-    assert np.isfinite(df["Xc_sys_tot [W]"]).all()
-    df.loc[0, "X_c_pv [W]"] = np.nan
-    again = model.postprocess_exergy(df)
-    assert np.isnan(again["Xc_sys_tot [W]"].iloc[0])
-    assert np.isfinite(again["Xc_sys_tot [W]"].iloc[1])
-
-
 # --------------------------------------------------------- R8 compatibility
 
 
@@ -449,12 +438,11 @@ def test_gas_tank_steady_keeps_flow_columns():
 
 
 @pytest.mark.parametrize("make", [lambda: ElectricBoiler(**BASE), lambda: GasBoilerTank()])
-def test_postprocess_accepts_steady_snapshot(make):
-    """Exergy post-processing of a steady snapshot reports no storage."""
+def test_steady_snapshot_reports_no_storage(make):
+    """The exergy of a steady snapshot reports no storage (it has no start state)."""
     model = make()
     df = model.analyze_steady(55.0, 20.0, 1000.0, return_dict=False)
-    out = model.postprocess_exergy(df)
-    assert out["Xst_tank [W]"].tolist() == [0.0]
+    assert df["Xst_tank [W]"].tolist() == [0.0]
 
 
 # ------------------------------------------------------ R9 one per kind

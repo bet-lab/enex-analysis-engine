@@ -27,6 +27,10 @@ class EB_STC_tank(ElectricBoiler):
         Maximum collector water temperature [°C]; an outlet above it stops
         the run with ``RuntimeError``.
 
+    ``stc`` and ``T_stc_w_max_C`` stay public attributes: the collector, its
+    window and its ratings are read and checked at the start of every run,
+    so a reassigned collector or a changed rating applies from the next run.
+
     Raises
     ------
     TypeError
@@ -40,10 +44,23 @@ class EB_STC_tank(ElectricBoiler):
         """Register the collector loop and build the electric boiler."""
         if not is_solar_collector(stc):
             raise TypeError(f"stc must be a SolarThermalCollector instance, got {type(stc)!r}")
-        subsystems = dict(kwargs.pop("subsystems", None) or {})
+        self.stc = stc
+        self.T_stc_w_max_C: float = T_stc_w_max_C
+        super().__init__(**kwargs)
+
+    def _configured_subsystems(self) -> dict:
+        """``subsystems`` plus the collector ``stc`` as subsystem ``"stc"`` (read at every run).
+
+        Raises
+        ------
+        TypeError
+            If ``stc`` is no longer a solar collector.
+        ValueError
+            If ``subsystems`` contains ``"stc"``, or for invalid collector
+            ratings (``dV_stc_w``, ``E_stc_pump``) or ``T_stc_w_max_C``.
+        """
+        subsystems = super()._configured_subsystems()
         if "stc" in subsystems:
             raise ValueError('subsystems must not contain "stc"; pass the collector as stc=')
-        subsystems["stc"] = SolarCollectorTankLoop(stc, T_max_C=T_stc_w_max_C)
-        super().__init__(subsystems=subsystems, **kwargs)
-        self._stc = stc
-        self.stc = stc
+        subsystems["stc"] = SolarCollectorTankLoop(self.stc, T_max_C=self.T_stc_w_max_C)
+        return subsystems

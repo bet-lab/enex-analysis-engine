@@ -21,13 +21,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .dynamic_context import StepContext, TankStepState
+from .dynamic_context import StepContext, TankStepState, _RunColumns, _SolarCollectorAdapter
 from .electric_boiler import ElectricBoiler
 from .tmhp import calc_util as cu
 from .tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
 
-#: Destruction columns summed into ``Xc_sys_tot``.  Every one is mandatory
-#: except :data:`OPTIONAL_DESTRUCTION_COLUMNS` (present only with a collector).
+#: Destruction columns summed into ``Xc_sys_tot``; ``Xc_stc`` belongs to a
+#: configured solar collector and is summed exactly when one is configured.
 SYSTEM_DESTRUCTION_COLUMNS: tuple[str, ...] = (
     "Xc_tank [W]",
     "Xc_mix [W]",
@@ -37,7 +37,6 @@ SYSTEM_DESTRUCTION_COLUMNS: tuple[str, ...] = (
     "X_c_ess [W]",
     "X_c_inv [W]",
 )
-OPTIONAL_DESTRUCTION_COLUMNS: tuple[str, ...] = ("Xc_stc [W]",)
 
 GRID_REL_TOL: float = 1e-9
 """Relative tolerance of the grid import against the AC load [-]."""
@@ -66,6 +65,10 @@ class EB_PV_ESS(ElectricBoiler):
     **kwargs
         :class:`ElectricBoiler` parameters.
 
+    ``pv``, ``ess``, ``eta_inv`` and ``T_inv_K`` stay public attributes; they
+    are read and checked at the start of every run (a reassigned device or a
+    changed setting applies from the next run).
+
     Raises
     ------
     TypeError
@@ -79,8 +82,9 @@ class EB_PV_ESS(ElectricBoiler):
     The routing runs once per piece of a step (pieces only differ when a
     schedule changes within the step): the battery is charged or discharged
     for each piece's width and ``SOC_ess`` of a step row is its end state.
+    A run that fails leaves the battery at the state of charge it had before.
     A steady snapshot (``analyze_steady``) carries no PV or battery state, so
-    :meth:`postprocess_exergy` rejects it.
+    it has no exergy columns.
     """
 
     _progress_desc = "EB_PV_ESS Simulating"
@@ -118,16 +122,6 @@ class EB_PV_ESS(ElectricBoiler):
     _AGGREGATION = {"SOC_ess [-]": "last"}  # noqa: RUF012 - read-only class constant
     _RATIO_COLUMNS = (*ElectricBoiler._RATIO_COLUMNS, "cop_grid [-]", "ex_eff_sys [-]")
     _STEP_TOTAL_COLUMNS = ("X_tot_sys [W]", "Xc_sys_tot [W]")
-    _INPUT_COLUMNS = (
-        *ElectricBoiler._INPUT_COLUMNS,
-        "E_tot [W]",
-        "X_sol [W]",
-        "E_grid_import [W]",
-        "X_c_pv [W]",
-        "X_c_ctrl [W]",
-        "X_c_ess [W]",
-        "X_c_inv [W]",
-    )
 
     def __init__(
         self,
@@ -138,36 +132,32 @@ class EB_PV_ESS(ElectricBoiler):
         T_inv_K: float = 313.15,
         **kwargs,
     ) -> None:
-        """Validate the electrical devices and build the electric boiler."""
-        if not isinstance(pv, PhotovoltaicSystem):
-            raise TypeError("pv must be a PhotovoltaicSystem instance")
-        if not 0 < eta_inv <= 1:
-            raise ValueError(f"eta_inv must be in (0, 1], got {eta_inv}")
-        if ess is None:
-            ess = EnergyStorageSystem(SOC_init=EnergyStorageSystem.SOC_min)
-        if not ess.SOC_min <= ess.SOC_init <= ess.SOC_max:
-            raise ValueError(
-                f"ESS SOC_init ({ess.SOC_init}) must lie in [SOC_min, SOC_max] = [{ess.SOC_min}, {ess.SOC_max}]"
-            )
-        self._pv = pv
-        self._ess = ess
-        self._eta_inv = eta_inv
-        self._T_inv_K = T_inv_K
+        """Store the electrical devices and build (and validate) the electric boiler."""
         self.pv = pv
+        self.ess = ess if ess is not None else EnergyStorageSystem(SOC_init=EnergyStorageSystem.SOC_min)
+        self.eta_inv = eta_inv
+        self.T_inv_K = T_inv_K
         super().__init__(**kwargs)
 
     def _validate_parameters(self) -> None:
-        """Electric-boiler parameters plus inverter efficiency and initial state of charge.
+        """Electric-boiler parameters plus the PV, battery and inverter settings (at every run).
 
         Raises
         ------
+        TypeError
+            If ``pv`` is not a ``PhotovoltaicSystem`` or ``ess`` not an
+            ``EnergyStorageSystem``.
         ValueError
             For ``eta_inv`` outside (0, 1] or ``SOC_init`` outside [SOC_min, SOC_max].
         """
         super()._validate_parameters()
-        if not 0 < self._eta_inv <= 1:
-            raise ValueError(f"eta_inv must be in (0, 1], got {self._eta_inv}")
-        ess = self._ess
+        if not isinstance(self.pv, PhotovoltaicSystem):
+            raise TypeError(f"pv must be a PhotovoltaicSystem instance, got {type(self.pv)!r}")
+        if not isinstance(self.ess, EnergyStorageSystem):
+            raise TypeError(f"ess must be an EnergyStorageSystem instance, got {type(self.ess)!r}")
+        if not 0 < self.eta_inv <= 1:
+            raise ValueError(f"eta_inv must be in (0, 1], got {self.eta_inv}")
+        ess = self.ess
         if not ess.SOC_min <= ess.SOC_init <= ess.SOC_max:
             raise ValueError(
                 f"ESS SOC_init ({ess.SOC_init}) must lie in [SOC_min, SOC_max] = [{ess.SOC_min}, {ess.SOC_max}]"
@@ -175,17 +165,27 @@ class EB_PV_ESS(ElectricBoiler):
 
     def _temperatures_K(self) -> dict[str, float]:
         """Electric-boiler temperatures plus the inverter loss temperature [K]."""
-        return {**super()._temperatures_K(), "T_inv_K": self._T_inv_K}
+        return {**super()._temperatures_K(), "T_inv_K": self.T_inv_K}
 
-    def _steady_postprocess_blocker(self) -> str | None:
+    def _steady_exergy_blocker(self) -> str | None:
         """The PV, battery and inverter routing exists only in dynamic runs."""
-        return super()._steady_postprocess_blocker() or (
+        return super()._steady_exergy_blocker() or (
             "the PV, battery and inverter routing (X_sol, E_grid_import, ...) is computed only by analyze_dynamic"
         )
 
     def _reset_run_state(self) -> None:
         """Restore the battery to its initial state of charge before a run."""
-        self._ess.SOC_ess = self._ess.SOC_init
+        self.ess.SOC_ess = self.ess.SOC_init
+
+    def _save_run_state(self) -> Any:
+        """The battery and its state of charge before the run (``None`` for a device that is no battery)."""
+        return (self.ess, self.ess.SOC_ess) if isinstance(self.ess, EnergyStorageSystem) else None
+
+    def _restore_run_state(self, saved: Any) -> None:
+        """Put the battery back to the state of charge it had before a failed run."""
+        if saved is not None:
+            ess, soc = saved
+            ess.SOC_ess = soc
 
     def _augment_results(self, row: dict, ctx: StepContext, state: TankStepState) -> dict:
         """Route the piece's AC load (``E_tot``) through PV, battery and grid.
@@ -197,26 +197,26 @@ class EB_PV_ESS(ElectricBoiler):
         load = float(row["E_tot [W]"])
         dt = state.dt
         T0_K = ctx.T0_K
-        pv_r = self._pv.calc_performance(ctx.I_DN, ctx.I_dH, T0_K)
+        pv_r = self.pv.calc_performance(ctx.I_DN, ctx.I_dH, T0_K)
         E_ctrl_out: float = pv_r["E_ctrl_out"]
-        E_dc_req: float = load / self._eta_inv
+        E_dc_req: float = load / self.eta_inv
 
         if E_ctrl_out >= E_dc_req:
             E_dc_to_inv = E_dc_req
-            ess_r = self._ess.charge(E_ctrl_out - E_dc_req, dt, T0_K)
+            ess_r = self.ess.charge(E_ctrl_out - E_dc_req, dt, T0_K)
             E_dump = max(0.0, E_ctrl_out - E_dc_req - ess_r["E_ess_chg"])
         else:
-            ess_r = self._ess.discharge(E_dc_req - E_ctrl_out, dt, T0_K)
+            ess_r = self.ess.discharge(E_dc_req - E_ctrl_out, dt, T0_K)
             E_dc_to_inv = E_ctrl_out + ess_r["E_ess_dis"]
             E_dump = 0.0
-        E_inv_out = self._eta_inv * E_dc_to_inv
+        E_inv_out = self.eta_inv * E_dc_to_inv
         E_grid_import = load - E_inv_out
         if E_grid_import <= grid_tolerance(load):
             # PV and battery cover the load; any remainder is round-off of load/η·η.
             E_grid_import = 0.0
 
-        Q_l_inv = (1.0 - self._eta_inv) * E_dc_to_inv
-        S_l_inv = Q_l_inv / self._T_inv_K
+        Q_l_inv = (1.0 - self.eta_inv) * E_dc_to_inv
+        S_l_inv = Q_l_inv / self.T_inv_K
         row.update(
             {
                 "I_sol_pv [W/m2]": pv_r["I_sol_pv"],
@@ -245,34 +245,36 @@ class EB_PV_ESS(ElectricBoiler):
         )
         return row
 
-    def _postprocess(self, df: pd.DataFrame) -> pd.DataFrame:
+    def _postprocess(self, df: pd.DataFrame, columns: _RunColumns, *, snapshot: bool = False) -> pd.DataFrame:
         """Electric-boiler exergy plus the system totals of :meth:`_system_totals`."""
         if df.empty:
             return df
-        return self._system_totals(super()._postprocess(df))
+        return self._system_totals(super()._postprocess(df, columns, snapshot=snapshot))
 
     def _system_totals(self, df: pd.DataFrame) -> pd.DataFrame:
         """System input and destruction totals of every row (in place).
 
         Result: ``X_tot_sys = X_sol + E_grid_import`` and ``Xc_sys_tot`` the
-        sum of :data:`SYSTEM_DESTRUCTION_COLUMNS` (recomputed, so repeated
-        calls do not accumulate; a NaN in any term gives NaN, it is never
-        skipped).  Both are linear in their terms, so on a split row they
-        equal the time average of the pieces' totals exactly.
+        sum of :data:`SYSTEM_DESTRUCTION_COLUMNS` (a NaN in any term gives
+        NaN, it is never skipped), the collector destruction ``Xc_stc``
+        included exactly when a solar collector is configured.  Both are
+        linear in their terms, so on a split row they equal the time average
+        of the pieces' totals exactly.
 
         Raises
         ------
         ValueError
-            If a mandatory destruction column is missing; only the collector
-            destruction ``Xc_stc`` may be absent (a model without collector).
+            If the configured collector did not supply ``Xc_stc`` (the message
+            names the collector's subsystem and the column).
         """
-        missing = [
-            c for c in SYSTEM_DESTRUCTION_COLUMNS if c not in df.columns and c not in OPTIONAL_DESTRUCTION_COLUMNS
-        ]
-        if missing:
-            raise ValueError(f"Xc_sys_tot needs the destruction columns {missing}, which the frame lacks")
+        collectors = [name for name, sub in self._subsystems.items() if isinstance(sub, _SolarCollectorAdapter)]
+        if collectors and "Xc_stc [W]" not in df.columns:
+            raise ValueError(
+                f"subsystem {collectors[0]!r} did not supply the column 'Xc_stc [W]', "
+                "which Xc_sys_tot sums for a configured solar collector"
+            )
         df["X_tot_sys [W]"] = df["X_sol [W]"] + df["E_grid_import [W]"]
-        cols = [c for c in SYSTEM_DESTRUCTION_COLUMNS if c in df.columns]
+        cols = [c for c in SYSTEM_DESTRUCTION_COLUMNS if c != "Xc_stc [W]" or collectors]
         df["Xc_sys_tot [W]"] = df[cols].sum(axis=1, skipna=False)
         return df
 
