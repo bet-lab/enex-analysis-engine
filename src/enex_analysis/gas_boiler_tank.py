@@ -241,7 +241,13 @@ class GasBoilerTank(StorageTankModel):
         no tank balance is solved, no water flows (flows and the mixed
         temperature are NaN, the inlet is the mains) and the loss is reported
         as 0.
+
+        Raises
+        ------
+        ValueError
+            If a component temperature is invalid (see ``validate_temperatures``).
         """
+        self.validate_temperatures()
         on = Q_heat_target > 0
         result = {
             "burner_is_on": on,

@@ -210,7 +210,13 @@ class ElectricBoiler(StorageTankModel):
         Result: the heater is on at full capacity iff ``Q_heat_target > 0``
         (no modulation); no tank balance is solved and the loss is reported as 0.
         Returns a dict, or a one-row DataFrame when ``return_dict`` is false.
+
+        Raises
+        ------
+        ValueError
+            If a component temperature is invalid (see ``validate_temperatures``).
         """
+        self.validate_temperatures()
         result: dict = self._calc_state(T_tank_w, T0, Q_heat_target > 0)
         result["Q_tank_loss [W]"] = 0.0
         result["tank_level [-]"] = 1.0

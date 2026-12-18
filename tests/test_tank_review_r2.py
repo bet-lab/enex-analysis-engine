@@ -395,6 +395,22 @@ def test_temperatures_changed_after_construction_are_rechecked(make, attr, value
         model.analyze_dynamic(60, 60, 45.0, [], [20.0])
 
 
+@pytest.mark.parametrize(
+    "make, attr, value",
+    [
+        (lambda: GasBoilerTank(), "T_exh", -273.15),
+        (lambda: ElectricBoiler(**BASE), "T_tank_w_upper_bound", np.nan),
+        (lambda: ElectricBoiler(**BASE), "T_mix_w_out_K", -1.0),
+    ],
+)
+def test_temperatures_changed_after_construction_are_rechecked_in_steady(make, attr, value):
+    """The steady snapshot checks component temperatures again, like analyze_dynamic."""
+    model = make()
+    setattr(model, attr, value)
+    with pytest.raises(ValueError, match="T_"):
+        model.analyze_steady(55.0, 20.0, 1000.0)
+
+
 # ------------------------------------- S8 collector guards and test checker
 
 

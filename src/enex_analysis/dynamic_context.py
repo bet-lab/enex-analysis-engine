@@ -1825,8 +1825,8 @@ class StorageTankModel:
     def validate_temperatures(self) -> None:
         """Check the component temperatures of :meth:`_temperatures_K` and the thermostat band.
 
-        Called at construction and again before every run, so a temperature
-        changed after construction is checked too.
+        Called at construction and again before every dynamic run and steady
+        snapshot, so a temperature changed after construction is checked too.
 
         Raises
         ------
