@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import brentq
 
+from ._exponent_range import product_quotient
 from ._inputs import as_python_floats, require_finite
 from .components.fan import Fan
 from .tmhp import calc_util as cu
@@ -55,8 +56,51 @@ _DERIVED_TEMPERATURES = {
 }
 
 
+# The constant of ``calc_util.C2K`` (the float64 nearest 273.15), so the kelvin values summed from the inputs below
+# are those of ``T + 273.15`` without the rounding of ``T``.
+_KELVIN_OFFSET = cu.C2K(0.0)
+
+
+def _exact_sum(*terms):
+    """The sum of ``terms`` rounded once (:func:`math.fsum`), or an infinity of the largest term's sign when a partial
+    sum overflows float64 (``math.fsum`` raises :class:`OverflowError` there)."""
+    try:
+        return math.fsum(terms)
+    except OverflowError:
+        return math.copysign(math.inf, max(terms, key=abs))
+
+
+def _signed_offset(hp, name):
+    """``(base, offset)`` of the derived temperature ``name`` (see ``_DERIVED_TEMPERATURES``): the input it is derived
+    from and the input offset with the sign of ``_derive_temperatures`` (the cooling indoor temperatures lie below the
+    room air and the outdoor ones above ``T0``, heating the reverse)."""
+    base, offset = _DERIVED_TEMPERATURES[name]
+    below = (base == "T_a_room") == isinstance(hp, AirSourceHeatPump_cooling)
+    return base, -getattr(hp, offset) if below else getattr(hp, offset)
+
+
+def _offset_from_dead_state(hp, name):
+    """``T - T0`` [K] of the derived temperature ``name``, summed exactly from the inputs.
+
+    A derived temperature is stored rounded to the float64 spacing of its Celsius value: subtracting ``T0`` from it,
+    or ``T0_K`` from its kelvin value, loses the offset where it is below that spacing (a refrigerant 2e20 K above
+    ``T0 = 1e40`` °C is stored at ``T0`` itself, and 2e-15 K at ``T0 = 0`` °C vanishes when 273.15 is added).  The
+    offset is the signed input offset for the outdoor temperatures and the exactly rounded sum of ``T_a_room - T0``
+    and the signed indoor offset for the indoor ones (:func:`_exact_sum`).
+    """
+    base, signed = _signed_offset(hp, name)
+    return _exact_sum(hp.T_a_room, -hp.T0, signed) if base == "T_a_room" else signed
+
+
 def _set_kelvin(hp):
     """Set the Kelvin twins (``*_K``) of all air-source temperatures [°C].
+
+    The kelvin value of a derived temperature is the exactly rounded sum of its input, its signed input offset and
+    273.15 (:func:`_exact_sum`), not the stored Celsius value plus 273.15: that value is rounded to the spacing of the
+    Celsius temperature (5.7e-14 K near -273.15 °C), which near absolute zero is a large part of the kelvin value.  A
+    room 3.25e-11 K above absolute zero with a 3.3e-18 K refrigerant offset stored the refrigerant at the room
+    temperature, and the indoor destruction of cooling came out -1.1e-7 of its terms with ``X_eff = 1.00000001``.
+    Inputs and the dead state are single values, so their kelvin values are ``T + 273.15`` as before.
 
     A derived temperature or its Kelvin value that is not finite raises :class:`ValueError` naming it and its
     inputs, Off included: finite inputs can still overflow when added (``T0 = 1e308`` °C with ``dT_r_ext = 1e308``
@@ -64,21 +108,19 @@ def _set_kelvin(hp):
     """
     for name, inputs in _DERIVED_TEMPERATURES.items():
         celsius = getattr(hp, name)
-        kelvin = cu.C2K(celsius)
+        base, signed = _signed_offset(hp, name)
+        kelvin = _exact_sum(getattr(hp, base), signed, _KELVIN_OFFSET)
         if not (math.isfinite(celsius) and math.isfinite(kelvin)):
             given = ", ".join(f"{item}={getattr(hp, item)}" for item in inputs)
             raise ValueError(
                 f"{type(hp).__name__}: the derived temperature {name} = {celsius} °C ({name}_K = {kelvin} K) "
                 f"is not finite for {given}; the inputs are beyond what float64 can represent"
             )
+        setattr(hp, f"{name}_K", kelvin)
     hp.T0_K = cu.C2K(hp.T0)
     hp.T_a_room_K = cu.C2K(hp.T_a_room)
     hp.T_a_int_in_K = cu.C2K(hp.T_a_int_in)
-    hp.T_a_int_out_K = cu.C2K(hp.T_a_int_out)
-    hp.T_r_int_K = cu.C2K(hp.T_r_int)
     hp.T_a_ext_in_K = cu.C2K(hp.T_a_ext_in)
-    hp.T_a_ext_out_K = cu.C2K(hp.T_a_ext_out)
-    hp.T_r_ext_K = cu.C2K(hp.T_r_ext)
     coldest = min(hp.T0_K, hp.T_a_room_K, hp.T_r_int_K, hp.T_r_ext_K)
     if not coldest > 0:
         raise ValueError(
@@ -155,9 +197,14 @@ def _correlation_cop(hp, mode):
         )
     # Temperature lift [K] from the cold to the hot refrigerant side; the indoor
     # refrigerant is the hot side in heating and the cold side in cooling.  It
-    # is the difference of the Celsius temperatures: adding 273.15 to each
-    # first rounds a lift of 1e-15 K to 0 (or leaves it as noise).
-    lift = (hp.T_r_int - hp.T_r_ext) if mode == "heating" else (hp.T_r_ext - hp.T_r_int)
+    # is summed exactly from the inputs: adding 273.15 to each temperature first
+    # rounds a lift of 1e-15 K to 0 (or leaves it as noise), and the stored
+    # Celsius temperatures lose a lift below their own spacing (two 1000 K
+    # offsets about T0 = T_a_room = 1e20 C store equal temperatures).
+    if mode == "heating":
+        lift = math.fsum((hp.T_a_room, -hp.T0, hp.dT_r_int, hp.dT_r_ext))
+    else:
+        lift = math.fsum((hp.T0, -hp.T_a_room, hp.dT_r_int, hp.dT_r_ext))
     if not lift > 0:
         raise ValueError(
             f"{type(hp).__name__}: no {mode} temperature lift between refrigerant temperatures "
@@ -485,17 +532,27 @@ def _start_update(hp):
     return hp.hp_is_on
 
 
-def _air_exergy(dV, T, T0, T0_K, stream, hp):
+def _air_exergy(dV, T, T_K, difference, T0, T0_K, stream, hp):
     """Flow exergy rate [W] of an air stream at ``T`` [°C] relative to the dead state ``T0`` [°C].
 
     ``c_a*rho_a*dV*((T - T0) - T0_K*ln(T_K/T0_K))`` written with
     ``x = (T - T0)/T0_K`` as ``c_a*rho_a*dV*T0_K*(x - log1p(x))``.  The
-    temperature difference is taken in Celsius, and ``x - log1p(x)`` is about
+    temperature difference ``difference = T - T0`` [K] and the kelvin value
+    ``T_K`` are the caller's, formed from the inputs (:func:`_offset_from_dead_state`,
+    :func:`_set_kelvin`; the stored Celsius outlet is rounded to its own spacing),
+    and ``x - log1p(x)`` is about
     ``x**2/2``: the old form subtracted two numbers of size ``T - T0`` to get
     one of size ``(T - T0)**2/(2*T0_K)`` and lost the leading digits, so 0.05 K
     of exhaust air (T0 = 0 °C, 100 W) gave 0.00219235 W only to 3e-9 relative
     and, with NumPy float32 inputs, -0.00025 W.  ``x - log1p(x) >= 0``, so
-    the destruction by mixing with the environment is never negative.
+    the destruction by mixing with the environment is never negative.  For
+    ``-0.5 < x <= 0.5`` it is evaluated as ``(T - T0)**2/T0_K * S(x)`` with
+    ``S(x) = (x - log1p(x))/x**2`` from its series (the one
+    :func:`_air_exergy_change` uses) and the square formed by
+    :func:`product_quotient`: ``x - log1p(x)`` still subtracts two numbers of
+    size ``x``, keeps only the digits of ``x**2/2`` above the float64 spacing
+    of ``x`` and none below ``|x|`` of about 2e-16 (an outlet 10 K below the
+    dead state at ``T0 = 1e20`` °C had an exergy of 0).
 
     A stream with no flow carries no exergy: ``dV == 0`` (Off) returns 0 before
     the logarithm (room air with ``T0 = 1e20`` °C raised "math domain error" in
@@ -506,8 +563,8 @@ def _air_exergy(dV, T, T0, T0_K, stream, hp):
     logarithm is taken of the ratio itself, ``x - ln(T_K/T0_K)``: ``1 + x`` keeps
     only the digits of the ratio above the float64 spacing at 1, and at ``T0 =
     2e17`` °C cooling ``Q_r_int = 1e-13`` W returned ``X_eff = 1.794`` (0.8404
-    with the ratio).  Above it ``log1p(x)`` is kept, so ordinary inputs give the
-    same bits as before.  ``T_K`` needs no check: the cold outlet air is no colder
+    with the ratio).  For ``x > 0.5`` ``x - log1p(x)`` is kept: the two differ by
+    more than a quarter of ``x`` there.  ``T_K`` needs no check: the cold outlet air is no colder
     than the refrigerant, whose kelvin value :func:`_set_kelvin` requires positive.
 
     A finite ``x`` can still give an exergy that is not finite: the product
@@ -519,20 +576,24 @@ def _air_exergy(dV, T, T0, T0_K, stream, hp):
     """
     if dV == 0:
         return 0.0
-    x = (T - T0) / T0_K
+    x = difference / T0_K
     if not math.isfinite(x):
         raise ValueError(
             f"{type(hp).__name__}: the exergy of the {stream} air at T={T} °C relative to the dead state "
             f"T0={T0} °C (T0_K={T0_K} K) cannot be computed: x = (T - T0)/T0_K = {x} is not finite "
             f"(flow {dV} m3/s, Q_r_int={hp.Q_r_int} W)"
         )
-    if x > -0.5:
+    if x > 0.5:
         form = "x - log1p(x)"
         exergy = c_a * rho_a * dV * T0_K * (x - math.log1p(x))
+    elif x > -0.5:
+        form = "(T - T0)**2/T0_K/x**2*(x - log1p(x)), the series"
+        square = product_quotient(difference, difference, T0_K)
+        exergy = c_a * rho_a * dV * (square * _log1p_remainder_over_r_squared(x))
     else:
         # 1 + x keeps only the digits of T_K/T0_K above the float64 spacing at 1: take the log of the ratio.
         form = "x - ln(T_K/T0_K)"
-        exergy = c_a * rho_a * dV * T0_K * (x - math.log(cu.C2K(T) / T0_K))
+        exergy = c_a * rho_a * dV * T0_K * (x - math.log(T_K / T0_K))
     if not math.isfinite(exergy):
         raise ValueError(
             f"{type(hp).__name__}: the exergy of the {stream} air at T={T} °C relative to the dead state "
@@ -548,7 +609,7 @@ _LOG1P_REMAINDER_SERIES = tuple(1.0 / (k + 2) for k in range(60))
 
 
 def _log1p_remainder_over_r_squared(r):
-    """``(r - log1p(r))/r**2`` for ``|r| <= 0.5`` from its Taylor series (Horner).
+    """``(r - log1p(r))/r**2`` from its Taylor series (Horner), used for ``-0.5 < r <= 0.5``.
 
     ``r - log1p(r)`` subtracts two numbers that agree to about ``r/2`` of their size; the series has no such
     cancellation (its terms all have one sign for ``r < 0`` and decrease in size for ``r > 0``).
@@ -559,13 +620,13 @@ def _log1p_remainder_over_r_squared(r):
     return total
 
 
-def _air_exergy_change(dV, T_in, D, T_out, T0, T0_K, stream, hp):
+def _air_exergy_change(dV, T_in, D, T_out_K, T0, T0_K, stream, hp):
     """Change [W] of the flow exergy of an air stream that a coil takes from ``T_in`` [°C] by the offset ``D`` [K].
 
     ``D`` is the signed temperature change of the air flow balance that set ``dV``: the input offset itself, negative
     when the coil cools the air (cooling indoor ``-dT_a_int``, heating outdoor ``-dT_a_ext``) and positive when it
-    heats it.  The stored outlet ``T_out`` is the Celsius temperature rounded to its float64 spacing, which can be
-    larger than ``D``: at ``T0 = 1e24`` °C cooling 20 °C room air by 1.8e-15 K stores an outlet 3.55e-15 K lower, and
+    heats it.  The stored Celsius outlet is rounded to its float64 spacing, which can be larger than ``D``: at ``T0 =
+    1e24`` °C cooling 20 °C room air by 1.8e-15 K stores an outlet 3.55e-15 K lower, and
     the change taken from it gave ``X_out = 66.79`` W, ``X_eff = 1.617`` and ``X_c = -25.49`` W instead of 33.84 W,
     0.819 and +7.46 W (cooling by 1e-15 K stores the inlet itself and gave 0 W instead of 32.68 W).
 
@@ -573,20 +634,24 @@ def _air_exergy_change(dV, T_in, D, T_out, T0, T0_K, stream, hp):
 
     - ``r > 0.5``: ``D - T0_K*log1p(r)``;
     - ``r <= 0.5``: ``D*(T_in - T0)/T_in_K + T0_K*g(r)`` with ``g(r) = r - ln(1 + r) >= 0`` (the same value, as
-      ``T_in_K - T0_K = T_in - T0``), ``g`` from its series for ``|r| <= 0.5`` and as ``r - ln(T_out_K/T_in_K)`` for
-      ``r <= -0.5``, where ``1 + r`` keeps only the digits of the ratio above the float64 spacing at 1 (the reason
-      :func:`_air_exergy` has the same branch).  That branch takes the stored outlet, which is checked positive;
-      ``T_in_K + D`` can round to 0 for an outlet the model accepts.
+      ``T_in_K - T0_K = T_in - T0``), ``g`` from its series for ``-0.5 < r <= 0.5`` and as ``r - ln(T_out_K/T_in_K)``
+      for ``r <= -0.5``, where ``1 + r`` keeps only the digits of the ratio above the float64 spacing at 1 (the reason
+      :func:`_air_exergy` has the same branch).  That branch takes the outlet's kelvin value ``T_out_K``, the exactly
+      rounded sum of the inputs (:func:`_set_kelvin`), which is positive (it is no colder than the refrigerant, whose
+      kelvin value is checked positive); ``T_in_K + D`` can round to 0 for an outlet the model accepts.
 
     The split keeps the part that ``D - T0_K*log1p(r)`` loses to cancellation when the inlet is near the dead state.
     The outdoor inlet is the dead state, so its first term is exactly 0 and the exhaust change ``T0_K*g(r)`` is never
     negative: the direct form gave -2.41e-41 W instead of +1.07e-43 W for 4.9e-16 K at ``T0 = 0`` °C.  For ``r > 0.5``
     both terms of the split grow like ``r*T0_K`` while the change grows like ``T0_K*ln(r)``, so the direct form is
-    kept there.  The first term is ``D*((T_in - T0)/T_in_K)`` when that quotient is at most 1 in magnitude and
-    ``r*(T_in - T0)`` otherwise, so it underflows or overflows only with its value.  Against 100-digit values of
-    ``(T_in, D, T0)`` taken as exact, the largest error in units of ``eps*max(|T_in - T0|, |T_out - T0|, |D|)`` was
-    0.25, 0.45 and 1.18 for ordinary inputs, inlets within 1 K of the dead state and changes across it (1.64, 1.71 and
-    2.01 for ``D - T0_K*log1p(r)``), and the same as the direct form far from the dead state and near 0 K.
+    kept there.  The first term ``D*(T_in - T0)/T_in_K`` is taken from :func:`product_quotient`, so it underflows or
+    overflows only with its value: a quotient or a ratio ``r`` formed first can overflow or round to a subnormal (the
+    ratio -2.6e-324 of air cooled by 2.6e-18 K at an inlet 1e306 C below a 3e306 C dead state rounds to -4.94e-324,
+    and ``r*(T_in - T0)`` came out 9.88e-18 K instead of 5.2e-18 K).  Against 100-digit values of ``(T_in, D, T0)``
+    taken as exact, the largest error in units of ``eps*max(|T_in - T0|, |T_out - T0|, |D|)`` was 0.25, 0.45 and
+    1.18 for ordinary inputs, inlets within 1 K of the dead state and changes across it (1.64, 1.71 and 2.01 for ``D -
+    T0_K*log1p(r)``), similar far from the dead state (0.39 against 0.40) and the same near 0 K, where both take the
+    ratio of the same outlet kelvin value.
 
     Each stream exergy can be far larger than the change, so the change is not their difference.  A stream with no
     flow carries no exergy: ``dV == 0`` (Off) returns 0 before the logarithm.  A change that is not finite (the
@@ -601,19 +666,18 @@ def _air_exergy_change(dV, T_in, D, T_out, T0, T0_K, stream, hp):
         form = "D - T0_K*log1p(r)"
         per_flow = D - T0_K * math.log1p(r)
     else:
-        difference = T_in - T0
-        first = D * (difference / T_in_K) if abs(difference) <= T_in_K else r * difference
+        first = product_quotient(D, T_in - T0, T_in_K)
         if r > -0.5:
             form = "D*(T_in - T0)/T_in_K + T0_K*(r - log1p(r))"
             per_flow = first + (T0_K * r) * (r * _log1p_remainder_over_r_squared(r))
         else:
             form = "D*(T_in - T0)/T_in_K + T0_K*(r - ln(T_out_K/T_in_K))"
-            per_flow = first + T0_K * (r - math.log(cu.C2K(T_out) / T_in_K))
+            per_flow = first + T0_K * (r - math.log(T_out_K / T_in_K))
     change = c_a * rho_a * dV * per_flow
     if not math.isfinite(change):
         raise ValueError(
             f"{type(hp).__name__}: the exergy change of the {stream} air from T_in={T_in} °C by D={D!r} K "
-            f"(T_out={T_out} °C) against the dead state T0={T0} °C (T0_K={T0_K} K), c_a*rho_a*dV*({form}) with "
+            f"(T_out_K={T_out_K} K) against the dead state T0={T0} °C (T0_K={T0_K} K), c_a*rho_a*dV*({form}) with "
             f"r = D/T_in_K = {r!r}, is {change!r}, not a finite float64 (flow {dV!r} m3/s, Q_r_int={hp.Q_r_int} W)"
         )
     return change
@@ -633,8 +697,8 @@ _ASHP_RESULT_FORMULAS = {
     "Q_a_ext": "Q_r_ext + E_fan_ext (cooling) or Q_r_ext - E_fan_ext (heating)",
     "E_tot": "E_fan_int + E_cmp + E_fan_ext",
     "COP_sys": "Q_r_int / (E_fan_int + E_fan_ext + E_cmp)",
-    "X_r_int": "-Q_r_int * (1 - T0_K/T_r_int_K) (cooling) or Q_r_int * (1 - T0_K/T_r_int_K) (heating)",
-    "X_r_ext": "Q_r_ext * (1 - T0_K/T_r_ext_K) (cooling) or -Q_r_ext * (1 - T0_K/T_r_ext_K) (heating)",
+    "X_r_int": "-Q_r_int * (T_r_int - T0)/T_r_int_K (cooling) or Q_r_int * (T_r_int - T0)/T_r_int_K (heating)",
+    "X_r_ext": "Q_r_ext * (T_r_ext - T0)/T_r_ext_K (cooling) or -Q_r_ext * (T_r_ext - T0)/T_r_ext_K (heating)",
     "X_a_int_in": "c_a*rho_a*dV_int*T0_K*(x - log1p(x)) at T_a_int_in",
     "X_a_int_out": "c_a*rho_a*dV_int*T0_K*(x - log1p(x)) at T_a_int_out",
     "X_a_ext_in": "c_a*rho_a*dV_ext*T0_K*(x - log1p(x)) at T_a_ext_in",
@@ -688,6 +752,19 @@ def _require_normal_cycle_powers(hp):
     _require_normal_power(hp, "Q_r_ext", hp.Q_r_ext, "Q_r_int + E_cmp" if cooling else "Q_r_int - E_cmp")
 
 
+def _refrigerant_exergy(hp, heat, name):
+    """``heat*(T_r - T0)/T_r_K`` [W] at the refrigerant temperature ``name`` (``"T_r_int"`` or ``"T_r_ext"``).
+
+    The exergy of heat at ``T_r`` is ``heat*(1 - T0_K/T_r_K)``; written as ``heat*(T_r - T0)/T_r_K`` its offset from
+    the dead state is formed from the inputs (:func:`_offset_from_dead_state`) and the product and quotient from
+    mantissas and exponents (:func:`product_quotient`).  From the stored kelvin temperatures the offset was lost where
+    the refrigerant temperature rounds to the dead state: cooling at ``T0 = 1e40`` °C and ``Q_r_int = 1e-16`` W with
+    ``dT_r_ext = 2e20`` K stores ``T_r_ext_K = T0_K``, ``X_r_ext`` was 0 instead of 82.6 W and the outdoor
+    destruction -20.62 W instead of +61.98 W.
+    """
+    return product_quotient(heat, _offset_from_dead_state(hp, name), getattr(hp, f"{name}_K"))
+
+
 def _require_finite_results(hp, results):
     """Raise :class:`ValueError` naming the first of ``results`` (name to value, in computing order) that is not finite.
 
@@ -733,15 +810,26 @@ def _air_exergy_and_balance(hp, X_r_int, X_r_ext, D_int, D_ext):
     after the check.
     """
     terms = {"X_r_int": X_r_int, "X_r_ext": X_r_ext}
-    terms["X_a_int_in"] = _air_exergy(hp.dV_int, hp.T_a_int_in, hp.T0, hp.T0_K, "indoor-unit inlet", hp)
-    terms["X_a_int_out"] = _air_exergy(hp.dV_int, hp.T_a_int_out, hp.T0, hp.T0_K, "indoor-unit outlet", hp)
-    terms["X_a_ext_in"] = _air_exergy(hp.dV_ext, hp.T_a_ext_in, hp.T0, hp.T0_K, "outdoor-unit inlet", hp)
-    terms["X_a_ext_out"] = _air_exergy(hp.dV_ext, hp.T_a_ext_out, hp.T0, hp.T0_K, "outdoor-unit outlet", hp)
+    room = hp.T_a_room - hp.T0  # the indoor inlet's offset from the dead state; the outdoor inlet's is 0
+    indoor_outlet = _offset_from_dead_state(hp, "T_a_int_out")
+    outdoor_outlet = _offset_from_dead_state(hp, "T_a_ext_out")
+    terms["X_a_int_in"] = _air_exergy(
+        hp.dV_int, hp.T_a_int_in, hp.T_a_int_in_K, room, hp.T0, hp.T0_K, "indoor-unit inlet", hp
+    )
+    terms["X_a_int_out"] = _air_exergy(
+        hp.dV_int, hp.T_a_int_out, hp.T_a_int_out_K, indoor_outlet, hp.T0, hp.T0_K, "indoor-unit outlet", hp
+    )
+    terms["X_a_ext_in"] = _air_exergy(
+        hp.dV_ext, hp.T_a_ext_in, hp.T_a_ext_in_K, 0.0, hp.T0, hp.T0_K, "outdoor-unit inlet", hp
+    )
+    terms["X_a_ext_out"] = _air_exergy(
+        hp.dV_ext, hp.T_a_ext_out, hp.T_a_ext_out_K, outdoor_outlet, hp.T0, hp.T0_K, "outdoor-unit outlet", hp
+    )
 
     # Internal unit
     terms["X_in_int"] = X_in_int = hp.E_fan_int + X_r_int
     terms["X_out_int"] = X_out_int = _air_exergy_change(
-        hp.dV_int, hp.T_a_int_in, D_int, hp.T_a_int_out, hp.T0, hp.T0_K, "indoor-unit", hp
+        hp.dV_int, hp.T_a_int_in, D_int, hp.T_a_int_out_K, hp.T0, hp.T0_K, "indoor-unit", hp
     )
     terms["X_c_int"] = X_in_int - X_out_int
 
@@ -753,7 +841,7 @@ def _air_exergy_and_balance(hp, X_r_int, X_r_ext, D_int, D_ext):
     # External unit
     terms["X_in_ext"] = X_in_ext = hp.E_fan_ext + X_r_ext
     terms["X_out_ext"] = X_out_ext = _air_exergy_change(
-        hp.dV_ext, hp.T_a_ext_in, D_ext, hp.T_a_ext_out, hp.T0, hp.T0_K, "outdoor-unit", hp
+        hp.dV_ext, hp.T_a_ext_in, D_ext, hp.T_a_ext_out_K, hp.T0, hp.T0_K, "outdoor-unit", hp
     )
     terms["X_c_ext"] = X_in_ext - X_out_ext
 
@@ -900,8 +988,8 @@ class AirSourceHeatPump_cooling:
         self.COP_sys = self.Q_r_int / (self.E_fan_int + self.E_fan_ext + self.E_cmp)
 
         # exergy result
-        X_r_int = -self.Q_r_int * (1 - self.T0_K / self.T_r_int_K)
-        X_r_ext = self.Q_r_ext * (1 - self.T0_K / self.T_r_ext_K)
+        X_r_int = -_refrigerant_exergy(self, self.Q_r_int, "T_r_int")
+        X_r_ext = _refrigerant_exergy(self, self.Q_r_ext, "T_r_ext")
         # The coil cools the room air by dT_a_int and warms the outdoor air by dT_a_ext, the offsets of the flows.
         _air_exergy_and_balance(self, X_r_int, X_r_ext, -self.dT_a_int, self.dT_a_ext)
 
@@ -988,8 +1076,8 @@ class AirSourceHeatPump_heating:
         self.COP_sys = self.Q_r_int / (self.E_fan_int + self.E_fan_ext + self.E_cmp)
 
         # exergy result
-        X_r_int = self.Q_r_int * (1 - self.T0_K / self.T_r_int_K)
-        X_r_ext = -self.Q_r_ext * (1 - self.T0_K / self.T_r_ext_K)
+        X_r_int = _refrigerant_exergy(self, self.Q_r_int, "T_r_int")
+        X_r_ext = -_refrigerant_exergy(self, self.Q_r_ext, "T_r_ext")
         # The coil warms the room air by dT_a_int and cools the outdoor air by dT_a_ext, the offsets of the flows.
         _air_exergy_and_balance(self, X_r_int, X_r_ext, self.dT_a_int, -self.dT_a_ext)
 

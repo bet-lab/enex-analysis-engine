@@ -1031,6 +1031,8 @@ def test_the_exhaust_destruction_of_air_leaving_the_dead_state_by_a_tiny_offset_
         (-200.0, 30.0, -170.0, 20.0),
         (20.0, -10.0, 10.0, 0.0),
         (-180.0, -46.6, -226.6, 25.0),
+        (1e306, -2.6e-18, 1e306, 3e306),
+        (1e300, -1e10, 1e300, 0.0),
     ],
     ids=[
         "offset far below the inlet kelvin temperature",
@@ -1039,22 +1041,25 @@ def test_the_exhaust_destruction_of_air_leaving_the_dead_state_by_a_tiny_offset_
         "heating cold air by 41 percent",
         "ordinary cooling",
         "cooling cold air to 47 K",
+        "subnormal ratio far below the dead state",
+        "offset times inlet offset beyond float64",
     ],
 )
 def test_the_coil_change_matches_the_exact_value_on_every_branch(T_in, delta, T_out, T0):
     """The change is ``D*(T_in - T0)/T_in_K + T0_K*g(r)`` with ``g(r) = r - ln(1 + r) >= 0`` and ``r = D/T_in_K``
     (``g`` by its series for ``|r| <= 0.5``, from the ratio of the kelvin temperatures for ``r <= -0.5``) and
     ``D - T0_K*log1p(r)`` for ``r > 0.5``, where the two parts of the split are far larger than the change.  Each case
-    is compared with the 100-digit Decimal value at the same inlet kelvin temperature and dead state.  The first term
-    is ``D*((T_in - T0)/T_in_K)`` unless that quotient exceeds 1 in magnitude (``r*(T_in - T0)``), so neither a
-    subnormal ``r`` nor an overflowing quotient enters it."""
+    is compared with the 750-digit Decimal value at the same inlet kelvin temperature and dead state (at 100 digits
+    ``1 + r`` is 1 for ``r = -2.6e-324``).  The first term ``D*(T_in - T0)/T_in_K`` is formed from mantissas and
+    exponents, so neither a subnormal ``r`` (air cooled by 2.6e-18 K at 1e306 C against a 3e306 C dead state) nor an
+    overflowing ``D*(T_in - T0)`` (-1e10 K times 1e300 K, a first term of -1e10 K) or quotient enters it."""
     from types import SimpleNamespace
 
     from enex_analysis.enex_engine import _air_exergy_change
 
     T0_K = T0 + 273.15
     T_in_K = T_in + 273.15
-    got = _air_exergy_change(1.0, T_in, delta, T_out, T0, T0_K, "indoor-unit", SimpleNamespace(Q_r_int=1.0))
+    got = _air_exergy_change(1.0, T_in, delta, T_out + 273.15, T0, T0_K, "indoor-unit", SimpleNamespace(Q_r_int=1.0))
     if delta / T_in_K <= -0.5:
         with localcontext() as context:
             context.prec = 100
@@ -1062,7 +1067,7 @@ def test_the_coil_change_matches_the_exact_value_on_every_branch(T_in, delta, T_
             d = Decimal(delta)
             want = Decimal(c_a) * Decimal(rho_a) * (d - Decimal(T0_K) * ratio.ln())
     else:
-        want = _decimal_coil_change(1.0, T_in_K, delta, T0_K)
+        want = _decimal_change(1.0, T_in_K, delta, T0_K, 750)
     assert got == pytest.approx(float(want), rel=1e-13, abs=0)
 
 
@@ -1083,7 +1088,7 @@ def test_the_exhaust_destruction_is_the_outdoor_air_change(cls):
             1e300,
             9999999980.0,
             1e10,
-            "from T_in=20.0 °C by D=9999999980.0 K (T_out=10000000000.0 °C) against the dead state T0=0.0 °C "
+            "from T_in=20.0 °C by D=9999999980.0 K (T_out_K=10000000273.15 K) against the dead state T0=0.0 °C "
             "(T0_K=273.15 K), c_a*rho_a*dV*(D - T0_K*log1p(r)) with r = D/T_in_K = ",
             "is inf, not a finite float64 (flow 1e+300 m3/s, Q_r_int=6000.0 W)",
         ),
@@ -1091,7 +1096,7 @@ def test_the_exhaust_destruction_is_the_outdoor_air_change(cls):
             1e306,
             -10.0,
             10.0,
-            "from T_in=20.0 °C by D=-10.0 K (T_out=10.0 °C) against the dead state T0=0.0 °C (T0_K=273.15 K), "
+            "from T_in=20.0 °C by D=-10.0 K (T_out_K=283.15 K) against the dead state T0=0.0 °C (T0_K=273.15 K), "
             "c_a*rho_a*dV*(D*(T_in - T0)/T_in_K + T0_K*(r - log1p(r))) with r = D/T_in_K = ",
             "is -inf, not a finite float64 (flow 1e+306 m3/s, Q_r_int=6000.0 W)",
         ),
@@ -1109,7 +1114,7 @@ def test_an_air_exergy_change_that_overflows_names_the_stream_flow_temperatures_
     from enex_analysis.enex_engine import _air_exergy_change
 
     with pytest.raises(ValueError) as raised:
-        _air_exergy_change(dV, 20.0, D, T_out, 0.0, 273.15, "indoor-unit", SimpleNamespace(Q_r_int=6000.0))
+        _air_exergy_change(dV, 20.0, D, T_out + 273.15, 0.0, 273.15, "indoor-unit", SimpleNamespace(Q_r_int=6000.0))
     message = str(raised.value)
     assert message.startswith("SimpleNamespace: the exergy change of the indoor-unit air " + head)
     assert tail in message
@@ -1122,7 +1127,7 @@ def test_no_flow_carries_no_exergy_change():
 
     from enex_analysis.enex_engine import _air_exergy_change
 
-    assert _air_exergy_change(0.0, 20.0, -293.0, -273.0, 1e308, 1e308, "indoor-unit", SimpleNamespace()) == 0.0
+    assert _air_exergy_change(0.0, 20.0, -293.0, 0.15, 1e308, 1e308, "indoor-unit", SimpleNamespace()) == 0.0
 
 
 # --- A run replaces every result of the previous one ----------------------------------------------
@@ -1187,6 +1192,26 @@ def test_a_failed_rerun_keeps_nothing_of_an_earlier_successful_run(cls, change, 
         assert computed in kept
 
 
+@pytest.mark.parametrize(("T", "difference"), [(8e199, -2e199), (1.3e200, 3e199)], ids=["x = -0.2", "x = 0.3"])
+def test_a_stream_exergy_near_the_dead_state_is_formed_without_squaring_past_float64(T, difference):
+    """For ``-0.5 < x <= 0.5`` the stream exergy is ``(T - T0)**2/T0_K`` times the series of ``(x - log1p(x))/x**2``;
+    at ``T0 = 1e200`` C an offset of 2e199 K squares to 4e398 past float64, while the exergy is 2.3e198 W per unit
+    flow and heat capacity.  The square over ``T0_K`` is formed from mantissas and exponents.  No model input reaches
+    such an offset inside the branch (the cooling COP correlation squares the temperatures and overflows above about
+    1.3e154 C), so the helper is called directly; the expected value is the 100-digit Decimal of
+    ``c_a*rho_a*((T - T0) - T0_K*ln(T_K/T0_K))``."""
+    from types import SimpleNamespace
+
+    from enex_analysis.enex_engine import _air_exergy
+
+    got = _air_exergy(1.0, T, T, difference, 1e200, 1e200, "indoor-unit inlet", SimpleNamespace(Q_r_int=1.0))
+    with localcontext() as context:
+        context.prec = 100
+        T0_K = Decimal(1e200)
+        want = _decimal_stream_exergy(1.0, Decimal(difference), T0_K + Decimal(difference), T0_K)
+    assert got == pytest.approx(want, rel=1e-13, abs=0)
+
+
 def test_air_exergy_whose_x_is_not_finite_is_named_and_not_returned_as_nan():
     """``x = (T - T0)/T0_K`` overflows when ``T0_K`` is tiny and the air hot: ``log1p(inf) = inf`` would have made the
     exergy ``inf - inf = nan``.  No combination of model inputs that passes the COP and fan checks was found to reach
@@ -1196,7 +1221,16 @@ def test_air_exergy_whose_x_is_not_finite_is_named_and_not_returned_as_nan():
     from enex_analysis.enex_engine import _air_exergy
 
     with pytest.raises(ValueError, match=r"x = \(T - T0\)/T0_K = inf is not finite") as raised:
-        _air_exergy(1.0, 1e308, -273.0, -273.0 + 273.15, "indoor-unit outlet", SimpleNamespace(Q_r_int=6000.0))
+        _air_exergy(
+            1.0,
+            1e308,
+            1e308,
+            1e308 + 273.0,
+            -273.0,
+            -273.0 + 273.15,
+            "indoor-unit outlet",
+            SimpleNamespace(Q_r_int=6000.0),
+        )
     message = str(raised.value)
     assert "the exergy of the indoor-unit outlet air at T=1e+308 °C" in message
     assert "log1p" not in message
@@ -1334,8 +1368,8 @@ def test_an_exergy_result_that_is_not_finite_is_named_before_the_run_succeeds(mo
     evaluate = module._air_exergy
     change = module._air_exergy_change
 
-    def patched(dV, T, T0, T0_K, stream, hp):
-        return exergies.get(stream, evaluate(dV, T, T0, T0_K, stream, hp))
+    def patched(dV, T, T_K, difference, T0, T0_K, stream, hp):
+        return exergies.get(stream, evaluate(dV, T, T_K, difference, T0, T0_K, stream, hp))
 
     def patched_change(dV, T_in, D, T_out, T0, T0_K, stream, hp):
         return exergies.get(stream, change(dV, T_in, D, T_out, T0, T0_K, stream, hp))
@@ -1373,75 +1407,6 @@ def test_an_operating_output_that_is_not_finite_is_named_before_any_exergy_resul
 
 
 _TINY_LIFT = {"T_a_room": 2e-20, "dT_r_int": 1e-20, "dT_a_int": 5e-21, "T0": 1e-20, "dT_r_ext": 1e-20}
-
-
-_SUBNORMAL_LOADS = [
-    pytest.param(
-        AirSourceHeatPump_cooling,
-        {"T0": 1e24, "Q_r_int": 5e-324, "dT_a_int": 0.0012, "dT_r_int": 0.002, "dT_a_ext": 0.001, "dT_r_ext": 0.002},
-        "Q_r_int = 5e-324 W",
-        id="cooling 5e-324 W",
-    ),
-    pytest.param(
-        AirSourceHeatPump_heating,
-        {
-            "T0": 0.0,
-            "T_a_room": 98.59556155707756,
-            "Q_r_int": 4.4e-323,
-            "dT_a_int": 0.007708396791552442,
-            "dT_r_int": 0.02,
-            "dT_a_ext": 0.0005,
-            "dT_r_ext": 0.001,
-        },
-        "Q_r_int = 4.4e-323 W",
-        id="heating 4.4e-323 W",
-    ),
-    pytest.param(
-        AirSourceHeatPump_heating,
-        _TINY_LIFT | {"dT_a_ext": 5e-21, "COP_ref": 1e10, "Q_r_int": 5e-324},
-        "Q_r_int = 5e-324 W",
-        id="heating 5e-324 W at a tiny lift",
-    ),
-    pytest.param(
-        AirSourceHeatPump_cooling,
-        _TINY_LIFT | {"dT_a_ext": 5e-21, "COP_ref": 1e20, "Q_r_int": 1e-305},
-        "E_cmp = Q_r_int / COP = 0.0 W",
-        id="cooling compressor power below the smallest float64",
-    ),
-    pytest.param(
-        AirSourceHeatPump_heating,
-        {"Q_r_int": 3e-308},
-        "E_cmp = Q_r_int / COP = 7.96262522084142e-309 W",
-        id="heating subnormal compressor power",
-    ),
-    pytest.param(
-        AirSourceHeatPump_heating,
-        {"T0": -30.0, "Q_r_int": 4e-308},
-        "Q_r_ext = Q_r_int - E_cmp = 1.0993890849315114e-308 W",
-        id="heating subnormal outdoor heat",
-    ),
-]
-
-
-@pytest.mark.parametrize(("cls", "inputs", "named"), _SUBNORMAL_LOADS)
-def test_a_load_or_compressor_power_below_the_smallest_normal_float_is_rejected(cls, inputs, named):
-    """Below the smallest normal float64 (2.2e-308) a power keeps fewer digits than float64 does elsewhere, and the
-    air-flow balance cannot be held to its relative bound: at 5e-324 W of cooling (``T0 = 1e24`` C) the carried heat
-    was 1.477 times the load but both rounded to the same watts, and ``X_eff`` came out 1.220; at 4.4e-323 W of
-    heating ``X_eff`` was 1.5.  A running unit's ``Q_r_int`` and ``E_cmp``, and a ``Q_r_ext`` that is not exactly 0,
-    must be at least that value; otherwise :class:`ValueError` names the power, its value and the inputs, and the run
-    publishes no exergy result.  A cooling load of 1e-305 W at a COP of 1.6e20 has no compressor power (it used to
-    end in a zero ``COP_sys`` denominator)."""
-    model = _model(cls, inputs)
-    with pytest.raises(ValueError) as raised:
-        model.system_update()
-    message = str(raised.value)
-    assert message.startswith(f"{cls.__name__}: ")
-    assert named in message
-    assert "below the smallest normal float64 (2.2250738585072014e-308 W)" in message
-    assert f"Q_r_int={model.Q_r_int!r} W" in message
-    for name in ("COP_sys", "dV_int", *_EXERGY_RESULTS):
-        assert not hasattr(model, name), name
 
 
 def test_every_float_result_of_a_run_is_checked_before_it_succeeds():
@@ -1567,3 +1532,342 @@ def test_an_outdoor_coil_heat_at_the_float64_maximum_with_no_finite_upper_end_is
     assert model.Q_r_ext == 1.7976931348623157e308
     for name in ("dV_ext", "X_eff", "exergy_balance"):
         assert not hasattr(model, name), name
+
+
+# --- Temperature offsets from the dead state are formed from the inputs ----------------------------------------------
+
+
+def _decimal_change(dV: float, T_in_K: float, delta: float, T0_K: float, digits: int) -> Decimal:
+    """``c_a*rho_a*dV*(delta - T0_K*ln(1 + delta/T_in_K))`` in ``digits``-digit Decimals."""
+    with localcontext() as context:
+        context.prec = digits
+        d = Decimal(delta)
+        return Decimal(c_a) * Decimal(rho_a) * Decimal(dV) * (d - Decimal(T0_K) * (1 + d / Decimal(T_in_K)).ln())
+
+
+@pytest.mark.parametrize(
+    ("dT_a_int", "expected"),
+    [(2.6e-18, {"X_out": 2e-36, "X_eff": 0.968523}), (1e-18, {"X_out": 2e-36, "X_eff": 0.968523})],
+    ids=["2.6e-18 K", "1e-18 K"],
+)
+def test_a_coil_change_whose_offset_ratio_is_subnormal_keeps_its_first_term(dT_a_int, expected):
+    """Cooling room air 1e306 C below a 3e306 C dead state (``COP_ref = 4e304``, ``Q_r_int = 1e-36`` W) by 2.6e-18 K:
+    ``r = D/T_in_K`` is -2.6e-324 and rounds to -4.94e-324, and the first term ``r*(T_in - T0)`` came out 9.88e-18 K
+    instead of 5.2e-18 K (``X_out = 3.8e-36`` W, ``X_eff = 1.840``, ``X_c = -1.7e-36`` W).  By 1e-18 K ``r`` is -0 and
+    ``X_out`` was 0.  The first term is ``D*(T_in - T0)/T_in_K`` from mantissas and exponents.  The expected values
+    keep the model's flow and powers and take the signed offset as the temperature change (750-digit Decimals: at 100
+    digits ``1 + r`` is 1)."""
+    model = _model(
+        AirSourceHeatPump_cooling,
+        {"T0": 3e306, "T_a_room": 1e306, "COP_ref": 4e304, "Q_r_int": 1e-36, "dT_a_int": dT_a_int},
+    )
+    model.system_update()
+    change = _decimal_change(model.dV_int, model.T_a_int_in_K, -model.dT_a_int, model.T0_K, 750)
+    assert model.X_out == pytest.approx(float(change), rel=1e-12, abs=0)
+    assert model.X_eff == pytest.approx(float(change / Decimal(model.X_in)), rel=1e-12, abs=0)
+    assert model.X_c == pytest.approx(float(Decimal(model.X_in) - change), rel=1e-12, abs=0)
+    for name, value in expected.items():
+        assert getattr(model, name) == pytest.approx(value, rel=1e-6, abs=0), name
+    assert model.X_eff <= 1.0
+    for name in _DESTRUCTIONS:
+        assert getattr(model, name) >= 0.0, name
+
+
+_REFRIGERANT_CASES = [
+    (AirSourceHeatPump_cooling, {"T0": 1e40, "Q_r_int": 1e-16, "dT_a_ext": 1e20, "dT_r_ext": 2e20}, "1e40 C"),
+    (AirSourceHeatPump_cooling, {"T0": 1e24, "Q_r_int": 1e-58, "dT_a_ext": 1e4, "dT_r_ext": 2e4}, "1e24 C"),
+    (AirSourceHeatPump_cooling, {"T0": 1e40, "Q_r_int": 1e-58, "dT_a_ext": 1e20, "dT_r_ext": 2e20}, "1e40 C 1e-58 W"),
+    (AirSourceHeatPump_cooling, {"T0": 1e100, "Q_r_int": 1e-58, "dT_a_ext": 1e80, "dT_r_ext": 2e80}, "1e100 C"),
+    *(
+        (
+            cls,
+            {
+                "T0": 0.0,
+                "T_a_room": 0.0,
+                "Q_r_int": 1e-50,
+                "dT_a_int": 1e-15,
+                "dT_r_int": 2e-15,
+                "dT_a_ext": 1e-15,
+                "dT_r_ext": 2e-15,
+            },
+            f"{'cooling' if cls is AirSourceHeatPump_cooling else 'heating'} at the dead state",
+        )
+        for cls in MODELS
+    ),
+    (
+        AirSourceHeatPump_cooling,
+        {"T0": 2.0**-57, "T_a_room": 8.0 + 2.0**-49, "dT_a_int": 5.0, "dT_r_int": 8.0},
+        "indoor offset rounded once",
+    ),
+    *(
+        (
+            cls,
+            {
+                "T0": 7.0,
+                "T_a_room": 7.0,
+                "Q_r_int": 1e-30,
+                "dT_a_int": 5e-17,
+                "dT_r_int": 1e-16,
+                "dT_a_ext": 5e-17,
+                "dT_r_ext": 1e-16,
+            },
+            f"{'cooling' if cls is AirSourceHeatPump_cooling else 'heating'} below the spacing at 7 C",
+        )
+        for cls in MODELS
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("cls", "inputs"), [case[:2] for case in _REFRIGERANT_CASES], ids=[c[2] for c in _REFRIGERANT_CASES]
+)
+def test_the_refrigerant_exergy_takes_the_refrigerant_offset_from_the_inputs(cls, inputs):
+    """The refrigerant heat carries ``Q*(T_r - T0)/T_r_K``.  Taken as ``1 - T0_K/T_r_K`` from the stored kelvin
+    temperatures, the offset was lost wherever the refrigerant temperature rounds to the dead state: cooling at
+    ``T0 = 1e40`` C, ``Q_r_int = 1e-16`` W with ``dT_r_ext = 2e20`` K stores ``T_r_ext_K = T0_K``, so ``X_r_ext`` was 0
+    and the outdoor destruction -20.618270 W instead of +61.981730 W (``X_r_ext = 82.6`` W).  At ``T0 = T_a_room = 0``
+    C with 2e-15 K refrigerant offsets the offsets vanish when 273.15 is added, and both unit destructions were
+    negative (cooling and heating ``X_c_int = -1.8305e-68`` W instead of +5.4915e-68 W).  The outdoor offset is the
+    signed ``dT_r_ext``, the indoor one ``T_a_room - T0`` with the signed ``dT_r_int``, summed exactly: rounding
+    ``T_a_room - T0`` first loses ``T0 = 2**-57`` C against room air at ``8 + 2**-49`` C, 1/256 of an offset of
+    ``2**-49`` K after an 8 K refrigerant offset.  Offsets of 1e-16 K about 7 C store both refrigerant temperatures at
+    7 C; the lift of 2e-16 K and the refrigerant offsets still come from the inputs, so the run is not taken as having
+    no lift and the refrigerant heats carry exergy.  The expected values keep the model's heats, flows and fan powers
+    (200-digit Decimals, exact Celsius inputs)."""
+    model = _model(cls, inputs)
+    model.system_update()
+    cooling = cls is AirSourceHeatPump_cooling
+    with localcontext() as context:
+        context.prec = 200
+        T0 = Decimal(model.T0)
+        room = Decimal(model.T_a_room)
+        # T_r - T0 and T_r_K from the exact inputs; X_r_int is -Q_r_int*(...) in cooling, X_r_ext -Q_r_ext*(...) in
+        # heating (the heat leaves the refrigerant there).
+        offset_int = room - T0 + (-1 if cooling else 1) * Decimal(model.dT_r_int)
+        offset_ext = (1 if cooling else -1) * Decimal(model.dT_r_ext)
+        kelvin = Decimal("273.15")
+        X_r_int = (-1 if cooling else 1) * Decimal(model.Q_r_int) * offset_int / (T0 + offset_int + kelvin)
+        X_r_ext = (1 if cooling else -1) * Decimal(model.Q_r_ext) * offset_ext / (T0 + offset_ext + kelvin)
+        change_int = _decimal_change(
+            model.dV_int, model.T_a_int_in_K, (-1 if cooling else 1) * model.dT_a_int, model.T0_K, 200
+        )
+        change_ext = _decimal_change(
+            model.dV_ext, model.T_a_ext_in_K, (1 if cooling else -1) * model.dT_a_ext, model.T0_K, 200
+        )
+        X_c_int = X_r_int + Decimal(model.E_fan_int) - change_int
+        X_c_ext = X_r_ext + Decimal(model.E_fan_ext) - change_ext
+    assert model.X_r_int == pytest.approx(float(X_r_int), rel=1e-12, abs=0)
+    assert model.X_r_ext == pytest.approx(float(X_r_ext), rel=1e-12, abs=0)
+    assert model.X_c_int == pytest.approx(float(X_c_int), rel=1e-12, abs=0)
+    assert model.X_c_ext == pytest.approx(float(X_c_ext), rel=1e-12, abs=0)
+    if inputs["T0"] == 1e40 and inputs["Q_r_int"] == 1e-16:
+        assert model.X_r_ext == pytest.approx(82.6, rel=1e-12, abs=0)
+        assert model.X_c_ext == pytest.approx(61.981730, rel=1e-7, abs=0)
+    if inputs["T0"] == 0.0:
+        assert model.X_c_int == pytest.approx(5.4915e-68, rel=1e-4, abs=0)
+    assert model.X_eff <= 1.0
+    for name in _DESTRUCTIONS:
+        assert getattr(model, name) >= 0.0, name
+
+
+_SUBNORMAL_LOADS = [
+    pytest.param(
+        AirSourceHeatPump_cooling,
+        {"T0": 1e24, "Q_r_int": 5e-324, "dT_a_int": 0.0012, "dT_r_int": 0.002, "dT_a_ext": 0.001, "dT_r_ext": 0.002},
+        "Q_r_int = 5e-324 W",
+        id="cooling 5e-324 W",
+    ),
+    pytest.param(
+        AirSourceHeatPump_heating,
+        {
+            "T0": 0.0,
+            "T_a_room": 98.59556155707756,
+            "Q_r_int": 4.4e-323,
+            "dT_a_int": 0.007708396791552442,
+            "dT_r_int": 0.02,
+            "dT_a_ext": 0.0005,
+            "dT_r_ext": 0.001,
+        },
+        "Q_r_int = 4.4e-323 W",
+        id="heating 4.4e-323 W",
+    ),
+    pytest.param(
+        AirSourceHeatPump_heating,
+        _TINY_LIFT | {"dT_a_ext": 5e-21, "COP_ref": 1e10, "Q_r_int": 5e-324},
+        "Q_r_int = 5e-324 W",
+        id="heating 5e-324 W at a tiny lift",
+    ),
+    pytest.param(
+        AirSourceHeatPump_cooling,
+        _TINY_LIFT | {"dT_a_ext": 5e-21, "COP_ref": 1e20, "Q_r_int": 1e-305},
+        "E_cmp = Q_r_int / COP = 0.0 W",
+        id="cooling compressor power below the smallest float64",
+    ),
+    pytest.param(
+        AirSourceHeatPump_heating,
+        {"Q_r_int": 3e-308},
+        "E_cmp = Q_r_int / COP = 7.96262522084142e-309 W",
+        id="heating subnormal compressor power",
+    ),
+    pytest.param(
+        AirSourceHeatPump_heating,
+        {"T0": -30.0, "Q_r_int": 4e-308},
+        "Q_r_ext = Q_r_int - E_cmp = 1.0993890849315114e-308 W",
+        id="heating subnormal outdoor heat",
+    ),
+]
+
+
+@pytest.mark.parametrize(("cls", "inputs", "named"), _SUBNORMAL_LOADS)
+def test_a_load_or_compressor_power_below_the_smallest_normal_float_is_rejected(cls, inputs, named):
+    """Below the smallest normal float64 (2.2e-308) a power keeps fewer digits than float64 does elsewhere, and the
+    air-flow balance cannot be held to its relative bound: at 5e-324 W of cooling (``T0 = 1e24`` C) the carried heat
+    was 1.477 times the load but both rounded to the same watts, and ``X_eff`` came out 1.220; at 4.4e-323 W of
+    heating ``X_eff`` was 1.5.  A running unit's ``Q_r_int`` and ``E_cmp``, and a ``Q_r_ext`` that is not exactly 0,
+    must be at least that value; otherwise :class:`ValueError` names the power, its value and the inputs, and the run
+    publishes no exergy result.  A cooling load of 1e-305 W at a COP of 1.6e20 has no compressor power (it used to
+    end in a zero ``COP_sys`` denominator)."""
+    model = _model(cls, inputs)
+    with pytest.raises(ValueError) as raised:
+        model.system_update()
+    message = str(raised.value)
+    assert message.startswith(f"{cls.__name__}: ")
+    assert named in message
+    assert "below the smallest normal float64 (2.2250738585072014e-308 W)" in message
+    assert f"Q_r_int={model.Q_r_int!r} W" in message
+    for name in ("COP_sys", "dV_int", *_EXERGY_RESULTS):
+        assert not hasattr(model, name), name
+
+
+_STORED_LIFT = {"T0": 1e20, "T_a_room": 1e20, "dT_a_int": 10.0, "dT_a_ext": 10.0, "Q_r_int": 6000.0}
+
+
+def test_the_carnot_limit_takes_the_refrigerant_lift_from_the_inputs():
+    """At ``T0 = T_a_room = 1e20`` C a Celsius temperature is stored to a spacing of 16384 K.  With refrigerant offsets
+    of 8191 K (indoor) and 24575 K (outdoor) the stored temperatures are 1e20 C and 1e20 C + 16384 K, a lift of 16384 K
+    for a true one of 32766 K: the Carnot COP ``T_r_int_K/lift`` was 6.10e15 for a true 3.05e15, and a COP of 4.58e15
+    (``COP_ref = 1.8e34``) was accepted although the refrigerant loop then destroys negative exergy (-6.5e-13 W with
+    the refrigerant exergies of the input offsets).  The lift is the exact sum of the inputs, as the refrigerant
+    exergies are, so that COP is rejected and half the Carnot COP runs with a non-negative loop destruction."""
+    inputs = _STORED_LIFT | {"dT_r_int": 8191.0, "dT_r_ext": 24575.0}
+    model = _model(AirSourceHeatPump_cooling, inputs | {"COP_ref": 1.8009522065555763e34})
+    with pytest.raises(ValueError, match=r"cooling COP 4\.57792e\+15 exceeds the Carnot limit 3\.05194e\+15"):
+        model.system_update()
+    model = _model(AirSourceHeatPump_cooling, inputs | {"COP_ref": 6.00317402185192e33})
+    model.system_update()
+    with localcontext() as context:
+        context.prec = 60
+        loop = (
+            Decimal(model.E_cmp)
+            - Decimal(model.Q_r_int) * Decimal(8191) / Decimal(model.T_r_int_K)
+            - Decimal(model.Q_r_ext) * Decimal(24575) / Decimal(model.T_r_ext_K)
+        )
+    assert model.X_c_r == pytest.approx(float(loop), rel=1e-9, abs=0)
+    assert model.X_c_r > 0.0
+
+
+def test_a_lift_below_the_spacing_of_the_stored_temperatures_is_not_taken_as_no_lift():
+    """Refrigerant offsets of 8191 K on both sides of ``T0 = T_a_room = 1e20`` C store both refrigerant temperatures at
+    1e20 C, and the run was rejected as having no lift although the lift is 16382 K.  It now runs at half the Carnot
+    COP ``T_r_int_K/16382``."""
+    from enex_analysis.tmhp.cop import calc_ASHP_cooling_COP
+
+    inputs = _STORED_LIFT | {"dT_r_int": 8191.0, "dT_r_ext": 8191.0}
+    probe = _model(AirSourceHeatPump_cooling, inputs)
+    probe._derive_temperatures()
+    assert probe.T_r_int == probe.T_r_ext
+    per_rated = calc_ASHP_cooling_COP(probe.T_a_int_out_K, probe.T_a_ext_in_K, 6000.0, 20000.0, 1.0)
+    model = _model(AirSourceHeatPump_cooling, inputs | {"COP_ref": 0.5 * probe.T_r_int_K / 16382.0 / per_rated})
+    model.system_update()
+    cop, half_carnot = model.COP, 0.5 * model.T_r_int_K / 16382.0
+    assert cop == pytest.approx(half_carnot, rel=1e-12, abs=0)
+    # The outlet air is stored at the room temperature as well; its offset from the dead state is -10 K, not 0.
+    assert model.T_a_int_out == model.T_a_room
+    with localcontext() as context:
+        context.prec = 60
+        T0_K = Decimal(model.T0) + Decimal(273.15)
+        outlet = _decimal_stream_exergy(model.dV_int, Decimal(-10), T0_K - 10, T0_K)
+        exhaust = _decimal_stream_exergy(model.dV_ext, Decimal(10), T0_K + 10, T0_K)
+    assert model.X_a_int_out == pytest.approx(outlet, rel=1e-12, abs=0)
+    assert model.X_a_ext_out == pytest.approx(exhaust, rel=1e-12, abs=0)
+    for name in _DESTRUCTIONS:
+        assert getattr(model, name) >= 0.0, name
+
+
+def test_the_kelvin_values_of_a_room_just_above_absolute_zero_are_summed_from_the_inputs():
+    """A Celsius temperature near -273.15 C is stored to a spacing of 5.7e-14 K, a large part of a kelvin value of
+    3.25e-11 K.  Cooling a room at -273.1499999999675 C (``T0 = 4812`` C) with offsets of 7.4e-19 K (air) and 3.3e-18
+    K (refrigerant) stored the refrigerant and outlet temperatures at the room temperature, so ``T_r_int_K`` was the
+    room's kelvin value, 3.3e-18 K (1e-7 of it) too high.  With ``COP_ref = 4.538002710596607e-13`` the run returned an
+    indoor destruction of -1.1e-7 of its terms (``X_c = -5.1e7*eps*X_in``) and ``X_eff = 1.0000000114``: its COP is
+    above the Carnot COP of the true refrigerant temperature, which the guard took from the high one.  The kelvin
+    value of each derived temperature is the exactly rounded sum of its input, its signed offset and the constant
+    273.15 of ``C2K``, so that COP is rejected; 1e-6 lower it runs, and the refrigerant exergies match 60-digit
+    Decimals of the exact inputs with that constant."""
+    inputs = {
+        "T0": 4812.012053063866,
+        "T_a_room": -273.1499999999675,
+        "dT_a_int": 7.396863238273025e-19,
+        "dT_r_int": 3.30809889925773e-18,
+        "dT_a_ext": 1.8934932800216927e-14,
+        "dT_r_ext": 1.8934941143170345e-14,
+        "Q_r_int": 2.2877144088656855e-49,
+    }
+    with pytest.raises(ValueError, match="cooling COP 6.3828e-15 exceeds the Carnot limit 6.3828e-15"):
+        _model(AirSourceHeatPump_cooling, inputs | {"COP_ref": 4.538002710596607e-13}).system_update()
+    model = _model(AirSourceHeatPump_cooling, inputs | {"COP_ref": 4.538002710596607e-13 * (1 - 1e-6)})
+    model.system_update()
+    assert model.T_r_int == model.T_a_room  # the stored Celsius refrigerant temperature is the room's
+    assert model.T_r_int_K == math.fsum((model.T_a_room, -model.dT_r_int, 273.15))
+    assert model.T_r_int_K < model.T_a_int_out_K < model.T_a_room_K
+    with localcontext() as context:
+        context.prec = 60
+        kelvin = Decimal(273.15)
+        room, T0 = Decimal(model.T_a_room), Decimal(model.T0)
+        X_r_int = (
+            Decimal(model.Q_r_int) * (T0 - room + Decimal(model.dT_r_int)) / (room - Decimal(model.dT_r_int) + kelvin)
+        )
+        X_r_ext = Decimal(model.Q_r_ext) * Decimal(model.dT_r_ext) / (T0 + Decimal(model.dT_r_ext) + kelvin)
+    assert model.X_r_int == pytest.approx(float(X_r_int), rel=1e-12, abs=0)
+    assert model.X_r_ext == pytest.approx(float(X_r_ext), rel=1e-12, abs=0)
+    assert model.X_eff <= 1.0
+    for name in _DESTRUCTIONS:
+        assert getattr(model, name) >= 0.0, name
+
+
+def _decimal_stream_exergy(dV: float, offset: Decimal, T_K: Decimal, T0_K: Decimal) -> float:
+    """``c_a*rho_a*dV*((T - T0) - T0_K*ln(T_K/T0_K))`` in the current Decimal context."""
+    return float(Decimal(c_a) * Decimal(rho_a) * Decimal(dV) * (offset - T0_K * (T_K / T0_K).ln()))
+
+
+def test_air_cooled_below_half_its_kelvin_temperature_near_absolute_zero_takes_the_summed_outlet():
+    """Cooling room air 3.25e-11 K above absolute zero by 2e-11 K (``r = -0.62``) takes the change from the ratio of
+    the outlet and inlet kelvin temperatures.  The stored Celsius outlet is rounded to 5.7e-14 K, so its kelvin value
+    ``C2K(T_a_int_out)`` = 1.24487e-11 K is 7e-4 below the exact 1.24576e-11 K; the outlet kelvin value is the exactly
+    rounded sum of the inputs, and the change and the outlet flow exergy match 60-digit Decimals of the exact inputs
+    (with the constant 273.15 of ``C2K``)."""
+    inputs = {
+        "T0": 4812.012053063866,
+        "T_a_room": -273.1499999999675,
+        "dT_a_int": 2e-11,
+        "dT_r_int": 3e-11,
+        "dT_a_ext": 1.8934932800216927e-14,
+        "dT_r_ext": 1.8934941143170345e-14,
+        "Q_r_int": 2.2877144088656855e-49,
+        "COP_ref": 1.7180202198280953e-14,
+    }
+    model = _model(AirSourceHeatPump_cooling, inputs)
+    model.system_update()
+    assert -model.dT_a_int / model.T_a_int_in_K < -0.5
+    with localcontext() as context:
+        context.prec = 60
+        kelvin = Decimal(273.15)
+        room, T0, d = Decimal(model.T_a_room), Decimal(model.T0), -Decimal(model.dT_a_int)
+        T0_K = T0 + kelvin
+        change = Decimal(c_a) * Decimal(rho_a) * Decimal(model.dV_int) * (d - T0_K * (1 + d / (room + kelvin)).ln())
+        outlet = _decimal_stream_exergy(model.dV_int, room + d - T0, room + d + kelvin, T0_K)
+    assert model.X_out_int == pytest.approx(float(change), rel=1e-12, abs=0)
+    assert model.X_a_int_out == pytest.approx(outlet, rel=1e-12, abs=0)
+    assert model.X_eff <= 1.0
+    for name in _DESTRUCTIONS:
+        assert getattr(model, name) >= 0.0, name
