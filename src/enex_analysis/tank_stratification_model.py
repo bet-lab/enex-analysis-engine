@@ -478,10 +478,11 @@ class StratifiedTankTDMA:
             are missing or equal while ``dV_loop > 0``; or ``Q_loop`` is
             non-zero without loop flow. These inputs would otherwise drop,
             move or corrupt a source or sink silently. Also raised by the
-            solver (``enex_analysis.tdma``) when its error bound reaches 1 or
-            its a priori solution bound overflows. Every row margin is
-            ``C·V/dt + UA > 0``, so this needs an extreme ``dt``, e.g.
-            ``dt = 1e300`` with ``UA = 0``.
+            solver (``enex_analysis.tdma``) when the matrix is not strictly
+            row diagonally dominant, its error bound reaches 1 or its a priori
+            solution bound overflows. Every row margin is ``C·V/dt + UA > 0``
+            in exact arithmetic, so this needs an extreme ``dt``: with
+            ``dt = 1e300`` and ``UA = 0`` the margin is lost to rounding.
 
         Notes
         -----
