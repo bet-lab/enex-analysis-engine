@@ -68,7 +68,7 @@ Install an extra with ``uv sync --extra <name>`` (or
      - running the example notebooks
    * - ``api``
      - ``fastapi``, ``pydantic``, ``uvicorn``
-     - ``enex_analysis.api`` (the HTTP service)
+     - ``enex_analysis.api.fastapi_main`` and ``enex_analysis.api.routers.ashpb_router`` (the HTTP service)
    * - ``study``
      - ``SALib``, ``opencv-python``, ``xlrd``, ``openpyxl``
      - sensitivity studies, image and spreadsheet scripts
@@ -79,5 +79,8 @@ Install an extra with ``uv sync --extra <name>`` (or
      - Sphinx and theme packages, plus the API libraries
      - building this documentation
 
-Importing ``enex_analysis.api`` without the ``api`` extra fails with an
-``ImportError`` that names the missing package.
+The packages ``enex_analysis.api`` and ``enex_analysis.api.routers`` import in a
+default installation. The modules that build the service,
+``enex_analysis.api.fastapi_main`` and ``enex_analysis.api.routers.ashpb_router``,
+need the ``api`` extra; without it, importing them fails with
+``ModuleNotFoundError: No module named 'fastapi'``.

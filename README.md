@@ -130,14 +130,14 @@ cd enex-analysis-engine
 uv sync
 ```
 
-For an existing checkout, run `git submodule update --init --recursive` before `uv sync`. The submodule is located at `src/enex_analysis/tmhp` and uses its own `src/tmhp` layout; package initialization adds that embedded source to the import path. Do not substitute an unrelated TMHP revision without checking API compatibility. Dependency installation requires access to the Git source configured for dartwork-mpl.
+For an existing checkout, run `git submodule update --init --recursive` before `uv sync`. The submodule is located at `src/enex_analysis/tmhp` and uses its own `src/tmhp` layout; importing `enex_analysis` loads that embedded source as `enex_analysis.tmhp` and makes `tmhp` an alias of it (the source is not added to `sys.path`). Do not substitute an unrelated TMHP revision without checking API compatibility. Dependency installation requires access to the Git source configured for dartwork-mpl.
 
 `uv sync` installs the core scientific stack and `requests` (used by the weather and water-temperature loaders). Heavier or optional pieces are extras:
 
 | Extra | Adds | Needed for |
 |---|---|---|
 | `notebook` | `notebook`, `ipykernel` | example notebooks |
-| `api` | `fastapi`, `pydantic`, `uvicorn` | `enex_analysis.api` HTTP service |
+| `api` | `fastapi`, `pydantic`, `uvicorn` | HTTP service (`enex_analysis.api.fastapi_main`, `enex_analysis.api.routers.ashpb_router`) |
 | `study` | `SALib`, `opencv-python`, `xlrd`, `openpyxl` | sensitivity studies, image and spreadsheet scripts |
 | `dev` | pytest, hypothesis, ruff, mypy, FastAPI and Pydantic | running the tests |
 | `docs` | Sphinx and theme packages, FastAPI and Pydantic | building the documentation |
