@@ -103,7 +103,7 @@ def _fetch_nier_items(start_date: str, end_date: str, station_code: str, api_key
     an answer that announces and holds no rows. Paging stops at the first
     page that repeats a measurement time already received or earlier on the
     same page, the times read as :func:`build_nier_frame` reads them (so the
-    hours ``0``, ``00``, ``0 `` and the integer 0 of one date are one time);
+    hours ``"0"``, ``"00"``, ``"0 "`` and the integer 0 of one date are one time);
     a page served again costs one request, and the rows are then returned
     for the frame builder to refuse. No
     message or exception chain contains the key: the request URL is never
@@ -206,7 +206,7 @@ def _time_text(items: list[dict], fields: tuple[str, ...]) -> pd.Series:
     """Return each row's measurement-time text under the scheme ``fields``.
 
     A date and an hour are joined as ``<date> <HH>:00:00``, the hour
-    stripped and padded to two digits (``0``, ``00``, ``0 `` and the integer
+    stripped and padded to two digits (``"0"``, ``"00"``, ``"0 "`` and the integer
     0 are all ``00``); a row whose date or hour is missing or blank gives
     ``""`` (unreadable), so a blank hour is never padded into midnight. A
     single field is returned as it is. The frame builder and the paging
