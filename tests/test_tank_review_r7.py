@@ -196,7 +196,8 @@ def test_a_rejected_number_leaves_every_attribute_as_it_was():
 def test_an_adapter_built_from_a_bad_lamp_leaves_the_lamp_as_it_was():
     """Outside a model's check (an adapter built directly) nothing is put back: the lamp's numbers must be
     range-checked before any is stored."""
-    lamp = UVLamp(lamp_watts=-1.0, period_sec=np.float32(HOUR), exposure_sec=np.float32(600.0), num_switching=1)
+    lamp = UVLamp(lamp_watts=100.0, period_sec=np.float32(HOUR), exposure_sec=np.float32(600.0), num_switching=1)
+    lamp.lamp_watts = -1.0  # TMHP checks the value when the lamp is built, not when it is changed
     with pytest.raises(ValueError, match="lamp_watts"):
         dc.UVLampAdapter(lamp)
     assert type(lamp.period_sec) is np.float32 and type(lamp.exposure_sec) is np.float32
@@ -212,12 +213,12 @@ def test_numpy_collector_and_lamp_ratings_are_used_as_their_floats(dtype):
     def lamp(watts):
         return UVLamp(lamp_watts=watts, period_sec=HOUR, exposure_sec=600.0, num_switching=1)
 
-    pump, rated = collector(E_stc_pump=dtype(50.0), A_stc_pipe=dtype(2.0)), collector()
+    pump, rated = collector(E_stc_pump=dtype(50.0), A_stc=dtype(2.0)), collector()
     uv = lamp(dtype(100.0))
     m = EB_STC_tank(stc=pump, subsystems={"uv": uv}, **_kw())
     ref = EB_STC_tank(stc=rated, subsystems={"uv": lamp(100.0)}, **_kw())
     pd.testing.assert_series_equal(one_step(m, T_init=45.0), one_step(ref, T_init=45.0), check_exact=True)
-    assert type(pump.E_stc_pump) is float and type(pump.A_stc_pipe) is float
+    assert type(pump.E_stc_pump) is float and type(pump.A_stc) is float
     assert type(uv.lamp_watts) is float and type(uv.exposure_sec) is float
 
 
@@ -349,29 +350,34 @@ def test_draw_fractions_and_hour_windows_are_checked_before_conversion(value):
 @pytest.mark.parametrize(
     "device, attr",
     [
-        ("model", "T_stc_w_max_C"),
         ("collector", "E_stc_pump"),
         ("collector", "dV_stc_w"),
-        ("collector", "A_stc_pipe"),
+        ("collector", "A_stc"),
+        ("collector", "T_stc_boil"),
+        ("collector", "T_stc_freeze"),
         ("lamp", "lamp_watts"),
         ("lamp", "exposure_sec"),
         ("lamp", "period_sec"),
     ],
 )
 def test_device_ratings_are_named_when_not_real(device, attr, value, when):
-    """P2: T_stc_w_max_C, E_stc_pump and lamp_watts accepted True and '90' and leaked TypeError for None."""
+    """P2: E_stc_pump and lamp_watts accepted True and '90' and leaked TypeError for None.
+
+    ``None`` is a valid value of the collector's optional settings (``dV_stc_w``:
+    TMHP's test flow; ``T_stc_freeze``: no freeze protection), so there it runs.
+    """
     collector = SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=1e-4)
     lamp = UVLamp(lamp_watts=100.0, period_sec=HOUR, exposure_sec=600.0, num_switching=1)
-    target = {"collector": collector, "lamp": lamp}.get(device)
+    target = {"collector": collector, "lamp": lamp}[device]
 
     def build():
         return EB_STC_tank(stc=collector, subsystems={"uv": lamp}, **_kw())
 
+    if value is None and attr in dc.COLLECTOR_OPTIONAL:
+        setattr(target, attr, value)
+        assert one_step(build(), T_init=45.0)["solver_converged [-]"]
+        return
     if when == "construction":
-        if target is None:
-            with pytest.raises(ValueError, match=rf"{attr} must be a real number"):
-                EB_STC_tank(stc=collector, T_stc_w_max_C=value, **_kw())
-            return
         setattr(target, attr, value)
         with pytest.raises(ValueError, match=rf"{attr} must be a real number"):
             build()
@@ -379,7 +385,7 @@ def test_device_ratings_are_named_when_not_real(device, attr, value, when):
     m = build()
     one_step(m, T_init=45.0)
     pieces = m.pieces
-    setattr(target if target is not None else m, attr, value)
+    setattr(target, attr, value)
     with pytest.raises(ValueError, match=rf"{attr} must be a real number"):
         one_step(m, T_init=45.0)
     assert m.pieces is pieces

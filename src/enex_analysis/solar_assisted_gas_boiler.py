@@ -16,10 +16,14 @@ signature.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 import pandas as pd
 
-from .dynamic_context import STC_T_W_MAX_C
 from .gas_boiler_tank import GasBoilerTank
+
+if TYPE_CHECKING:
+    from .solar_site import Site
 
 
 class SolarAssistedGasBoiler(GasBoilerTank):
@@ -28,18 +32,24 @@ class SolarAssistedGasBoiler(GasBoilerTank):
     Parameters are those of :class:`GasBoilerTank` plus
 
     preheat_schedule : list of (start_h, end_h), optional
-        Collector pump windows; default ``[(6, 18)]``.  A public attribute
-        (``stc_schedule`` is the same list), read at every run.
+        Hour windows in which the collector may run.  Default ``None``: a
+        tank-circuit collector is governed by its controller alone, a
+        mains-preheat collector by its own ``preheat_start_hour`` /
+        ``preheat_end_hour`` window.  A public attribute (``stc_schedule`` is
+        the same list), read at every run.
     I_DN_schedule, I_dH_schedule : array-like, optional
         Default irradiance schedules [W/m²] used when ``analyze_dynamic`` is
         called without them.
-    T_stc_w_max_C : float
-        Maximum collector water temperature [°C] (see :class:`GasBoilerTank`).
+    site, start_time
+        Location and clock of the run, required with a collector (see
+        :class:`GasBoilerTank` and :mod:`enex_analysis.solar_site`).
 
     Raises
     ------
     ValueError
         For an unsupported ``stc_mode`` or any :class:`GasBoilerTank` error.
+    MissingSolarClockError
+        If a collector is configured and ``site`` or ``start_time`` is missing.
     """
 
     _progress_desc = "SolarAssistedGasBoiler Simulating"
@@ -84,12 +94,11 @@ class SolarAssistedGasBoiler(GasBoilerTank):
         I_dH_schedule=None,
         tank_level_min: float = 0.05,
         C_tank_wall: float = 0.0,
-        T_stc_w_max_C: float = STC_T_W_MAX_C,
+        site: Site | None = None,
+        start_time: Any = None,
     ):
         """Build the shared gas-tank model with the collector on ``preheat_schedule``."""
-        self.preheat_schedule = (
-            list(preheat_schedule) if preheat_schedule is not None else [(6.0, 18.0)]
-        )
+        self.preheat_schedule = list(preheat_schedule) if preheat_schedule is not None else None
         super().__init__(
             eta_comb=eta_comb,
             T_exh=T_exh,
@@ -118,7 +127,8 @@ class SolarAssistedGasBoiler(GasBoilerTank):
             stc_schedule=self.preheat_schedule,
             tank_level_min=tank_level_min,
             C_tank_wall=C_tank_wall,
-            T_stc_w_max_C=T_stc_w_max_C,
+            site=site,
+            start_time=start_time,
         )
         self.I_DN_schedule = I_DN_schedule
         self.I_dH_schedule = I_dH_schedule

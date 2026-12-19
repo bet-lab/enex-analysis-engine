@@ -43,15 +43,17 @@ class _CastPV(PhotovoltaicSystem):
         super().__init__(**kw)
         self.cast = cast
 
-    def calc_performance(self, I_DN, I_dH, T0_K):
-        out = super().calc_performance(I_DN, I_dH, T0_K)
+    def calc_performance(self, I_DN, I_dH, T0_K, **kw):
+        out = super().calc_performance(I_DN, I_dH, T0_K, **kw)
         return {**out, "E_ctrl_out": self.cast(out["E_ctrl_out"])}
 
 
 def _sun_row(cast: Any) -> pd.Series:
-    pv = _CastPV(cast, A_pv=20.0, eta_pv=0.15, beta_pv=0.0, eta_ctrl=1.0)
+    # A horizontal array without incidence losses under 1,000 W/m² of diffuse sky
+    # sees exactly 1,000 W/m², so it makes 20 m² × 0.15 × 1,000 W/m² = 3,000 W.
+    pv = _CastPV(cast, A_pv=20.0, eta_pv=0.15, beta_pv=0.0, eta_ctrl=1.0, pv_tilt=0.0, b0_pv=0.0)
     model = EB_PV_ESS(pv=pv, eta_inv=1.0, **(BASE | dict(heater_capacity=3000.5)))
-    return model.analyze_dynamic(600, 600, 45.0, [], [20.0], I_DN_schedule=[1000.0]).iloc[0]
+    return model.analyze_dynamic(600, 600, 45.0, [], [20.0], I_DN_schedule=[0.0], I_dH_schedule=[1000.0]).iloc[0]
 
 
 @pytest.mark.parametrize("cast", [float, np.float16, np.float32], ids=["float", "float16", "float32"])
@@ -100,8 +102,8 @@ def test_a_device_result_that_is_no_finite_real_is_named(make, term):
 
 
 class _ShortPV(PhotovoltaicSystem):
-    def calc_performance(self, I_DN, I_dH, T0_K):
-        out = super().calc_performance(I_DN, I_dH, T0_K)
+    def calc_performance(self, I_DN, I_dH, T0_K, **kw):
+        out = super().calc_performance(I_DN, I_dH, T0_K, **kw)
         del out["X_c_ctrl"]
         return out
 

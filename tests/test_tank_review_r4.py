@@ -15,6 +15,7 @@ import re
 import numpy as np
 import pandas as pd
 import pytest
+from tank_checks import NOON, solar_clock
 from test_tank_review_fixes import one_step, preheat
 from test_tank_review_r2 import SPLIT_RUN, _Column, _Exergy, _Rule
 from test_tank_solar_pv import BASE, assert_closed, pv_model
@@ -80,7 +81,8 @@ def test_models_offer_no_reprocessing_method(model):
 
 
 def test_pv_destruction_total_includes_the_collector():
-    """A fresh model's reprocessed total dropped Xc_stc: 5,497.044 instead of 6,793.374 W (U1)."""
+    """A fresh model's reprocessed total dropped Xc_stc (U1): the total is the sum of every destruction term,
+    the collector's own balance included, and a second fresh model gives the same frame."""
     runs = []
     for _ in range(2):
         model = pv_model(subsystems={"sun": _collector()})
@@ -90,8 +92,18 @@ def test_pv_destruction_total_includes_the_collector():
             terms = frame[list(SYSTEM_DESTRUCTION_COLUMNS)]
             np.testing.assert_allclose(frame["Xc_sys_tot [W]"], terms.sum(axis=1), rtol=1e-13)
         runs.append(df)
-    assert runs[0]["Xc_stc [W]"].iloc[0] == pytest.approx(1296.3298, abs=1e-4)
-    assert runs[0]["Xc_sys_tot [W]"].iloc[0] == pytest.approx(6793.3738, abs=1e-4)
+    row = runs[0].iloc[0]
+    # The collector is the only subsystem, so the subsystem destruction is the collector's.
+    assert row["Xc_sub [W]"] == row["Xc_stc [W]"]
+    collector_balance = (
+        row["X_sol_stc [W]"]
+        + row["X_stc_w_in [W]"]
+        + row["E_stc_pump [W]"]
+        - row["X_stc_pump_w_out [W]"]
+        - row["X_l_stc [W]"]
+    )
+    assert row["Xc_stc [W]"] > 0
+    assert row["Xc_stc [W]"] == pytest.approx(collector_balance, rel=1e-12)
     pd.testing.assert_frame_equal(runs[0], runs[1], check_exact=True)
 
 
@@ -162,7 +174,7 @@ def test_failed_run_leaves_the_last_results(make, t_fail):
     "make",
     [
         lambda: pv_model(ess=EnergyStorageSystem(SOC_init=0.55)),
-        lambda: GasBoilerTank(stc=_collector(), dV_mix_w_out_max=1e-4),
+        lambda: GasBoilerTank(**solar_clock(NOON), stc=_collector(), dV_mix_w_out_max=1e-4),
     ],
     ids=["pv", "gas"],
 )
@@ -221,7 +233,7 @@ def test_pieces_are_a_copy_of_the_run_state():
 STEADY = {
     "electric": lambda: ElectricBoiler(**BASE),
     "gas": lambda: GasBoilerTank(),
-    "solar-gas without collector": lambda: SolarAssistedGasBoiler(),
+    "solar-gas without collector": lambda: SolarAssistedGasBoiler(**solar_clock(NOON)),
 }
 
 
@@ -238,7 +250,7 @@ def test_steady_snapshot_carries_its_exergy(name):
 
 
 SNAPSHOT_ONLY = {
-    "gas-collector": lambda: GasBoilerTank(stc=SolarThermalCollector()),
+    "gas-collector": lambda: GasBoilerTank(**solar_clock(NOON), stc=SolarThermalCollector()),
     "gas-uv": lambda: GasBoilerTank(uv=UVLamp(lamp_watts=100.0, exposure_sec=60.0)),
     "eb-preheat": lambda: EB_STC_preheat(stc=SolarThermalCollector(), **BASE),
     "eb-loop": lambda: EB_STC_tank(stc=SolarThermalCollector(), **BASE),
@@ -263,14 +275,16 @@ def _run(model):
 
 
 def test_reassigned_pv_is_used_by_the_next_run():
-    """A 10 m² PV assigned after construction reported 559.5 W instead of 1,119 W."""
+    """A 10 m² PV assigned after construction reported the 5 m² array's output instead of twice it."""
     model = pv_model()
-    _run(model)
+    before = _run(model)
     model.pv = PhotovoltaicSystem(A_pv=10.0)
     got = _run(model)
     fresh = EB_PV_ESS(**{**BASE, "pv": PhotovoltaicSystem(A_pv=10.0)})
     pd.testing.assert_frame_equal(got, _run(fresh), check_exact=True)
-    assert got["E_pv_out [W]"].iloc[0] == pytest.approx(1119.0, rel=1e-3)
+    # The cell temperature does not depend on the area, so the output scales with it.
+    assert PhotovoltaicSystem().A_pv == 5.0
+    assert got["E_pv_out [W]"].iloc[0] == pytest.approx(2.0 * before["E_pv_out [W]"].iloc[0], rel=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -354,9 +368,11 @@ def test_subsystem_added_after_construction_is_used():
 COLLECTOR_HOSTS = {
     "loop": lambda c: EB_STC_tank(stc=c, **BASE),
     "preheat": lambda c: EB_STC_preheat(stc=c, **BASE),
-    "gas-loop": lambda c: GasBoilerTank(stc=c, dV_mix_w_out_max=1e-4),
-    "gas-preheat": lambda c: GasBoilerTank(stc=c, stc_mode="mains_preheat", dV_mix_w_out_max=1e-4),
-    "solar-gas": lambda c: SolarAssistedGasBoiler(stc=c, preheat_schedule=[(0.0, 24.0)], dV_mix_w_out_max=1e-4),
+    "gas-loop": lambda c: GasBoilerTank(**solar_clock(NOON), stc=c, dV_mix_w_out_max=1e-4),
+    "gas-preheat": lambda c: GasBoilerTank(**solar_clock(NOON), stc=c, stc_mode="mains_preheat", dV_mix_w_out_max=1e-4),
+    "solar-gas": lambda c: SolarAssistedGasBoiler(
+        **solar_clock(NOON), stc=c, preheat_schedule=[(0.0, 24.0)], dV_mix_w_out_max=1e-4
+    ),
     "electric-subsystem": lambda c: ElectricBoiler(**BASE, subsystems={"sun": c}),
 }
 
@@ -370,14 +386,22 @@ def test_reassigned_collector_is_used_by_the_next_run(host):
 
 
 def test_collector_placement_and_window_are_read_at_every_run():
-    model = GasBoilerTank(stc=_collector(), dV_mix_w_out_max=1e-4)
+    model = GasBoilerTank(**solar_clock(NOON), stc=_collector(), dV_mix_w_out_max=1e-4)
     model.stc_mode = "mains_preheat"
     model.stc_schedule = [(0.1, 0.5)]
-    fresh = GasBoilerTank(stc=_collector(), stc_mode="mains_preheat", stc_schedule=[(0.1, 0.5)], dV_mix_w_out_max=1e-4)
+    fresh = GasBoilerTank(
+        **solar_clock(NOON),
+        stc=_collector(),
+        stc_mode="mains_preheat",
+        stc_schedule=[(0.1, 0.5)],
+        dV_mix_w_out_max=1e-4,
+    )
     pd.testing.assert_frame_equal(_run(model), _run(fresh), check_exact=True)
-    solar = SolarAssistedGasBoiler(stc=_collector(), dV_mix_w_out_max=1e-4)
+    solar = SolarAssistedGasBoiler(**solar_clock(NOON), stc=_collector(), dV_mix_w_out_max=1e-4)
     solar.preheat_schedule = [(0.1, 0.5)]
-    other = SolarAssistedGasBoiler(stc=_collector(), preheat_schedule=[(0.1, 0.5)], dV_mix_w_out_max=1e-4)
+    other = SolarAssistedGasBoiler(
+        **solar_clock(NOON), stc=_collector(), preheat_schedule=[(0.1, 0.5)], dV_mix_w_out_max=1e-4
+    )
     pd.testing.assert_frame_equal(_run(solar), _run(other), check_exact=True)
     model.stc_mode = "roof"
     with pytest.raises(ValueError, match="stc_mode"):

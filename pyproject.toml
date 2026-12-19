@@ -116,6 +116,9 @@ known-first-party = ["enex_analysis"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+# A beam dropped below the horizon means a test's site and start time do not
+# match its irradiance schedule.
+filterwarnings = ["error::enex_analysis.solar_site.BeamBelowHorizonWarning"]
 
 [tool.mypy]
 python_version = "3.11"

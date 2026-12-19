@@ -10,7 +10,7 @@ Defined here:
 - Flow: ``calc_Orifice_flow_coefficient``, ``calc_boussinessq_mixing_flow``.
 - Heat exchanger: ``calc_HX_perf_for_target_heat``.
 - Tank: ``update_tank_temperature`` (exact solution of a one-node tank step).
-- Solar collector: ``calc_stc_performance`` (delegates to TMHP).
+- Solar collector: ``calc_stc_performance`` (one step of the TMHP ISO 9806 collector at a site and time).
 
 Re-exported from the embedded TMHP package (``enex_analysis.tmhp``): the COP
 correlations ``calc_ASHP_cooling_COP``, ``calc_ASHP_heating_COP`` and
@@ -208,10 +208,7 @@ def calc_mixing_valve_temp(T_tank_w_K, T_tank_w_in_K, T_mix_w_out_K):
     }
 
 
-def calc_mixing_valve_flows(
-    dV_mix_out: float,
-    alp: float
-) -> dict:
+def calc_mixing_valve_flows(dV_mix_out: float, alp: float) -> dict:
     """
     Calculate volumetric flow rates at a 3-way mixing valve given a mixing ratio.
 
@@ -472,8 +469,6 @@ def calc_HX_perf_for_target_heat(
     }
 
 
-
-
 # calc_fan_power_from_dV_fan and check_hp_schedule_active have been moved
 # to hx_fan.py.  Re-exported above via ``from .hx_fan import …``
 
@@ -544,85 +539,85 @@ def calc_stc_performance(
     I_dH_stc,
     T_stc_w_in_K,
     T0_K,
-    A_stc_pipe,
-    alpha_stc,
-    h_o_stc,
-    h_r_stc,
-    k_ins_stc,
-    x_air_stc,
-    x_ins_stc,
-    dV_stc,
-    E_pump,
+    *,
+    collector,
+    site,
+    start_time,
+    time_s,
+    dt_s=None,
+    dV_stc=None,
     is_active=True,
 ):
-    """Solar thermal collector performance via the TMHP collector equation.
+    """Solar thermal collector performance of one step (TMHP ISO 9806 collector).
 
-    Delegates to :meth:`tmhp.subsystems.SolarThermalCollector.calc_performance`,
-    i.e. the documented outlet equation
-    (``docs/source/theory/components/solar_thermal.rst``)::
+    Places ``collector`` at ``site`` and ``start_time`` (see
+    :mod:`enex_analysis.solar_site`) and returns
+    :meth:`tmhp.subsystems.SolarThermalCollector.calc_performance` of the
+    step starting ``time_s`` seconds after ``start_time``: the irradiance on
+    the collector plane follows the sun at that time (averaged over
+    ``[time_s, time_s + dt_s)`` when ``dt_s`` is given), and on the mean fluid
+    temperature ``T_m = (T_in + T_out)/2``::
 
-        ξ = exp(−AU/G),  T_out = ξ T_in + (1 − ξ) T0 + (1 − ξ) Q_sol / AU
-
-    with ``G = ρ c V̇``, ``AU = A_stc_pipe · U`` and
-    ``Q_sol = (I_DN + I_dH) A_stc_pipe α``.  The previous local algebra had an
-    extra ``G`` in the denominator and gave roughly half the useful heat at
-    high flow.
+        Q_u = A [η0 (K_b G_b + K_d G_d) − a1 (T_m − T0) − a2 (T_m − T0)|T_m − T0|] = ṁ c (T_out − T_in)
 
     Parameters
     ----------
     I_DN_stc, I_dH_stc : float
-        Direct-normal and diffuse irradiance on the collector [W/m²].
+        Direct-normal and diffuse-horizontal irradiance [W/m²].
     T_stc_w_in_K : float
         Collector inlet temperature [K].
     T0_K : float
         Ambient (dead-state) temperature [K].
-    A_stc_pipe : float
-        Collector pipe area [m²].
-    alpha_stc : float
-        Absorptivity [-].
-    h_o_stc, h_r_stc : float
-        External convective and gap radiative coefficients [W/(m²·K)].
-    k_ins_stc : float
-        Insulation conductivity [W/(m·K)].
-    x_air_stc, x_ins_stc : float
-        Air gap and insulation thickness [m].
-    dV_stc : float
-        Collector flow [m³/s]; > 0 when active.
-    E_pump : float
-        Pump power added to the water after the collector [W].
+    collector : SolarThermalCollector
+        TMHP collector (area, orientation, ISO 9806 coefficients, pump power).
+    site : Site
+        Location and time zone (:class:`enex_analysis.solar_site.Site`).
+    start_time : str or datetime
+        Local standard time of simulation second 0.
+    time_s : float
+        Start of the step, seconds after ``start_time``.
+    dt_s : float, optional
+        Step width [s] over which the plane irradiance is averaged; ``None``
+        takes the sun at ``time_s``.
+    dV_stc : float, optional
+        Collector flow [m³/s]; default the collector's ``loop_flow``.
     is_active : bool
-        When false, heat terms are NaN and the outlet equals the inlet.
+        When false, the flow terms are NaN and the outlet equals the inlet.
 
     Returns
     -------
     dict
-        ``I_sol_stc``, ``Q_sol_stc``, ``Q_stc_w_in``, ``Q_stc_w_out``, ``ksi_stc``,
-        ``T_stc_w_out_K`` (collector outlet), ``T_stc_w_final_K`` (after pump),
-        ``T_stc_w_in_K``, ``T_stc_K`` (mean plate), ``Q_l_stc`` (loss) [W, K].
+        TMHP's result: ``I_sol_stc`` (plane irradiance), ``Q_sol_stc``
+        (absorbed), ``S_sol_stc``, ``X_sol_stc``, ``Q_stc_w_in``,
+        ``Q_stc_w_out``, ``Q_stc_pump_w_out``, ``T_stc_w_out_K``,
+        ``T_stc_pump_w_out_K`` (after the pump), ``T_stc_w_in_K``, ``T_stc_K``
+        (mean fluid), ``Q_l_stc``, ``eta_stc``, ``aoi_stc``, ``T_stc_stag_K``
+        and the plane components ``G_stc_beam``/``G_stc_sky``/``G_stc_ground``.
+
+    Raises
+    ------
+    MissingSolarClockError
+        If ``site`` or ``start_time`` is ``None``.
+    TypeError
+        If ``collector`` is not a TMHP ``SolarThermalCollector``.
+
+    Warns
+    -----
+    BeamBelowHorizonWarning
+        If ``I_DN_stc`` is above 1 W/m² while the sun is below the horizon;
+        the beam is dropped (TMHP's rule).
+    ValueError
+        For an invalid start time or collector value.
     """
+    from .solar_site import BeamLog, SolarClock
     from .tmhp.subsystems import SolarThermalCollector
 
-    collector = SolarThermalCollector(
-        A_stc_pipe=A_stc_pipe,
-        alpha_stc=alpha_stc,
-        h_o_stc=h_o_stc,
-        h_r_stc=h_r_stc,
-        k_ins_stc=k_ins_stc,
-        x_air_stc=x_air_stc,
-        x_ins_stc=x_ins_stc,
-        dV_stc_w=dV_stc,
-        E_stc_pump=E_pump,
+    if not isinstance(collector, SolarThermalCollector):
+        raise TypeError(f"collector must be a SolarThermalCollector, got {type(collector)!r}")
+    placed = SolarClock.require(site, start_time, "calc_stc_performance").place(collector, "collector")
+    beam = BeamLog("collector")
+    plane = beam.plane(placed, I_DN_stc, I_dH_stc, time_s, dt_s)
+    beam.warn(stacklevel=2)
+    return placed.calc_performance(
+        I_DN_stc, I_dH_stc, T_stc_w_in_K, T0_K, dV_stc=dV_stc, is_active=is_active, plane=plane
     )
-    r = collector.calc_performance(I_DN_stc, I_dH_stc, T_stc_w_in_K, T0_K, dV_stc=dV_stc, is_active=is_active)
-    return {
-        "I_sol_stc": r["I_sol_stc"],
-        "Q_sol_stc": r["Q_sol_stc"],
-        "Q_stc_w_in": r["Q_stc_w_in"],
-        "Q_stc_w_out": r["Q_stc_w_out"],
-        "ksi_stc": r["ksi_stc"],
-        "T_stc_w_final_K": r["T_stc_pump_w_out_K"],
-        "T_stc_w_out_K": r["T_stc_w_out_K"],
-        "T_stc_w_in_K": r["T_stc_w_in_K"],
-        "T_stc_K": r["T_stc_K"],
-        "Q_l_stc": r["Q_l_stc"],
-    }

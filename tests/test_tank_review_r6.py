@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from scipy.optimize import brentq
-from tank_checks import RHO_C
+from tank_checks import NOON, RHO_C, solar_clock
 from test_tank_review_fixes import one_step
 from test_tank_solar_pv import BASE, pv_model
 
@@ -86,7 +86,7 @@ MODELS = [
     pytest.param(lambda: EB_STC_tank(stc=SolarThermalCollector(), **BASE), id="stc-tank"),
     pytest.param(lambda: pv_model(ess=EnergyStorageSystem(SOC_init=0.8)), id="pv"),
     pytest.param(lambda: GasBoilerTank(), id="gas"),
-    pytest.param(lambda: SolarAssistedGasBoiler(), id="solar-gas"),
+    pytest.param(lambda: SolarAssistedGasBoiler(**solar_clock(NOON)), id="solar-gas"),
 ]
 
 

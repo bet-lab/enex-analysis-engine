@@ -9,7 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import RHO_C, Array, energy_residual, flow, mass_residual, valve_residuals
+from tank_checks import NOON, RHO_C, Array, energy_residual, flow, mass_residual, solar_clock, valve_residuals
 
 from enex_analysis.eb_pv_ess import EB_PV_ESS
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
@@ -27,7 +27,10 @@ BASE = dict(
     T_mix_w_out_C=40.0,
     dV_mix_w_out_max=1e-4,
     UA_tank=2.0,
+    **solar_clock(NOON),
 )
+#: ``BASE`` with the run starting at local midnight, for the daily irradiance profiles.
+DAY = BASE | solar_clock()
 DAY_DRAWS = [("07:00", "08:00", 1.0), ("12:00", "12:30", 0.5), ("19:00", "21:00", 0.6)]
 
 
@@ -73,7 +76,7 @@ def collector_energy_residual(df: pd.DataFrame) -> Array:
 
 def test_eb_stc_tank_runs_day_and_night():
     """The tank-loop collector runs with the real collector and no NaN heat at night."""
-    model = EB_STC_tank(stc=SolarThermalCollector(), **BASE)
+    model = EB_STC_tank(stc=SolarThermalCollector(), **DAY)
     df, irr = run_day(model)
     assert np.isfinite(df["Q_sub_tank [W]"]).all()
     night = irr == 0
@@ -104,7 +107,7 @@ def test_eb_stc_tank_runs_day_and_night():
 
 def test_eb_stc_preheat_uses_actual_makeup_flow():
     """The preheat collector carries the tank makeup, with distinct pre- and post-pump states."""
-    model = EB_STC_preheat(stc=SolarThermalCollector(preheat_start_hour=0.0), **BASE)
+    model = EB_STC_preheat(stc=SolarThermalCollector(preheat_start_hour=0.0, dV_stc_w=1e-3), **BASE)
     n = 4
     df = model.analyze_dynamic(
         n * 60, 60, 60.0, [("00:00", "24:00", 1.0)], np.full(n, 20.0), I_DN_schedule=np.full(n, 800.0)
@@ -137,7 +140,7 @@ def test_eb_stc_preheat_idle_without_makeup():
 
 def test_eb_stc_preheat_full_day():
     """A full preheat day closes its balances."""
-    model = EB_STC_preheat(stc=SolarThermalCollector(), **BASE)
+    model = EB_STC_preheat(stc=SolarThermalCollector(), **DAY)
     df, _ = run_day(model)
     assert df["stc_active [-]"].any()
     np.testing.assert_allclose(collector_energy_residual(df), 0.0, atol=1e-6)
@@ -164,8 +167,9 @@ def test_pv_system_balances_close_from_independent_ledgers(soc):
     """
     ess = EnergyStorageSystem(SOC_init=soc)
     uv = UVLamp(lamp_watts=100.0, exposure_sec=1800.0, num_switching=1, period_sec=3 * HOUR)
-    model = pv_model(ess=ess, subsystems={"uv": uv})
+    model = pv_model(ess=ess, subsystems={"uv": uv}, **solar_clock())
     df, _ = run_day(model, dt=1800)
+    assert df["E_pv_out [W]"].gt(0).any()
     dt = df["dt [s]"].to_numpy()
     load = df["E_heater [W]"] + df["E_uv [W]"]
     tol = 1e-9 * np.maximum(load.to_numpy(), 1.0)

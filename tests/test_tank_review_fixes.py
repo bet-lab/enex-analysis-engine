@@ -14,7 +14,7 @@ from decimal import Decimal, getcontext
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import RHO_C, flow
+from tank_checks import NOON, RHO_C, flow, solar_clock
 from test_tank_electric import boiler
 from test_tank_solar_pv import BASE, assert_closed, collector_energy_residual, pv_model
 
@@ -51,6 +51,17 @@ def one_step(model, *, T_init=60.0, frac=1.0, dt=60, T_sup=15.0, I_DN=800.0, T0=
     ).iloc[0]
 
 
+def rated_rise_bound(stc: SolarThermalCollector, I_DN: float) -> float:
+    """Upper bound of the collector outlet rise at its rated loop flow [K].
+
+    The plane receives at most the beam plus its ground reflection,
+    ``(1 + albedo)·I_DN``, of which the absorber keeps ``η0``; the pump adds
+    its power.  Heat losses only lower the rise.
+    """
+    rise: float = (stc.eta0_stc * stc.A_stc * (1.0 + stc.albedo) * I_DN + stc.E_stc_pump) / (RHO_C * stc.loop_flow)
+    return rise
+
+
 def preheat(**kw) -> EB_STC_preheat:
     """Electric boiler with an always-open mains-preheat collector."""
     return EB_STC_preheat(stc=SolarThermalCollector(preheat_start_hour=0.0, **kw), **BASE)
@@ -61,7 +72,9 @@ def preheat(**kw) -> EB_STC_preheat:
 
 def gas_cutoff_run(T_sup: float, irr: float) -> pd.DataFrame:
     """Reviewer case: the burner reaches 65 °C within the first hour, a full draw follows."""
-    model = GasBoilerTank(stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=T_sup, dV_mix_w_out_max=1e-4)
+    model = GasBoilerTank(
+        **solar_clock(NOON), stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=T_sup, dV_mix_w_out_max=1e-4
+    )
     return model.analyze_dynamic(7200, 3600, 45.0, [("01:00", "02:00", 1.0)], [20.0, 20.0], I_DN_schedule=[irr, 0.0])
 
 
@@ -72,7 +85,7 @@ def test_step_after_cutoff_matches_start_at_bound(T_sup, irr):
     df = gas_cutoff_run(T_sup, irr)
     assert df["T_tank_w [°C]"].iloc[0] == pytest.approx(65.0, abs=1e-9)
     control_model = GasBoilerTank(
-        stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=T_sup, dV_mix_w_out_max=1e-4
+        **solar_clock(NOON), stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=T_sup, dV_mix_w_out_max=1e-4
     )
     control = control_model.analyze_dynamic(
         3600, 3600, 65.0, [("00:00", "01:00", 1.0)], [20.0], I_DN_schedule=[0.0]
@@ -88,8 +101,8 @@ def test_step_after_cutoff_matches_start_at_bound(T_sup, irr):
 def test_cutoff_state_is_passed_without_thermostat_tolerance(monkeypatch):
     """The cut-off itself, not the temperature tolerance, switches the next step off."""
     monkeypatch.setattr(dynamic_context, "THERMOSTAT_TOL_K", 0.0)
-    df = gas_cutoff_run(15.0, 120.0)
-    assert df["T_tank_w [°C]"].iloc[0] < 65.0  # round-off below the bound
+    df = gas_cutoff_run(10.0, 400.0)
+    assert 65.0 - 1e-9 < df["T_tank_w [°C]"].iloc[0] < 65.0  # round-off below the bound
     assert df["Q_comb_w [W]"].iloc[1] == 0.0
     assert not df["burner_is_on"].iloc[1]
 
@@ -116,16 +129,17 @@ def test_electric_cutoff_step_then_heater_off():
 @pytest.mark.parametrize("frac", [0.05, 0.01, 1e-3, 1e-5, 1e-6])
 def test_preheat_tiny_makeup_stays_physical(frac):
     """A tiny makeup gets the rated-flow outlet and a pump power scaled by the duty."""
-    model = preheat()
+    model = preheat(dV_stc_w=1e-3)
     r = one_step(model, frac=frac)
-    rated = model.stc.dV_stc_w
+    rated = model.stc.loop_flow
     duty = r["dV_tank_w_in [m3/s]"] / rated
     assert 0 < duty < 1
     assert r["stc_duty [-]"] == pytest.approx(duty, rel=1e-12)
     assert r["E_stc_pump [W]"] == pytest.approx(50.0 * duty, rel=1e-12)
-    # Rated-flow outlet: absorbed 800 W/m² x 2 m² x 0.95 plus 50 W of pump heat
-    # raise 1 L/s by well under 1 K.
-    assert 15.0 < r["T_tank_w_in [°C]"] < 16.0
+    # Rated-flow outlet: at most η0·A·(1 + albedo)·800 W/m² absorbed plus the
+    # pump heat raise 1 L/s by well under 1 K.
+    assert 15.0 < r["T_tank_w_in [°C]"] < 15.0 + rated_rise_bound(model.stc, 800.0)
+    assert rated_rise_bound(model.stc, 800.0) < 1.0
     assert r["T_tank_w_in [°C]"] == r["T_stc_pump_w_out [°C]"]
     assert r["dV_stc [m3/s]"] == pytest.approx(r["dV_tank_w_in [m3/s]"], rel=1e-12)
     df = r.to_frame().T.infer_objects()
@@ -142,6 +156,7 @@ def test_preheat_outlet_independent_of_makeup_size():
 def test_preheat_partial_band_refill_stays_physical():
     """Reviewer case: a level-band top-up of 1.7e-8 m³/s no longer reaches 919 °C."""
     model = GasBoilerTank(
+        **solar_clock(NOON),
         stc=SolarThermalCollector(preheat_start_hour=0.0),
         stc_mode="mains_preheat",
         tank_always_full=False,
@@ -151,7 +166,7 @@ def test_preheat_partial_band_refill_stays_physical():
     model.dV_tank_w_in_refill = (0.99999 - 0.5) * model.V_tank_full / 60
     df = model.analyze_dynamic(120, 60, 65.0, [], [20.0, 20.0], tank_level_init=0.5, I_DN_schedule=[800.0, 800.0])
     assert flow(df, "dV_tank_w_in [m3/s]")[1] < 1e-7
-    assert (df["T_tank_w_in [°C]"] < 11.0).all()
+    assert (df["T_tank_w_in [°C]"] < model.T_sup_w + rated_rise_bound(model.stc, 800.0)).all()
     np.testing.assert_allclose(collector_energy_residual(df), 0.0, atol=1e-9)
 
 
@@ -181,13 +196,6 @@ def test_preheat_window_part_of_step_splits_the_step():
     T_in = (vol * model.pieces["T_tank_w_in [°C]"]).sum() / vol.sum()
     assert r["T_tank_w_in [°C]"] == pytest.approx(T_in, rel=1e-12)
     assert_closed(r.to_frame().T.infer_objects(), model)
-
-
-def test_collector_over_temperature_is_rejected():
-    """An outlet above the maximum operating temperature stops the run."""
-    model = EB_STC_tank(stc=SolarThermalCollector(preheat_start_hour=0.0), T_stc_w_max_C=55.0, **BASE)
-    with pytest.raises(RuntimeError, match="maximum operating temperature"):
-        one_step(model, T_init=58.0, frac=0.0)
 
 
 @pytest.mark.parametrize("dV", [0.0, -1e-4, float("nan")])

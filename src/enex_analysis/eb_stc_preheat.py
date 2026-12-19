@@ -1,18 +1,24 @@
 """Electric boiler with a solar thermal collector preheating the mains makeup (``mains_preheat``).
 
-In every piece in which the collector runs (see
+In every piece in which the collector runs the whole piece (see
 :class:`~enex_analysis.dynamic_context.SolarCollectorMainsPreheat`) it carries
 exactly the tank makeup flow of that piece and its post-pump outlet is the
-tank inlet; a step split at the edge of the operating window mixes active and
-idle pieces, so its row need not show these identities.  The coupling is the shared
-:class:`enex_analysis.dynamic_context.SolarCollectorMainsPreheat` adapter; the
-pump electricity enters ``E_tot``/``X_tot`` once.
+tank inlet; when the outlet reaches the storage limit or the boiling
+protection the collector is bypassed for the rest of the piece, and a step
+split at the edge of the operating window mixes active and idle pieces, so
+such rows need not show these identities.  The collector is the TMHP
+``SolarThermalCollector`` (ISO 9806 efficiency, irradiance on the collector
+plane from the sun position); the pump electricity enters ``E_tot``/``X_tot``
+once.
 """
 
 from __future__ import annotations
 
-from .dynamic_context import STC_T_W_MAX_C, SolarCollectorMainsPreheat, is_solar_collector
+from typing import Any
+
+from .dynamic_context import SolarCollectorMainsPreheat, is_solar_collector
 from .electric_boiler import ElectricBoiler
+from .solar_site import Site
 
 
 class EB_STC_preheat(ElectricBoiler):
@@ -20,41 +26,52 @@ class EB_STC_preheat(ElectricBoiler):
 
     Result columns distinguish the collector inlet (``T_stc_w_in``, mains), the
     collector outlet before the pump (``T_stc_w_out``) and after the pump
-    (``T_stc_pump_w_out``).  In a piece in which the collector runs,
-    ``T_stc_pump_w_out`` equals ``T_tank_w_in`` and ``dV_stc`` equals
-    ``dV_tank_w_in`` (the average collector flow; the pump runs at its rated
-    flow for the duty ``stc_duty`` when the makeup is smaller, see
-    :class:`~enex_analysis.dynamic_context.SolarCollectorMainsPreheat`).  A
-    step row aggregated from active and idle pieces (operating window edge
+    (``T_stc_pump_w_out``).  In a piece in which the collector runs without
+    reaching a limit, ``T_stc_pump_w_out`` equals ``T_tank_w_in`` and
+    ``dV_stc`` equals ``dV_tank_w_in`` (the average collector flow; the pump
+    runs at the loop flow for the duty ``stc_duty`` when the makeup is
+    smaller, see :class:`~enex_analysis.dynamic_context.SolarCollectorMainsPreheat`).
+    A step row aggregated from active and idle pieces (operating window edge
     inside the step) averages both flows over the whole step: ``dV_stc`` is
     smaller than ``dV_tank_w_in`` exactly when makeup also entered in the
     idle pieces, unheated, and ``T_tank_w_in`` then averages that unheated
-    makeup too; without makeup in the idle pieces both averages are equal.
-    ``T_stc_w_max_C`` [°C] bounds the collector water temperature; an outlet
-    above it stops the run with ``RuntimeError``.  ``stc`` and
-    ``T_stc_w_max_C`` stay public attributes, read and checked at the start
-    of every run.
+    makeup too.
+
+    Parameters
+    ----------
+    stc : SolarThermalCollector
+        TMHP collector; its window ``preheat_start_hour``/``preheat_end_hour``,
+        loop flow, pump power and the protections ``T_stc_freeze``,
+        ``T_stc_tank_max`` and ``T_stc_boil`` are used.  The controller
+        settings ``dT_stc_on``, ``dT_stc_off`` and ``T_stc_lockout`` have no
+        effect in this placement and must stay at TMHP's defaults.
+    site : Site
+        Location and time zone (:class:`enex_analysis.solar_site.Site`).
+    start_time : str or datetime
+        Local standard time of simulation second 0.
+    **kwargs
+        :class:`ElectricBoiler` parameters.
+
+    ``stc``, ``site`` and ``start_time`` stay public attributes, read and
+    checked at the start of every run.
 
     Raises
     ------
     TypeError
-        If ``stc`` is not a solar collector.
+        If ``stc`` is not a TMHP ``SolarThermalCollector``.
+    MissingSolarClockError
+        If ``site`` or ``start_time`` is ``None``.
     ValueError
-        If ``subsystems`` already contains ``"stc"``, or for any
-        :class:`ElectricBoiler` error.
+        If ``subsystems`` already contains ``"stc"``, for an invalid collector
+        value or start time, or for any :class:`ElectricBoiler` error.
     """
 
-    def __init__(self, *, stc, T_stc_w_max_C: float = STC_T_W_MAX_C, **kwargs) -> None:
+    def __init__(self, *, stc: Any, site: Site | None, start_time: Any, **kwargs: Any) -> None:
         """Register the preheat collector and build the electric boiler."""
         if not is_solar_collector(stc):
             raise TypeError(f"stc must be a SolarThermalCollector instance, got {type(stc)!r}")
         self.stc = stc
-        self.T_stc_w_max_C: float = T_stc_w_max_C
-        super().__init__(**kwargs)
-
-    def _number_fields(self) -> dict[str, str]:
-        """Electric-boiler numbers plus the collector temperature limit ``T_stc_w_max_C``."""
-        return {**super()._number_fields(), "T_stc_w_max_C": "T_stc_w_max_C"}
+        super().__init__(site=site, start_time=start_time, **kwargs)
 
     def _configured_subsystems(self) -> dict:
         """``subsystems`` plus the collector ``stc`` as subsystem ``"stc"`` (read at every run).
@@ -62,13 +79,12 @@ class EB_STC_preheat(ElectricBoiler):
         Raises
         ------
         TypeError
-            If ``stc`` is no longer a solar collector.
+            If ``stc`` is no longer a TMHP ``SolarThermalCollector``.
         ValueError
-            If ``subsystems`` contains ``"stc"``, or for invalid collector
-            ratings (``dV_stc_w``, ``E_stc_pump``) or ``T_stc_w_max_C``.
+            If ``subsystems`` contains ``"stc"``, or for invalid collector values.
         """
         subsystems = super()._configured_subsystems()
         if "stc" in subsystems:
             raise ValueError('subsystems must not contain "stc"; pass the collector as stc=')
-        subsystems["stc"] = SolarCollectorMainsPreheat(self.stc, T_max_C=self.T_stc_w_max_C)
+        subsystems["stc"] = SolarCollectorMainsPreheat(self.stc)
         return subsystems

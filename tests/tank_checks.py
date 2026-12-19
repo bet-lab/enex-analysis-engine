@@ -112,3 +112,24 @@ def stored_exergy_rate(df: pd.DataFrame, model) -> Array:
         k(df["T_tank_w_start [°C]"]), T0
     )
     return (B1 - B0) / dt
+
+
+#: Site of the solar tests: Seoul, Korea Standard Time.  Imported lazily by the tests that need it.
+SITE_ARGS: tuple[float, float, float] = (37.57, 126.98, 9.0)
+
+
+def solar_clock(start_time: str = "2026-06-21 00:00") -> dict:
+    """``site`` and ``start_time`` keyword arguments of a model that evaluates a collector or PV array.
+
+    The default starts the run at local midnight of the June solstice, so an
+    irradiance profile that counts its hour of day from second 0 matches the
+    sun; a short run of constant irradiance starts at noon
+    (``solar_clock(NOON)``).
+    """
+    from enex_analysis.solar_site import Site
+
+    return {"site": Site(*SITE_ARGS), "start_time": start_time}
+
+
+#: Start time of short runs with constant irradiance: the sun is up for hours.
+NOON = "2026-06-21 12:00"

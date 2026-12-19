@@ -10,7 +10,17 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import RHO_C, Array, energy_residual, flow, mass_residual, stored_exergy_rate, valve_residuals
+from tank_checks import (
+    NOON,
+    RHO_C,
+    Array,
+    energy_residual,
+    flow,
+    mass_residual,
+    solar_clock,
+    stored_exergy_rate,
+    valve_residuals,
+)
 
 from enex_analysis.gas_boiler_tank import GasBoilerTank
 from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
@@ -130,7 +140,7 @@ def daylight(n: int, dt: int, peak: float = 700.0) -> Array:
 @pytest.mark.parametrize("cls", [GasBoilerTank, SolarAssistedGasBoiler])
 def test_gas_solar_runs_day_and_night(cls, mode):
     """The real collector runs through a whole day with finite heat and closed balances."""
-    model = cls(stc=SolarThermalCollector(), stc_mode=mode, dV_mix_w_out_max=1e-4)
+    model = cls(stc=SolarThermalCollector(), stc_mode=mode, dV_mix_w_out_max=1e-4, **solar_clock())
     n = 24
     irr = daylight(n, HOUR)
     df = run(
@@ -157,6 +167,6 @@ def test_gas_solar_runs_day_and_night(cls, mode):
 def test_unsupported_stc_mode_raises():
     """An unknown collector placement is rejected instead of ignored."""
     with pytest.raises(ValueError, match="stc_mode"):
-        SolarAssistedGasBoiler(stc=SolarThermalCollector(), stc_mode="roof_loop")
+        SolarAssistedGasBoiler(**solar_clock(NOON), stc=SolarThermalCollector(), stc_mode="roof_loop")
     with pytest.raises(ValueError, match="stc_mode"):
-        GasBoilerTank(stc=SolarThermalCollector(), stc_mode="")
+        GasBoilerTank(**solar_clock(NOON), stc=SolarThermalCollector(), stc_mode="")

@@ -68,6 +68,7 @@ differences.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import numbers
 from collections.abc import Mapping
@@ -80,9 +81,18 @@ import pandas as pd
 from scipy.optimize import brentq
 from tqdm import tqdm
 
+from .solar_site import BeamLog, MissingSolarClockError, SolarClock
 from .tmhp import calc_util as cu
+from .tmhp._stc_scenarios import (
+    SINK_LIMIT_TOL_K,
+    STAGNATION_RELEASE_K,
+    STC_CONTROLLER_STATE0,
+    TANK_LIMIT_RAMP_K,
+    TANK_LIMIT_RESTART_K,
+    WATER_FREEZE_K,
+)
 from .tmhp.constants import c_w, rho_w
-from .tmhp.subsystems import UVLamp
+from .tmhp.subsystems import SolarThermalCollector, UVLamp
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -1927,18 +1937,34 @@ def _copied_exergy(columns: _RunColumns) -> dict[str, str]:
 
 STC_MODES: tuple[str, ...] = ("tank_circuit", "mains_preheat")
 
-STC_T_W_MAX_C: float = 100.0
-"""Default maximum operating temperature of the collector water [°C].
-
-The collector loop holds liquid water; an outlet above this bound is not a
-state the model describes, so the run stops with an error instead of
-reporting it.  Pass ``T_stc_w_max_C`` to the model to change the bound."""
-
-
 COLLECTOR_NUMBERS: tuple[str, ...] = (
     "A_stc",
     "stc_tilt",
     "stc_azimuth",
+    "E_stc_pump",
+    "eta0_stc",
+    "a1_stc",
+    "a2_stc",
+    "b0_stc",
+    "dT_stc_on",
+    "dT_stc_off",
+    "T_stc_tank_max",
+    "T_stc_boil",
+    "albedo",
+    "preheat_start_hour",
+    "preheat_end_hour",
+)
+"""Collector numbers the adapter checks as real numbers and stores as floats at every run.
+
+Their ranges are TMHP's own: the adapter places a copy of the collector at the
+model's site and clock (:meth:`SolarClock.place`), which runs TMHP's
+constructor checks on the current values again."""
+
+COLLECTOR_OPTIONAL: tuple[str, ...] = ("dV_stc_w", "K_d_stc", "T_stc_freeze", "T_stc_lockout")
+"""Collector numbers that may be ``None``: the ISO test flow (``loop_flow``), the diffuse
+incidence modifier derived from ``b0_stc``, and the freeze and stagnation protections switched off."""
+
+COLLECTOR_REMOVED: tuple[str, ...] = (
     "A_stc_pipe",
     "alpha_stc",
     "h_o_stc",
@@ -1947,11 +1973,13 @@ COLLECTOR_NUMBERS: tuple[str, ...] = (
     "x_air_stc",
     "x_ins_stc",
 )
-"""TMHP collector coefficients that the adapter checks as real numbers and stores as floats.
+"""Parameters of the former lumped collector model.  TMHP still converts them at construction;
+a collector that carries one at run time (set after construction) is rejected."""
 
-Those of :data:`COLLECTOR_RANGES` are also range-checked; ``A_stc``,
-``stc_tilt`` and ``stc_azimuth`` are not read by the TMHP performance
-calculation and are only type-checked."""
+PREHEAT_UNUSED: tuple[str, ...] = ("dT_stc_on", "dT_stc_off", "T_stc_lockout")
+"""Collector-loop controller settings that the mains-preheat placement has no use for: it has no
+differential controller and no stagnation lock-out (TMHP's ``STCPreheat`` semantics).  A value
+other than TMHP's default is rejected there instead of being ignored."""
 
 COLLECTOR_PERFORMANCE_KEYS: tuple[str, ...] = (
     "Q_sol_stc",
@@ -1967,41 +1995,78 @@ COLLECTOR_PERFORMANCE_KEYS: tuple[str, ...] = (
 )
 """The collector performance values the adapter reads (each checked finite and used as a float)."""
 
-COLLECTOR_RANGES: dict[str, tuple[str, Callable[[float], bool]]] = {
-    "A_stc_pipe": ("finite and > 0 m2", lambda v: math.isfinite(v) and v > 0),
-    "alpha_stc": ("finite and in (0, 1]", lambda v: 0 < v <= 1),
-    "h_o_stc": ("finite and > 0 W/m2K", lambda v: math.isfinite(v) and v > 0),
-    "h_r_stc": ("finite and > 0 W/m2K", lambda v: math.isfinite(v) and v > 0),
-    "k_ins_stc": ("finite and > 0 W/mK", lambda v: math.isfinite(v) and v > 0),
-    "x_air_stc": ("finite and > 0 m", lambda v: math.isfinite(v) and v > 0),
-    "x_ins_stc": ("finite and > 0 m", lambda v: math.isfinite(v) and v > 0),
-}
-"""Physical ranges of the collector coefficients the TMHP performance calculation reads: the absorbed
-solar ``I A_pipe alpha`` decides whether the collector gains (a NaN would read as no sun), and the film
-coefficients, insulation conductivity and thicknesses are divisors or terms of its resistance network."""
-
 
 def is_solar_collector(obj: object) -> bool:
-    """Whether ``obj`` offers the TMHP ``SolarThermalCollector`` interface used here."""
-    return all(hasattr(obj, a) for a in ("calc_performance", "is_preheat_on", "E_stc_pump", "dV_stc_w"))
+    """Whether ``obj`` is a TMHP ``SolarThermalCollector`` (the ISO 9806 collector)."""
+    return isinstance(obj, SolarThermalCollector)
+
+
+def _run_share(value_C: float, limit_C: float) -> float:
+    """Share of a piece the collector runs as ``value_C`` passes ``limit_C`` (TMHP's ramp).
+
+    1 at or below the limit, falling linearly to 0 over
+    :data:`~tmhp._stc_scenarios.TANK_LIMIT_RAMP_K` above it, so the step
+    balance stays continuous in the end temperature.
+    """
+    return float(min(1.0, max(0.0, 1.0 - (value_C - limit_C) / TANK_LIMIT_RAMP_K)))
+
+
+def _rise_share(rise_K: float) -> float:
+    """Share of a piece a loop runs whose collector warms the water by ``rise_K``.
+
+    0 when the collector no longer warms the water, rising linearly to 1 at
+    :data:`~tmhp._stc_scenarios.TANK_LIMIT_RAMP_K`: TMHP stops the loop when
+    the collector stops gaining; the ramp keeps that stop continuous in the
+    end temperature, like the storage and boiling limits.
+    """
+    return float(min(1.0, max(0.0, rise_K / TANK_LIMIT_RAMP_K)))
 
 
 class _SolarCollectorAdapter:
     """Common parts of the two collector placements (see subclasses).
 
+    Physics
+    -------
+    The collector is TMHP's ISO 9806 model: on the mean fluid temperature
+    ``T_m`` it gains ``A [η0 (K_b G_b + K_d G_d) − a1 (T_m − T0) − a2 (T_m − T0)|T_m − T0|]``,
+    where ``G_b``/``G_d`` are the beam and diffuse irradiance *on the
+    collector plane*.  They are transposed from the ``I_DN``/``I_dH``
+    schedules with the sun position of the piece, averaged over the piece
+    (TMHP ``plane_irradiance`` with the piece width), at the model's
+    ``site`` and ``start_time`` (:mod:`enex_analysis.solar_site`): the
+    adapter evaluates a copy of the collector placed there, built anew at
+    every run from the collector's current values.
+
     Operating model
     ---------------
-    The pump runs at the collector's rated loop flow ``dV_stc_w`` with its
-    rated power ``E_stc_pump``.  Within a piece it may run only part of the
-    time: the *duty* ``f`` (0–1) is the fraction of the piece the pump runs.
-    Every collector column is the piece average: heat, loss, absorbed solar
-    and pump power are the running values times ``f``, the reported flow
-    ``dV_stc`` is the average flow, and the temperatures are those while the
-    pump runs.  The operating window (``schedule``, else the collector's
-    preheat hours) opens and closes only at piece boundaries: the adapter
-    reports its edges through :meth:`breakpoints`, so a piece lies wholly
-    inside or wholly outside the window.  A step row aggregates its pieces
-    (duty and rates averaged, temperatures weighted by ``dV_stc``).
+    The pump runs at the collector's loop flow ``loop_flow`` (``dV_stc_w``,
+    or the ISO 9806 test flow 0.02 kg/(s·m²) × ``A_stc`` when it is
+    ``None``) with its power ``E_stc_pump``.  Within a piece it may run only
+    part of the time: the *duty* ``f`` (0–1, ``stc_duty [-]``) is the
+    fraction of the piece the pump runs.  Every collector column is the
+    piece average: heat, loss, absorbed solar and pump power are the running
+    values times ``f``, the reported flow ``dV_stc`` is the average flow,
+    and the temperatures are those while the pump runs; an idle collector
+    reports no absorbed heat (the stagnating collector loses what it
+    absorbs).  ``I_sol_stc [W/m2]`` is the irradiance on the collector plane
+    and ``T_stc_stag [°C]`` the idle (stagnation) temperature of the
+    collector in every piece.
+
+    Protections (TMHP's collector fields, enforced in every piece)
+    ---------------------------------------------------------------
+    ``T_stc_freeze`` (drain-back freeze protection: no flow while the idle
+    collector is below it, ``stc_freeze_protected [-]``), ``T_stc_tank_max``
+    (storage limit, ``stc_limit_hold [-]``), ``T_stc_boil`` (boiling
+    protection, ``stc_boil_protected [-]``) and, in the tank
+    loop, the differential controller ``dT_stc_on``/``dT_stc_off`` and the
+    stagnation lock-out ``T_stc_lockout`` (``stc_stagnation_lockout [-]``).
+    See the subclasses for how each placement applies them.
+
+    The operating window (``schedule``) opens and closes only at piece
+    boundaries: the adapter reports its edges through :meth:`breakpoints`,
+    so a piece lies wholly inside or wholly outside it.  A step row
+    aggregates its pieces (duty and rates averaged, temperatures weighted by
+    ``dV_stc``, flags true if any piece set them).
     """
 
     mode: str = ""
@@ -2015,9 +2080,14 @@ class _SolarCollectorAdapter:
     RESULT_COLUMNS: tuple[str, ...] = (
         "stc_active [-]",
         "stc_duty [-]",
+        "stc_freeze_protected [-]",
+        "stc_limit_hold [-]",
+        "stc_boil_protected [-]",
+        "stc_stagnation_lockout [-]",
         "I_DN_stc [W/m2]",
         "I_dH_stc [W/m2]",
         "I_sol_stc [W/m2]",
+        "T_stc_stag [°C]",
         "Q_sol_stc [W]",
         "S_sol_stc [W/K]",
         "X_sol_stc [W]",
@@ -2034,18 +2104,17 @@ class _SolarCollectorAdapter:
     )
     """Result columns the collector owns (declared at run start, see :func:`_declared_columns`)."""
 
-    def __init__(
-        self,
-        collector: Any,
-        schedule: Sequence[tuple[float, float]] | None = None,
-        T_max_C: float = STC_T_W_MAX_C,
-    ) -> None:
-        """Wrap ``collector``; ``schedule`` (hour windows) overrides its own preheat window.
+    def __init__(self, collector: Any, schedule: Sequence[tuple[float, float]] | None = None) -> None:
+        """Wrap ``collector``; ``schedule`` (hour windows) restricts when it may run (see subclasses).
+
+        The model binds its site and clock with :meth:`bind_clock` before a
+        run; an adapter used without one raises
+        :class:`~enex_analysis.solar_site.MissingSolarClockError`.
 
         Raises
         ------
         TypeError
-            If ``collector`` lacks the collector interface.
+            If ``collector`` is not a TMHP ``SolarThermalCollector``.
         ValueError
             As :meth:`check_ratings`.
         """
@@ -2053,86 +2122,124 @@ class _SolarCollectorAdapter:
             raise TypeError(f"stc must be a SolarThermalCollector, got {type(collector)!r}")
         self.collector = collector
         self.schedule = list(schedule) if schedule is not None else None
-        self.T_max_C = real_number("T_stc_w_max_C", T_max_C)
+        self._clock: SolarClock | None = None
+        self._placed: Any = None
+        self.beam_log = BeamLog("solar collector")
+        self._controller: dict[str, bool] = dict(STC_CONTROLLER_STATE0)
         self.check_ratings()
 
     def check_ratings(self) -> None:
-        """Check the collector's current ratings; the host calls this at the start of every run.
+        """Check the collector's current values; the host calls this at the start of every run.
 
-        The adapter reads ``dV_stc_w`` and ``E_stc_pump`` from the collector
-        itself, so a rating changed after construction is checked before it
-        is used.  The loop flow, pump power and the TMHP collector
-        coefficients (:data:`COLLECTOR_NUMBERS`, those the collector has) are
-        checked as given; one that is not a plain Python ``float`` or ``int``
-        is stored back on the collector as its Python float
-        (:func:`store_real_numbers` with ``device``), so the collector's own
-        performance calculation uses the floats too, and a plain-number
-        class default is not shadowed by an instance attribute.
+        The numbers of :data:`COLLECTOR_NUMBERS` and :data:`COLLECTOR_OPTIONAL`
+        are checked as given (real numbers; the optional ones may be
+        ``None``); one that is not a plain Python ``float`` or ``int`` is
+        stored back on the collector as its Python float
+        (:func:`store_real_numbers` with ``device``).  With a site and clock
+        bound (:meth:`bind_clock`) the collector is then placed there anew,
+        which runs TMHP's range checks on the current values.
 
         Raises
         ------
+        TypeError
+            If the collector is no longer a TMHP ``SolarThermalCollector``.
         ValueError
-            If one of these numbers is not a real number, the rated loop flow
-            ``dV_stc_w`` is not positive and finite, the operating window
-            (``stc_schedule``, else the collector's preheat hours) holds a
-            non-finite or non-real hour, the pump power ``E_stc_pump`` is
-            negative or not finite, a coefficient of :data:`COLLECTOR_RANGES`
-            that the collector has lies outside its range (the message names
-            it: ``collector h_o_stc must be finite and > 0 W/m2K``), or the
-            adapter's ``T_max_C`` (read again at every check, so a value
-            changed after construction is checked and stored as its Python
-            float) is not a finite real number.
+            For a value that is not a real number, a parameter of the former
+            lumped model (:data:`COLLECTOR_REMOVED`) set on the collector, a
+            loop flow that is not positive and finite, a pump power that is
+            negative or not finite, an operating window with a non-finite or
+            non-real hour, a controller setting of :data:`PREHEAT_UNUSED`
+            changed from TMHP's default on a mains-preheat collector, or a
+            value TMHP rejects (the message names it).
         """
-        T_max_C = real_number("T_stc_w_max_C", self.T_max_C)
-        if not math.isfinite(T_max_C):
-            raise ValueError(f"T_stc_w_max_C must be finite, got {T_max_C}")
-        self.T_max_C = T_max_C
         collector = self.collector
-        fields = {"dV_stc_w": "collector loop flow dV_stc_w", "E_stc_pump": "collector pump power E_stc_pump"}
-        fields |= {name: f"collector {name}" for name in COLLECTOR_NUMBERS if hasattr(collector, name)}
+        if not is_solar_collector(collector):
+            raise TypeError(f"stc must be a SolarThermalCollector, got {type(collector)!r}")
+        removed = [name for name in COLLECTOR_REMOVED if getattr(collector, name, None) is not None]
+        if removed:
+            raise ValueError(
+                f"collector {removed[0]} is a parameter of the former lumped collector model and is not supported; "
+                "describe the collector with A_stc, eta0_stc, a1_stc, a2_stc and b0_stc (ISO 9806)"
+            )
+        fields = {name: f"collector {name}" for name in (*COLLECTOR_NUMBERS, *COLLECTOR_OPTIONAL)}
 
         def check(values: dict[str, float]) -> None:
-            for name, (rule, valid) in COLLECTOR_RANGES.items():
-                if name in values and not valid(values[name]):
-                    raise ValueError(f"collector {name} must be {rule}, got {values[name]}")
-            dV, E = values["dV_stc_w"], values["E_stc_pump"]
-            if not (math.isfinite(dV) and dV > 0):
+            dV = values.get("dV_stc_w")
+            if dV is not None and not (math.isfinite(dV) and dV > 0):
                 raise ValueError(f"collector loop flow dV_stc_w must be positive and finite, got {dV}")
+            E = values["E_stc_pump"]
+            if not (math.isfinite(E) and E >= 0):
+                raise ValueError(f"collector pump power E_stc_pump must be finite and >= 0, got {E}")
             check_hour_windows(
                 "stc_schedule" if self.schedule is not None else "collector preheat_start_hour/preheat_end_hour",
                 self._windows(),
             )
-            if not (math.isfinite(E) and E >= 0):
-                raise ValueError(f"collector pump power E_stc_pump must be finite and >= 0, got {E}")
 
-        store_real_numbers(collector, fields, check=check, device=True)
+        store_real_numbers(collector, fields, optional=COLLECTOR_OPTIONAL, check=check, device=True)
+        self._check_placement_settings()
+        if self._clock is not None:
+            self._placed = self._clock.place(collector, "collector")
 
-    def _windows(self) -> list[tuple[float, float]]:
-        """The pump's operating hour windows."""
-        if self.schedule is not None:
-            return self.schedule
-        return [(self.collector.preheat_start_hour, self.collector.preheat_end_hour)]
+    def _check_placement_settings(self) -> None:
+        """Reject a collector setting the placement does not use (subclass hook; default none)."""
 
-    def _window_open(self, ctx: StepContext) -> bool:
-        """Whether the piece lies inside the pump's operating window."""
-        return window_open(self._windows(), ctx)
-
-    def breakpoints(self, t0: float, t1: float) -> list[float]:
-        """Instants in ``(t0, t1)`` [s] where the operating window opens or closes."""
-        return window_breakpoints(self._windows(), t0, t1)
-
-    def _gains(self, ctx: StepContext, T_in_K: float, dV: float) -> bool:
-        """Whether the collector absorbs sunlight and would warm water entering at ``T_in_K``.
+    def bind_clock(self, clock: SolarClock) -> None:
+        """Place the collector at the model's site and clock (called by the host at every run).
 
         Raises
         ------
         ValueError
-            As :meth:`_performance`: a NaN must not read as a collector without sun.
+            As :meth:`SolarClock.place`.
         """
-        perf = self._performance(ctx, T_in_K, dV)
-        return perf["Q_sol_stc"] > 0 and perf["T_stc_w_out_K"] > T_in_K
+        self._clock = clock
+        self._placed = clock.place(self.collector, "collector")
 
-    def _performance(self, ctx: StepContext, T_in_K: float, dV: float) -> dict:
+    @property
+    def placed(self) -> Any:
+        """The collector placed at the model's site and clock.
+
+        Raises
+        ------
+        MissingSolarClockError
+            If no site and clock were bound.
+        """
+        if self._placed is None:
+            raise MissingSolarClockError(
+                "the solar collector has no site and start_time: use it in a model given site= and start_time="
+            )
+        return self._placed
+
+    def reset(self) -> None:
+        """Start a run: the pump stopped, no storage-limit hold, no lock-out, no dropped beam logged."""
+        self._controller = dict(STC_CONTROLLER_STATE0)
+        self.beam_log.reset()
+
+    def _windows(self) -> list[tuple[float, float]]:
+        """The collector's operating hour windows (subclass hook)."""
+        raise NotImplementedError
+
+    def _window_open(self, ctx: StepContext) -> bool:
+        """Whether the piece lies inside the collector's operating window."""
+        windows = self._windows()
+        return True if not windows else window_open(windows, ctx)
+
+    def breakpoints(self, t0: float, t1: float) -> list[float]:
+        """Instants in ``(t0, t1)`` [s] where the operating window opens or closes."""
+        windows = self._windows()
+        return window_breakpoints(windows, t0, t1) if windows else []
+
+    def _plane(self, ctx: StepContext, dt: float) -> dict:
+        """Irradiance on the collector plane, averaged over the piece (a dropped beam is logged)."""
+        return self.beam_log.plane(self.placed, ctx.I_DN, ctx.I_dH, ctx.current_time_s, dt)
+
+    def _freeze(self, T_stag_K: float, T_in_K: float | None = None) -> bool:
+        """TMHP's drain-back freeze protection: idle collector below ``T_stc_freeze`` (or liquid below 0 °C)."""
+        limit = self.placed.T_stc_freeze
+        if limit is None:
+            return False
+        return bool(cu.K2C(T_stag_K) < limit or (T_in_K is not None and T_in_K < WATER_FREEZE_K))
+
+    def _performance(self, ctx: StepContext, plane: dict, T_in_K: float, dV: float) -> dict:
         """Collector performance while the pump runs at ``dV``: the values the adapter reads, as floats.
 
         Only the keys of :data:`COLLECTOR_PERFORMANCE_KEYS` are read and
@@ -2146,7 +2253,9 @@ class _SolarCollectorAdapter:
             (``collector performance Q_sol_stc is not finite``,
             ``collector performance lacks T_stc_K``).
         """
-        perf: dict = self.collector.calc_performance(ctx.I_DN, ctx.I_dH, T_in_K, ctx.T0_K, dV_stc=dV, is_active=True)
+        perf: dict = self.placed.calc_performance(
+            ctx.I_DN, ctx.I_dH, T_in_K, ctx.T0_K, dV_stc=dV, is_active=True, plane=plane
+        )
         out = {}
         for key in COLLECTOR_PERFORMANCE_KEYS:
             if key not in perf:
@@ -2159,29 +2268,34 @@ class _SolarCollectorAdapter:
             out[key] = value
         return out
 
-    def _check_temperature(self, perf: dict) -> None:
-        """Reject a collector outlet above the maximum operating temperature.
+    def _limit_share(self, perf: dict, T_limit_K: float | None = None) -> float:
+        """Share of the piece the collector runs before the storage limit or the boiling protection stops it.
 
-        Raises
-        ------
-        RuntimeError
-            If the post-pump outlet exceeds ``T_max_C``.
+        ``T_limit_K`` is the temperature the storage limit ``T_stc_tank_max``
+        applies to (the tank in the loop, the post-pump outlet in the mains
+        line); the boiling protection ``T_stc_boil`` applies to the post-pump
+        outlet.  Both are TMHP's in-step ramps.
         """
+        placed = self.placed
         T_out_C = cu.K2C(perf["T_stc_pump_w_out_K"])
-        if not T_out_C <= self.T_max_C:
-            raise RuntimeError(
-                f"collector outlet {T_out_C:.3f} °C exceeds the maximum operating temperature "
-                f"{self.T_max_C} °C (T_stc_w_max_C); the model does not describe such a state"
-            )
+        T_store_C = T_out_C if T_limit_K is None else cu.K2C(T_limit_K)
+        return min(_run_share(T_store_C, placed.T_stc_tank_max), _run_share(T_out_C, placed.T_stc_boil))
 
-    def _columns(self, ctx: StepContext, duty: float, perf: dict | None, dV_op: float, T_in_K: float) -> dict:
-        """Step-average result columns; an idle collector reports zero heat and flow."""
+    def _columns(
+        self, ctx: StepContext, state: dict, duty: float, perf: dict | None, dV_op: float, T_in_K: float
+    ) -> dict:
+        """Piece-average result columns; an idle collector reports zero heat and flow."""
         cols = {
             "stc_active [-]": duty > 0,
             "stc_duty [-]": duty,
+            "stc_freeze_protected [-]": bool(state.get("freeze", False)),
+            "stc_limit_hold [-]": bool(state.get("limit_hold", False)),
+            "stc_boil_protected [-]": bool(state.get("boiling", False)),
+            "stc_stagnation_lockout [-]": bool(state.get("lockout", False)),
             "I_DN_stc [W/m2]": ctx.I_DN,
             "I_dH_stc [W/m2]": ctx.I_dH,
-            "I_sol_stc [W/m2]": ctx.I_DN + ctx.I_dH,
+            "I_sol_stc [W/m2]": float(state["plane"]["total"]),
+            "T_stc_stag [°C]": cu.K2C(float(state["T_stag_K"])),
         }
         if not duty > 0 or perf is None:
             cols.update(
@@ -2217,13 +2331,13 @@ class _SolarCollectorAdapter:
                 "T_stc_w_out [°C]": cu.K2C(perf["T_stc_w_out_K"]),
                 "T_stc_pump_w_out [°C]": cu.K2C(perf["T_stc_pump_w_out_K"]),
                 "T_stc [°C]": cu.K2C(perf["T_stc_K"]),
-                "E_stc_pump [W]": duty * self.collector.E_stc_pump,
+                "E_stc_pump [W]": duty * self.placed.E_stc_pump,
             }
         )
         return cols
 
     def _exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> dict:
-        """Collector exergy columns from the reported (step-average) collector states."""
+        """Collector exergy columns from the reported (piece-average) collector states."""
         G = RHO_C_W * df["dV_stc [m3/s]"]
         E_pump = df["E_stc_pump [W]"]
         cols = {
@@ -2239,57 +2353,132 @@ class _SolarCollectorAdapter:
         return cols
 
 
-_IDLE_STEP: dict = {"stc_active": False, "Q_contribution": 0.0, "E_subsystem": 0.0, "T_tank_w_in_override_K": None}
-
-
 class SolarCollectorTankLoop(_SolarCollectorAdapter):
-    """Collector in a loop on the tank (``stc_mode="tank_circuit"``).
+    """Collector in a pumped loop on the tank (``stc_mode="tank_circuit"``).
 
-    The pump draws tank water at the solved tank temperature at the rated
-    loop flow ``dV_stc_w`` and returns it after the collector and the pump.
-    It runs through a piece inside its operating window (duty ``f = 1``),
-    provided the sun shines and the collector would warm water at the
-    start-of-piece tank temperature.  Heat to the tank
-    ``f G (T_return − T_tank) = f [G (T_out − T_tank) + E_pump]`` is
-    evaluated at the end-of-piece temperature.
+    The pump draws tank water at the end-of-piece tank temperature at the
+    loop flow and returns it after the collector and the pump: heat to the
+    tank ``f [G (T_out − T_tank) + E_pump]`` with ``G = ρ c loop_flow``.
+
+    The loop is governed by TMHP's collector-loop controller, decided at the
+    start of every piece from the start-of-piece tank temperature and the
+    controller state the previous piece left (a run starts with the pump
+    stopped):
+
+    * a stopped pump starts when the idle collector is at least
+      ``dT_stc_on`` above the tank and the running outlet would be at least
+      ``dT_stc_off`` above it; a running pump runs on while its outlet stays
+      ``dT_stc_off`` above the tank;
+    * the collected heat must exceed the pump power and the plane irradiance
+      must be positive;
+    * freeze protection: no flow while the idle collector is below
+      ``T_stc_freeze`` (``stc_freeze_protected [-]``);
+    * storage limit: no start while the tank is within 0.1 K of
+      ``T_stc_tank_max``, and after it was reached not before the tank has
+      cooled 2 K below it (``stc_limit_hold [-]``);
+    * boiling protection: no start when the outlet would reach ``T_stc_boil``
+      (``stc_boil_protected [-]``);
+    * stagnation lock-out: a collector that a protection (storage limit,
+      boiling, a closed ``schedule`` window) holds off while it idles at or
+      above ``T_stc_lockout`` is locked out until it has cooled 10 K below
+      it (``stc_stagnation_lockout [-]``).
+
+    Within a running piece the duty ``f`` falls from 1 to 0 over 0.05 K as
+    the end-of-piece tank passes ``T_stc_tank_max`` or the outlet passes
+    ``T_stc_boil`` (TMHP's ramps), and over 0.05 K of collector rise as the
+    collector stops warming the water, so the tank balance stays continuous
+    and decreasing in the end temperature.  The pump is running at the end
+    of the piece when it ran the whole piece.  ``schedule`` (hour windows),
+    when given, is an additional permission: outside it the loop is off.
+    Without it the loop runs whenever the controller lets it (the
+    collector's ``preheat_start_hour``/``preheat_end_hour`` are not used).
     """
 
     mode = "tank_circuit"
 
-    def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
-        """Decide the pump duty and return the coupling terms (see :class:`Subsystem`)."""
-        dV = self.collector.dV_stc_w
-        duty = 1.0
-        if not (self._window_open(ctx) and self._gains(ctx, ctx.T_tank_w_K, dV)):
-            return dict(_IDLE_STEP)
-        G = RHO_C_W * dV
+    def _windows(self) -> list[tuple[float, float]]:
+        """``schedule``, or no window (the controller alone decides)."""
+        return self.schedule if self.schedule is not None else []
 
-        def heat(T_tank_K: float, _dV_in: float) -> float:
-            perf = self._performance(ctx, T_tank_K, dV)
-            return duty * G * (perf["T_stc_pump_w_out_K"] - T_tank_K)
-
+    def _decision(self, ctx: StepContext, plane: dict, enabled: bool) -> dict:
+        """TMHP's controller decision at the start-of-piece tank temperature (``runs`` and the flags)."""
+        placed = self.placed
+        previous = self._controller
+        T_in_K = ctx.T_tank_w_K
+        probe = self._performance(ctx, plane, T_in_K, placed.loop_flow)
+        gain = probe["Q_stc_w_out"] - probe["Q_stc_w_in"]
+        T_stag_K = float(placed.stagnation_temperature_K(plane, ctx.T0_K))
+        rise = probe["T_stc_w_out_K"] - T_in_K
+        freeze = self._freeze(T_stag_K, T_in_K)
+        margin = TANK_LIMIT_RESTART_K if previous["limit_hold"] else SINK_LIMIT_TOL_K
+        limit_hold = bool(cu.K2C(T_in_K) >= placed.T_stc_tank_max - margin)
+        boiling = bool(probe["T_stc_pump_w_out_K"] >= cu.C2K(placed.T_stc_boil))
+        lockout = False
+        if placed.T_stc_lockout is not None:
+            T_stag_C = cu.K2C(T_stag_K)
+            lockout = bool(previous["lockout"] and T_stag_C >= placed.T_stc_lockout - STAGNATION_RELEASE_K)
+            if (not enabled or limit_hold or boiling) and T_stag_C >= placed.T_stc_lockout:
+                lockout = True
+        if previous["pump_on"]:
+            differential = rise >= placed.dT_stc_off
+        else:
+            differential = T_stag_K - T_in_K >= placed.dT_stc_on and rise >= placed.dT_stc_off
+        runs = bool(
+            enabled
+            and plane["total"] > 0.0
+            and differential
+            and gain > max(0.0, placed.E_stc_pump)
+            and not (freeze or limit_hold or boiling or lockout)
+        )
         return {
-            "stc_active": True,
-            "stc_duty": duty,
-            "Q_contribution": heat,
-            "E_subsystem": duty * self.collector.E_stc_pump,
-            "T_tank_w_in_override_K": None,
+            "runs": runs,
+            "freeze": freeze,
+            "limit_hold": limit_hold,
+            "boiling": boiling,
+            "lockout": lockout,
+            "T_stag_K": T_stag_K,
         }
 
-    def assemble_results(self, ctx: StepContext, ctrl: ControlState, step_state: dict, T_solved_K: float) -> dict:
-        """Collector columns at the solved tank temperature.
+    def _loop(self, ctx: StepContext, plane: dict, T_tank_K: float) -> tuple[float, float, dict]:
+        """``(heat into the tank [W], duty, running performance)`` with the tank at ``T_tank_K``."""
+        placed = self.placed
+        perf = self._performance(ctx, plane, T_tank_K, placed.loop_flow)
+        rise = perf["T_stc_w_out_K"] - T_tank_K
+        duty = min(self._limit_share(perf, T_tank_K), _rise_share(rise))
+        if not duty > 0.0:
+            return 0.0, 0.0, perf
+        gain = perf["Q_stc_w_out"] - perf["Q_stc_w_in"]
+        return duty * (gain + placed.E_stc_pump), duty, perf
 
-        Raises
-        ------
-        RuntimeError
-            If the collector outlet exceeds the maximum operating temperature.
-        """
-        dV = self.collector.dV_stc_w
-        if not step_state.get("stc_active", False):
-            return self._columns(ctx, 0.0, None, dV, T_solved_K)
-        perf = self._performance(ctx, T_solved_K, dV)
-        self._check_temperature(perf)
-        return self._columns(ctx, float(step_state["stc_duty"]), perf, dV, T_solved_K)
+    def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
+        """Take the controller decision and return the coupling terms (see :class:`Subsystem`)."""
+        plane = self._plane(ctx, dt)
+        decision = self._decision(ctx, plane, self._window_open(ctx))
+        state = {**decision, "plane": plane, "stc_active": decision["runs"], "T_tank_w_in_override_K": None}
+        if not decision["runs"]:
+            return {**state, "Q_contribution": 0.0, "E_subsystem": 0.0}
+
+        def heat(T_tank_K: float, _dV_in: float) -> float:
+            return self._loop(ctx, plane, T_tank_K)[0]
+
+        def pump(T_tank_K: float, _dV_in: float) -> float:
+            power: float = self._loop(ctx, plane, T_tank_K)[1] * self.placed.E_stc_pump
+            return power
+
+        return {**state, "Q_contribution": heat, "E_subsystem": pump}
+
+    def assemble_results(self, ctx: StepContext, ctrl: ControlState, step_state: dict, T_solved_K: float) -> dict:
+        """Collector columns at the solved tank temperature; commits the controller state for the next piece."""
+        dV = self.placed.loop_flow
+        duty, perf = 0.0, None
+        if step_state.get("stc_active", False):
+            _, duty, perf = self._loop(ctx, step_state["plane"], T_solved_K)
+        self._controller = {
+            "pump_on": bool(duty >= 1.0),
+            "limit_hold": bool(step_state.get("limit_hold", False)),
+            "lockout": bool(step_state.get("lockout", False)),
+        }
+        return self._columns(ctx, step_state, duty, perf if duty > 0 else None, dV, T_solved_K)
 
     def calc_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> SubsystemExergy:
         """Collector destruction; the loop flows cross the tank boundary."""
@@ -2307,107 +2496,157 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
     """Collector on the mains makeup line (``stc_mode="mains_preheat"``).
 
     Operation within one piece (``dV_in`` = solved tank makeup flow,
-    ``V̇_r`` = rated loop flow ``dV_stc_w``):
+    ``V̇_r`` = the collector's loop flow ``loop_flow``):
 
-    * The collector only runs inside its operating window, while makeup
-      actually flows (``dV_in > 0``), the sun shines and it would warm mains
-      water; otherwise it is idle, its pump draws nothing and the tank inlet
-      is the mains.  The window opens and closes only at piece boundaries, so
-      either all makeup of a piece passes the collector or none does: there is
-      no bypass stream to mix with the collector return.
-    * If ``dV_in < V̇_r`` the pump runs at its rated flow for the duty
-      ``f = dV_in / V̇_r`` of the piece (on/off operation, as a pump cannot
-      run at a fraction of its flow); the outlet temperature is that of the
-      rated flow.  Otherwise the makeup flows continuously through the
-      collector (``f = 1``, outlet at ``dV_in``).  The pump power and the pump
-      heat added to the water scale with ``f``, so a tiny makeup no longer
-      receives the full rated pump heat.
+    * The collector may run inside its operating window (``schedule``, else
+      the collector's ``preheat_start_hour``/``preheat_end_hour``) while the
+      plane irradiance is positive, the idle collector is not below
+      ``T_stc_freeze`` (drain-back freeze protection,
+      ``stc_freeze_protected [-]``), and, at the loop flow, it would warm the
+      mains and return it below ``T_stc_tank_max`` (``stc_limit_hold [-]``
+      otherwise) and below ``T_stc_boil`` (``stc_boil_protected [-]``
+      otherwise); it then runs while makeup actually flows (``dV_in > 0``).
+      Otherwise it is idle, its pump draws nothing and the tank inlet is the
+      mains.
+    * If ``dV_in < V̇_r`` the pump runs at the loop flow for the duty
+      ``dV_in / V̇_r`` of the piece (on/off operation); the outlet is that of
+      the loop flow.  Otherwise the makeup flows continuously through the
+      collector (outlet at ``dV_in``).  The pump power and pump heat scale
+      with the duty.
+    * When the post-pump outlet passes ``T_stc_tank_max`` or ``T_stc_boil``
+      the collector is bypassed for the rest of the piece: its share of the
+      piece falls from 1 to 0 over 0.05 K above the limit (TMHP's ramp), so
+      ``stc_duty = share · min(1, dV_in / V̇_r)`` and the tank inlet is
+      ``T_mains + share (T_out − T_mains)``.  The mixing of the bypassed
+      mains with the collector outlet is part of ``Xc_stc``.
 
-    The average collector flow ``f · V̇_op = dV_in`` therefore equals the
-    makeup flow, and the tank inlet is the collector return.
+    The average collector flow is ``share · dV_in``.  There is no
+    collector-loop controller in this placement, so the differential
+    thresholds and the stagnation lock-out (:data:`PREHEAT_UNUSED`) do not
+    apply; between draws the collector idles at ``T_stc_stag``.
     """
 
     mode = "mains_preheat"
 
-    def _operation(self, ctx: StepContext, T_mains_K: float, dV_in: float) -> tuple[float, float, dict]:
-        """``(duty, running flow, performance)`` for a makeup flow ``dV_in`` > 0."""
-        rated = self.collector.dV_stc_w
+    def _windows(self) -> list[tuple[float, float]]:
+        """``schedule``, else the collector's preheat window."""
+        if self.schedule is not None:
+            return self.schedule
+        return [(self.collector.preheat_start_hour, self.collector.preheat_end_hour)]
+
+    def _check_placement_settings(self) -> None:
+        """Reject controller settings this placement has no use for (:data:`PREHEAT_UNUSED`).
+
+        Raises
+        ------
+        ValueError
+            If one differs from TMHP's default (the message names it).
+        """
+        defaults = {f.name: f.default for f in dataclasses.fields(self.collector)}
+        for name in PREHEAT_UNUSED:
+            value = getattr(self.collector, name)
+            if value != defaults[name]:
+                raise ValueError(
+                    f"collector {name} = {value!r} has no effect in the mains-preheat placement, which has no "
+                    f"collector-loop controller; leave it at TMHP's default {defaults[name]!r} or place the "
+                    "collector in the tank circuit"
+                )
+
+    def _operation(self, ctx: StepContext, plane: dict, T_mains_K: float, dV_in: float) -> tuple[float, float, dict]:
+        """``(pump duty, running flow, performance)`` for a makeup flow ``dV_in`` > 0."""
+        rated = self.placed.loop_flow
         if dV_in < rated:
             duty, dV_op = dV_in / rated, rated
         else:
             duty, dV_op = 1.0, dV_in
-        return duty, dV_op, self._performance(ctx, T_mains_K, dV_op)
+        return duty, dV_op, self._performance(ctx, plane, T_mains_K, dV_op)
 
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
-        """Decide whether the pump may run and return the flow-dependent coupling (see :class:`Subsystem`)."""
-        rated = self.collector.dV_stc_w
-        if not (self._window_open(ctx) and self._gains(ctx, T_tank_w_in_K, rated)):
-            return dict(_IDLE_STEP, T_mains_K=T_tank_w_in_K)
+        """Decide whether the collector may run and return the flow-dependent coupling (see :class:`Subsystem`)."""
+        placed = self.placed
+        plane = self._plane(ctx, dt)
         T_mains = T_tank_w_in_K
+        T_stag_K = float(placed.stagnation_temperature_K(plane, ctx.T0_K))
+        freeze = self._freeze(T_stag_K)
+        limit_hold = boiling = False
+        may_run = self._window_open(ctx) and plane["total"] > 0.0 and not freeze
+        if may_run:
+            probe = self._performance(ctx, plane, T_mains, placed.loop_flow)
+            T_out_C = cu.K2C(probe["T_stc_pump_w_out_K"])
+            limit_hold = bool(T_out_C >= placed.T_stc_tank_max)
+            boiling = bool(T_out_C >= placed.T_stc_boil)
+            may_run = probe["Q_sol_stc"] > 0 and probe["T_stc_w_out_K"] > T_mains and not (limit_hold or boiling)
+        state = {
+            "plane": plane,
+            "T_stag_K": T_stag_K,
+            "freeze": freeze,
+            "limit_hold": limit_hold,
+            "boiling": boiling,
+            "lockout": False,
+            "T_mains_K": T_mains,
+            "stc_active": bool(may_run),
+        }
+        if not may_run:
+            return {**state, "Q_contribution": 0.0, "E_subsystem": 0.0, "T_tank_w_in_override_K": None}
 
         def inlet(_T_tank_K: float, dV_in: float) -> float:
             if not dV_in > 0:
                 return T_mains
-            _, _, perf = self._operation(ctx, T_mains, dV_in)
-            return float(perf["T_stc_pump_w_out_K"])
+            _, _, perf = self._operation(ctx, plane, T_mains, dV_in)
+            share = self._limit_share(perf)
+            return float(T_mains + share * (perf["T_stc_pump_w_out_K"] - T_mains))
 
         def pump(_T_tank_K: float, dV_in: float) -> float:
             if not dV_in > 0:
                 return 0.0
-            duty, _, _ = self._operation(ctx, T_mains, dV_in)
-            power: float = duty * self.collector.E_stc_pump
+            duty, _, perf = self._operation(ctx, plane, T_mains, dV_in)
+            power: float = duty * self._limit_share(perf) * placed.E_stc_pump
             return power
 
-        return {
-            "stc_active": True,
-            "Q_contribution": 0.0,
-            "E_subsystem": pump,
-            "T_tank_w_in_override_K": inlet,
-            "T_mains_K": T_mains,
-        }
+        return {**state, "Q_contribution": 0.0, "E_subsystem": pump, "T_tank_w_in_override_K": inlet}
 
     def assemble_results(self, ctx: StepContext, ctrl: ControlState, step_state: dict, T_solved_K: float) -> dict:
-        """Collector columns at the solved makeup flow.
-
-        Raises
-        ------
-        RuntimeError
-            If the collector outlet exceeds the maximum operating temperature.
-        """
+        """Collector columns at the solved makeup flow."""
         dV_in = float(step_state["solved"]["dV_tank_w_in"])
         if not (step_state.get("stc_active", False) and dV_in > 0):
-            return self._columns(ctx, 0.0, None, 0.0, math.nan)
+            return self._columns(ctx, step_state, 0.0, None, 0.0, math.nan)
         T_mains = float(step_state["T_mains_K"])
-        duty, dV_op, perf = self._operation(ctx, T_mains, dV_in)
-        self._check_temperature(perf)
-        return self._columns(ctx, duty, perf, dV_op, T_mains)
+        duty, dV_op, perf = self._operation(ctx, step_state["plane"], T_mains, dV_in)
+        duty *= self._limit_share(perf)
+        return self._columns(ctx, step_state, duty, perf if duty > 0 else None, dV_op, T_mains)
 
     def calc_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> SubsystemExergy:
-        """Collector destruction; the tank sees the preheated makeup as its inlet."""
+        """Collector destruction, with the mixing of the bypassed mains; the tank sees the mixed makeup as its inlet."""
         cols = self._exergy(df, T0_K)
+        G_stc = RHO_C_W * df["dV_stc [m3/s]"]
+        G_in = RHO_C_W * df["dV_tank_w_in [m3/s]"]
+        active = G_stc > 0
+        mixing = (
+            cols["X_stc_pump_w_out [W]"]
+            + flow_exergy((G_in - G_stc).clip(lower=0.0), cu.C2K(df["T_stc_w_in [°C]"]), T0_K)
+            - flow_exergy(G_in, cu.C2K(df["T_tank_w_in [°C]"]), T0_K)
+        )
+        cols["Xc_stc [W]"] = cols["Xc_stc [W]"] + mixing.where(active, 0.0)
         return SubsystemExergy(columns=cols, Xc=cols["Xc_stc [W]"], X_tot_add=df["E_stc_pump [W]"])
 
 
 def make_solar_subsystem(
-    collector: Any,
-    mode: str,
-    schedule: Sequence[tuple[float, float]] | None = None,
-    T_max_C: float = STC_T_W_MAX_C,
+    collector: Any, mode: str, schedule: Sequence[tuple[float, float]] | None = None
 ) -> SolarCollectorTankLoop | SolarCollectorMainsPreheat:
     """Wrap a TMHP collector for the given placement.
 
     Raises
     ------
     ValueError
-        If ``mode`` is not one of :data:`STC_MODES` or the collector ratings
+        If ``mode`` is not one of :data:`STC_MODES` or the collector values
         are invalid.
     TypeError
-        If ``collector`` lacks the collector interface.
+        If ``collector`` is not a TMHP ``SolarThermalCollector``.
     """
     if mode == "tank_circuit":
-        return SolarCollectorTankLoop(collector, schedule, T_max_C)
+        return SolarCollectorTankLoop(collector, schedule)
     if mode == "mains_preheat":
-        return SolarCollectorMainsPreheat(collector, schedule, T_max_C)
+        return SolarCollectorMainsPreheat(collector, schedule)
     raise ValueError(f"stc_mode must be one of {STC_MODES}, got {mode!r}")
 
 
@@ -3327,6 +3566,11 @@ class StorageTankModel:
     """Column that receives the sum of the subsystems' declared destructions (``None``: not published)."""
     _subsystems: dict
     """Devices compiled from the public configuration by the last :meth:`validate_configuration`."""
+    site: Any = None
+    """:class:`~enex_analysis.solar_site.Site` of the run; required when the model evaluates a solar collector
+    or PV array (read at every run, see :mod:`enex_analysis.solar_site`)."""
+    start_time: Any = None
+    """Local standard time of simulation second 0; required with ``site`` (read at every run)."""
     pieces: pd.DataFrame | None = None
     """Read-only diagnostic: the piece rows (column ``step [-]``) of the last successful
     ``analyze_dynamic`` run, a copy assigned only after the whole run succeeded.
@@ -3452,10 +3696,30 @@ class StorageTankModel:
                 sub = adapt_subsystem(device)
                 if isinstance(sub, (_SolarCollectorAdapter, UVLampAdapter)):
                     sub.check_ratings()
+                if isinstance(sub, _SolarCollectorAdapter):
+                    sub.bind_clock(self._solar_clock(f"subsystem {name!r} (a solar collector)"))
             except ValueError as err:
                 raise ValueError(f"subsystem {name!r}: {err}") from None
             built[name] = sub
         return register_subsystems(built)
+
+    def _solar_clock(self, what: str) -> SolarClock:
+        """The model's ``site`` and ``start_time``, checked, for ``what`` (a device that needs the sun).
+
+        Raises
+        ------
+        MissingSolarClockError
+            If ``site`` or ``start_time`` is ``None``.
+        TypeError
+            If ``site`` is not a :class:`~enex_analysis.solar_site.Site`.
+        ValueError
+            If ``start_time`` is not a calendar time.
+        """
+        return SolarClock.require(getattr(self, "site", None), getattr(self, "start_time", None), what)
+
+    def _beam_logs(self) -> list[BeamLog]:
+        """The dropped-beam logs of the run's solar devices (subclasses add their own)."""
+        return [sub.beam_log for sub in self._subsystems.values() if isinstance(sub, _SolarCollectorAdapter)]
 
     @staticmethod
     def _check_steady_inputs(T_tank_w: float, T0: float, Q_heat_target: float) -> tuple[float, float, float]:
@@ -3837,6 +4101,8 @@ class StorageTankModel:
             raise
         self.pieces = pieces.copy()
         self.time, self.dt, self.w_use_frac = run
+        for log in self._beam_logs():
+            log.warn(stacklevel=3)
         return steps
 
     def _breakpoints(self, draw: PeriodicSchedule, t0: float, t1: float) -> list[float]:
@@ -3963,6 +4229,9 @@ class StorageTankModel:
         reserved = self._host_columns()
         w_use_frac = draw.step_average(time, float(dt_s))
         self._reset_run_state()
+        for sub in self._subsystems.values():
+            if isinstance(sub, _SolarCollectorAdapter):
+                sub.reset()
 
         T = float(cu.C2K(T_tank_w_init_C))
         level = float(tank_level_init)

@@ -1,0 +1,248 @@
+"""Site and clock of the models that evaluate a solar collector or a PV array.
+
+The TMHP ``SolarThermalCollector`` and ``PhotovoltaicSystem`` turn the
+direct-normal and diffuse-horizontal irradiance schedules (``I_DN_schedule``,
+``I_dH_schedule``) into the irradiance on their own plane from the position of
+the sun.  The sun position needs the site (latitude, longitude and the time
+zone of the run's clock) and the calendar time of simulation second 0.  Every
+model of this package that evaluates a collector or a PV array therefore takes
+two required inputs:
+
+``site``
+    a :class:`Site` (``latitude`` and ``longitude`` in degrees, north and east
+    positive, and ``utc_offset_h``, the local standard time offset from UTC in
+    hours);
+``start_time``
+    the local standard time of simulation second 0, anything
+    :class:`pandas.Timestamp` accepts (``"2026-06-01"``, a ``datetime``; a
+    timezone-aware timestamp is converted to ``utc_offset_h``).
+
+There is no default: a model built with a collector or PV array but without
+one of them raises :class:`MissingSolarClockError` at construction.  The step
+starting at simulation time ``t`` [s] sees the sun of ``start_time + t``; the
+devices average the plane irradiance over the step (TMHP
+``plane_irradiance`` with the step width).  The model's ``site`` and
+``start_time`` replace the device's own ``latitude``, ``longitude``,
+``utc_offset_h`` and ``start_time``; a device whose own values were changed
+from TMHP's defaults must agree with them (``ValueError`` otherwise), so a
+site is never given twice with two values.
+
+Schedules that count the hour of day (service-water draws, heat-source and
+collector operating windows) count it from simulation second 0, so a run that
+starts at local midnight keeps them and the sun in step.
+
+A direct-normal irradiance above 1 W/m² in a step in which the sun is below
+the horizon at the site contradicts the site or the clock.  TMHP drops that
+beam; the model keeps this behaviour and, after a run in which it happened,
+warns once per device with the number of steps and the first one
+(:class:`BeamBelowHorizonWarning`).
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import math
+import numbers
+import warnings
+from dataclasses import dataclass
+from typing import Any
+
+import pandas as pd
+
+from .tmhp.weather import start_day_of_year
+
+__all__ = ["BeamBelowHorizonWarning", "MissingSolarClockError", "Site", "SolarClock"]
+
+#: Device fields the model's site and clock replace.
+SITE_FIELDS: tuple[str, ...] = ("latitude", "longitude", "utc_offset_h")
+
+#: TMHP's message for a beam dropped below the horizon (replaced by the run's summary warning).
+_TMHP_BEAM_MESSAGE = "direct-normal irradiance given while the sun is below the horizon"
+
+#: Direct-normal irradiance above which a dark step is reported [W/m²] (TMHP's threshold).
+BEAM_BELOW_HORIZON_W_M2: float = 1.0
+
+
+class MissingSolarClockError(TypeError):
+    """A model that evaluates a solar collector or PV array was given no ``site`` or no ``start_time``."""
+
+
+class BeamBelowHorizonWarning(UserWarning):
+    """Direct-normal irradiance arrived while the sun was below the horizon at the site; the beam was dropped."""
+
+
+def _site_number(name: str, value: Any, low: float, high: float) -> float:
+    """``value`` as a float in ``[low, high]``; ``bool``, strings and non-finite values are rejected."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise ValueError(f"site {name} must be a real number, got {value!r} ({type(value).__name__})")
+    number = float(value)
+    if not (math.isfinite(number) and low <= number <= high):
+        raise ValueError(f"site {name} must be finite and in [{low:g}, {high:g}], got {value!r}")
+    return number
+
+
+@dataclass(frozen=True)
+class Site:
+    """Location and time zone of a run.
+
+    Parameters
+    ----------
+    latitude : float
+        Latitude [°], north positive, in [-90, 90].
+    longitude : float
+        Longitude [°], east positive, in [-180, 180].
+    utc_offset_h : float
+        Local standard time offset from UTC [h] of the run's clock, in
+        [-14, 14] (Korea Standard Time: 9).
+
+    Raises
+    ------
+    ValueError
+        For a value that is not a finite real number in its range (the
+        message names it).
+    """
+
+    latitude: float
+    longitude: float
+    utc_offset_h: float
+
+    def __post_init__(self) -> None:
+        """Check the three values and store them as Python floats."""
+        object.__setattr__(self, "latitude", _site_number("latitude", self.latitude, -90.0, 90.0))
+        object.__setattr__(self, "longitude", _site_number("longitude", self.longitude, -180.0, 180.0))
+        object.__setattr__(self, "utc_offset_h", _site_number("utc_offset_h", self.utc_offset_h, -14.0, 14.0))
+
+
+def _day_of_year(name: str, start_time: Any, utc_offset_h: float) -> float:
+    """Fractional day of year of ``start_time`` at ``utc_offset_h`` (TMHP's clock), checked.
+
+    Raises
+    ------
+    ValueError
+        If ``start_time`` is not a time :class:`pandas.Timestamp` can read.
+    """
+    if isinstance(start_time, (bool, int, float)):
+        raise ValueError(f"{name} must be a calendar time (e.g. '2026-06-01 00:00'), got {start_time!r}")
+    try:
+        doy = start_day_of_year(start_time, utc_offset_h)
+    except (TypeError, ValueError, OverflowError) as err:
+        raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {start_time!r}") from err
+    if not math.isfinite(doy):
+        raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {start_time!r}")
+    return doy
+
+
+@dataclass(frozen=True)
+class SolarClock:
+    """A checked ``(site, start_time)`` pair; it places the devices of one model.
+
+    Build it with :meth:`require`.  ``day_of_year`` is TMHP's fractional day of
+    year of simulation second 0.
+    """
+
+    site: Site
+    start_time: Any
+    day_of_year: float
+
+    @classmethod
+    def require(cls, site: Any, start_time: Any, what: str) -> SolarClock:
+        """Check the model's ``site`` and ``start_time`` for ``what`` (the device the model evaluates).
+
+        Raises
+        ------
+        MissingSolarClockError
+            If ``site`` or ``start_time`` is ``None`` (the message names the
+            missing input and ``what``).
+        TypeError
+            If ``site`` is not a :class:`Site`.
+        ValueError
+            If ``start_time`` is not a calendar time.
+        """
+        missing = [name for name, value in (("site", site), ("start_time", start_time)) if value is None]
+        if missing:
+            raise MissingSolarClockError(
+                f"{what} needs the model's {' and '.join(missing)}: the sun position is computed from the site "
+                "and the calendar time of simulation second 0. Pass site=Site(latitude, longitude, utc_offset_h) "
+                "and start_time (e.g. '2026-06-01 00:00') to the model; there is no default."
+            )
+        if not isinstance(site, Site):
+            raise TypeError(f"site must be an enex_analysis.solar_site.Site, got {type(site).__name__}")
+        return cls(site, start_time, _day_of_year("start_time", start_time, site.utc_offset_h))
+
+    def place(self, device: Any, name: str) -> Any:
+        """A copy of the TMHP collector or PV array ``device`` at this site and clock.
+
+        The copy is a shallow copy (a subclass keeps its own attributes) whose
+        site and start time are set and whose TMHP checks are run again.  The
+        device itself is not changed.
+
+        Raises
+        ------
+        ValueError
+            If the device's own ``latitude``, ``longitude`` or ``utc_offset_h``
+            differs from TMHP's default and from the site, or its own
+            ``start_time`` is set to another time (the message names the
+            field and ``name``); or for a value TMHP rejects.
+        """
+        defaults = {f.name: f.default for f in dataclasses.fields(device)}
+        for field in SITE_FIELDS:
+            own, wanted = getattr(device, field), getattr(self.site, field)
+            if own != defaults[field] and own != wanted:
+                raise ValueError(
+                    f"{name} {field} = {own!r} differs from the model's site.{field} = {wanted!r}; "
+                    "give the site once, as the model's site"
+                )
+        own_start = getattr(device, "start_time", None)
+        if own_start is not None:
+            _day_of_year(f"{name} start_time", own_start, self.site.utc_offset_h)
+            if pd.Timestamp(own_start) != pd.Timestamp(self.start_time):
+                raise ValueError(
+                    f"{name} start_time = {own_start!r} differs from the model's start_time = {self.start_time!r}; "
+                    "give the clock once, as the model's start_time"
+                )
+        placed = copy.copy(device)
+        for field in SITE_FIELDS:
+            setattr(placed, field, getattr(self.site, field))
+        placed.start_time = self.start_time
+        placed.__post_init__()
+        return placed
+
+
+class BeamLog:
+    """The steps of a run in which a device's beam was dropped below the horizon."""
+
+    def __init__(self, device: str) -> None:
+        """Start an empty log for ``device`` (its name in the warning)."""
+        self.device = device
+        self.times: list[float] = []
+
+    def reset(self) -> None:
+        """Forget the previous run."""
+        self.times = []
+
+    def plane(self, placed: Any, I_DN: float, I_dH: float, time_s: float, dt_s: float) -> dict:
+        """TMHP ``plane_irradiance`` of the step ``[time_s, time_s + dt_s)``, logging a dropped beam.
+
+        TMHP's own per-step warning is replaced by the run's summary
+        (:meth:`warn`): it would be shown once per process at most, whatever
+        the number of steps and runs.
+        """
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message=_TMHP_BEAM_MESSAGE, category=UserWarning)
+            plane: dict = placed.plane_irradiance(I_DN, I_dH, time_s, dt_s)
+        if I_DN > BEAM_BELOW_HORIZON_W_M2 and plane["zenith"] >= 90.0:
+            self.times.append(float(time_s))
+        return plane
+
+    def warn(self, stacklevel: int = 2) -> None:
+        """Warn once if the run dropped a beam (:class:`BeamBelowHorizonWarning`)."""
+        if not self.times:
+            return
+        warnings.warn(
+            f"{self.device}: direct-normal irradiance above {BEAM_BELOW_HORIZON_W_M2:g} W/m2 arrived while the sun "
+            f"was below the horizon in {len(self.times)} step(s), the first starting at {self.times[0]:g} s; "
+            "the beam was dropped there. Check the model's site and start_time against the irradiance schedule.",
+            BeamBelowHorizonWarning,
+            stacklevel=stacklevel + 1,
+        )

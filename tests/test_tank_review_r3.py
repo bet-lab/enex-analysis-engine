@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import RHO_C, energy_residual
+from tank_checks import NOON, RHO_C, energy_residual, solar_clock
 from test_tank_review_fixes import one_step, preheat
 from test_tank_review_r2 import SPLIT_RUN, _Column, _Exergy, _Rule, preheat_system_residual
 from test_tank_solar_pv import BASE, assert_closed, pv_model
@@ -191,7 +191,7 @@ MODELS = {
     "loop": lambda: EB_STC_tank(stc=SolarThermalCollector(**COLLECTOR), **BASE),
     "preheat": lambda: EB_STC_preheat(stc=SolarThermalCollector(**COLLECTOR), **BASE),
     "solar-gas": lambda: SolarAssistedGasBoiler(
-        stc=SolarThermalCollector(**COLLECTOR), stc_mode="mains_preheat", dV_mix_w_out_max=1e-4
+        **solar_clock(NOON), stc=SolarThermalCollector(**COLLECTOR), stc_mode="mains_preheat", dV_mix_w_out_max=1e-4
     ),
 }
 
@@ -433,17 +433,19 @@ def test_level_band_refill_resumes_after_a_draw_within_the_step():
 def test_cutoff_inside_a_step_switches_the_next_piece_off(monkeypatch):
     """Without the thermostat tolerance only the cutoff state keeps the burner off (12,578 W otherwise)."""
     monkeypatch.setattr(dc, "THERMOSTAT_TOL_K", 0.0)
-    model = GasBoilerTank(stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=15.0, dV_mix_w_out_max=1e-4)
-    model.analyze_dynamic(7200, 7200, 45.0, [("01:00", "02:00", 1.0)], [20.0], I_DN_schedule=[120.0])
+    model = GasBoilerTank(
+        **solar_clock(NOON), stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=10.0, dV_mix_w_out_max=1e-4
+    )
+    model.analyze_dynamic(7200, 7200, 45.0, [("01:00", "02:00", 1.0)], [20.0], I_DN_schedule=[400.0])
     p = model.pieces
     assert len(p) == 2
-    assert p["T_tank_w [°C]"].iloc[0] < 65.0
+    assert 65.0 - 1e-9 < p["T_tank_w [°C]"].iloc[0] < 65.0
     assert p["Q_comb_w [W]"].iloc[0] > 0
     assert p["Q_comb_w [W]"].iloc[1] == 0.0
 
 
 def test_partial_window_collector_outlet_is_flow_weighted():
-    """An idle last piece must not make the step's collector outlet NaN (15.3725 °C)."""
+    """An idle last piece must not make the step's collector outlet NaN: it is the active piece's outlet."""
     model = preheat(preheat_end_hour=0.5)
     r = one_step(model, frac=0.1, dt=HOUR)
     p = model.pieces
@@ -451,7 +453,10 @@ def test_partial_window_collector_outlet_is_flow_weighted():
     assert np.isnan(p["T_stc_w_out [°C]"].iloc[-1])
     for col in ["T_stc_w_in [°C]", "T_stc_w_out [°C]", "T_stc_pump_w_out [°C]", "T_stc [°C]"]:
         assert r[col] == pytest.approx((p[col] * w).sum() / w.sum(), rel=1e-12)
-    assert r["T_stc_w_out [°C]"] == pytest.approx(15.3725, abs=1e-4)
+    active = p[w > 0]
+    assert len(active) == 1
+    assert r["T_stc_w_out [°C]"] == pytest.approx(active["T_stc_w_out [°C]"].iloc[0], rel=1e-12)
+    assert r["T_stc_w_out [°C]"] > 15.0
 
 
 def test_rule_for_another_subsystems_exergy_column_is_rejected():
