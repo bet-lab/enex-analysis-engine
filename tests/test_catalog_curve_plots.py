@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import matplotlib
+import numpy as np
 import pytest
 
 matplotlib.use("Agg")
@@ -20,6 +21,22 @@ def shown(monkeypatch):
     figures: list[matplotlib.figure.Figure] = []
     monkeypatch.setattr(plt, "show", lambda *_a, **_k: figures.append(plt.gcf()))
     yield figures
+    plt.close("all")
+
+
+def pixels(fig) -> np.ndarray:
+    """Draw ``fig`` now and return its RGBA pixels."""
+    fig.canvas.draw()
+    out: np.ndarray = np.array(fig.canvas.buffer_rgba())  # a copy
+    return out
+
+
+@pytest.fixture
+def shown_pixels(monkeypatch):
+    """Record each figure handed to ``plt.show`` with the pixels drawn at that moment."""
+    shows: list[tuple[matplotlib.figure.Figure, np.ndarray]] = []
+    monkeypatch.setattr(plt, "show", lambda *_a, **_k: shows.append((plt.gcf(), pixels(plt.gcf()))))
+    yield shows
     plt.close("all")
 
 
@@ -78,3 +95,44 @@ def test_legends_leave_every_point_and_curve_visible_under_default_settings(show
         assert dict(matplotlib.rcParams) == before
     (fig,) = shown
     assert [(n_points, n_samples) for _, n_points, n_samples in covered(fig)] == [(0, 0)] * len(fig.axes)
+
+
+CALLER_STYLES = {
+    "dark_background": "dark_background",
+    "legend_upper_right": {"legend.loc": "upper right"},
+    "large_fonts": {"font.size": 24, "xtick.labelsize": 24, "ytick.labelsize": 24},
+}
+
+
+def shown_under(style, cls, shows: list[tuple[matplotlib.figure.Figure, np.ndarray]]) -> np.ndarray:
+    """Pixels of ``cls().show_graph()`` drawn at ``plt.show`` under the caller ``style``; the caller's rcParams stay."""
+    with plt.style.context(style):
+        before = dict(matplotlib.rcParams)
+        cls().show_graph()
+        assert dict(matplotlib.rcParams) == before
+    return shows[-1][1]
+
+
+@pytest.mark.parametrize("style", CALLER_STYLES.values(), ids=CALLER_STYLES.keys())
+@pytest.mark.parametrize("cls", [Pump, Fan], ids=["pump", "fan"])
+def test_graph_is_the_same_picture_under_a_caller_style(shown_pixels, cls, style):
+    """A dark theme, a legend position or large fonts set by the caller do not reach the graph.
+
+    Under ``dark_background`` the axis labels and ticks would otherwise be white on the
+    graph's white face, and under ``legend.loc="upper right"`` a legend would cover data.
+    """
+    expected = shown_under("default", cls, shown_pixels)
+    assert np.array_equal(shown_under(style, cls, shown_pixels), expected)
+
+
+@pytest.mark.parametrize("style", ["default", *CALLER_STYLES.values()], ids=["default", *CALLER_STYLES.keys()])
+@pytest.mark.parametrize("cls", [Pump, Fan], ids=["pump", "fan"])
+def test_a_redraw_after_show_keeps_the_graph(shown_pixels, cls, style):
+    """Redrawn after ``show`` returned (a window resize, a notebook re-render), the graph keeps its ticks.
+
+    The automatic tick count depends on the tick-label size; read from the caller's
+    settings at the redraw, it dropped the pump's y ticks from six to three.
+    """
+    at_show = shown_under(style, cls, shown_pixels)
+    with plt.style.context(style):
+        assert np.array_equal(pixels(shown_pixels[-1][0]), at_show)

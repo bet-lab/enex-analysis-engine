@@ -15,6 +15,7 @@ except ImportError:
 from .._inputs import as_float64, as_python_float
 from ..enex_functions import cubic_function, quartic_function
 from ..tmhp import calc_util as cu
+from ._catalog_graph import pin_tick_label_sizes
 
 
 @cache
@@ -301,8 +302,10 @@ class Fan:
         """
         if dm is None:
             raise ImportError("dartwork_mpl is required for show_graph(). Install it with: pip install dartwork-mpl")
-        # Drawn in the dartwork-mpl "scientific" style without changing the caller's rcParams.
-        with dm.style.context("scientific"):
+        # The dartwork-mpl "scientific" style on top of the Matplotlib defaults: the caller's
+        # style (a dark theme, a legend position) stays out of the graph, and both contexts
+        # restore the caller's rcParams on exit.
+        with plt.style.context("default"), dm.style.context("scientific"):
             fig, axes = plt.subplots(1, 2, figsize=(15 / 2.54, 5 / 2.54))  # 15 cm x 5 cm
 
             # 그래프 색상 설정
@@ -351,4 +354,5 @@ class Fan:
 
             plt.subplots_adjust(wspace=0.3)
             dm.simple_layout(fig, margin=0.05)  # 5 % of the figure on every side
+            pin_tick_label_sizes(fig)
             plt.show()
