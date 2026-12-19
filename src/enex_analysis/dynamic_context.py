@@ -1888,6 +1888,24 @@ def _electricity_to_exergy(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _among(name: Any, names: Any) -> bool:
+    """Whether ``name`` is one of ``names``; a list, dict or other unhashable value names none."""
+    try:
+        return name in names
+    except TypeError:
+        return False
+
+
+def _names_copy(rule: Any, copies: dict[str, str]) -> bool:
+    """Whether ``rule`` is ``("flow", weight)`` whose weight names one of ``copies`` (:func:`_copied_exergy`).
+
+    Only a string can name a copy; any other weight, used or not, is left as it is.
+    """
+    if not (isinstance(rule, tuple) and len(rule) > 1 and rule[:1] == ("flow",)):
+        return False
+    return isinstance(rule[1], str) and rule[1] in copies
+
+
 def _copied_exergy(columns: _RunColumns) -> dict[str, str]:
     """The run's exergy columns that are copies of an electricity column, mapped to that column.
 
@@ -2980,7 +2998,11 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     ``("flow", flow_col)`` column, whatever its unit, finite flowing pieces
     whose weights ``flow_col · dt`` sum beyond the float range raise
     ``ValueError`` naming the column, the rule and the step (the quotient
-    would be a wrong finite value, 0 for a finite numerator).
+    would be a wrong finite value, 0 for a finite numerator).  These
+    judgements do not depend on NumPy's error settings: under
+    ``np.errstate(... "raise")`` or warnings turned into errors the
+    arithmetic still runs, an infinite flow still gives NaN and an
+    overflow still raises the ``ValueError`` above.
     """
     step = pieces["step [-]"].to_numpy()
     n = len(step)
@@ -3047,33 +3069,37 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         else:
             xf = floats(col, f"by its rule {rule!r}")
             finite = np.logical_and.reduceat(np.isfinite(xf), first)
-            if rule == "sum":
-                vals, how = np.bincount(group, xf), "sum"
-            elif isinstance(rule, tuple) and rule[0] == "flow":
-                q = floats(rule[1], f"as the flow weight of {col!r}")
-                w = q * dt
-                flows = w > 0
-                w = np.where(flows, w, 0.0)  # a zero, negative or missing flow carries no weight
-                num = np.bincount(group, np.multiply(xf, w, out=np.zeros(len(read)), where=flows))
-                den = np.bincount(group, w)
-                vals, how = np.divide(num, den, out=xf[last], where=den > 0), "flow-weighted average"
-                # only the pieces that flow enter the average; a step without flow keeps its last piece
-                finite = np.logical_and.reduceat(~flows | (np.isfinite(xf) & np.isfinite(q)), first) & (den > 0)
-                spread = np.flatnonzero(finite & ~np.isfinite(den))
-                if len(spread):  # a finite numerator over an infinite total weight would give 0
-                    i = spread[0]
-                    raise ValueError(
-                        f"column {col!r} cannot be aggregated by its rule {rule!r} in step {step[starts[rows[i]]]}: "
-                        f"the weights {rule[1]!r} · dt of its finite pieces sum beyond the float range"
-                    )
-            elif rule == "mean":
-                vals, how = xf[first], "time average"
-                differ = np.maximum.reduceat(xf, first) != np.minimum.reduceat(xf, first)
-                if differ.any():
-                    weighted = np.multiply(xf, dt, out=np.zeros(len(read)), where=differ[group])
-                    vals = np.divide(np.bincount(group, weighted), dt_sum, out=vals, where=differ)
-            else:
-                raise ValueError(f"unknown aggregation rule {rule!r} for column {col!r}")
+            # the arithmetic may leave the float range or meet infinite pieces; the checks here judge its
+            # results, so NumPy's error settings (np.errstate, warnings as errors) do not stop it
+            with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+                if rule == "sum":
+                    vals, how = np.bincount(group, xf), "sum"
+                elif isinstance(rule, tuple) and rule[0] == "flow":
+                    q = floats(rule[1], f"as the flow weight of {col!r}")
+                    w = q * dt
+                    flows = w > 0
+                    w = np.where(flows, w, 0.0)  # a zero, negative or missing flow carries no weight
+                    num = np.bincount(group, np.multiply(xf, w, out=np.zeros(len(read)), where=flows))
+                    den = np.bincount(group, w)
+                    # only the pieces that flow enter the average; a step without flow keeps its last piece
+                    finite = np.logical_and.reduceat(~flows | (np.isfinite(xf) & np.isfinite(q)), first) & (den > 0)
+                    spread = np.flatnonzero(finite & ~np.isfinite(den))
+                    if len(spread):  # a finite numerator over an infinite total weight would give 0
+                        i = spread[0]
+                        raise ValueError(
+                            f"column {col!r} cannot be aggregated by its rule {rule!r} in step "
+                            f"{step[starts[rows[i]]]}: the weights {rule[1]!r} · dt of its finite pieces sum "
+                            "beyond the float range"
+                        )
+                    vals, how = np.divide(num, den, out=xf[last], where=den > 0), "flow-weighted average"
+                elif rule == "mean":
+                    vals, how = xf[first], "time average"
+                    differ = np.maximum.reduceat(xf, first) != np.minimum.reduceat(xf, first)
+                    if differ.any():
+                        weighted = np.multiply(xf, dt, out=np.zeros(len(read)), where=differ[group])
+                        vals = np.divide(np.bincount(group, weighted), dt_sum, out=vals, where=differ)
+                else:
+                    raise ValueError(f"unknown aggregation rule {rule!r} for column {col!r}")
             if _is_power_column(col):
                 overflow = np.flatnonzero(finite & ~np.isfinite(vals))
                 if len(overflow):
@@ -3463,7 +3489,7 @@ class StorageTankModel:
                     )
                 setter[col] = name
                 weight = rule[1] if isinstance(rule, tuple) and rule[:1] == ("flow",) else None
-                if reported is not None and col in reported and weight is not None and weight not in reported:
+                if reported is not None and col in reported and weight is not None and not _among(weight, reported):
                     raise ValueError(
                         f"subsystem {name!r} weights its column {col!r} by the column {weight!r}, "
                         "which no device reported in this run"
@@ -3471,11 +3497,7 @@ class StorageTankModel:
             rules.update(sub_rules)
         rules.update(dict.fromkeys(copies, "last"))  # not read: _steps copies the aggregated electricity
         # a copy holds its electricity's values: a weight naming the copy reads the electricity column, once
-        return {
-            col: ("flow", copies[rule[1]]) if isinstance(rule, tuple) and rule[:1] == ("flow",) and rule[1] in copies
-            else rule
-            for col, rule in rules.items()
-        }
+        return {col: ("flow", copies[rule[1]]) if _names_copy(rule, copies) else rule for col, rule in rules.items()}
 
     def _electricity_exergy(self, df: pd.DataFrame, columns: _RunColumns) -> pd.DataFrame:
         """:func:`_electricity_to_exergy` with ownership of the columns it creates.

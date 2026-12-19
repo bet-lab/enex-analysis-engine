@@ -230,7 +230,7 @@ class _ReadOnce:
         return self.value
 
 
-@pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_an_overflow_is_judged_on_the_values_the_average_read():
     """1e306 W and 5e305 W over 300 s each average to inf.  The check of the finished rows read the first value
     again, took the error for a missing value and published the inf."""
@@ -275,7 +275,7 @@ def test_a_flow_that_weights_several_columns_is_read_once():
 
 
 @pytest.mark.parametrize("idle", [0.0, -1.0, math.nan], ids=["zero", "negative", "nan"])
-@pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_a_piece_without_flow_does_not_hide_an_overflow(idle):
     """1e306 W at a flow of 2 m³/s over 300 s overflows; the NaN of the second piece, which does not flow and
     does not enter the average, made the check pass and the row and the CSV hold inf."""
@@ -305,7 +305,7 @@ def test_flow_weights_that_sum_beyond_the_float_range_are_refused(name):
     ],
     ids=["no-flow-keeps-the-last-piece", "no-flow-keeps-a-missing-last-piece", "infinite-flow"],
 )
-@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, flows, expected):
     """A step without flow keeps its last piece, also a missing one; an infinite flow is a piece that is not
     finite, not an overflow."""
@@ -313,6 +313,42 @@ def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, f
     device = _Column("meter [W]", [*values, 3.0, 3.0], ("flow", "q [m3/s]"), weights)
     df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
     assert float(df["meter [W]"].iloc[0]) == pytest.approx(expected, nan_ok=True)
+
+
+@pytest.mark.parametrize(
+    "values, rule, weights, outcome",
+    [
+        ([10.0, 20.0], ("flow", "q [m3/s]"), [math.inf, 1.0], math.nan),
+        ([1.0, 1.0], ("flow", "q [m3/s]"), [4e305, 4e305], "the weights 'q [m3/s]' · dt of its finite pieces sum"),
+        ([1.0, 1.0], ("flow", "q [m3/s]"), [1e306, 1.0], "the weights 'q [m3/s]' · dt of its finite pieces sum"),
+        ([1e306, 5e305], "mean", [1.0, 1.0], "is inf in step 0: the time average of its finite pieces exceeds"),
+    ],
+    ids=["infinite-flow", "weights-and-numerator-overflow", "one-weight-overflows", "time-average-overflows"],
+)
+def test_numpy_error_settings_do_not_change_the_aggregation(values, rule, weights, outcome):
+    """Under ``np.errstate(... "raise")`` an infinite flow stopped the run with ``FloatingPointError`` instead
+    of giving NaN, and so did the division or product before the check that names the column."""
+    device = _Column("meter [W]", [*values, 3.0, 3.0], rule, {"q [m3/s]": [*weights, 1.0, 1.0]})
+    model = _boiler(subsystems={"meter": device})
+    with np.errstate(over="raise", invalid="raise", divide="raise"):
+        if isinstance(outcome, str):
+            with pytest.raises(ValueError, match=re.escape(outcome)):
+                model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+        else:
+            df = model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+            assert math.isnan(float(df["meter [W]"].iloc[0]))
+
+
+@pytest.mark.parametrize("weight", [["q"], {}], ids=["list", "dict"])
+def test_a_weight_that_names_no_column_is_refused_only_where_it_is_used(weight):
+    """A rule for a column the lamp does not report is not used, whatever its weight; preparing the rules hashed
+    the weight and stopped the run with ``TypeError``.  Used, the weight is named in a ``ValueError``."""
+    lamp = _Lamp([1.0, 1.0, 2.0], {"unused": ("flow", weight)}, [10, 20, 30])
+    df = _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert df["reading [-]"].tolist() == [15.0, 30]
+    lamp = _Lamp([1.0, 1.0, 2.0], {"reading [-]": ("flow", weight)}, [10, 20, 30])
+    with pytest.raises(ValueError, match=re.escape(f"by the column {weight!r}, which no device reported")):
+        _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
 
 
 class _Lamp:
