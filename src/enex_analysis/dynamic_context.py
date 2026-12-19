@@ -81,7 +81,7 @@ import pandas as pd
 from scipy.optimize import brentq
 from tqdm import tqdm
 
-from .solar_site import BeamLog, MissingSolarClockError, SolarClock
+from .solar_site import BeamLog, MissingSolarClockError, Site, SolarClock, local_midnight
 from .tmhp import calc_util as cu
 from .tmhp._stc_scenarios import (
     SINK_LIMIT_TOL_K,
@@ -3733,8 +3733,25 @@ class StorageTankModel:
         if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
             raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
         check_hour_windows("on_schedule", self._source_windows())
+        self._check_start_time()
         self._validate_parameters()
         self._subsystems = self._build_subsystems()
+
+    def _check_start_time(self) -> None:
+        """A given ``start_time`` must be local standard midnight, with or without a device that needs the sun.
+
+        The rule holds for every model that takes ``start_time``
+        (:func:`~enex_analysis.solar_site.local_midnight`), so the value has one
+        meaning everywhere: read at the ``utc_offset_h`` of ``site`` when the
+        model has a :class:`~enex_analysis.solar_site.Site`, else as a naive
+        local standard time.  ``None`` is not checked here; a device that needs
+        the sun reports it missing (:meth:`_solar_clock`).
+        """
+        start_time = getattr(self, "start_time", None)
+        if start_time is None:
+            return
+        site = getattr(self, "site", None)
+        local_midnight(start_time, site.utc_offset_h if isinstance(site, Site) else None)
 
     def _number_fields(self) -> dict[str, str]:
         """``{attribute: name in messages}`` of the model's numbers checked and stored as floats.

@@ -122,14 +122,16 @@ class Site:
         object.__setattr__(self, "utc_offset_h", _site_number("utc_offset_h", self.utc_offset_h, -14.0, 14.0))
 
 
-def local_midnight(start_time: Any, utc_offset_h: float, name: str = "start_time") -> pd.Timestamp:
+def local_midnight(start_time: Any, utc_offset_h: float | None, name: str = "start_time") -> pd.Timestamp:
     """``start_time`` as a naive local standard time at ``utc_offset_h``, checked to be midnight.
 
     A naive ``start_time`` is local standard time already; a timezone-aware
     one is converted to UTC and shifted by ``utc_offset_h``, as TMHP reads it
     for the day of year (``tmhp.weather.start_day_of_year``), so the time
     zone's daylight saving does not move it: 00:00 CEST is 23:00 local
-    standard time at ``utc_offset_h = 1``.
+    standard time at ``utc_offset_h = 1``.  ``utc_offset_h = None`` (a model
+    given ``start_time`` without ``site``) checks a naive value and rejects an
+    aware one, whose local standard time needs the site's offset.
 
     Why midnight: every schedule of a model counts the hour of day from
     simulation second 0 (``t % 86400``) while the sun is placed from
@@ -139,8 +141,9 @@ def local_midnight(start_time: Any, utc_offset_h: float, name: str = "start_time
     ------
     ValueError
         If ``start_time`` is not a calendar time :class:`pandas.Timestamp`
-        can read, or its local standard time of day is not exactly 00:00:00
-        (the message names ``name`` and shows the value and its local time).
+        can read, is timezone-aware while ``utc_offset_h`` is ``None``, or its
+        local standard time of day is not exactly 00:00:00 (the message names
+        ``name`` and shows the value and its local time).
     """
     if isinstance(start_time, (bool, int, float)):
         raise ValueError(f"{name} must be a calendar time (e.g. '2026-06-01 00:00'), got {start_time!r}")
@@ -148,13 +151,20 @@ def local_midnight(start_time: Any, utc_offset_h: float, name: str = "start_time
         ts = pd.Timestamp(start_time)
         if ts is pd.NaT:
             raise ValueError("not a time")
-        if ts.tzinfo is not None:
+        aware = ts.tzinfo is not None
+        if aware and utc_offset_h is not None:
             ts = ts.tz_convert("UTC").tz_localize(None) + pd.Timedelta(hours=utc_offset_h)
     except (TypeError, ValueError, OverflowError) as err:
         raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {start_time!r}") from err
-    if ts != ts.normalize():
+    if aware and utc_offset_h is None:
         raise ValueError(
-            f"{name} must be local standard midnight (00:00:00 at utc_offset_h = {utc_offset_h:g} h), got "
+            f"{name} = {start_time!r} carries a time zone, and its local standard time is read at the site's "
+            "utc_offset_h: give the model site= as well, or pass a naive local standard time"
+        )
+    if ts != ts.normalize():
+        at = "local standard time" if utc_offset_h is None else f"at utc_offset_h = {utc_offset_h:g} h"
+        raise ValueError(
+            f"{name} must be local standard midnight (00:00:00 {at}), got "
             f"{start_time!r}, which is {ts.time().isoformat()} local standard time: every schedule (service-water "
             "draws, heat-source and collector operating windows) counts the hour of day from simulation second 0 "
             "as local midnight, while the sun is placed from start_time; start the run at midnight and shift the "

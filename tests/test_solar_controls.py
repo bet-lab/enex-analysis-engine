@@ -13,7 +13,16 @@ import numpy as np
 import pandas as pd
 import pytest
 from scipy.optimize import brentq
-from tank_checks import MIDNIGHT, NOON_SUN_SITE_ARGS, RHO_C, flow, iso9806_outlet_K, noon_sun_clock, solar_clock
+from tank_checks import (
+    MIDNIGHT,
+    NOON_SUN_SITE_ARGS,
+    RHO_C,
+    SITE_ARGS,
+    flow,
+    iso9806_outlet_K,
+    noon_sun_clock,
+    solar_clock,
+)
 from test_tank_solar_pv import BASE, DAY, assert_closed, collector_energy_residual, daylight
 
 from enex_analysis import dynamic_context as dc
@@ -219,6 +228,51 @@ def test_daylight_saving_time_does_not_move_local_standard_midnight():
     )
     naive = EB_STC_tank(stc=SolarThermalCollector(), **kw, start_time="2026-06-21 00:00")
     pd.testing.assert_frame_equal(morning(aware), morning(naive), check_exact=True)
+
+
+MODELS_WITHOUT_A_SOLAR_DEVICE = {
+    "electric": lambda kw: ElectricBoiler(**(NO_CLOCK | kw)),
+    "gas": lambda kw: GasBoilerTank(**kw),
+    "solar-gas-without-collector": lambda kw: SolarAssistedGasBoiler(dV_mix_w_out_max=1e-4, **kw),
+}
+
+
+@pytest.mark.parametrize("make", list(MODELS_WITHOUT_A_SOLAR_DEVICE.values()), ids=list(MODELS_WITHOUT_A_SOLAR_DEVICE))
+@pytest.mark.parametrize(
+    "clock, local",
+    [
+        ({"start_time": "2026-06-21 12:00"}, "12:00:00"),
+        ({"site": Site(*SITE_ARGS), "start_time": "2026-06-21 00:00:01"}, "00:00:01"),
+        ({"site": Site(*SITE_ARGS), "start_time": pd.Timestamp("2026-06-21 00:00", tz="UTC")}, "09:00:00"),
+    ],
+    ids=["naive-without-site", "naive-with-site", "aware-with-site"],
+)
+def test_a_model_without_a_solar_device_checks_a_given_start_time_too(make, clock, local):
+    """start_time has one meaning in every model: one given to a model that needs no sun must still be midnight."""
+    with pytest.raises(ValueError, match="start_time must be local standard midnight") as raised:
+        make(clock)
+    assert f"which is {local} local standard time" in str(raised.value)
+
+
+@pytest.mark.parametrize("make", list(MODELS_WITHOUT_A_SOLAR_DEVICE.values()), ids=list(MODELS_WITHOUT_A_SOLAR_DEVICE))
+def test_a_model_without_a_solar_device_accepts_midnight_or_no_start_time(make):
+    make({})
+    make({"start_time": MIDNIGHT})
+    make({"site": Site(*SITE_ARGS), "start_time": pd.Timestamp("2026-06-20 15:00", tz="UTC")})
+
+
+def test_an_aware_start_time_without_a_site_cannot_be_read_in_local_standard_time():
+    """Without site there is no utc_offset_h to read an aware start time in: it is rejected, a naive one is not."""
+    with pytest.raises(ValueError, match="start_time = .* carries a time zone.*give the model site="):
+        ElectricBoiler(**NO_CLOCK, start_time=pd.Timestamp("2026-06-21 00:00", tz="UTC"))
+
+
+def test_a_start_time_changed_after_construction_is_checked_at_the_next_run_without_a_collector():
+    model = ElectricBoiler(**NO_CLOCK)
+    model.analyze_dynamic(HOUR, HOUR, 40.0, [], [20.0])
+    model.start_time = "2026-06-21 06:00"
+    with pytest.raises(ValueError, match="start_time must be local standard midnight"):
+        model.analyze_dynamic(HOUR, HOUR, 40.0, [], [20.0])
 
 
 def test_a_start_time_changed_after_construction_is_checked_at_the_next_run():
