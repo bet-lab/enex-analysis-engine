@@ -13,7 +13,7 @@ makeup modes and exergy conventions.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -26,10 +26,8 @@ from .dynamic_context import (
     celsius_K,
     real_number,
 )
+from .solar_site import Site
 from .tmhp import calc_util as cu
-
-if TYPE_CHECKING:
-    from .solar_site import Site
 
 
 class ElectricBoiler(StorageTankModel):

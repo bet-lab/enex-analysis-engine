@@ -25,7 +25,7 @@ Exergy topology
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -42,12 +42,10 @@ from .dynamic_context import (
     make_solar_subsystem,
     real_number,
 )
+from .solar_site import Site
 from .tmhp import calc_util as cu
 from .tmhp.constants import ex_eff_NG
 from .tmhp.heat_transfer import calc_simple_tank_UA
-
-if TYPE_CHECKING:
-    from .solar_site import Site
 
 
 class GasBoilerTank(StorageTankModel):

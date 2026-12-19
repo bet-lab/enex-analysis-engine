@@ -16,14 +16,12 @@ signature.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pandas as pd
 
 from .gas_boiler_tank import GasBoilerTank
-
-if TYPE_CHECKING:
-    from .solar_site import Site
+from .solar_site import Site
 
 
 class SolarAssistedGasBoiler(GasBoilerTank):
