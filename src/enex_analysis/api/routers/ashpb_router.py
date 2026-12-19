@@ -820,8 +820,8 @@ def generate_cycle_diagram(req: CycleDiagramRequest):
     dm.style.use("scientific")
     plt.rcParams["lines.linewidth"] = 0.5
 
-    FIG_W = dm.cm2in(16.0)
-    FIG_H = dm.cm2in(6.0)
+    FIG_W = 16.0 / 2.54  # 16 cm
+    FIG_H = 6.0 / 2.54  # 6 cm
     fig, axes = plt.subplots(1, 2, figsize=(FIG_W, FIG_H))
     fig.subplots_adjust(wspace=0.3)
 

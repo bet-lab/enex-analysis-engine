@@ -15,6 +15,7 @@ except ImportError:
 from .._inputs import as_float64, as_python_float
 from ..enex_functions import cubic_function, quartic_function
 from ..tmhp import calc_util as cu
+from ._catalog_graph import pin_tick_label_sizes
 
 
 @cache
@@ -288,9 +289,11 @@ class Fan:
         return sorted(q for q in points if 0.0 <= q <= q_max)
 
     def show_graph(self):
-        """Plot flow-rate vs pressure and efficiency curves for all fans.
+        """Plot flow-rate vs pressure and efficiency curves of the catalog fans.
 
-        Raw datapoints are shown as dots; cubic curve fits as lines.
+        Raw datapoints are shown as dots; cubic curve fits as lines.  Each panel
+        shows the fans that tabulate its quantity; a fan given only as a power
+        curve (``fan3``) has neither and appears in neither panel.
 
         Raises
         ------
@@ -299,55 +302,57 @@ class Fan:
         """
         if dm is None:
             raise ImportError("dartwork_mpl is required for show_graph(). Install it with: pip install dartwork-mpl")
-        fig, axes = plt.subplots(1, 2, figsize=(dm.cm2in(15), dm.cm2in(5)))
+        # The dartwork-mpl "scientific" style on top of the Matplotlib defaults: the caller's
+        # style (a dark theme, a legend position) stays out of the graph, and both contexts
+        # restore the caller's rcParams on exit.
+        with plt.style.context("default"), dm.style.context("scientific"):
+            fig, axes = plt.subplots(1, 2, figsize=(15 / 2.54, 5 / 2.54))  # 15 cm x 5 cm
 
-        # 그래프 색상 설정
-        scatter_colors = ["dm.red3", "dm.blue3", "dm.green3", "dm.orange3"]
-        plot_colors = ["dm.red6", "dm.blue6", "dm.green6", "dm.orange6"]
+            # 그래프 색상 설정
+            scatter_colors = ["oc.red3", "oc.blue3", "oc.green3", "oc.orange3"]
+            plot_colors = ["oc.red6", "oc.blue6", "oc.green6", "oc.orange6"]
 
-        data_pairs = [
-            ("pressure", "Pressure [Pa]", "Flow Rate vs Pressure"),
-            ("efficiency", "Efficiency [-]", "Flow Rate vs Efficiency"),
-        ]
+            data_pairs = [
+                ("pressure", "Pressure [Pa]", "Flow Rate vs Pressure"),
+                ("efficiency", "Efficiency [-]", "Flow Rate vs Efficiency"),
+            ]
 
-        for ax, (key, ylabel, title) in zip(axes, data_pairs, strict=False):
-            print(f"\n{'=' * 10} {title} {'=' * 10}")
-            for i, fan in enumerate(self.fan_list):
-                # 원본 데이터 (dot 형태)
-                ax.scatter(
-                    fan["flow rate"],
-                    fan[key],
-                    label=f"Fan {i + 1} Data",
-                    color=scatter_colors[i],
-                    s=2,
-                )
+            for ax, (key, ylabel, title) in zip(axes, data_pairs, strict=False):
+                print(f"\n{'=' * 10} {title} {'=' * 10}")
+                for i, fan in enumerate(self.fan_list):
+                    if key not in fan:
+                        continue
+                    # 원본 데이터 (dot 형태)
+                    ax.scatter(
+                        fan["flow rate"],
+                        fan[key],
+                        label=f"Fan {i + 1} Data",
+                        color=scatter_colors[i],
+                        s=2,
+                    )
 
-                # 곡선 피팅 수행
-                coeffs, _ = curve_fit(cubic_function, fan["flow rate"], fan[key])
-                flow_range = np.linspace(min(fan["flow rate"]), max(fan["flow rate"]), 100)
-                fitted_values = cubic_function(flow_range, *coeffs)
+                    # 곡선 피팅 수행
+                    coeffs, _ = curve_fit(cubic_function, fan["flow rate"], fan[key])
+                    flow_range = np.linspace(min(fan["flow rate"]), max(fan["flow rate"]), 100)
+                    fitted_values = cubic_function(flow_range, *coeffs)
 
-                # 피팅된 곡선 (line 형태)
-                ax.plot(
-                    flow_range,
-                    fitted_values,
-                    label=f"Fan {i + 1} Fit",
-                    color=plot_colors[i],
-                    linestyle="-",
-                )
-                a, b, c, d = coeffs
-                print(f"fan {i + 1}: {a:.4f}x³ + {b:.4f}x² + {c:.4f}x + {d:.4f}")
+                    # 피팅된 곡선 (line 형태)
+                    ax.plot(
+                        flow_range,
+                        fitted_values,
+                        label=f"Fan {i + 1} Fit",
+                        color=plot_colors[i],
+                        linestyle="-",
+                    )
+                    a, b, c, d = coeffs
+                    print(f"fan {i + 1}: {a:.4f}x³ + {b:.4f}x² + {c:.4f}x + {d:.4f}")
 
-            ax.set_xlabel("Flow Rate [m$^3$/s]", fontsize=dm.fs(0.5))
-            ax.set_ylabel(ylabel, fontsize=dm.fs(0.5))
-            ax.set_title(title, fontsize=dm.fs(0.5))
-            ax.legend()
+                ax.set_xlabel("Flow Rate [m$^3$/s]", fontsize=dm.fs(0.5))
+                ax.set_ylabel(ylabel, fontsize=dm.fs(0.5))
+                ax.set_title(title, fontsize=dm.fs(0.5))
+                ax.legend()
 
-        plt.subplots_adjust(wspace=0.3)
-        dm.simple_layout(
-            fig,
-            margins=(0.05, 0.05, 0.05, 0.05),
-            bbox=(0, 1, 0, 1),
-            verbose=False,
-        )
-        dm.save_and_show(fig)
+            plt.subplots_adjust(wspace=0.3)
+            dm.simple_layout(fig, margin=0.05)  # 5 % of the figure on every side
+            pin_tick_label_sizes(fig)
+            plt.show()
