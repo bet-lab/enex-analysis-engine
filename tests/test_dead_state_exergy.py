@@ -15,6 +15,7 @@ platform rounds anything upstream.
 
 from __future__ import annotations
 
+import math
 from fractions import Fraction
 
 import numpy as np
@@ -51,6 +52,28 @@ def assert_heat_exergy(X, Q, T, T0) -> None:
     assert worst <= REL
 
 
+# ------------------------------------------------------------------ the function itself
+
+
+@pytest.mark.parametrize("T0", [20, np.uint8(20), 20.0], ids=["int", "uint8", "float"])
+def test_integer_temperatures_are_promoted_before_the_offset(T0):
+    """Unsigned temperatures 10 °C below and above a dead state of 20 °C: the offsets are -10 K and +10 K,
+    not 246 K (the uint8 difference wrapping around), and a Series keeps its index."""
+    T = pd.Series(np.array([10, 30], dtype=np.uint8), index=[7, 8])
+    X = dc.heat_exergy(100.0, T, T0)
+    assert list(X.index) == [7, 8]
+    assert_heat_exergy(X, [100.0, 100.0], [10.0, 30.0], [20.0, 20.0])
+    assert X.iloc[0] < 0 < X.iloc[1]
+
+
+@pytest.mark.parametrize("Q, T", [(-45.6, 10.0), (45.6, 10.0), (-45.6, 30.0), (45.6, 30.0)], ids=repr)
+def test_the_sign_is_that_of_the_heat_times_the_offset(Q, T):
+    """A tank colder than its surroundings at 20 °C gains heat (a negative loss) and its loss exergy is positive."""
+    X = dc.heat_exergy(Q, T, 20.0)
+    assert np.sign(X) == np.sign(Q * (T - 20.0))
+    assert_heat_exergy([X], [Q], [T], [20.0])
+
+
 # ------------------------------------------------------------ gas boiler (tankless)
 
 
@@ -62,6 +85,12 @@ def test_gas_boiler_exhaust_exergy(T0, T_exh):
     r = GasBoiler(T_exh=T_exh).analyze_steady(T0, 10000.0)
     assert r["Q_exh [W]"] > 0
     assert_heat_exergy([r["X_exh [W]"]], [r["Q_exh [W]"]], [T_exh], [T0])
+
+
+def test_gas_boiler_exhaust_beyond_the_float_range_is_infinite_like_its_fuel():
+    """A heat target whose fuel exceeds the float range: fuel, exhaust heat and exhaust exergy are all infinite."""
+    r = GasBoiler().analyze_steady(20.0, 1.7e308)
+    assert all(math.isinf(r[k]) and r[k] > 0 for k in ("E_NG [W]", "Q_exh [W]", "X_exh [W]"))
 
 
 # ------------------------------------------------------------- gas boiler with tank

@@ -1578,16 +1578,18 @@ def heat_exergy(Q: Any, T_C: Any, T0_C: Any) -> Any:
     """Exergy of the heat ``Q`` [W] at ``T_C`` for the dead state ``T0_C`` [°C]: ``Q (T - T0)/T_K`` [W].
 
     The offset from the dead state is the difference of the two Celsius values
-    (one rounding), divided by the kelvin value of ``T_C``.  The equal form
-    ``Q (1 - T0_K/T_K)`` from the two rounded kelvin values cancels the
-    leading digits where ``T`` is near ``T0``: at ``T0 = 20`` °C an offset of
-    1.4e-14 K gave 0 and 1e-9 K a coefficient 1.85e-5 too small (relative), at
-    ``T0 = 1e20`` °C an offset of 16,384 K was 32 % off, and in ordinary
-    runs the coefficient was off by up to 9.4e-13 (water 0.05 K from the dead
-    state).  Here the result is within about four roundings of the exact
-    value, and its sign is that of ``T - T0``.
+    in floating point (one rounding; integer temperatures are promoted first,
+    so an unsigned array does not wrap), divided by the kelvin value of
+    ``T_C``.  The equal form ``Q (1 - T0_K/T_K)`` from the two rounded kelvin
+    values cancels the leading digits where ``T`` is near ``T0``: at
+    ``T0 = 20`` °C an offset of 1.4e-14 K gave 0 and 1e-9 K a coefficient
+    1.85e-5 too small (relative), at ``T0 = 1e20`` °C an offset of 16,384 K
+    was 32 % off, and in ordinary runs the coefficient was off by up to
+    9.4e-13 (water 0.05 K from the dead state).  Here the result is within
+    about four roundings of the exact value, and its sign is that of
+    ``Q (T - T0)``.  A pandas Series argument keeps its index.
     """
-    return Q * ((T_C - T0_C) / cu.C2K(T_C))
+    return Q * (np.subtract(T_C, T0_C, dtype=float) / cu.C2K(T_C))
 
 
 def specific_exergy(T_K: Any, T0_K: Any) -> Any:
