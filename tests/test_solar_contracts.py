@@ -1900,21 +1900,33 @@ def test_a_zone_name_in_a_start_time_string_is_a_named_value_error_whatever_the_
     assert by_host["UTC"] == by_host["Asia/Seoul"]
 
 
+#: Hosts whose zone shares a name with a UTC designator (UTC; GMT, which is GMT+1 in a London summer) and one that does not.
+HOST_ZONES = ["UTC", "Europe/London", "Asia/Seoul"]
+
+
+@pytest.mark.parametrize("host", HOST_ZONES)
 @pytest.mark.parametrize(
     "start_time",
     [
         "2026-06-21 03:00Z",
+        "2026-06-21T03:00:00,0Z",
         "2026-06-21 03:00 UTC",
+        "2026-06-21 03:00 GMT",
         "2026-06-21T00:00:00-03:00",
         datetime.datetime(2026, 6, 21, 3, tzinfo=ZoneInfo("UTC")),
         datetime.datetime(2026, 6, 21, tzinfo=ZoneInfo("America/Sao_Paulo")),
         pd.Timestamp("2026-06-21 12:00", tz="Asia/Seoul"),
     ],
-    ids=["Z", "UTC", "offset", "ZoneInfo-UTC", "ZoneInfo-Sao-Paulo", "Timestamp-Seoul"],
+    ids=["Z", "Z-comma", "UTC", "GMT", "offset", "ZoneInfo-UTC", "ZoneInfo-Sao-Paulo", "Timestamp-Seoul"],
 )
-def test_a_start_time_with_a_fixed_offset_or_an_aware_zone_still_gives_the_naive_local_run(start_time):
-    """``Z``, ``UTC``, a numeric offset and an aware value at the instant of 00:00 UTC−3 run the naive frame."""
-    with warnings.catch_warnings():
+def test_a_start_time_with_a_fixed_offset_or_an_aware_zone_still_gives_the_naive_local_run(start_time, host):
+    """``Z``, ``UTC``, a numeric offset and an aware value at the instant of 00:00 UTC−3 run the naive frame.
+
+    On every host: dateutil gives the host's zone to a name the host's zone
+    has, so ``UTC`` and a ``Z`` it parses were the host's zone on a UTC host
+    and ``GMT`` was BST (GMT+1) in a London summer.
+    """
+    with host_time_zone(host), warnings.catch_warnings():
         warnings.simplefilter("error")
         aware = one_sunny_minute(solar_model("EB_STC_tank", start_time))
     pd.testing.assert_frame_equal(
@@ -1941,4 +1953,24 @@ def test_a_start_time_string_is_read_to_the_nanosecond_and_finer_digits_must_be_
     with pytest.raises(ValueError, match=re.escape(f"start_time = {finer!r} gives seconds finer than one nanosecond")):
         local_midnight(finer, 9.0)
     assert local_midnight(f"2026-06-21T00:00:00{separator}000000000000", 9.0) == pd.Timestamp("2026-06-21")
-    assert local_midnight(f"2026-06-20T15:00:00{separator}000000000000Z", 9.0) == pd.Timestamp("2026-06-21")
+    for host in HOST_ZONES:
+        with host_time_zone(host):
+            assert local_midnight(f"2026-06-20T15:00:00{separator}000000000000Z", 9.0) == pd.Timestamp("2026-06-21")
+
+
+@pytest.mark.parametrize("host", HOST_ZONES)
+@pytest.mark.parametrize("text", ["2026-06-21 03:00 UTC+03:00", "2026-06-21 00:00 GMT-3", "2026-06-21 00:00 KST+9"])
+def test_a_zone_name_followed_by_an_offset_is_a_named_value_error(text, host):
+    """pandas reads the offset after a name with the POSIX sign (``UTC+03:00`` is UTC−3), so the form is rejected."""
+    from enex_analysis.solar_site import local_midnight
+
+    assert pd.Timestamp("2026-06-21 03:00 UTC+03:00").utcoffset() == datetime.timedelta(hours=-3)
+    with host_time_zone(host):
+        with pytest.raises(
+            ValueError, match=re.escape(f"start_time = {text!r} gives its time zone as a name with an offset")
+        ):
+            local_midnight(text, -3.0)
+        with pytest.raises(
+            ValueError, match=re.escape(f"start_time = {text!r} gives its time zone as a name with an offset")
+        ):
+            solar_model("EB_STC_tank", text)

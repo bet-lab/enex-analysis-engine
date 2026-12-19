@@ -18,8 +18,10 @@ two required inputs:
     :class:`numpy.datetime64`; a timezone-aware value is converted to
     ``utc_offset_h``, as TMHP reads it for the day of year.  A ``datetime64``
     of any unit is read exactly, a string gives a time zone only as ``Z``,
-    ``UTC`` or a numeric offset (not as a name such as ``KST``), and the
-    resolution is one nanosecond (:func:`calendar_time`).  It must be local
+    ``UTC`` (or ``GMT``) or a numeric offset, read the same on every
+    computer (not as a name such as ``KST``, nor as a name with an offset
+    such as ``UTC+03:00``), and the resolution is one nanosecond
+    (:func:`calendar_time`).  It must be local
     standard midnight: 00:00:00 exactly at ``utc_offset_h`` (``ValueError``
     otherwise).
 
@@ -160,6 +162,12 @@ _PANDAS_UNIT: dict[str, str] = {
 #: The seconds fraction of a date-time string (pandas keeps nine digits and drops the rest).
 _SECONDS_FRACTION = re.compile(r"\d:\d{2}[.,](\d+)")
 
+#: A string ending in a UTC designator: ``Z`` after a digit, or the word ``UTC`` or ``GMT``.
+_UTC_DESIGNATOR = re.compile(r"(?:(?<=\d)[Zz]|(?<![A-Za-z])(?:UTC|GMT))\s*$")
+
+#: A zone name followed by an offset after the time of day (``03:00 UTC+03:00``), read with the POSIX sign.
+_NAME_WITH_OFFSET = re.compile(r"\d:\d{2}.*?(?<![A-Za-z])[A-Za-z]{2,}\s*[+-]\d")
+
 
 def _exact_datetime64(value: np.datetime64, name: str) -> np.datetime64:
     """``value`` in a unit pandas holds, converted exactly (a unit multiplier such as ``15m`` resolved first).
@@ -205,9 +213,14 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
     ``FutureWarning``) and reads some (``'KST'``) in the host's local time
     zone, so the same text would mean different instants on different
     computers; a parse that warns, or gives the host's local zone, is
-    rejected.  pandas keeps nine digits of the seconds fraction and drops
-    the rest: a nonzero digit beyond the ninth is rejected as finer than the
-    clock's resolution.
+    rejected.  dateutil gives the host's zone to any name the host's zone
+    has, ``UTC`` and ``Z`` on a host set to UTC and ``GMT`` on one set to
+    Europe/London (where it is GMT+1 in summer); a string ending in such a
+    UTC designator is therefore read as UTC on every host.  A name followed
+    by an offset (``UTC+03:00``) is rejected: dateutil reads the offset with
+    the POSIX sign, as UTC−3.  pandas keeps nine digits of the seconds
+    fraction and drops the rest: a nonzero digit beyond the ninth is
+    rejected as finer than the clock's resolution.
 
     Raises
     ------
@@ -215,6 +228,11 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
         For such a string or one pandas cannot read (the message names
         ``name`` and shows the value).
     """
+    if _NAME_WITH_OFFSET.search(text):
+        raise ValueError(
+            f"{name} = {text!r} gives its time zone as a name with an offset, which pandas reads with the POSIX "
+            "sign ('UTC+03:00' as UTC-3); write the time zone as an ISO 8601 offset such as '+09:00'"
+        )
     fraction = _SECONDS_FRACTION.search(text)
     if fraction is not None and fraction.group(1)[9:].strip("0"):
         raise ValueError(f"{name} = {text!r} gives seconds finer than one nanosecond, the clock's resolution")
@@ -226,6 +244,9 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
             raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {text!r}") from err
     zone = type(ts.tzinfo)
     host_zone = zone.__name__ == "tzlocal" and zone.__module__.startswith("dateutil")  # pandas' host-local zone
+    if host_zone and _UTC_DESIGNATOR.search(text):
+        # The text names UTC; only a host whose zone shares the name read it (and warned) as the host's zone.
+        return ts.tz_localize(None).tz_localize("UTC")
     if caught or host_zone:
         reason = str(caught[0].message).split(". ")[0] if caught else "read in this computer's local time zone"
         raise ValueError(
