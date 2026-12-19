@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.tdma - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/tdma.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=44020203" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/tdma.html"/>
+  <meta property="og:title" content="enex_analysis.tdma"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../../api/index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../api/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../api/core.html">Core &amp; Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">Module code</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.tdma</strong>
+        <meta itemprop="position" content="3" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue" role="main">
+          <h1>Source code for enex_analysis.tdma</h1><div class="highlight"><pre>
+<span></span><span data-line="1"><span class="sd">&quot;&quot;&quot;Tri-diagonal solvers for strictly row diagonally dominant systems.</span>
+</span><span data-line="2">
+</span><span data-line="3"><span class="sd">Provides ``TDMA`` (Thomas algorithm), ``solve_tridiagonal_with_entry``</span>
+</span><span data-line="4"><span class="sd">(Thomas plus one extra coefficient anywhere, by Sherman–Morrison) and</span>
+</span><span data-line="5"><span class="sd">``_add_loop_advection_terms`` (the closed-loop coefficients of</span>
+</span><span data-line="6"><span class="sd">``StratifiedTankTDMA``).</span>
+</span><span data-line="7">
+</span><span data-line="8"><span class="sd">Off-diagonal conventions. ``a`` (lower) and ``c`` (upper) of an N×N matrix with</span>
+</span><span data-line="9"><span class="sd">main diagonal ``b`` are either compact, ``len(a) == len(c) == N - 1`` with</span>
+</span><span data-line="10"><span class="sd">``A[i + 1, i] = a[i]`` and ``A[i, i + 1] = c[i]``, or padded,</span>
+</span><span data-line="11"><span class="sd">``len(a) == len(c) == N`` with ``A[i, i - 1] = a[i]`` and ``A[i, i + 1] = c[i]``.</span>
+</span><span data-line="12"><span class="sd">Anything else raises ``ValueError``. The pads ``a[0]`` and ``c[N - 1]`` pass the</span>
+</span><span data-line="13"><span class="sd">type and exact-conversion checks below like every coefficient; only their</span>
+</span><span data-line="14"><span class="sd">finiteness and value are then ignored (a NaN pad is fine, a string pad is not).</span>
+</span><span data-line="15">
+</span><span data-line="16"><span class="sd">Inputs. Every coefficient must be real and convert to binary64 exactly: complex</span>
+</span><span data-line="17"><span class="sd">values, booleans, strings, and integers, long doubles or fractions that binary64 would</span>
+</span><span data-line="18"><span class="sd">round raise ``ValueError`` naming the argument; float16/32/64 and integers up to</span>
+</span><span data-line="19"><span class="sd">2⁵³ convert exactly. A masked array with a masked entry raises ``ValueError``</span>
+</span><span data-line="20"><span class="sd">naming the argument: a masked entry has no value. Below, all data are binary64.</span>
+</span><span data-line="21"><span class="sd">Positions must be integers.</span>
+</span><span data-line="22">
+</span><span data-line="23"><span class="sd">Contract. ``M`` is the band ``A`` plus ``value`` at ``(row, col)``,</span>
+</span><span data-line="24"><span class="sd">``δ_i = |M_ii| - Σ_{j≠i} |M_ij|`` its row margins, ``δ = min_i δ_i``,</span>
+</span><span data-line="25"><span class="sd">``κ = ‖M‖∞ / δ`` and ``D = ‖d‖∞``. With ``u = 2⁻⁵³``, ``γ_k = ku / (1 - ku)``,</span>
+</span><span data-line="26"><span class="sd">``η = 2(1+u)²γ_4`` and ``f = u + (1+u)γ_3``, a system is solved only if</span>
+</span><span data-line="27">
+</span><span data-line="28"><span class="sd">(a) every ``δ_i &gt; 0`` (strict row dominance) and ``δ ≥ 2⁻¹⁰²²`` (the smallest</span>
+</span><span data-line="29"><span class="sd">    normal number);</span>
+</span><span data-line="30"><span class="sd">(b) ``κ &lt; κ* = (1 - f) / (6η) ≈ 1.876e14``;</span>
+</span><span data-line="31"><span class="sd">(c) ``Γ = max(2(1+κ)D, 3D/δ, (1+u)²‖M‖∞)`` does not exceed the largest float;</span>
+</span><span data-line="32">
+</span><span data-line="33"><span class="sd">otherwise ``ValueError`` names the first failing row or the failing check. For</span>
+</span><span data-line="34"><span class="sd">``3ηκ &lt; 1`` let ``E = (3ηκ + f) / (1 - 3ηκ)``; it increases with κ, and ``E &lt; 1``</span>
+</span><span data-line="35"><span class="sd">exactly when ``κ &lt; κ*`` (for ``3ηκ ≥ 1`` the formula has no meaning and no bound</span>
+</span><span data-line="36"><span class="sd">is claimed). For every system solved the result ``x̂`` is finite and, with ``x``</span>
+</span><span data-line="37"><span class="sd">the exact solution::</span>
+</span><span data-line="38">
+</span><span data-line="39"><span class="sd">    ‖x̂ - x‖∞ ≤ E ‖x‖∞ + 2⁻¹⁰⁷⁴ (1/δ + 4κ + 2).</span>
+</span><span data-line="40">
+</span><span data-line="41"><span class="sd">The absolute term, below 2⁻⁵¹, accounts for subnormal results and intermediates.</span>
+</span><span data-line="42"><span class="sd">``1/δ`` bounds ``‖M⁻¹‖∞`` from above, so (b) can reject a dominant matrix whose</span>
+</span><span data-line="43"><span class="sd">true conditioning is better; that is the accepted price.</span>
+</span><span data-line="44">
+</span><span data-line="45"><span class="sd">Checks. (a) is exact: every margin and row sum is one ``math.fsum`` (correctly</span>
+</span><span data-line="46"><span class="sd">rounded) of exact signed pieces. The entry&#39;s cell contributes its band</span>
+</span><span data-line="47"><span class="sd">coefficient and ``value``, each times the sign of their exact sum, so the sign</span>
+</span><span data-line="48"><span class="sd">of every margin, the first failing row and the comparison with 2⁻¹⁰²² (below</span>
+</span><span data-line="49"><span class="sd">which a margin is computed exactly) are exact. (b) and (c) use the rounded norm</span>
+</span><span data-line="50"><span class="sd">``N̂``, margin ``δ̂`` and ``κ̂ = fl(N̂/δ̂)``, so ``κ ≤ κ̂(1+u)³`` and every term of</span>
+</span><span data-line="51"><span class="sd">``Γ`` is at most ``(1+u)⁵`` times its float evaluation (or tiny, if that</span>
+</span><span data-line="52"><span class="sd">underflows). The solver therefore</span>
+</span><span data-line="53"><span class="sd">requires ``κ̂ &lt; κ*/(1+u)³`` and each float term ``≤ max/(1+u)⁵``, both limits</span>
+</span><span data-line="54"><span class="sd">rounded down from exact fractions at import: a few values just below a limit</span>
+</span><span data-line="55"><span class="sd">are rejected, none above it. Such a rejection does not mean that the exact</span>
+</span><span data-line="56"><span class="sd">``κ`` reaches ``κ*`` or that anything overflows, only that the rounded quantity</span>
+</span><span data-line="57"><span class="sd">fails the conservative cutoff; the message names that check and the cutoff.</span>
+</span><span data-line="58">
+</span><span data-line="59"><span class="sd">Proof. Thomas factors a band ``B``: ``A``, or for an entry inside the band ``A``</span>
+</span><span data-line="60"><span class="sd">with ``fl(A_rc + value)`` in its cell, one rounding, ``|B_rc - M_rc| ≤ u|M_rc|``.</span>
+</span><span data-line="61"><span class="sd">``L``, ``U`` are its lower and upper diagonals, ``Σ_i`` its absolute row sums.</span>
+</span><span data-line="62"><span class="sd">When the exact result is normal and rounds to a finite float,</span>
+</span><span data-line="63"><span class="sd">``fl(a∘b) = (a∘b)(1+ε)``, ``|ε| ≤ u``; when the exact product or quotient is</span>
+</span><span data-line="64"><span class="sd">below 2⁻¹⁰²² in magnitude (even if it rounds up to 2⁻¹⁰²²) its absolute error</span>
+</span><span data-line="65"><span class="sd">is ``≤ μ = 2⁻¹⁰⁷⁵`` instead, and a subnormal sum is exact. (a) gives ``μ ≤ uδ`` and (b) gives ``δ &gt; 6η‖M‖∞``, so</span>
+</span><span data-line="66"><span class="sd">``uκ &lt; 1/48`` and ``δ_i(B) ≥ (47/48)δ``.</span>
+</span><span data-line="67">
+</span><span data-line="68"><span class="sd">1. Pivots. ``β_0 = B_00``, ``c&#39;_i = fl(U_i/β_i)``,</span>
+</span><span data-line="69"><span class="sd">   ``β_i = fl(B_ii - fl(L_{i-1} c&#39;_{i-1}))``. If ``|c&#39;_{i-1}| ≤ 1``, monotone</span>
+</span><span data-line="70"><span class="sd">   rounding gives ``|fl(L_{i-1} c&#39;_{i-1})| ≤ |L_{i-1}|``, so the exact difference</span>
+</span><span data-line="71"><span class="sd">   exceeds ``|U_i|`` in magnitude. It is a non-zero multiple of 2⁻¹⁰⁷⁴, hence</span>
+</span><span data-line="72"><span class="sd">   ``β_i ≠ 0``, ``|β_i| ≥ |U_i|``, ``|c&#39;_i| ≤ 1`` and</span>
+</span><span data-line="73"><span class="sd">   ``|β_i| ≤ (1+u)(|B_ii| + |L_{i-1}|)``.</span>
+</span><span data-line="74"><span class="sd">2. One solve. Forward and back substitution of ``h`` return ``ĝ`` with</span>
+</span><span data-line="75"><span class="sd">   ``(B + ΔB) ĝ = h - r``, ``|r_i| ≤ ρ = μ(1 + 4‖M‖∞) &lt; 2uδ`` and</span>
+</span><span data-line="76"><span class="sd">   ``Σ_j |ΔB_ij| + ρ ≤ η Σ_i``. The factors satisfy ``|L̂Û - B| ≤ γ_1|L̂||Û|``</span>
+</span><span data-line="77"><span class="sd">   plus ``μ`` (diagonal) and ``μ|β_i|`` (upper) where a product or quotient</span>
+</span><span data-line="78"><span class="sd">   underflows; the substitutions perturb ``L̂`` by ``γ_2`` on the diagonal and ``u``</span>
+</span><span data-line="79"><span class="sd">   below it and ``Û`` by ``γ_1``, in all ``γ_4|L̂||Û|``, and their underflowing</span>
+</span><span data-line="80"><span class="sd">   products and quotients make ``r``. By 1 a row of ``|L̂||Û|`` sums to at most</span>
+</span><span data-line="81"><span class="sd">   ``(1+u)Σ_i + 2|L_{i-1}| + μ|β_i| ≤ 2(1+u)Σ_i - δ_i(B) + μ|β_i|``, so</span>
+</span><span data-line="82"><span class="sd">   ``Σ_j |ΔB_ij| ≤ 2(1+u)γ_4 Σ_i - γ_4 δ_i(B) + μ + 2μ|β_i|``. The second ``(1+u)``</span>
+</span><span data-line="83"><span class="sd">   of ``η`` covers ``2μ|β_i|``, and ``γ_4 δ_i(B) &gt; 3.9uδ`` exceeds ``μ + ρ``. No</span>
+</span><span data-line="84"><span class="sd">   factor N appears.</span>
+</span><span data-line="85"><span class="sd">3. Varah. If ``G`` has row margins ``m_i &gt; 0`` and ``|w_k| = ‖w‖∞``, then</span>
+</span><span data-line="86"><span class="sd">   ``|(Gw)_k| ≥ m_k ‖w‖∞``. Hence ``‖M⁻¹‖∞ ≤ 1/δ`` and ``‖x‖∞ ≤ D/δ``.</span>
+</span><span data-line="87"><span class="sd">4. Plain solve (no entry, or one inside the band). ``(M + ΔM) x̂ = d - r`` with</span>
+</span><span data-line="88"><span class="sd">   rows of ``|ΔM| ≤ |B - M| + |ΔB|`` summing to ``≤ (η + u(1+η))‖M‖∞ ≤ 3η‖M‖∞``,</span>
+</span><span data-line="89"><span class="sd">   so by 3 ``‖x̂ - x‖∞ ≤ 3ηκ‖x̂‖∞ + ρ/δ``.</span>
+</span><span data-line="90"><span class="sd">5. Sherman–Morrison (entry off the band, ``B = A``). 2 gives ``ŷ`` for ``h = d`` and</span>
+</span><span data-line="91"><span class="sd">   ``ẑ`` for ``h = value·e_row``. At the largest ``|ẑ_k|`` row ``k`` of</span>
+</span><span data-line="92"><span class="sd">   ``A + ΔA₂`` keeps a margin ``&gt; |value|·[k = row] + ρ`` (``δ_row(A) = δ_row(M) +</span>
+</span><span data-line="93"><span class="sd">   |value|``), so by 3 ``‖ẑ‖∞ &lt; 1`` and ``1 + ẑ_col &gt; 0``. Let ``s* = ŷ_col / (1 +</span>
+</span><span data-line="94"><span class="sd">   ẑ_col)`` and ``x̃ = ŷ - s*ẑ`` in exact arithmetic; then ``x̃_col = s*`` and</span>
+</span><span data-line="95"><span class="sd">   ``(M + ΔA₁ - r₂e_colᵀ) x̃ = d - r₁ - s*(ΔA₁ - ΔA₂) ẑ``, where by 2 the rows of</span>
+</span><span data-line="96"><span class="sd">   ``|ΔA₁| + |r₂e_colᵀ|`` sum to ``≤ η‖M‖∞``. With ``|s*| ≤ ‖x̃‖∞``,</span>
+</span><span data-line="97"><span class="sd">   ``‖x̃ - x‖∞ ≤ 3ηκ‖x̃‖∞ + ρ/δ``. Rounding ``ŝ = fl(ŷ_col / fl(1 + ẑ_col))`` and</span>
+</span><span data-line="98"><span class="sd">   ``x̂ = fl(ŷ - fl(ŝẑ))`` moves each component by ``≤ f‖x̃‖∞ + 3μ``.</span>
+</span><span data-line="99"><span class="sd">6. Bound. In both cases ``‖x̂ - x‖∞ ≤ (3ηκ + f)‖x̃‖∞ + ρ/δ + 3μ`` (``x̃ = x̂`` for a</span>
+</span><span data-line="100"><span class="sd">   plain solve) and ``‖x̃‖∞ ≤ (‖x‖∞ + ρ/δ) / (1 - 3ηκ)``; so</span>
+</span><span data-line="101"><span class="sd">   ``‖x̂ - x‖∞ ≤ E‖x‖∞ + (1 + E)ρ/δ + 3μ``, and ``E &lt; 1`` gives the stated bound.</span>
+</span><span data-line="102"><span class="sd">7. Overflow. With ``m = 1 - (η + u(1+η))κ &gt; 4/5``, every row of ``B + ΔB`` keeps a</span>
+</span><span data-line="103"><span class="sd">   margin ``≥ mδ``. By induction over each pass, the values computed so far,</span>
+</span><span data-line="104"><span class="sd">   completed in exact arithmetic, solve a system of the form 2 (its leading rows</span>
+</span><span data-line="105"><span class="sd">   for a forward prefix, all rows for a back suffix), so by 3 they are</span>
+</span><span data-line="106"><span class="sd">   ``≤ (5/4)(D/δ + 2u)`` for ``ŷ`` and ``≤ 1`` for ``ẑ`` (as in 5); forward values</span>
+</span><span data-line="107"><span class="sd">   are at most twice that. Using ``2|L_{i-1}| ≤ Σ_i ≤ (1+u)‖M‖∞``, forward</span>
+</span><span data-line="108"><span class="sd">   differences are ``≤ D + (5/4)(1+u)²(κD + 2u‖M‖∞) + μ`` (``y``) and</span>
+</span><span data-line="109"><span class="sd">   ``≤ (1+u)‖M‖∞ + μ`` (``z``), pivot differences ``≤ (1+u)‖M‖∞``, and the</span>
+</span><span data-line="110"><span class="sd">   Sherman–Morrison values ``≤ (1+γ_3)·2(D/δ + 2u) + 3μ``, with ``1 + ẑ_col ≤ 2``.</span>
+</span><span data-line="111"><span class="sd">   Each is at most ``max(Γ, 2)``, so (c) rules out overflow.</span>
+</span><span data-line="112"><span class="sd">&quot;&quot;&quot;</span>
+</span><span data-line="113">
+</span><span data-line="114"><span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+</span><span data-line="115"><span class="kn">import</span><span class="w"> </span><span class="nn">numbers</span>
+</span><span data-line="116"><span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
+</span><span data-line="117"><span class="kn">from</span><span class="w"> </span><span class="nn">fractions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Fraction</span>
+</span><span data-line="118">
+</span><span data-line="119"><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+</span><span data-line="120">
+</span><span data-line="121"><span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;TDMA&quot;</span><span class="p">,</span> <span class="s2">&quot;solve_tridiagonal_with_entry&quot;</span><span class="p">]</span>
+</span><span data-line="122">
+</span><span data-line="123">
+</span><span data-line="124"><span class="k">def</span><span class="w"> </span><span class="nf">_round_down</span><span class="p">(</span><span class="n">q</span><span class="p">):</span>
+</span><span data-line="125"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the largest float not above the positive fraction ``q``.&quot;&quot;&quot;</span>
+</span><span data-line="126">    <span class="n">x</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">q</span><span class="p">)</span>
+</span><span data-line="127">    <span class="k">return</span> <span class="n">x</span> <span class="k">if</span> <span class="n">Fraction</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="n">q</span> <span class="k">else</span> <span class="n">math</span><span class="o">.</span><span class="n">nextafter</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)</span>
+</span><span data-line="128">
+</span><span data-line="129">
+</span><span data-line="130"><span class="c1"># Constants of the module docstring, exact, then rounded in the safe direction.</span>
+</span><span data-line="131"><span class="n">_U</span> <span class="o">=</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="o">**</span><span class="mi">53</span><span class="p">)</span>
+</span><span data-line="132"><span class="n">_GAMMA_3</span><span class="p">,</span> <span class="n">_GAMMA_4</span> <span class="o">=</span> <span class="p">(</span><span class="n">k</span> <span class="o">*</span> <span class="n">_U</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">k</span> <span class="o">*</span> <span class="n">_U</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
+</span><span data-line="133"><span class="n">_ETA</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">_U</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">_GAMMA_4</span>
+</span><span data-line="134"><span class="n">_FINAL</span> <span class="o">=</span> <span class="n">_U</span> <span class="o">+</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">_U</span><span class="p">)</span> <span class="o">*</span> <span class="n">_GAMMA_3</span>
+</span><span data-line="135"><span class="n">_KAPPA_LIMIT</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">_FINAL</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="mi">6</span> <span class="o">*</span> <span class="n">_ETA</span><span class="p">)</span>  <span class="c1"># κ*: E &lt; 1 iff κ &lt; κ*</span>
+</span><span data-line="136"><span class="n">_KAPPA_MAX</span> <span class="o">=</span> <span class="n">_round_down</span><span class="p">(</span><span class="n">_KAPPA_LIMIT</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">_U</span><span class="p">)</span> <span class="o">**</span> <span class="mi">3</span><span class="p">)</span>  <span class="c1"># accept iff fl(N̂/δ̂) &lt; this</span>
+</span><span data-line="137"><span class="n">_BOUND_MAX</span> <span class="o">=</span> <span class="n">_round_down</span><span class="p">(</span><span class="n">Fraction</span><span class="p">(</span><span class="n">sys</span><span class="o">.</span><span class="n">float_info</span><span class="o">.</span><span class="n">max</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">_U</span><span class="p">)</span> <span class="o">**</span> <span class="mi">5</span><span class="p">)</span>  <span class="c1"># each float term of Γ</span>
+</span><span data-line="138"><span class="n">_TINY</span> <span class="o">=</span> <span class="n">sys</span><span class="o">.</span><span class="n">float_info</span><span class="o">.</span><span class="n">min</span>  <span class="c1"># 2⁻¹⁰²², the smallest normal float</span>
+</span><span data-line="139">
+</span><span data-line="140">
+</span><span data-line="141"><span class="k">def</span><span class="w"> </span><span class="nf">_integer_value</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">name</span><span class="p">):</span>
+</span><span data-line="142"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return ``value`` as an int if it is an integer or an integer-valued real.</span>
+</span><span data-line="143">
+</span><span data-line="144"><span class="sd">    Python and NumPy integers and integer-valued reals (``5.0``) are accepted;</span>
+</span><span data-line="145"><span class="sd">    integrality is tested in the value&#39;s own type, so ``Fraction(3, 2)`` is</span>
+</span><span data-line="146"><span class="sd">    refused. ``bool``, NumPy times and durations (``timedelta64`` is a NumPy</span>
+</span><span data-line="147"><span class="sd">    integer), fractional, non-finite and non-numeric values raise ``ValueError``.</span>
+</span><span data-line="148"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="149">    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="nb">bool</span> <span class="o">|</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span> <span class="o">|</span> <span class="n">np</span><span class="o">.</span><span class="n">timedelta64</span> <span class="o">|</span> <span class="n">np</span><span class="o">.</span><span class="n">datetime64</span><span class="p">):</span>
+</span><span data-line="150">        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">numbers</span><span class="o">.</span><span class="n">Integral</span><span class="p">):</span>
+</span><span data-line="151">            <span class="k">return</span> <span class="nb">int</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+</span><span data-line="152">        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">numbers</span><span class="o">.</span><span class="n">Real</span><span class="p">):</span>
+</span><span data-line="153">            <span class="k">try</span><span class="p">:</span>
+</span><span data-line="154">                <span class="n">number</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+</span><span data-line="155">            <span class="k">except</span> <span class="p">(</span><span class="ne">OverflowError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">):</span>
+</span><span data-line="156">                <span class="n">number</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span data-line="157">            <span class="k">if</span> <span class="n">number</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">value</span> <span class="o">==</span> <span class="n">number</span><span class="p">:</span>
+</span><span data-line="158">                <span class="k">return</span> <span class="n">number</span>
+</span><span data-line="159">    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be an integer, got </span><span class="si">{</span><span class="n">_shown</span><span class="p">(</span><span class="n">value</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="160">
+</span><span data-line="161">
+</span><span data-line="162"><span class="k">def</span><span class="w"> </span><span class="nf">_shown</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">render</span><span class="o">=</span><span class="nb">repr</span><span class="p">):</span>
+</span><span data-line="163"><span class="w">    </span><span class="sd">&quot;&quot;&quot;``render(value)`` (``repr`` by default) for an error message, or a description when it fails.</span>
+</span><span data-line="164">
+</span><span data-line="165"><span class="sd">    The message must name the argument even then, so the result is always an</span>
+</span><span data-line="166"><span class="sd">    exact built-in ``str``: a ``str`` subclass returned by ``render`` or held in</span>
+</span><span data-line="167"><span class="sd">    a class&#39;s ``__name__`` is copied with ``str.__str__``, never formatted</span>
+</span><span data-line="168"><span class="sd">    through its own methods. The usual failure is an integer beyond Python&#39;s</span>
+</span><span data-line="169"><span class="sd">    limit for int-to-str conversion (4300 digits by default), also inside a</span>
+</span><span data-line="170"><span class="sd">    list, an array or a structured dtype&#39;s field title; for an ``int`` its</span>
+</span><span data-line="171"><span class="sd">    size in bits is reported, and the limit is left as configured. Any other</span>
+</span><span data-line="172"><span class="sd">    failure (an object&#39;s own ``__repr__`` raising, a container holding such an</span>
+</span><span data-line="173"><span class="sd">    integer) gives the type and the exception&#39;s class. No method of ``value``</span>
+</span><span data-line="174"><span class="sd">    other than ``render`` is called, and exceptions that are not ``Exception``</span>
+</span><span data-line="175"><span class="sd">    subclasses, such as ``KeyboardInterrupt``, propagate.</span>
+</span><span data-line="176"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="177">    <span class="k">try</span><span class="p">:</span>
+</span><span data-line="178">        <span class="k">return</span> <span class="nb">str</span><span class="o">.</span><span class="fm">__str__</span><span class="p">(</span><span class="n">render</span><span class="p">(</span><span class="n">value</span><span class="p">))</span>
+</span><span data-line="179">    <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+</span><span data-line="180">        <span class="n">failure</span> <span class="o">=</span> <span class="n">_type_name</span><span class="p">(</span><span class="nb">type</span><span class="p">(</span><span class="n">exc</span><span class="p">))</span>
+</span><span data-line="181">    <span class="k">if</span> <span class="nb">issubclass</span><span class="p">(</span><span class="nb">type</span><span class="p">(</span><span class="n">value</span><span class="p">),</span> <span class="nb">int</span><span class="p">):</span>
+</span><span data-line="182">        <span class="k">try</span><span class="p">:</span>
+</span><span data-line="183">            <span class="nb">int</span><span class="o">.</span><span class="fm">__repr__</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+</span><span data-line="184">        <span class="k">except</span> <span class="ne">ValueError</span><span class="p">:</span>  <span class="c1"># int&#39;s own repr fails only beyond the digit limit</span>
+</span><span data-line="185">            <span class="k">return</span> <span class="sa">f</span><span class="s2">&quot;an integer of </span><span class="si">{</span><span class="nb">int</span><span class="o">.</span><span class="n">bit_length</span><span class="p">(</span><span class="n">value</span><span class="p">)</span><span class="si">}</span><span class="s2"> bits (too long to display)&quot;</span>
+</span><span data-line="186">        <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+</span><span data-line="187">            <span class="k">pass</span>
+</span><span data-line="188">    <span class="k">return</span> <span class="sa">f</span><span class="s2">&quot;a </span><span class="si">{</span><span class="n">_type_name</span><span class="p">(</span><span class="nb">type</span><span class="p">(</span><span class="n">value</span><span class="p">))</span><span class="si">}</span><span class="s2"> value that cannot be displayed (</span><span class="si">{</span><span class="n">render</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2"> raised </span><span class="si">{</span><span class="n">failure</span><span class="si">}</span><span class="s2">)&quot;</span>
+</span><span data-line="189">
+</span><span data-line="190">
+</span><span data-line="191"><span class="c1"># The getter of ``type.__name__``: the name a class was given, whatever its metaclass defines.</span>
+</span><span data-line="192"><span class="n">_CLASS_NAME</span> <span class="o">=</span> <span class="nb">type</span><span class="o">.</span><span class="vm">__dict__</span><span class="p">[</span><span class="s2">&quot;__name__&quot;</span><span class="p">]</span>
+</span><span data-line="193">
+</span><span data-line="194">
+</span><span data-line="195"><span class="k">def</span><span class="w"> </span><span class="nf">_type_name</span><span class="p">(</span><span class="n">kind</span><span class="p">):</span>
+</span><span data-line="196"><span class="w">    </span><span class="sd">&quot;&quot;&quot;The name of the class ``kind`` as an exact ``str``, or ``&#39;object&#39;`` if it cannot be read.&quot;&quot;&quot;</span>
+</span><span data-line="197">    <span class="k">try</span><span class="p">:</span>
+</span><span data-line="198">        <span class="k">return</span> <span class="nb">str</span><span class="o">.</span><span class="fm">__str__</span><span class="p">(</span><span class="n">_CLASS_NAME</span><span class="o">.</span><span class="fm">__get__</span><span class="p">(</span><span class="n">kind</span><span class="p">))</span>
+</span><span data-line="199">    <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+</span><span data-line="200">        <span class="k">return</span> <span class="s2">&quot;object&quot;</span>
+</span><span data-line="201">
+</span><span data-line="202">
+</span><span data-line="203"><span class="k">def</span><span class="w"> </span><span class="nf">_exact_float</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">item</span><span class="p">):</span>
+</span><span data-line="204"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the real number ``item`` as a float, or raise ValueError unless that is exact.&quot;&quot;&quot;</span>
+</span><span data-line="205">    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">numbers</span><span class="o">.</span><span class="n">Complex</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">numbers</span><span class="o">.</span><span class="n">Real</span><span class="p">):</span>
+</span><span data-line="206">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> is complex; only real values are supported&quot;</span><span class="p">)</span>
+</span><span data-line="207">    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">numbers</span><span class="o">.</span><span class="n">Real</span><span class="p">)</span> <span class="ow">or</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="nb">bool</span> <span class="o">|</span> <span class="n">np</span><span class="o">.</span><span class="n">timedelta64</span><span class="p">):</span>
+</span><span data-line="208">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must hold real numbers, got </span><span class="si">{</span><span class="n">_shown</span><span class="p">(</span><span class="n">item</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="209">    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">numbers</span><span class="o">.</span><span class="n">Integral</span><span class="p">):</span>
+</span><span data-line="210">        <span class="n">item</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">item</span><span class="p">)</span>  <span class="c1"># compare as a Python int: NumPy would compare in float64</span>
+</span><span data-line="211">    <span class="k">try</span><span class="p">:</span>
+</span><span data-line="212">        <span class="n">x</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">item</span><span class="p">)</span>
+</span><span data-line="213">    <span class="k">except</span> <span class="ne">OverflowError</span><span class="p">:</span>
+</span><span data-line="214">        <span class="n">x</span> <span class="o">=</span> <span class="n">math</span><span class="o">.</span><span class="n">inf</span>
+</span><span data-line="215">    <span class="k">if</span> <span class="n">x</span> <span class="o">!=</span> <span class="n">item</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">math</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">x</span><span class="p">):</span>
+</span><span data-line="216">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> holds </span><span class="si">{</span><span class="n">_shown</span><span class="p">(</span><span class="n">item</span><span class="p">)</span><span class="si">}</span><span class="s2">, which float64 cannot represent exactly&quot;</span><span class="p">)</span>
+</span><span data-line="217">    <span class="k">return</span> <span class="n">x</span>
+</span><span data-line="218">
+</span><span data-line="219">
+</span><span data-line="220"><span class="k">def</span><span class="w"> </span><span class="nf">_real_array</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">):</span>
+</span><span data-line="221"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return ``value`` as a new float64 array, or raise ValueError unless it converts exactly.</span>
+</span><span data-line="222">
+</span><span data-line="223"><span class="sd">    Complex input is refused in every form (complex dtypes, Python and NumPy</span>
+</span><span data-line="224"><span class="sd">    complex scalars, also inside lists and object arrays), as are booleans in</span>
+</span><span data-line="225"><span class="sd">    every such form, strings and other non-numbers. A value that float64 would round (an integer beyond 2⁵³</span>
+</span><span data-line="226"><span class="sd">    without an exact float, a long double, a fraction such as 1/3) is refused</span>
+</span><span data-line="227"><span class="sd">    before any NumPy dtype inference can drop its bits. A masked array with a</span>
+</span><span data-line="228"><span class="sd">    masked entry is refused, before any cast or reduction would replace that</span>
+</span><span data-line="229"><span class="sd">    entry by ``None`` or NaN. Finiteness and shape are left to the caller.</span>
+</span><span data-line="230"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="231">    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">MaskedArray</span><span class="p">):</span>
+</span><span data-line="232">        <span class="k">if</span> <span class="n">value</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">names</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>  <span class="c1"># a structured mask cannot be reduced to one flag per entry</span>
+</span><span data-line="233">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must hold real numbers, got dtype </span><span class="si">{</span><span class="n">_shown</span><span class="p">(</span><span class="n">value</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span><span class="w"> </span><span class="nb">str</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="234">        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">is_masked</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
+</span><span data-line="235">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> is a masked array with masked entries; a masked entry has no value to use&quot;</span><span class="p">)</span>
+</span><span data-line="236">        <span class="n">value</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">getdata</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>  <span class="c1"># no entry is masked: the data are the values</span>
+</span><span data-line="237">    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">):</span>
+</span><span data-line="238">        <span class="k">try</span><span class="p">:</span>
+</span><span data-line="239">            <span class="n">value</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">object</span><span class="p">)</span>  <span class="c1"># keeps Python ints and other objects as they are</span>
+</span><span data-line="240">        <span class="k">except</span> <span class="p">(</span><span class="ne">TypeError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">):</span>
+</span><span data-line="241">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be a real number or an array of real numbers, got </span><span class="si">{</span><span class="n">_shown</span><span class="p">(</span><span class="n">value</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="kc">None</span>
+</span><span data-line="242">    <span class="n">kind</span> <span class="o">=</span> <span class="n">value</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span>
+</span><span data-line="243">    <span class="k">if</span> <span class="n">kind</span> <span class="o">==</span> <span class="s2">&quot;O&quot;</span><span class="p">:</span>
+</span><span data-line="244">        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">_exact_float</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">item</span><span class="p">)</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">value</span><span class="o">.</span><span class="n">flat</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">value</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
+</span><span data-line="245">    <span class="k">if</span> <span class="n">kind</span> <span class="ow">not</span> <span class="ow">in</span> <span class="s2">&quot;iuf&quot;</span><span class="p">:</span>
+</span><span data-line="246">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must hold real numbers, got dtype </span><span class="si">{</span><span class="n">_shown</span><span class="p">(</span><span class="n">value</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span><span class="w"> </span><span class="nb">str</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="247">    <span class="n">arr</span> <span class="o">=</span> <span class="n">value</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
+</span><span data-line="248">    <span class="k">if</span> <span class="n">kind</span> <span class="ow">in</span> <span class="s2">&quot;iu&quot;</span><span class="p">:</span>  <span class="c1"># integers beyond 2⁵³ may round; check those in Python ints</span>
+</span><span data-line="249">        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">arr</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="mf">2.0</span><span class="o">**</span><span class="mi">53</span><span class="p">):</span>
+</span><span data-line="250">            <span class="k">if</span> <span class="nb">int</span><span class="p">(</span><span class="n">value</span><span class="o">.</span><span class="n">flat</span><span class="p">[</span><span class="n">i</span><span class="p">])</span> <span class="o">!=</span> <span class="nb">int</span><span class="p">(</span><span class="n">arr</span><span class="o">.</span><span class="n">flat</span><span class="p">[</span><span class="n">i</span><span class="p">]):</span>
+</span><span data-line="251">                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> holds </span><span class="si">{</span><span class="n">_shown</span><span class="p">(</span><span class="n">value</span><span class="o">.</span><span class="n">flat</span><span class="p">[</span><span class="n">i</span><span class="p">])</span><span class="si">}</span><span class="s2">, which float64 cannot represent exactly&quot;</span><span class="p">)</span>
+</span><span data-line="252">    <span class="k">elif</span> <span class="n">value</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">itemsize</span> <span class="o">&gt;</span> <span class="mi">8</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">array_equal</span><span class="p">(</span><span class="n">arr</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">value</span><span class="o">.</span><span class="n">dtype</span><span class="p">),</span> <span class="n">value</span><span class="p">,</span> <span class="n">equal_nan</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+</span><span data-line="253">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> holds long doubles that float64 cannot represent exactly&quot;</span><span class="p">)</span>
+</span><span data-line="254">    <span class="k">return</span> <span class="n">arr</span>
+</span><span data-line="255">
+</span><span data-line="256">
+</span><span data-line="257"><span class="k">def</span><span class="w"> </span><span class="nf">_normalize_tridiagonal</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="p">):</span>
+</span><span data-line="258"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Validate a tri-diagonal system and return compact float arrays.</span>
+</span><span data-line="259">
+</span><span data-line="260"><span class="sd">    Parameters</span>
+</span><span data-line="261"><span class="sd">    ----------</span>
+</span><span data-line="262"><span class="sd">    a, c : array_like</span>
+</span><span data-line="263"><span class="sd">        Lower and upper diagonals in the compact (N-1) or padded (N)</span>
+</span><span data-line="264"><span class="sd">        convention described in the module docstring.</span>
+</span><span data-line="265"><span class="sd">    b : array_like</span>
+</span><span data-line="266"><span class="sd">        Main diagonal, length N ≥ 1.</span>
+</span><span data-line="267"><span class="sd">    d : array_like</span>
+</span><span data-line="268"><span class="sd">        Right-hand side, length N.</span>
+</span><span data-line="269">
+</span><span data-line="270"><span class="sd">    Returns</span>
+</span><span data-line="271"><span class="sd">    -------</span>
+</span><span data-line="272"><span class="sd">    tuple of np.ndarray</span>
+</span><span data-line="273"><span class="sd">        ``(lower, main, upper, rhs)`` as new 1-D float arrays with lengths</span>
+</span><span data-line="274"><span class="sd">        ``(N-1, N, N-1, N)``. The inputs are not modified.</span>
+</span><span data-line="275">
+</span><span data-line="276"><span class="sd">    Raises</span>
+</span><span data-line="277"><span class="sd">    ------</span>
+</span><span data-line="278"><span class="sd">    ValueError</span>
+</span><span data-line="279"><span class="sd">        If any argument is complex, non-numeric, not exactly representable in</span>
+</span><span data-line="280"><span class="sd">        float64 or not one-dimensional, N &lt; 1, ``d`` does not have length N,</span>
+</span><span data-line="281"><span class="sd">        the off-diagonal lengths match neither convention, or any used</span>
+</span><span data-line="282"><span class="sd">        coefficient is not finite.</span>
+</span><span data-line="283"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="284">    <span class="n">arrays</span> <span class="o">=</span> <span class="p">[</span><span class="n">_real_array</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;TDMA argument </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">x</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">x</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="s2">&quot;abcd&quot;</span><span class="p">,</span> <span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="p">),</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">)]</span>
+</span><span data-line="285">    <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">arr</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="s2">&quot;abcd&quot;</span><span class="p">,</span> <span class="n">arrays</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+</span><span data-line="286">        <span class="k">if</span> <span class="n">arr</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
+</span><span data-line="287">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;TDMA argument </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be one-dimensional, got shape </span><span class="si">{</span><span class="n">arr</span><span class="o">.</span><span class="n">shape</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="288">    <span class="n">lower</span><span class="p">,</span> <span class="n">main</span><span class="p">,</span> <span class="n">upper</span><span class="p">,</span> <span class="n">rhs</span> <span class="o">=</span> <span class="n">arrays</span>
+</span><span data-line="289">    <span class="n">n</span> <span class="o">=</span> <span class="n">main</span><span class="o">.</span><span class="n">size</span>
+</span><span data-line="290">    <span class="k">if</span> <span class="n">n</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+</span><span data-line="291">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">&quot;TDMA main diagonal b must contain at least one entry&quot;</span><span class="p">)</span>
+</span><span data-line="292">    <span class="k">if</span> <span class="n">rhs</span><span class="o">.</span><span class="n">size</span> <span class="o">!=</span> <span class="n">n</span><span class="p">:</span>
+</span><span data-line="293">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;TDMA right-hand side d has length </span><span class="si">{</span><span class="n">rhs</span><span class="o">.</span><span class="n">size</span><span class="si">}</span><span class="s2">, expected len(b) = </span><span class="si">{</span><span class="n">n</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="294">    <span class="k">if</span> <span class="n">lower</span><span class="o">.</span><span class="n">size</span> <span class="o">==</span> <span class="n">n</span> <span class="o">-</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">upper</span><span class="o">.</span><span class="n">size</span> <span class="o">==</span> <span class="n">n</span> <span class="o">-</span> <span class="mi">1</span><span class="p">:</span>
+</span><span data-line="295">        <span class="k">pass</span>  <span class="c1"># compact convention</span>
+</span><span data-line="296">    <span class="k">elif</span> <span class="n">lower</span><span class="o">.</span><span class="n">size</span> <span class="o">==</span> <span class="n">n</span> <span class="ow">and</span> <span class="n">upper</span><span class="o">.</span><span class="n">size</span> <span class="o">==</span> <span class="n">n</span><span class="p">:</span>
+</span><span data-line="297">        <span class="n">lower</span> <span class="o">=</span> <span class="n">lower</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span>  <span class="c1"># padded: a[0] is outside the matrix</span>
+</span><span data-line="298">        <span class="n">upper</span> <span class="o">=</span> <span class="n">upper</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>  <span class="c1"># padded: c[N-1] is outside the matrix</span>
+</span><span data-line="299">    <span class="k">else</span><span class="p">:</span>
+</span><span data-line="300">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="301">            <span class="s2">&quot;TDMA off-diagonal lengths must both be N-1 (compact) or both be N (padded); &quot;</span>
+</span><span data-line="302">            <span class="sa">f</span><span class="s2">&quot;got len(a)=</span><span class="si">{</span><span class="n">lower</span><span class="o">.</span><span class="n">size</span><span class="si">}</span><span class="s2">, len(c)=</span><span class="si">{</span><span class="n">upper</span><span class="o">.</span><span class="n">size</span><span class="si">}</span><span class="s2"> for N=</span><span class="si">{</span><span class="n">n</span><span class="si">}</span><span class="s2">&quot;</span>
+</span><span data-line="303">        <span class="p">)</span>
+</span><span data-line="304">    <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">arr</span> <span class="ow">in</span> <span class="p">((</span><span class="s2">&quot;a&quot;</span><span class="p">,</span> <span class="n">lower</span><span class="p">),</span> <span class="p">(</span><span class="s2">&quot;b&quot;</span><span class="p">,</span> <span class="n">main</span><span class="p">),</span> <span class="p">(</span><span class="s2">&quot;c&quot;</span><span class="p">,</span> <span class="n">upper</span><span class="p">),</span> <span class="p">(</span><span class="s2">&quot;d&quot;</span><span class="p">,</span> <span class="n">rhs</span><span class="p">)):</span>
+</span><span data-line="305">        <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">arr</span><span class="p">)):</span>
+</span><span data-line="306">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;TDMA argument </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> contains non-finite coefficients&quot;</span><span class="p">)</span>
+</span><span data-line="307">    <span class="k">return</span> <span class="n">lower</span><span class="p">,</span> <span class="n">main</span><span class="p">,</span> <span class="n">upper</span><span class="p">,</span> <span class="n">rhs</span>
+</span><span data-line="308">
+</span><span data-line="309">
+</span><span data-line="310"><span class="k">def</span><span class="w"> </span><span class="nf">_check_system</span><span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="n">main</span><span class="p">,</span> <span class="n">upper</span><span class="p">,</span> <span class="n">rhs</span><span class="p">,</span> <span class="n">entry</span><span class="p">):</span>
+</span><span data-line="311"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Raise ValueError for each rejection (a)–(c) of the module docstring.</span>
+</span><span data-line="312">
+</span><span data-line="313"><span class="sd">    ``entry`` is ``None`` or ``(row, col, value)`` with ``value != 0``, inside or</span>
+</span><span data-line="314"><span class="sd">    outside the band; dominance is decided on the exact matrix including it.</span>
+</span><span data-line="315"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="316">    <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">main</span><span class="p">)</span>
+</span><span data-line="317">    <span class="n">norm</span><span class="p">,</span> <span class="n">delta</span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span> <span class="n">math</span><span class="o">.</span><span class="n">inf</span>
+</span><span data-line="318">    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n</span><span class="p">):</span>
+</span><span data-line="319">        <span class="n">plus</span> <span class="o">=</span> <span class="p">[</span><span class="nb">abs</span><span class="p">(</span><span class="n">main</span><span class="p">[</span><span class="n">i</span><span class="p">])]</span>
+</span><span data-line="320">        <span class="n">minus</span> <span class="o">=</span> <span class="p">([</span><span class="nb">abs</span><span class="p">(</span><span class="n">lower</span><span class="p">[</span><span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">])]</span> <span class="k">if</span> <span class="n">i</span> <span class="k">else</span> <span class="p">[])</span> <span class="o">+</span> <span class="p">([</span><span class="nb">abs</span><span class="p">(</span><span class="n">upper</span><span class="p">[</span><span class="n">i</span><span class="p">])]</span> <span class="k">if</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">n</span> <span class="o">-</span> <span class="mi">1</span> <span class="k">else</span> <span class="p">[])</span>
+</span><span data-line="321">        <span class="n">pair</span><span class="p">,</span> <span class="n">side</span> <span class="o">=</span> <span class="p">[],</span> <span class="mf">1.0</span>
+</span><span data-line="322">        <span class="k">try</span><span class="p">:</span>
+</span><span data-line="323">            <span class="k">if</span> <span class="n">entry</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">entry</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="n">i</span><span class="p">:</span>
+</span><span data-line="324">                <span class="n">row</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">value</span> <span class="o">=</span> <span class="n">entry</span>
+</span><span data-line="325">                <span class="k">if</span> <span class="nb">abs</span><span class="p">(</span><span class="n">col</span> <span class="o">-</span> <span class="n">row</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+</span><span data-line="326">                    <span class="n">minus</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="n">value</span><span class="p">))</span>
+</span><span data-line="327">                <span class="k">else</span><span class="p">:</span>  <span class="c1"># |band + value| = pair[0] + pair[1] exactly; summed first, fsum cannot overflow early</span>
+</span><span data-line="328">                    <span class="n">band</span> <span class="o">=</span> <span class="n">main</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">if</span> <span class="n">col</span> <span class="o">==</span> <span class="n">row</span> <span class="k">else</span> <span class="n">lower</span><span class="p">[</span><span class="n">col</span><span class="p">]</span> <span class="k">if</span> <span class="n">col</span> <span class="o">&lt;</span> <span class="n">row</span> <span class="k">else</span> <span class="n">upper</span><span class="p">[</span><span class="n">row</span><span class="p">]</span>
+</span><span data-line="329">                    <span class="n">sign</span> <span class="o">=</span> <span class="o">-</span><span class="mf">1.0</span> <span class="k">if</span> <span class="n">math</span><span class="o">.</span><span class="n">fsum</span><span class="p">([</span><span class="n">band</span><span class="p">,</span> <span class="n">value</span><span class="p">])</span> <span class="o">&lt;</span> <span class="mf">0.0</span> <span class="k">else</span> <span class="mf">1.0</span>
+</span><span data-line="330">                    <span class="n">pair</span> <span class="o">=</span> <span class="p">[</span><span class="n">sign</span> <span class="o">*</span> <span class="n">band</span><span class="p">,</span> <span class="n">sign</span> <span class="o">*</span> <span class="n">value</span><span class="p">]</span>
+</span><span data-line="331">                    <span class="k">if</span> <span class="n">col</span> <span class="o">==</span> <span class="n">row</span><span class="p">:</span>
+</span><span data-line="332">                        <span class="n">plus</span> <span class="o">=</span> <span class="p">[]</span>
+</span><span data-line="333">                    <span class="k">else</span><span class="p">:</span>
+</span><span data-line="334">                        <span class="n">minus</span><span class="p">,</span> <span class="n">side</span> <span class="o">=</span> <span class="p">(</span><span class="n">minus</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span> <span class="k">if</span> <span class="n">col</span> <span class="o">&lt;</span> <span class="n">row</span> <span class="k">else</span> <span class="n">minus</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]),</span> <span class="o">-</span><span class="mf">1.0</span>
+</span><span data-line="335">            <span class="n">row_sum</span> <span class="o">=</span> <span class="n">math</span><span class="o">.</span><span class="n">fsum</span><span class="p">(</span><span class="n">pair</span> <span class="o">+</span> <span class="n">plus</span> <span class="o">+</span> <span class="n">minus</span><span class="p">)</span>
+</span><span data-line="336">            <span class="n">margin</span> <span class="o">=</span> <span class="n">math</span><span class="o">.</span><span class="n">fsum</span><span class="p">([</span><span class="n">side</span> <span class="o">*</span> <span class="n">p</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">pair</span><span class="p">]</span> <span class="o">+</span> <span class="n">plus</span> <span class="o">+</span> <span class="p">[</span><span class="o">-</span><span class="n">t</span> <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">minus</span><span class="p">])</span>
+</span><span data-line="337">        <span class="k">except</span> <span class="ne">OverflowError</span><span class="p">:</span>
+</span><span data-line="338">            <span class="n">row_sum</span> <span class="o">=</span> <span class="n">math</span><span class="o">.</span><span class="n">inf</span>
+</span><span data-line="339">        <span class="k">if</span> <span class="ow">not</span> <span class="n">row_sum</span> <span class="o">&lt;=</span> <span class="n">_BOUND_MAX</span><span class="p">:</span>
+</span><span data-line="340">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="341">                <span class="sa">f</span><span class="s2">&quot;row </span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2"> of the matrix: the coefficients are too large, their absolute sum &quot;</span>
+</span><span data-line="342">                <span class="o">+</span> <span class="p">(</span><span class="s2">&quot;overflows&quot;</span> <span class="k">if</span> <span class="n">row_sum</span> <span class="o">==</span> <span class="n">math</span><span class="o">.</span><span class="n">inf</span> <span class="k">else</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">row_sum</span><span class="si">!r}</span><span class="s2"> is above&quot;</span><span class="p">)</span>
+</span><span data-line="343">                <span class="o">+</span> <span class="sa">f</span><span class="s2">&quot; the conservative limit </span><span class="si">{</span><span class="n">_BOUND_MAX</span><span class="si">!r}</span><span class="s2"> (largest float / (1+u)^5, rounded down, &quot;</span>
+</span><span data-line="344">                <span class="s2">&quot;which keeps the norm term (1+u)^2 ||M||inf of the a priori bound Gamma representable; &quot;</span>
+</span><span data-line="345">                <span class="s2">&quot;the terms with the right-hand side are checked separately)&quot;</span>
+</span><span data-line="346">            <span class="p">)</span>
+</span><span data-line="347">        <span class="k">if</span> <span class="ow">not</span> <span class="n">margin</span> <span class="o">&gt;</span> <span class="mf">0.0</span><span class="p">:</span>
+</span><span data-line="348">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="349">                <span class="sa">f</span><span class="s2">&quot;row </span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2"> of the matrix is not strictly diagonally dominant: &quot;</span>
+</span><span data-line="350">                <span class="sa">f</span><span class="s2">&quot;|M[</span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">,</span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">]| - sum of |off-diagonal| = </span><span class="si">{</span><span class="n">margin</span><span class="si">:</span><span class="s2">.6g</span><span class="si">}</span><span class="s2">&quot;</span>
+</span><span data-line="351">            <span class="p">)</span>
+</span><span data-line="352">        <span class="k">if</span> <span class="n">margin</span> <span class="o">&lt;</span> <span class="n">_TINY</span><span class="p">:</span>
+</span><span data-line="353">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="354">                <span class="sa">f</span><span class="s2">&quot;row </span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2"> of the matrix has margin </span><span class="si">{</span><span class="n">margin</span><span class="si">:</span><span class="s2">.6g</span><span class="si">}</span><span class="s2"> below 2^-1022, the smallest normal &quot;</span>
+</span><span data-line="355">                <span class="s2">&quot;float: subnormal arithmetic would void the error bound&quot;</span>
+</span><span data-line="356">            <span class="p">)</span>
+</span><span data-line="357">        <span class="n">norm</span><span class="p">,</span> <span class="n">delta</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">norm</span><span class="p">,</span> <span class="n">row_sum</span><span class="p">),</span> <span class="nb">min</span><span class="p">(</span><span class="n">delta</span><span class="p">,</span> <span class="n">margin</span><span class="p">)</span>
+</span><span data-line="358">    <span class="n">kappa</span> <span class="o">=</span> <span class="n">norm</span> <span class="o">/</span> <span class="n">delta</span>
+</span><span data-line="359">    <span class="k">if</span> <span class="ow">not</span> <span class="n">kappa</span> <span class="o">&lt;</span> <span class="n">_KAPPA_MAX</span><span class="p">:</span>
+</span><span data-line="360">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="361">            <span class="sa">f</span><span class="s2">&quot;the rounded ratio ||M||inf / min margin = </span><span class="si">{</span><span class="n">kappa</span><span class="si">!r}</span><span class="s2"> is not below the conservative cutoff &quot;</span>
+</span><span data-line="362">            <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">_KAPPA_MAX</span><span class="si">!r}</span><span class="s2"> (kappa* = (1 - f) / (6 eta) = </span><span class="si">{</span><span class="nb">float</span><span class="p">(</span><span class="n">_KAPPA_LIMIT</span><span class="p">)</span><span class="si">!r}</span><span class="s2"> divided by (1+u)^3 &quot;</span>
+</span><span data-line="363">            <span class="s2">&quot;for the rounding of the ratio, rounded down), so the relative error bound E &lt; 1 &quot;</span>
+</span><span data-line="364">            <span class="s2">&quot;cannot be guaranteed&quot;</span>
+</span><span data-line="365">        <span class="p">)</span>
+</span><span data-line="366">    <span class="n">big</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">rhs</span><span class="p">)</span>
+</span><span data-line="367">    <span class="k">for</span> <span class="n">label</span><span class="p">,</span> <span class="n">term</span> <span class="ow">in</span> <span class="p">((</span><span class="s2">&quot;2(1+kappa)D&quot;</span><span class="p">,</span> <span class="mf">2.0</span> <span class="o">*</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">+</span> <span class="n">kappa</span><span class="p">)</span> <span class="o">*</span> <span class="n">big</span><span class="p">),</span> <span class="p">(</span><span class="s2">&quot;3D/delta&quot;</span><span class="p">,</span> <span class="mf">3.0</span> <span class="o">*</span> <span class="p">(</span><span class="n">big</span> <span class="o">/</span> <span class="n">delta</span><span class="p">))):</span>
+</span><span data-line="368">        <span class="k">if</span> <span class="ow">not</span> <span class="n">term</span> <span class="o">&lt;=</span> <span class="n">_BOUND_MAX</span><span class="p">:</span>
+</span><span data-line="369">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="370">                <span class="sa">f</span><span class="s2">&quot;the right-hand side is too large for the smallest row margin: the a priori bound term &quot;</span>
+</span><span data-line="371">                <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">label</span><span class="si">}</span><span class="s2"> = </span><span class="si">{</span><span class="n">term</span><span class="si">!r}</span><span class="s2"> with D = ||d||inf = </span><span class="si">{</span><span class="n">big</span><span class="si">!r}</span><span class="s2">&quot;</span>
+</span><span data-line="372">                <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="s1">&#39; (its floating evaluation overflows)&#39;</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="n">term</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">math</span><span class="o">.</span><span class="n">inf</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="s1">&#39;&#39;</span><span class="si">}</span><span class="s2"> &quot;</span>
+</span><span data-line="373">                <span class="sa">f</span><span class="s2">&quot;is above the conservative limit </span><span class="si">{</span><span class="n">_BOUND_MAX</span><span class="si">!r}</span><span class="s2"> (largest float / (1+u)^5, rounded down)&quot;</span>
+</span><span data-line="374">            <span class="p">)</span>
+</span><span data-line="375">
+</span><span data-line="376">
+</span><span data-line="377"><span class="k">def</span><span class="w"> </span><span class="nf">_factor</span><span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="n">main</span><span class="p">,</span> <span class="n">upper</span><span class="p">):</span>
+</span><span data-line="378"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Thomas factors: pivots ``β`` and multipliers ``c&#39; = U / β`` (no pivoting).&quot;&quot;&quot;</span>
+</span><span data-line="379">    <span class="n">beta</span><span class="p">,</span> <span class="n">cp</span> <span class="o">=</span> <span class="p">[</span><span class="n">main</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="p">[]</span>
+</span><span data-line="380">    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">main</span><span class="p">)):</span>
+</span><span data-line="381">        <span class="n">cp</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">upper</span><span class="p">[</span><span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">/</span> <span class="n">beta</span><span class="p">[</span><span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">])</span>
+</span><span data-line="382">        <span class="n">beta</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">main</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">-</span> <span class="n">lower</span><span class="p">[</span><span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">*</span> <span class="n">cp</span><span class="p">[</span><span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">])</span>
+</span><span data-line="383">    <span class="k">return</span> <span class="n">beta</span><span class="p">,</span> <span class="n">cp</span>
+</span><span data-line="384">
+</span><span data-line="385">
+</span><span data-line="386"><span class="k">def</span><span class="w"> </span><span class="nf">_substitute</span><span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="n">beta</span><span class="p">,</span> <span class="n">cp</span><span class="p">,</span> <span class="n">rhs</span><span class="p">):</span>
+</span><span data-line="387"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Forward and back substitution with the Thomas factors.&quot;&quot;&quot;</span>
+</span><span data-line="388">    <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">beta</span><span class="p">)</span>
+</span><span data-line="389">    <span class="n">x</span> <span class="o">=</span> <span class="p">[</span><span class="n">rhs</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">/</span> <span class="n">beta</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span>
+</span><span data-line="390">    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">n</span><span class="p">):</span>
+</span><span data-line="391">        <span class="n">x</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">rhs</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">-</span> <span class="n">lower</span><span class="p">[</span><span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">*</span> <span class="n">x</span><span class="p">[</span><span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">])</span> <span class="o">/</span> <span class="n">beta</span><span class="p">[</span><span class="n">i</span><span class="p">])</span>
+</span><span data-line="392">    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n</span> <span class="o">-</span> <span class="mi">2</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">):</span>
+</span><span data-line="393">        <span class="n">x</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">x</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">-</span> <span class="n">cp</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">*</span> <span class="n">x</span><span class="p">[</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span>
+</span><span data-line="394">    <span class="k">return</span> <span class="n">x</span>
+</span><span data-line="395">
+</span><span data-line="396">
+</span><span data-line="397"><span class="k">def</span><span class="w"> </span><span class="nf">_solve</span><span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="n">main</span><span class="p">,</span> <span class="n">upper</span><span class="p">,</span> <span class="n">rhs</span><span class="p">,</span> <span class="n">entry</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+</span><span data-line="398"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Check and solve a compact system, with an optional ``(row, col, value)``, ``value != 0``.&quot;&quot;&quot;</span>
+</span><span data-line="399">    <span class="n">lower</span><span class="p">,</span> <span class="n">main</span><span class="p">,</span> <span class="n">upper</span><span class="p">,</span> <span class="n">rhs</span> <span class="o">=</span> <span class="p">(</span><span class="n">v</span><span class="o">.</span><span class="n">tolist</span><span class="p">()</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="n">main</span><span class="p">,</span> <span class="n">upper</span><span class="p">,</span> <span class="n">rhs</span><span class="p">))</span>
+</span><span data-line="400">    <span class="n">_check_system</span><span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="n">main</span><span class="p">,</span> <span class="n">upper</span><span class="p">,</span> <span class="n">rhs</span><span class="p">,</span> <span class="n">entry</span><span class="p">)</span>
+</span><span data-line="401">    <span class="k">if</span> <span class="n">entry</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="nb">abs</span><span class="p">(</span><span class="n">entry</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">entry</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">:</span>  <span class="c1"># inside the band: fold, one rounding</span>
+</span><span data-line="402">        <span class="n">row</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">value</span> <span class="o">=</span> <span class="n">entry</span>
+</span><span data-line="403">        <span class="k">if</span> <span class="n">col</span> <span class="o">==</span> <span class="n">row</span><span class="p">:</span>
+</span><span data-line="404">            <span class="n">main</span><span class="p">[</span><span class="n">row</span><span class="p">]</span> <span class="o">+=</span> <span class="n">value</span>
+</span><span data-line="405">        <span class="k">elif</span> <span class="n">col</span> <span class="o">&lt;</span> <span class="n">row</span><span class="p">:</span>
+</span><span data-line="406">            <span class="n">lower</span><span class="p">[</span><span class="n">col</span><span class="p">]</span> <span class="o">+=</span> <span class="n">value</span>
+</span><span data-line="407">        <span class="k">else</span><span class="p">:</span>
+</span><span data-line="408">            <span class="n">upper</span><span class="p">[</span><span class="n">row</span><span class="p">]</span> <span class="o">+=</span> <span class="n">value</span>
+</span><span data-line="409">        <span class="n">entry</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span data-line="410">    <span class="n">beta</span><span class="p">,</span> <span class="n">cp</span> <span class="o">=</span> <span class="n">_factor</span><span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="n">main</span><span class="p">,</span> <span class="n">upper</span><span class="p">)</span>
+</span><span data-line="411">    <span class="n">y</span> <span class="o">=</span> <span class="n">_substitute</span><span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="n">beta</span><span class="p">,</span> <span class="n">cp</span><span class="p">,</span> <span class="n">rhs</span><span class="p">)</span>
+</span><span data-line="412">    <span class="k">if</span> <span class="n">entry</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="413">        <span class="n">row</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">value</span> <span class="o">=</span> <span class="n">entry</span>
+</span><span data-line="414">        <span class="n">unit</span> <span class="o">=</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">]</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">main</span><span class="p">)</span>
+</span><span data-line="415">        <span class="n">unit</span><span class="p">[</span><span class="n">row</span><span class="p">]</span> <span class="o">=</span> <span class="n">value</span>
+</span><span data-line="416">        <span class="n">z</span> <span class="o">=</span> <span class="n">_substitute</span><span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="n">beta</span><span class="p">,</span> <span class="n">cp</span><span class="p">,</span> <span class="n">unit</span><span class="p">)</span>
+</span><span data-line="417">        <span class="n">s</span> <span class="o">=</span> <span class="n">y</span><span class="p">[</span><span class="n">col</span><span class="p">]</span> <span class="o">/</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">+</span> <span class="n">z</span><span class="p">[</span><span class="n">col</span><span class="p">])</span>
+</span><span data-line="418">        <span class="n">y</span> <span class="o">=</span> <span class="p">[</span><span class="n">yi</span> <span class="o">-</span> <span class="n">s</span> <span class="o">*</span> <span class="n">zi</span> <span class="k">for</span> <span class="n">yi</span><span class="p">,</span> <span class="n">zi</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">)]</span>
+</span><span data-line="419">    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">y</span><span class="p">)</span>
+</span><span data-line="420">
+</span><span data-line="421">
+<div class="viewcode-block" id="TDMA">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.tdma.html#enex_analysis.tdma.TDMA">[docs]</a>
+</span><span data-line="422"><span class="k">def</span><span class="w"> </span><span class="nf">TDMA</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="p">):</span>
+</span><span data-line="423"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Solve a strictly row diagonally dominant tri-diagonal system ``A x = d``.</span>
+</span><span data-line="424">
+</span><span data-line="425"><span class="sd">    Thomas algorithm (Gaussian elimination without pivoting, O(N)). Only</span>
+</span><span data-line="426"><span class="sd">    strictly row diagonally dominant matrices that pass the checks (a)–(c) of</span>
+</span><span data-line="427"><span class="sd">    the module docstring are solved; for them every pivot is provably non-zero</span>
+</span><span data-line="428"><span class="sd">    and the error bound there holds. Every other matrix, a nonsingular one</span>
+</span><span data-line="429"><span class="sd">    included, raises ``ValueError``: a caller that needs such a system needs a</span>
+</span><span data-line="430"><span class="sd">    solver of its own, not a wider contract here.</span>
+</span><span data-line="431">
+</span><span data-line="432"><span class="sd">    Reference: https://doi.org/10.1016/j.ijheatmasstransfer.2017.09.057</span>
+</span><span data-line="433"><span class="sd">    [Appendix B - Eq.(B7)]</span>
+</span><span data-line="434">
+</span><span data-line="435"><span class="sd">    Parameters</span>
+</span><span data-line="436"><span class="sd">    ----------</span>
+</span><span data-line="437"><span class="sd">    a : array_like</span>
+</span><span data-line="438"><span class="sd">        Lower diagonal: length N-1 (compact, ``A[i+1, i] = a[i]``) or N</span>
+</span><span data-line="439"><span class="sd">        (padded, ``A[i, i-1] = a[i]``, ``a[0]`` ignored).</span>
+</span><span data-line="440"><span class="sd">    b : array_like</span>
+</span><span data-line="441"><span class="sd">        Main diagonal, length N ≥ 1.</span>
+</span><span data-line="442"><span class="sd">    c : array_like</span>
+</span><span data-line="443"><span class="sd">        Upper diagonal: length N-1 (compact) or N (padded, ``c[N-1]``</span>
+</span><span data-line="444"><span class="sd">        ignored), ``A[i, i+1] = c[i]``. Must use the same convention as ``a``.</span>
+</span><span data-line="445"><span class="sd">    d : array_like</span>
+</span><span data-line="446"><span class="sd">        Right-hand side, a 1-D array of length N.</span>
+</span><span data-line="447">
+</span><span data-line="448"><span class="sd">    Returns</span>
+</span><span data-line="449"><span class="sd">    -------</span>
+</span><span data-line="450"><span class="sd">    np.ndarray</span>
+</span><span data-line="451"><span class="sd">        Solution, shape (N,), with ``‖x̂ - x‖∞ ≤ E ‖x‖∞ + 2⁻¹⁰⁷⁴ (1/δ + 4κ + 2)``</span>
+</span><span data-line="452"><span class="sd">        (module docstring). The inputs are not modified.</span>
+</span><span data-line="453">
+</span><span data-line="454"><span class="sd">    Raises</span>
+</span><span data-line="455"><span class="sd">    ------</span>
+</span><span data-line="456"><span class="sd">    ValueError</span>
+</span><span data-line="457"><span class="sd">        If an argument is complex (also inside an object array), non-numeric,</span>
+</span><span data-line="458"><span class="sd">        not exactly representable in float64 or not one-dimensional, the</span>
+</span><span data-line="459"><span class="sd">        lengths match neither convention or each other, a used coefficient is</span>
+</span><span data-line="460"><span class="sd">        not finite, or a masked array has a masked entry; if a row is not</span>
+</span><span data-line="461"><span class="sd">        strictly diagonally dominant, has a margin below 2⁻¹⁰²² or an absolute</span>
+</span><span data-line="462"><span class="sd">        sum above the conservative limit ``max/(1+u)⁵`` (the message names the</span>
+</span><span data-line="463"><span class="sd">        first such row); if ``‖A‖∞ / min margin`` does not pass the</span>
+</span><span data-line="464"><span class="sd">        conservative cutoff below ``κ*``; or if a term of the a priori bound on</span>
+</span><span data-line="465"><span class="sd">        the solution exceeds ``max/(1+u)⁵``. Each message names the check that</span>
+</span><span data-line="466"><span class="sd">        failed and its cutoff.</span>
+</span><span data-line="467"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="468">    <span class="k">return</span> <span class="n">_solve</span><span class="p">(</span><span class="o">*</span><span class="n">_normalize_tridiagonal</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="p">))</span></div>
+
+</span><span data-line="469">
+</span><span data-line="470">
+<div class="viewcode-block" id="solve_tridiagonal_with_entry">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.tdma.html#enex_analysis.tdma.solve_tridiagonal_with_entry">[docs]</a>
+</span><span data-line="471"><span class="k">def</span><span class="w"> </span><span class="nf">solve_tridiagonal_with_entry</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="p">,</span> <span class="n">row</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">value</span><span class="p">):</span>
+</span><span data-line="472"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Solve ``(A + value · e_row e_colᵀ) x = d`` for tri-diagonal ``A``.</span>
+</span><span data-line="473">
+</span><span data-line="474"><span class="sd">    Dominance and the other checks are decided on the exact matrix with the</span>
+</span><span data-line="475"><span class="sd">    entry. Inside the band the entry is then folded into its diagonal (one</span>
+</span><span data-line="476"><span class="sd">    rounding) and the system is solved by Thomas. Outside it, two Thomas solves</span>
+</span><span data-line="477"><span class="sd">    with one factorization give ``y = A⁻¹ d`` and ``z = A⁻¹ value·e_row`` and</span>
+</span><span data-line="478"><span class="sd">    ``x = y - z · y[col] / (1 + z[col])`` (Sherman–Morrison, O(N)), with</span>
+</span><span data-line="479"><span class="sd">    ``1 + z[col] &gt; 0`` guaranteed. ``value == 0`` is the plain ``TDMA`` solve.</span>
+</span><span data-line="480"><span class="sd">    The closed-loop matrices of ``StratifiedTankTDMA`` are strictly dominant</span>
+</span><span data-line="481"><span class="sd">    when assembled in exact arithmetic; their rounded coefficients can still</span>
+</span><span data-line="482"><span class="sd">    fail the checks at extreme inputs (see ``update_tank_temp``), and then the</span>
+</span><span data-line="483"><span class="sd">    step raises instead of solving.</span>
+</span><span data-line="484">
+</span><span data-line="485"><span class="sd">    Parameters</span>
+</span><span data-line="486"><span class="sd">    ----------</span>
+</span><span data-line="487"><span class="sd">    a, b, c, d : array_like</span>
+</span><span data-line="488"><span class="sd">        Tri-diagonal system in either convention accepted by ``TDMA``.</span>
+</span><span data-line="489"><span class="sd">    row, col : int</span>
+</span><span data-line="490"><span class="sd">        0-based position of the extra coefficient, ``0 &lt;= row, col &lt; N``.</span>
+</span><span data-line="491"><span class="sd">        Python and NumPy integers and integer-valued reals are accepted;</span>
+</span><span data-line="492"><span class="sd">        fractional values, ``bool`` and NumPy durations are not.</span>
+</span><span data-line="493"><span class="sd">    value : float</span>
+</span><span data-line="494"><span class="sd">        Finite real value added to ``A[row, col]``, exactly representable in</span>
+</span><span data-line="495"><span class="sd">        float64.</span>
+</span><span data-line="496">
+</span><span data-line="497"><span class="sd">    Returns</span>
+</span><span data-line="498"><span class="sd">    -------</span>
+</span><span data-line="499"><span class="sd">    np.ndarray</span>
+</span><span data-line="500"><span class="sd">        Solution vector, shape (N,), within the bound of the module docstring.</span>
+</span><span data-line="501"><span class="sd">        The inputs are not modified.</span>
+</span><span data-line="502">
+</span><span data-line="503"><span class="sd">    Raises</span>
+</span><span data-line="504"><span class="sd">    ------</span>
+</span><span data-line="505"><span class="sd">    ValueError</span>
+</span><span data-line="506"><span class="sd">        As ``TDMA`` for the matrix with the entry, or if ``row``/``col`` are not</span>
+</span><span data-line="507"><span class="sd">        integers in range or ``value`` is complex, not a scalar, not finite or</span>
+</span><span data-line="508"><span class="sd">        not exactly representable in float64.</span>
+</span><span data-line="509"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="510">    <span class="n">lower</span><span class="p">,</span> <span class="n">main</span><span class="p">,</span> <span class="n">upper</span><span class="p">,</span> <span class="n">rhs</span> <span class="o">=</span> <span class="n">_normalize_tridiagonal</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="p">)</span>
+</span><span data-line="511">    <span class="n">n</span> <span class="o">=</span> <span class="n">main</span><span class="o">.</span><span class="n">size</span>
+</span><span data-line="512">    <span class="n">row</span><span class="p">,</span> <span class="n">col</span> <span class="o">=</span> <span class="n">_integer_value</span><span class="p">(</span><span class="n">row</span><span class="p">,</span> <span class="s2">&quot;row&quot;</span><span class="p">),</span> <span class="n">_integer_value</span><span class="p">(</span><span class="n">col</span><span class="p">,</span> <span class="s2">&quot;col&quot;</span><span class="p">)</span>
+</span><span data-line="513">    <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">row</span> <span class="o">&lt;</span> <span class="n">n</span> <span class="ow">and</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">col</span> <span class="o">&lt;</span> <span class="n">n</span><span class="p">):</span>
+</span><span data-line="514">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="515">            <span class="sa">f</span><span class="s2">&quot;extra coefficient position (row </span><span class="si">{</span><span class="n">_shown</span><span class="p">(</span><span class="n">row</span><span class="p">)</span><span class="si">}</span><span class="s2">, col </span><span class="si">{</span><span class="n">_shown</span><span class="p">(</span><span class="n">col</span><span class="p">)</span><span class="si">}</span><span class="s2">) lies outside a </span><span class="si">{</span><span class="n">n</span><span class="si">}</span><span class="s2">x</span><span class="si">{</span><span class="n">n</span><span class="si">}</span><span class="s2"> matrix&quot;</span>
+</span><span data-line="516">        <span class="p">)</span>
+</span><span data-line="517">    <span class="n">value</span> <span class="o">=</span> <span class="n">_real_array</span><span class="p">(</span><span class="s2">&quot;extra coefficient value&quot;</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
+</span><span data-line="518">    <span class="k">if</span> <span class="n">value</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="519">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;extra coefficient value must be a scalar, got shape </span><span class="si">{</span><span class="n">value</span><span class="o">.</span><span class="n">shape</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="520">    <span class="n">value</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+</span><span data-line="521">    <span class="k">if</span> <span class="ow">not</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
+</span><span data-line="522">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">&quot;extra coefficient value must be finite&quot;</span><span class="p">)</span>
+</span><span data-line="523">    <span class="k">return</span> <span class="n">_solve</span><span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="n">main</span><span class="p">,</span> <span class="n">upper</span><span class="p">,</span> <span class="n">rhs</span><span class="p">,</span> <span class="kc">None</span> <span class="k">if</span> <span class="n">value</span> <span class="o">==</span> <span class="mf">0.0</span> <span class="k">else</span> <span class="p">(</span><span class="n">row</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">value</span><span class="p">))</span></div>
+
+</span><span data-line="524">
+</span><span data-line="525">
+</span><span data-line="526"><span class="k">def</span><span class="w"> </span><span class="nf">_add_loop_advection_terms</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="p">,</span> <span class="n">in_idx</span><span class="p">,</span> <span class="n">out_idx</span><span class="p">,</span> <span class="n">G_loop</span><span class="p">,</span> <span class="n">Q_loop</span><span class="p">):</span>
+</span><span data-line="527"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Add the implicit terms of a closed external loop to padded-N coefficients.</span>
+</span><span data-line="528">
+</span><span data-line="529"><span class="sd">    Water leaves the tank at node ``out_idx`` at that node&#39;s new temperature</span>
+</span><span data-line="530"><span class="sd">    ``T_out``, gains ``Q_loop`` in the loop, and returns at node ``in_idx`` at</span>
+</span><span data-line="531"><span class="sd">    ``T_out + Q_loop / G_loop`` evaluated at the same (new) time level. Inside</span>
+</span><span data-line="532"><span class="sd">    the tank the stream moves one node at a time from ``in_idx`` to</span>
+</span><span data-line="533"><span class="sd">    ``out_idx``. Summed over all rows, the added terms contribute exactly</span>
+</span><span data-line="534"><span class="sd">    ``Q_loop``: the loop neither creates nor destroys energy.</span>
+</span><span data-line="535">
+</span><span data-line="536"><span class="sd">    Indices are 0-based (node 1 -&gt; idx 0). ``in_idx &gt; out_idx`` means upward</span>
+</span><span data-line="537"><span class="sd">    flow (bottom→top), otherwise downward (top→bottom).</span>
+</span><span data-line="538">
+</span><span data-line="539"><span class="sd">    Parameters</span>
+</span><span data-line="540"><span class="sd">    ----------</span>
+</span><span data-line="541"><span class="sd">    a, b, c, d : np.ndarray</span>
+</span><span data-line="542"><span class="sd">        Padded-N coefficient arrays (see ``TDMA``), modified in place.</span>
+</span><span data-line="543"><span class="sd">    in_idx, out_idx : int</span>
+</span><span data-line="544"><span class="sd">        Distinct 0-based return and draw-off nodes, within ``range(len(b))``.</span>
+</span><span data-line="545"><span class="sd">    G_loop : float</span>
+</span><span data-line="546"><span class="sd">        Loop heat-capacity flow rate ρ c V̇ [W/K], &gt; 0.</span>
+</span><span data-line="547"><span class="sd">    Q_loop : float</span>
+</span><span data-line="548"><span class="sd">        Heat added to the loop stream outside the tank [W].</span>
+</span><span data-line="549">
+</span><span data-line="550"><span class="sd">    Returns</span>
+</span><span data-line="551"><span class="sd">    -------</span>
+</span><span data-line="552"><span class="sd">    float</span>
+</span><span data-line="553"><span class="sd">        Coefficient of ``T_out`` in row ``in_idx`` that is not stored in the</span>
+</span><span data-line="554"><span class="sd">        arrays. It is ``-G_loop`` when the nodes are not adjacent (pass it to</span>
+</span><span data-line="555"><span class="sd">        ``solve_tridiagonal_with_entry`` at ``(in_idx, out_idx)``) and ``0.0``</span>
+</span><span data-line="556"><span class="sd">        when they are adjacent, because then it is folded into ``a`` or ``c``.</span>
+</span><span data-line="557">
+</span><span data-line="558"><span class="sd">    Raises</span>
+</span><span data-line="559"><span class="sd">    ------</span>
+</span><span data-line="560"><span class="sd">    ValueError</span>
+</span><span data-line="561"><span class="sd">        If ``G_loop`` is not positive or the node indices are equal or out of</span>
+</span><span data-line="562"><span class="sd">        range.</span>
+</span><span data-line="563"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="564">    <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">b</span><span class="p">)</span>
+</span><span data-line="565">    <span class="k">if</span> <span class="ow">not</span> <span class="n">G_loop</span> <span class="o">&gt;</span> <span class="mf">0.0</span><span class="p">:</span>
+</span><span data-line="566">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;loop heat-capacity flow G_loop must be positive, got </span><span class="si">{</span><span class="n">_shown</span><span class="p">(</span><span class="n">G_loop</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="567">    <span class="k">if</span> <span class="n">in_idx</span> <span class="o">==</span> <span class="n">out_idx</span> <span class="ow">or</span> <span class="ow">not</span> <span class="p">(</span><span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">in_idx</span> <span class="o">&lt;</span> <span class="n">n</span> <span class="ow">and</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">out_idx</span> <span class="o">&lt;</span> <span class="n">n</span><span class="p">):</span>
+</span><span data-line="568">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="569">            <span class="sa">f</span><span class="s2">&quot;loop nodes must be distinct indices in range(</span><span class="si">{</span><span class="n">n</span><span class="si">}</span><span class="s2">); got in=</span><span class="si">{</span><span class="n">_shown</span><span class="p">(</span><span class="n">in_idx</span><span class="p">)</span><span class="si">}</span><span class="s2">, out=</span><span class="si">{</span><span class="n">_shown</span><span class="p">(</span><span class="n">out_idx</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span>
+</span><span data-line="570">        <span class="p">)</span>
+</span><span data-line="571">
+</span><span data-line="572">    <span class="c1"># Return node: inflow G·(T_out + Q/G); outflow to the next node at its own T.</span>
+</span><span data-line="573">    <span class="n">b</span><span class="p">[</span><span class="n">in_idx</span><span class="p">]</span> <span class="o">+=</span> <span class="n">G_loop</span>
+</span><span data-line="574">    <span class="n">d</span><span class="p">[</span><span class="n">in_idx</span><span class="p">]</span> <span class="o">+=</span> <span class="n">Q_loop</span>
+</span><span data-line="575">
+</span><span data-line="576">    <span class="k">if</span> <span class="n">in_idx</span> <span class="o">&gt;</span> <span class="n">out_idx</span><span class="p">:</span>
+</span><span data-line="577">        <span class="c1"># Upward: each node from out_idx to in_idx-1 receives the stream from below.</span>
+</span><span data-line="578">        <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">out_idx</span><span class="p">,</span> <span class="n">in_idx</span><span class="p">):</span>
+</span><span data-line="579">            <span class="n">b</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">+=</span> <span class="n">G_loop</span>
+</span><span data-line="580">            <span class="n">c</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">-=</span> <span class="n">G_loop</span>
+</span><span data-line="581">    <span class="k">else</span><span class="p">:</span>
+</span><span data-line="582">        <span class="c1"># Downward: each node from in_idx+1 to out_idx receives the stream from above.</span>
+</span><span data-line="583">        <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">in_idx</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">out_idx</span> <span class="o">+</span> <span class="mi">1</span><span class="p">):</span>
+</span><span data-line="584">            <span class="n">a</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">-=</span> <span class="n">G_loop</span>
+</span><span data-line="585">            <span class="n">b</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">+=</span> <span class="n">G_loop</span>
+</span><span data-line="586">
+</span><span data-line="587">    <span class="c1"># Return-row coupling to the outlet temperature (same time level).</span>
+</span><span data-line="588">    <span class="k">if</span> <span class="n">out_idx</span> <span class="o">==</span> <span class="n">in_idx</span> <span class="o">-</span> <span class="mi">1</span><span class="p">:</span>
+</span><span data-line="589">        <span class="n">a</span><span class="p">[</span><span class="n">in_idx</span><span class="p">]</span> <span class="o">-=</span> <span class="n">G_loop</span>
+</span><span data-line="590">        <span class="k">return</span> <span class="mf">0.0</span>
+</span><span data-line="591">    <span class="k">if</span> <span class="n">out_idx</span> <span class="o">==</span> <span class="n">in_idx</span> <span class="o">+</span> <span class="mi">1</span><span class="p">:</span>
+</span><span data-line="592">        <span class="n">c</span><span class="p">[</span><span class="n">in_idx</span><span class="p">]</span> <span class="o">-=</span> <span class="n">G_loop</span>
+</span><span data-line="593">        <span class="k">return</span> <span class="mf">0.0</span>
+</span><span data-line="594">    <span class="k">return</span> <span class="o">-</span><span class="n">G_loop</span>
+</span></pre></div>
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+<a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+  <iconify-icon icon="simple-icons:github"></iconify-icon>
+</a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script src="../../_static/design-tabs.js?v=f930bc37"></script>
+      <script src="../../_static/shibuya.js?v=cac61aee"></script></body>
+</html>

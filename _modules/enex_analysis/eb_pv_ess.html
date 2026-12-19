@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.eb_pv_ess - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/eb_pv_ess.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=44020203" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/eb_pv_ess.html"/>
+  <meta property="og:title" content="enex_analysis.eb_pv_ess"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../../api/index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../api/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../api/core.html">Core &amp; Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">Module code</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.eb_pv_ess</strong>
+        <meta itemprop="position" content="3" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue" role="main">
+          <h1>Source code for enex_analysis.eb_pv_ess</h1><div class="highlight"><pre>
+<span></span><span data-line="1"><span class="sd">&quot;&quot;&quot;Electric boiler supplied by PV + battery (ESS) through an inverter, with grid backup.</span>
+</span><span data-line="2">
+</span><span data-line="3"><span class="sd">Electricity routing per piece of a step (after the tank solve of that piece,</span>
+</span><span data-line="4"><span class="sd">which does not depend on it)::</span>
+</span><span data-line="5">
+</span><span data-line="6"><span class="sd">    PV → charge controller → DC bus ─┬→ inverter (η_inv) → AC load (heater + subsystems)</span>
+</span><span data-line="7"><span class="sd">                                     ├→ battery charge</span>
+</span><span data-line="8"><span class="sd">                                     └→ dump</span>
+</span><span data-line="9"><span class="sd">    battery discharge → DC bus;  grid → AC load (separate bus, not through the inverter)</span>
+</span><span data-line="10">
+</span><span data-line="11"><span class="sd">``E_inv_out = η_inv · E_dc_to_inv``; the grid covers ``load − E_inv_out``.</span>
+</span><span data-line="12"><span class="sd">A shortfall within :func:`grid_tolerance` of the load is round-off of the</span>
+</span><span data-line="13"><span class="sd">``/η · η`` round trip and is reported as no grid import; efficiencies whose</span>
+</span><span data-line="14"><span class="sd">denominator lies within that tolerance are NaN.</span>
+</span><span data-line="15"><span class="sd">&quot;&quot;&quot;</span>
+</span><span data-line="16">
+</span><span data-line="17"><span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
+</span><span data-line="18">
+</span><span data-line="19"><span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+</span><span data-line="20"><span class="kn">from</span><span class="w"> </span><span class="nn">collections.abc</span><span class="w"> </span><span class="kn">import</span> <span class="n">Mapping</span>
+</span><span data-line="21"><span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">partial</span>
+</span><span data-line="22"><span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span>
+</span><span data-line="23">
+</span><span data-line="24"><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+</span><span data-line="25"><span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+</span><span data-line="26">
+</span><span data-line="27"><span class="kn">from</span><span class="w"> </span><span class="nn">.dynamic_context</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="28">    <span class="n">DESTRUCTION_TOL_W</span><span class="p">,</span>
+</span><span data-line="29">    <span class="n">StepContext</span><span class="p">,</span>
+</span><span data-line="30">    <span class="n">TankStepState</span><span class="p">,</span>
+</span><span data-line="31">    <span class="n">_RunColumns</span><span class="p">,</span>
+</span><span data-line="32">    <span class="n">finite_float</span><span class="p">,</span>
+</span><span data-line="33">    <span class="n">store_real_numbers</span><span class="p">,</span>
+</span><span data-line="34"><span class="p">)</span>
+</span><span data-line="35"><span class="kn">from</span><span class="w"> </span><span class="nn">.electric_boiler</span><span class="w"> </span><span class="kn">import</span> <span class="n">ElectricBoiler</span>
+</span><span data-line="36"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp</span><span class="w"> </span><span class="kn">import</span> <span class="n">calc_util</span> <span class="k">as</span> <span class="n">cu</span>
+</span><span data-line="37"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.subsystems</span><span class="w"> </span><span class="kn">import</span> <span class="n">EnergyStorageSystem</span><span class="p">,</span> <span class="n">PhotovoltaicSystem</span>
+</span><span data-line="38">
+</span><span data-line="39"><span class="c1">#: Destruction columns summed into ``Xc_sys_tot``: the host&#39;s terms and</span>
+</span><span data-line="40"><span class="c1">#: ``Xc_sub``, the sum of the destructions every subsystem declares</span>
+</span><span data-line="41"><span class="c1">#: (:attr:`~enex_analysis.dynamic_context.SubsystemExergy.Xc`, e.g. a solar</span>
+</span><span data-line="42"><span class="c1">#: collector&#39;s ``Xc_stc``), each added exactly once.</span>
+</span><span data-line="43"><span class="n">SYSTEM_DESTRUCTION_COLUMNS</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+</span><span data-line="44">    <span class="s2">&quot;Xc_tank [W]&quot;</span><span class="p">,</span>
+</span><span data-line="45">    <span class="s2">&quot;Xc_mix [W]&quot;</span><span class="p">,</span>
+</span><span data-line="46">    <span class="s2">&quot;Xc_sub [W]&quot;</span><span class="p">,</span>
+</span><span data-line="47">    <span class="s2">&quot;X_c_pv [W]&quot;</span><span class="p">,</span>
+</span><span data-line="48">    <span class="s2">&quot;X_c_ctrl [W]&quot;</span><span class="p">,</span>
+</span><span data-line="49">    <span class="s2">&quot;X_c_ess [W]&quot;</span><span class="p">,</span>
+</span><span data-line="50">    <span class="s2">&quot;X_c_inv [W]&quot;</span><span class="p">,</span>
+</span><span data-line="51"><span class="p">)</span>
+</span><span data-line="52">
+</span><span data-line="53"><span class="n">GRID_REL_TOL</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">1e-9</span>
+</span><span data-line="54"><span class="sd">&quot;&quot;&quot;Relative tolerance of the grid import against the AC load [-].&quot;&quot;&quot;</span>
+</span><span data-line="55">
+</span><span data-line="56"><span class="n">PV_FRACTIONS</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;eta_pv&quot;</span><span class="p">,</span> <span class="s2">&quot;eta_ctrl&quot;</span><span class="p">,</span> <span class="s2">&quot;alp_pv&quot;</span><span class="p">)</span>
+</span><span data-line="57"><span class="sd">&quot;&quot;&quot;PV conversion efficiencies and absorptance, each finite in (0, 1].&quot;&quot;&quot;</span>
+</span><span data-line="58"><span class="n">PV_POSITIVE</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;A_pv&quot;</span><span class="p">,</span> <span class="s2">&quot;h_o&quot;</span><span class="p">,</span> <span class="s2">&quot;T_ref_pv_K&quot;</span><span class="p">,</span> <span class="s2">&quot;T_ctrl_K&quot;</span><span class="p">)</span>
+</span><span data-line="59"><span class="sd">&quot;&quot;&quot;PV area [m²], film coefficient [W/(m²K)] and temperatures [K], each finite and &gt; 0.&quot;&quot;&quot;</span>
+</span><span data-line="60"><span class="n">PV_FINITE</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;beta_pv&quot;</span><span class="p">,)</span>
+</span><span data-line="61"><span class="sd">&quot;&quot;&quot;PV temperature coefficient [1/K], finite.&quot;&quot;&quot;</span>
+</span><span data-line="62"><span class="n">ESS_FRACTIONS</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;eta_ess_chg&quot;</span><span class="p">,</span> <span class="s2">&quot;eta_ess_dis&quot;</span><span class="p">)</span>
+</span><span data-line="63"><span class="sd">&quot;&quot;&quot;Battery charge and discharge efficiencies, each finite in (0, 1].&quot;&quot;&quot;</span>
+</span><span data-line="64"><span class="n">ESS_POSITIVE</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;C_ess_max&quot;</span><span class="p">,</span> <span class="s2">&quot;T_ess_K&quot;</span><span class="p">)</span>
+</span><span data-line="65"><span class="sd">&quot;&quot;&quot;Battery capacity [J] and loss temperature [K], each finite and &gt; 0.&quot;&quot;&quot;</span>
+</span><span data-line="66"><span class="n">ESS_SOC</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;SOC_min&quot;</span><span class="p">,</span> <span class="s2">&quot;SOC_max&quot;</span><span class="p">,</span> <span class="s2">&quot;SOC_init&quot;</span><span class="p">)</span>
+</span><span data-line="67"><span class="sd">&quot;&quot;&quot;Battery state-of-charge bounds and initial state, real numbers with ``0 &lt;= SOC_min &lt;= SOC_init &lt;= SOC_max &lt;= 1``.&quot;&quot;&quot;</span>
+</span><span data-line="68"><span class="n">PV_RESULT_KEYS</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+</span><span data-line="69">    <span class="s2">&quot;I_sol_pv&quot;</span><span class="p">,</span>
+</span><span data-line="70">    <span class="s2">&quot;T_pv_K&quot;</span><span class="p">,</span>
+</span><span data-line="71">    <span class="s2">&quot;E_pv_out&quot;</span><span class="p">,</span>
+</span><span data-line="72">    <span class="s2">&quot;E_ctrl_out&quot;</span><span class="p">,</span>
+</span><span data-line="73">    <span class="s2">&quot;X_sol&quot;</span><span class="p">,</span>
+</span><span data-line="74">    <span class="s2">&quot;X_pv_out&quot;</span><span class="p">,</span>
+</span><span data-line="75">    <span class="s2">&quot;X_ctrl_out&quot;</span><span class="p">,</span>
+</span><span data-line="76">    <span class="s2">&quot;X_c_pv&quot;</span><span class="p">,</span>
+</span><span data-line="77">    <span class="s2">&quot;X_c_ctrl&quot;</span><span class="p">,</span>
+</span><span data-line="78">    <span class="s2">&quot;X_l_pv&quot;</span><span class="p">,</span>
+</span><span data-line="79">    <span class="s2">&quot;X_l_ctrl&quot;</span><span class="p">,</span>
+</span><span data-line="80"><span class="p">)</span>
+</span><span data-line="81"><span class="sd">&quot;&quot;&quot;Terms read from the PV performance result, each a finite real number.&quot;&quot;&quot;</span>
+</span><span data-line="82"><span class="n">ESS_RESULT_KEYS</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;E_ess_chg&quot;</span><span class="p">,</span> <span class="s2">&quot;E_ess_dis&quot;</span><span class="p">,</span> <span class="s2">&quot;SOC_ess&quot;</span><span class="p">,</span> <span class="s2">&quot;X_c_ess&quot;</span><span class="p">,</span> <span class="s2">&quot;X_l_ess&quot;</span><span class="p">)</span>
+</span><span data-line="83"><span class="sd">&quot;&quot;&quot;Terms read from the battery charge or discharge result, each a finite real number.&quot;&quot;&quot;</span>
+</span><span data-line="84">
+</span><span data-line="85">
+<div class="viewcode-block" id="grid_tolerance">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.eb_pv_ess.html#enex_analysis.eb_pv_ess.grid_tolerance">[docs]</a>
+</span><span data-line="86"><span class="k">def</span><span class="w"> </span><span class="nf">grid_tolerance</span><span class="p">(</span><span class="n">load</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
+</span><span data-line="87"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Grid-import tolerance [W]: ``GRID_REL_TOL · max(load, 1 W)``.&quot;&quot;&quot;</span>
+</span><span data-line="88">    <span class="k">return</span> <span class="n">GRID_REL_TOL</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="n">load</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span></div>
+
+</span><span data-line="89">
+</span><span data-line="90">
+</span><span data-line="91"><span class="k">def</span><span class="w"> </span><span class="nf">_result_floats</span><span class="p">(</span><span class="n">device</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">result</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span> <span class="n">keys</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">],</span> <span class="n">where</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">float</span><span class="p">]:</span>
+</span><span data-line="92"><span class="w">    </span><span class="sd">&quot;&quot;&quot;The terms ``keys`` of a device result as Python floats, each checked as returned.</span>
+</span><span data-line="93">
+</span><span data-line="94"><span class="sd">    The type is checked before the conversion (:func:`finite_float`): a</span>
+</span><span data-line="95"><span class="sd">    NumPy ``float16`` output is read as its float (compared at its own</span>
+</span><span data-line="96"><span class="sd">    precision it would round the load it is compared with), and ``True``, a</span>
+</span><span data-line="97"><span class="sd">    complex number, a time span, NaN or infinity stops the run instead of</span>
+</span><span data-line="98"><span class="sd">    being published as a number.</span>
+</span><span data-line="99">
+</span><span data-line="100"><span class="sd">    Raises</span>
+</span><span data-line="101"><span class="sd">    ------</span>
+</span><span data-line="102"><span class="sd">    ValueError</span>
+</span><span data-line="103"><span class="sd">        If a term is missing or is not a finite real number; the message</span>
+</span><span data-line="104"><span class="sd">        names ``device``, the term and the piece (``where``).</span>
+</span><span data-line="105"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="106">    <span class="n">out</span> <span class="o">=</span> <span class="p">{}</span>
+</span><span data-line="107">    <span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="n">keys</span><span class="p">:</span>
+</span><span data-line="108">        <span class="k">if</span> <span class="n">key</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">result</span><span class="p">:</span>
+</span><span data-line="109">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">device</span><span class="si">}</span><span class="s2"> result lacks </span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">where</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="110">        <span class="n">value</span> <span class="o">=</span> <span class="n">result</span><span class="p">[</span><span class="n">key</span><span class="p">]</span>
+</span><span data-line="111">        <span class="n">number</span> <span class="o">=</span> <span class="n">finite_float</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+</span><span data-line="112">        <span class="k">if</span> <span class="n">number</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="113">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="114">                <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">device</span><span class="si">}</span><span class="s2"> result </span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2"> = </span><span class="si">{</span><span class="n">value</span><span class="si">!r}</span><span class="s2"> (</span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">value</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">) is not a finite real number </span><span class="si">{</span><span class="n">where</span><span class="si">}</span><span class="s2">&quot;</span>
+</span><span data-line="115">            <span class="p">)</span>
+</span><span data-line="116">        <span class="n">out</span><span class="p">[</span><span class="n">key</span><span class="p">]</span> <span class="o">=</span> <span class="n">number</span>
+</span><span data-line="117">    <span class="k">return</span> <span class="n">out</span>
+</span><span data-line="118">
+</span><span data-line="119">
+</span><span data-line="120"><span class="k">def</span><span class="w"> </span><span class="nf">_check_device</span><span class="p">(</span>
+</span><span data-line="121">    <span class="n">prefix</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+</span><span data-line="122">    <span class="n">fractions</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
+</span><span data-line="123">    <span class="n">positive</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
+</span><span data-line="124">    <span class="n">finite</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
+</span><span data-line="125">    <span class="n">values</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">float</span><span class="p">],</span>
+</span><span data-line="126"><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="127"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Range checks of a PV or battery&#39;s numbers, on the floats :func:`store_real_numbers` checked.</span>
+</span><span data-line="128">
+</span><span data-line="129"><span class="sd">    Raises</span>
+</span><span data-line="130"><span class="sd">    ------</span>
+</span><span data-line="131"><span class="sd">    ValueError</span>
+</span><span data-line="132"><span class="sd">        For a value outside its range (the message names ``prefix.field``) or,</span>
+</span><span data-line="133"><span class="sd">        for the battery, ``SOC_init`` outside [SOC_min, SOC_max].</span>
+</span><span data-line="134"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="135">    <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">fractions</span><span class="p">:</span>
+</span><span data-line="136">        <span class="n">value</span> <span class="o">=</span> <span class="n">values</span><span class="p">[</span><span class="n">name</span><span class="p">]</span>
+</span><span data-line="137">        <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">and</span> <span class="mf">0.0</span> <span class="o">&lt;</span> <span class="n">value</span> <span class="o">&lt;=</span> <span class="mf">1.0</span><span class="p">):</span>
+</span><span data-line="138">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">.</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be finite and in (0, 1], got </span><span class="si">{</span><span class="n">value</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="139">    <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">positive</span><span class="p">:</span>
+</span><span data-line="140">        <span class="n">value</span> <span class="o">=</span> <span class="n">values</span><span class="p">[</span><span class="n">name</span><span class="p">]</span>
+</span><span data-line="141">        <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">and</span> <span class="n">value</span> <span class="o">&gt;</span> <span class="mf">0.0</span><span class="p">):</span>
+</span><span data-line="142">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">.</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be finite and &gt; 0, got </span><span class="si">{</span><span class="n">value</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="143">    <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">finite</span><span class="p">:</span>
+</span><span data-line="144">        <span class="n">value</span> <span class="o">=</span> <span class="n">values</span><span class="p">[</span><span class="n">name</span><span class="p">]</span>
+</span><span data-line="145">        <span class="k">if</span> <span class="ow">not</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
+</span><span data-line="146">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">.</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be finite, got </span><span class="si">{</span><span class="n">value</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="147">    <span class="k">if</span> <span class="n">prefix</span> <span class="o">!=</span> <span class="s2">&quot;ess&quot;</span><span class="p">:</span>
+</span><span data-line="148">        <span class="k">return</span>
+</span><span data-line="149">    <span class="n">soc_min</span><span class="p">,</span> <span class="n">soc_max</span><span class="p">,</span> <span class="n">soc_init</span> <span class="o">=</span> <span class="p">(</span><span class="n">values</span><span class="p">[</span><span class="n">n</span><span class="p">]</span> <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">ESS_SOC</span><span class="p">)</span>
+</span><span data-line="150">    <span class="k">if</span> <span class="ow">not</span> <span class="mf">0.0</span> <span class="o">&lt;=</span> <span class="n">soc_min</span> <span class="o">&lt;</span> <span class="n">soc_max</span> <span class="o">&lt;=</span> <span class="mf">1.0</span><span class="p">:</span>
+</span><span data-line="151">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="152">            <span class="sa">f</span><span class="s2">&quot;ess.SOC_min and ess.SOC_max must satisfy 0 &lt;= SOC_min &lt; SOC_max &lt;= 1, got (</span><span class="si">{</span><span class="n">soc_min</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">soc_max</span><span class="si">}</span><span class="s2">)&quot;</span>
+</span><span data-line="153">        <span class="p">)</span>
+</span><span data-line="154">    <span class="k">if</span> <span class="ow">not</span> <span class="n">soc_min</span> <span class="o">&lt;=</span> <span class="n">soc_init</span> <span class="o">&lt;=</span> <span class="n">soc_max</span><span class="p">:</span>
+</span><span data-line="155">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;ess.SOC_init (</span><span class="si">{</span><span class="n">soc_init</span><span class="si">}</span><span class="s2">) must lie in [SOC_min, SOC_max] = [</span><span class="si">{</span><span class="n">soc_min</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">soc_max</span><span class="si">}</span><span class="s2">]&quot;</span><span class="p">)</span>
+</span><span data-line="156">
+</span><span data-line="157">
+<div class="viewcode-block" id="EB_PV_ESS">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.eb_pv_ess.html#enex_analysis.eb_pv_ess.EB_PV_ESS">[docs]</a>
+</span><span data-line="158"><span class="k">class</span><span class="w"> </span><span class="nc">EB_PV_ESS</span><span class="p">(</span><span class="n">ElectricBoiler</span><span class="p">):</span>
+</span><span data-line="159"><span class="w">    </span><span class="sd">&quot;&quot;&quot;``ElectricBoiler`` whose electric load is served by PV, a battery and the grid.</span>
+</span><span data-line="160">
+</span><span data-line="161"><span class="sd">    Parameters</span>
+</span><span data-line="162"><span class="sd">    ----------</span>
+</span><span data-line="163"><span class="sd">    pv : PhotovoltaicSystem</span>
+</span><span data-line="164"><span class="sd">        TMHP PV + charge-controller model.</span>
+</span><span data-line="165"><span class="sd">    ess : EnergyStorageSystem, optional</span>
+</span><span data-line="166"><span class="sd">        Battery; by default a TMHP battery starting at its minimum state of</span>
+</span><span data-line="167"><span class="sd">        charge.  Its ``SOC_init`` must lie in ``[SOC_min, SOC_max]``; the state</span>
+</span><span data-line="168"><span class="sd">        of charge is reset to ``SOC_init`` at the start of every run.</span>
+</span><span data-line="169"><span class="sd">    eta_inv : float</span>
+</span><span data-line="170"><span class="sd">        Inverter efficiency in (0, 1].</span>
+</span><span data-line="171"><span class="sd">    T_inv_K : float</span>
+</span><span data-line="172"><span class="sd">        Inverter loss temperature [K]; finite and above 0 K.</span>
+</span><span data-line="173">
+</span><span data-line="174"><span class="sd">    Every device value the routing passes to TMHP is checked at</span>
+</span><span data-line="175"><span class="sd">    construction and at every run, the message naming the field</span>
+</span><span data-line="176"><span class="sd">    (``pv.eta_ctrl``, ``ess.SOC_max`` …): efficiencies and the PV</span>
+</span><span data-line="177"><span class="sd">    absorptance finite in (0, 1] (:data:`PV_FRACTIONS`,</span>
+</span><span data-line="178"><span class="sd">    :data:`ESS_FRACTIONS`), areas, capacity, film coefficient and</span>
+</span><span data-line="179"><span class="sd">    temperatures finite and above 0 (:data:`PV_POSITIVE`,</span>
+</span><span data-line="180"><span class="sd">    :data:`ESS_POSITIVE`), ``beta_pv`` finite and</span>
+</span><span data-line="181"><span class="sd">    ``0 &lt;= SOC_min &lt; SOC_max &lt;= 1``.  ``pv_tilt`` and ``pv_azimuth`` are not</span>
+</span><span data-line="182"><span class="sd">    read by the pinned TMHP ``calc_performance``.</span>
+</span><span data-line="183"><span class="sd">    **kwargs</span>
+</span><span data-line="184"><span class="sd">        :class:`ElectricBoiler` parameters.</span>
+</span><span data-line="185">
+</span><span data-line="186"><span class="sd">    ``pv``, ``ess``, ``eta_inv`` and ``T_inv_K`` stay public attributes; they</span>
+</span><span data-line="187"><span class="sd">    are read and checked at the start of every run (a reassigned device or a</span>
+</span><span data-line="188"><span class="sd">    changed setting applies from the next run).</span>
+</span><span data-line="189">
+</span><span data-line="190"><span class="sd">    Raises</span>
+</span><span data-line="191"><span class="sd">    ------</span>
+</span><span data-line="192"><span class="sd">    TypeError</span>
+</span><span data-line="193"><span class="sd">        If ``pv`` is not a ``PhotovoltaicSystem``.</span>
+</span><span data-line="194"><span class="sd">    ValueError</span>
+</span><span data-line="195"><span class="sd">        For an invalid PV or battery rating, an infeasible initial state of</span>
+</span><span data-line="196"><span class="sd">        charge, inverter efficiency or inverter temperature.</span>
+</span><span data-line="197">
+</span><span data-line="198"><span class="sd">    Notes</span>
+</span><span data-line="199"><span class="sd">    -----</span>
+</span><span data-line="200"><span class="sd">    The routing runs once per piece of a step (pieces only differ when a</span>
+</span><span data-line="201"><span class="sd">    schedule changes within the step): the battery is charged or discharged</span>
+</span><span data-line="202"><span class="sd">    for each piece&#39;s width and ``SOC_ess`` of a step row is its end state.</span>
+</span><span data-line="203"><span class="sd">    Before a piece is published its PV, battery and inverter ledger values</span>
+</span><span data-line="204"><span class="sd">    must be finite, the charge-controller, battery and inverter destructions</span>
+</span><span data-line="205"><span class="sd">    not negative beyond :data:`~enex_analysis.dynamic_context.DESTRUCTION_TOL_W`</span>
+</span><span data-line="206"><span class="sd">    and the state of charge within its bounds; otherwise the run stops.  The</span>
+</span><span data-line="207"><span class="sd">    PV cell destruction ``X_c_pv`` is only checked for finiteness: the pinned</span>
+</span><span data-line="208"><span class="sd">    TMHP radiation-entropy correlation makes it slightly negative at</span>
+</span><span data-line="209"><span class="sd">    near-zero irradiance (−2.3e-6 W at 1e-6 W/m² direct and diffuse).</span>
+</span><span data-line="210"><span class="sd">    ``Xc_sub`` is the sum of the destructions the subsystems declare</span>
+</span><span data-line="211"><span class="sd">    (:attr:`~enex_analysis.dynamic_context.SubsystemExergy.Xc`).</span>
+</span><span data-line="212"><span class="sd">    A run that fails leaves the battery at the state of charge it had before.</span>
+</span><span data-line="213"><span class="sd">    A steady snapshot (``analyze_steady``) carries no PV or battery state, so</span>
+</span><span data-line="214"><span class="sd">    it has no exergy columns.</span>
+</span><span data-line="215"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="216">
+</span><span data-line="217">    <span class="n">_progress_desc</span> <span class="o">=</span> <span class="s2">&quot;EB_PV_ESS Simulating&quot;</span>
+</span><span data-line="218">    <span class="n">_AUGMENT_COLUMNS</span> <span class="o">=</span> <span class="p">(</span>
+</span><span data-line="219">        <span class="s2">&quot;I_sol_pv [W/m2]&quot;</span><span class="p">,</span>
+</span><span data-line="220">        <span class="s2">&quot;T_pv [°C]&quot;</span><span class="p">,</span>
+</span><span data-line="221">        <span class="s2">&quot;E_pv_out [W]&quot;</span><span class="p">,</span>
+</span><span data-line="222">        <span class="s2">&quot;E_ctrl_out [W]&quot;</span><span class="p">,</span>
+</span><span data-line="223">        <span class="s2">&quot;X_sol [W]&quot;</span><span class="p">,</span>
+</span><span data-line="224">        <span class="s2">&quot;X_pv_out [W]&quot;</span><span class="p">,</span>
+</span><span data-line="225">        <span class="s2">&quot;X_ctrl_out [W]&quot;</span><span class="p">,</span>
+</span><span data-line="226">        <span class="s2">&quot;X_c_pv [W]&quot;</span><span class="p">,</span>
+</span><span data-line="227">        <span class="s2">&quot;X_c_ctrl [W]&quot;</span><span class="p">,</span>
+</span><span data-line="228">        <span class="s2">&quot;X_l_pv [W]&quot;</span><span class="p">,</span>
+</span><span data-line="229">        <span class="s2">&quot;X_l_ctrl [W]&quot;</span><span class="p">,</span>
+</span><span data-line="230">        <span class="s2">&quot;E_ess_chg [W]&quot;</span><span class="p">,</span>
+</span><span data-line="231">        <span class="s2">&quot;E_ess_dis [W]&quot;</span><span class="p">,</span>
+</span><span data-line="232">        <span class="s2">&quot;SOC_ess [-]&quot;</span><span class="p">,</span>
+</span><span data-line="233">        <span class="s2">&quot;X_c_ess [W]&quot;</span><span class="p">,</span>
+</span><span data-line="234">        <span class="s2">&quot;X_l_ess [W]&quot;</span><span class="p">,</span>
+</span><span data-line="235">        <span class="s2">&quot;E_dc_to_inv [W]&quot;</span><span class="p">,</span>
+</span><span data-line="236">        <span class="s2">&quot;E_inv_out [W]&quot;</span><span class="p">,</span>
+</span><span data-line="237">        <span class="s2">&quot;E_grid_import [W]&quot;</span><span class="p">,</span>
+</span><span data-line="238">        <span class="s2">&quot;E_dump [W]&quot;</span><span class="p">,</span>
+</span><span data-line="239">        <span class="s2">&quot;X_c_inv [W]&quot;</span><span class="p">,</span>
+</span><span data-line="240">        <span class="s2">&quot;X_l_inv [W]&quot;</span><span class="p">,</span>
+</span><span data-line="241">    <span class="p">)</span>
+</span><span data-line="242">    <span class="n">_LEDGER_COLUMNS</span> <span class="o">=</span> <span class="p">(</span>
+</span><span data-line="243">        <span class="o">*</span><span class="n">ElectricBoiler</span><span class="o">.</span><span class="n">_LEDGER_COLUMNS</span><span class="p">,</span>
+</span><span data-line="244">        <span class="s2">&quot;Xc_sub [W]&quot;</span><span class="p">,</span>
+</span><span data-line="245">        <span class="s2">&quot;X_tot_sys [W]&quot;</span><span class="p">,</span>
+</span><span data-line="246">        <span class="s2">&quot;Xc_sys_tot [W]&quot;</span><span class="p">,</span>
+</span><span data-line="247">        <span class="s2">&quot;cop_grid [-]&quot;</span><span class="p">,</span>
+</span><span data-line="248">        <span class="s2">&quot;ex_eff_sys [-]&quot;</span><span class="p">,</span>
+</span><span data-line="249">    <span class="p">)</span>
+</span><span data-line="250">    <span class="n">_AGGREGATION</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;SOC_ess [-]&quot;</span><span class="p">:</span> <span class="s2">&quot;last&quot;</span><span class="p">}</span>  <span class="c1"># noqa: RUF012 - read-only class constant</span>
+</span><span data-line="251">    <span class="n">_RATIO_COLUMNS</span> <span class="o">=</span> <span class="p">(</span><span class="o">*</span><span class="n">ElectricBoiler</span><span class="o">.</span><span class="n">_RATIO_COLUMNS</span><span class="p">,</span> <span class="s2">&quot;cop_grid [-]&quot;</span><span class="p">,</span> <span class="s2">&quot;ex_eff_sys [-]&quot;</span><span class="p">)</span>
+</span><span data-line="252">    <span class="n">_STEP_TOTAL_COLUMNS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;X_tot_sys [W]&quot;</span><span class="p">,</span> <span class="s2">&quot;Xc_sys_tot [W]&quot;</span><span class="p">)</span>
+</span><span data-line="253">    <span class="n">_SUBSYSTEM_DESTRUCTION_COLUMN</span> <span class="o">=</span> <span class="s2">&quot;Xc_sub [W]&quot;</span>
+</span><span data-line="254">
+<div class="viewcode-block" id="EB_PV_ESS.__init__">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.eb_pv_ess.html#enex_analysis.eb_pv_ess.EB_PV_ESS.__init__">[docs]</a>
+</span><span data-line="255">    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+</span><span data-line="256">        <span class="bp">self</span><span class="p">,</span>
+</span><span data-line="257">        <span class="o">*</span><span class="p">,</span>
+</span><span data-line="258">        <span class="n">pv</span><span class="p">:</span> <span class="n">PhotovoltaicSystem</span><span class="p">,</span>
+</span><span data-line="259">        <span class="n">ess</span><span class="p">:</span> <span class="n">EnergyStorageSystem</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="260">        <span class="n">eta_inv</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.95</span><span class="p">,</span>
+</span><span data-line="261">        <span class="n">T_inv_K</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">313.15</span><span class="p">,</span>
+</span><span data-line="262">        <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+</span><span data-line="263">    <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="264"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Store the electrical devices and build (and validate) the electric boiler.&quot;&quot;&quot;</span>
+</span><span data-line="265">        <span class="bp">self</span><span class="o">.</span><span class="n">pv</span> <span class="o">=</span> <span class="n">pv</span>
+</span><span data-line="266">        <span class="bp">self</span><span class="o">.</span><span class="n">ess</span> <span class="o">=</span> <span class="n">ess</span> <span class="k">if</span> <span class="n">ess</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">EnergyStorageSystem</span><span class="p">(</span><span class="n">SOC_init</span><span class="o">=</span><span class="n">EnergyStorageSystem</span><span class="o">.</span><span class="n">SOC_min</span><span class="p">)</span>
+</span><span data-line="267">        <span class="bp">self</span><span class="o">.</span><span class="n">eta_inv</span> <span class="o">=</span> <span class="n">eta_inv</span>
+</span><span data-line="268">        <span class="bp">self</span><span class="o">.</span><span class="n">T_inv_K</span> <span class="o">=</span> <span class="n">T_inv_K</span>
+</span><span data-line="269">        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="o">**</span><span class="n">kwargs</span><span class="p">)</span></div>
+
+</span><span data-line="270">
+</span><span data-line="271">    <span class="k">def</span><span class="w"> </span><span class="nf">_validate_parameters</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="272"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Electric-boiler parameters plus the PV, battery and inverter settings (at every run).</span>
+</span><span data-line="273">
+</span><span data-line="274"><span class="sd">        Raises</span>
+</span><span data-line="275"><span class="sd">        ------</span>
+</span><span data-line="276"><span class="sd">        TypeError</span>
+</span><span data-line="277"><span class="sd">            If ``pv`` is not a ``PhotovoltaicSystem`` or ``ess`` not an</span>
+</span><span data-line="278"><span class="sd">            ``EnergyStorageSystem``.</span>
+</span><span data-line="279"><span class="sd">        ValueError</span>
+</span><span data-line="280"><span class="sd">            For a PV or battery number that is not a real number or lies</span>
+</span><span data-line="281"><span class="sd">            outside its range (see the class docstring; the message names the</span>
+</span><span data-line="282"><span class="sd">            field), ``eta_inv`` outside (0, 1] or ``SOC_init`` outside</span>
+</span><span data-line="283"><span class="sd">            [SOC_min, SOC_max].  The device&#39;s numbers are checked as given,</span>
+</span><span data-line="284"><span class="sd">            then range-checked as floats, and only then is a number that is</span>
+</span><span data-line="285"><span class="sd">            not already a plain Python ``float`` or ``int`` stored back on</span>
+</span><span data-line="286"><span class="sd">            the device as its Python float (:func:`store_real_numbers` with</span>
+</span><span data-line="287"><span class="sd">            ``device``), so the TMHP device computes with the floats, a</span>
+</span><span data-line="288"><span class="sd">            device rejected by its own check is left as it was, and a later</span>
+</span><span data-line="289"><span class="sd">            failure leaves the numbers already stored as their floats</span>
+</span><span data-line="290"><span class="sd">            (``float(value)``, the same value for every NumPy float).</span>
+</span><span data-line="291"><span class="sd">        &quot;&quot;&quot;</span>
+</span><span data-line="292">        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">_validate_parameters</span><span class="p">()</span>
+</span><span data-line="293">        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">pv</span><span class="p">,</span> <span class="n">PhotovoltaicSystem</span><span class="p">):</span>
+</span><span data-line="294">            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;pv must be a PhotovoltaicSystem instance, got </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">pv</span><span class="p">)</span><span class="si">!r}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="295">        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">ess</span><span class="p">,</span> <span class="n">EnergyStorageSystem</span><span class="p">):</span>
+</span><span data-line="296">            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;ess must be an EnergyStorageSystem instance, got </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">ess</span><span class="p">)</span><span class="si">!r}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="297">        <span class="k">if</span> <span class="ow">not</span> <span class="mi">0</span> <span class="o">&lt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">eta_inv</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">:</span>
+</span><span data-line="298">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;eta_inv must be in (0, 1], got </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">eta_inv</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="299">        <span class="k">for</span> <span class="n">prefix</span><span class="p">,</span> <span class="n">device</span><span class="p">,</span> <span class="n">fractions</span><span class="p">,</span> <span class="n">positive</span><span class="p">,</span> <span class="n">finite</span> <span class="ow">in</span> <span class="p">(</span>
+</span><span data-line="300">            <span class="p">(</span><span class="s2">&quot;pv&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">pv</span><span class="p">,</span> <span class="n">PV_FRACTIONS</span><span class="p">,</span> <span class="n">PV_POSITIVE</span><span class="p">,</span> <span class="n">PV_FINITE</span><span class="p">),</span>
+</span><span data-line="301">            <span class="p">(</span><span class="s2">&quot;ess&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">ess</span><span class="p">,</span> <span class="n">ESS_FRACTIONS</span><span class="p">,</span> <span class="n">ESS_POSITIVE</span><span class="p">,</span> <span class="p">()),</span>
+</span><span data-line="302">        <span class="p">):</span>
+</span><span data-line="303">            <span class="n">names</span> <span class="o">=</span> <span class="p">(</span><span class="o">*</span><span class="n">fractions</span><span class="p">,</span> <span class="o">*</span><span class="n">positive</span><span class="p">,</span> <span class="o">*</span><span class="n">finite</span><span class="p">,</span> <span class="o">*</span><span class="p">(</span><span class="n">ESS_SOC</span> <span class="k">if</span> <span class="n">prefix</span> <span class="o">==</span> <span class="s2">&quot;ess&quot;</span> <span class="k">else</span> <span class="p">()))</span>
+</span><span data-line="304">            <span class="n">check</span> <span class="o">=</span> <span class="n">partial</span><span class="p">(</span><span class="n">_check_device</span><span class="p">,</span> <span class="n">prefix</span><span class="p">,</span> <span class="n">fractions</span><span class="p">,</span> <span class="n">positive</span><span class="p">,</span> <span class="n">finite</span><span class="p">)</span>
+</span><span data-line="305">            <span class="n">store_real_numbers</span><span class="p">(</span><span class="n">device</span><span class="p">,</span> <span class="p">{</span><span class="n">name</span><span class="p">:</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">.</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">&quot;</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">names</span><span class="p">},</span> <span class="n">check</span><span class="o">=</span><span class="n">check</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</span><span data-line="306">
+</span><span data-line="307">    <span class="k">def</span><span class="w"> </span><span class="nf">_number_fields</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+</span><span data-line="308"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Electric-boiler numbers plus the inverter efficiency and loss temperature.&quot;&quot;&quot;</span>
+</span><span data-line="309">        <span class="k">return</span> <span class="p">{</span><span class="o">**</span><span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">_number_fields</span><span class="p">(),</span> <span class="s2">&quot;eta_inv&quot;</span><span class="p">:</span> <span class="s2">&quot;eta_inv&quot;</span><span class="p">,</span> <span class="s2">&quot;T_inv_K&quot;</span><span class="p">:</span> <span class="s2">&quot;T_inv_K&quot;</span><span class="p">}</span>
+</span><span data-line="310">
+</span><span data-line="311">    <span class="k">def</span><span class="w"> </span><span class="nf">_temperatures_K</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">float</span><span class="p">]:</span>
+</span><span data-line="312"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Electric-boiler temperatures plus the inverter loss temperature [K].&quot;&quot;&quot;</span>
+</span><span data-line="313">        <span class="k">return</span> <span class="p">{</span><span class="o">**</span><span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">_temperatures_K</span><span class="p">(),</span> <span class="s2">&quot;T_inv_K&quot;</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_inv_K</span><span class="p">}</span>
+</span><span data-line="314">
+</span><span data-line="315">    <span class="k">def</span><span class="w"> </span><span class="nf">_steady_exergy_blocker</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="316"><span class="w">        </span><span class="sd">&quot;&quot;&quot;The PV, battery and inverter routing exists only in dynamic runs.&quot;&quot;&quot;</span>
+</span><span data-line="317">        <span class="k">return</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">_steady_exergy_blocker</span><span class="p">()</span> <span class="ow">or</span> <span class="p">(</span>
+</span><span data-line="318">            <span class="s2">&quot;the PV, battery and inverter routing (X_sol, E_grid_import, ...) is computed only by analyze_dynamic&quot;</span>
+</span><span data-line="319">        <span class="p">)</span>
+</span><span data-line="320">
+</span><span data-line="321">    <span class="k">def</span><span class="w"> </span><span class="nf">_reset_run_state</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="322"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Restore the battery to its initial state of charge before a run.&quot;&quot;&quot;</span>
+</span><span data-line="323">        <span class="bp">self</span><span class="o">.</span><span class="n">ess</span><span class="o">.</span><span class="n">SOC_ess</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">ess</span><span class="o">.</span><span class="n">SOC_init</span>
+</span><span data-line="324">
+</span><span data-line="325">    <span class="k">def</span><span class="w"> </span><span class="nf">_save_run_state</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
+</span><span data-line="326"><span class="w">        </span><span class="sd">&quot;&quot;&quot;The battery and its state of charge before the run (``None`` for a device that is no battery).&quot;&quot;&quot;</span>
+</span><span data-line="327">        <span class="k">return</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">ess</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">ess</span><span class="o">.</span><span class="n">SOC_ess</span><span class="p">)</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">ess</span><span class="p">,</span> <span class="n">EnergyStorageSystem</span><span class="p">)</span> <span class="k">else</span> <span class="kc">None</span>
+</span><span data-line="328">
+</span><span data-line="329">    <span class="k">def</span><span class="w"> </span><span class="nf">_restore_run_state</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">saved</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="330"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Put the battery back to the state of charge it had before a failed run.&quot;&quot;&quot;</span>
+</span><span data-line="331">        <span class="k">if</span> <span class="n">saved</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="332">            <span class="n">ess</span><span class="p">,</span> <span class="n">soc</span> <span class="o">=</span> <span class="n">saved</span>
+</span><span data-line="333">            <span class="n">ess</span><span class="o">.</span><span class="n">SOC_ess</span> <span class="o">=</span> <span class="n">soc</span>
+</span><span data-line="334">
+</span><span data-line="335">    <span class="k">def</span><span class="w"> </span><span class="nf">_augment_results</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">row</span><span class="p">:</span> <span class="nb">dict</span><span class="p">,</span> <span class="n">ctx</span><span class="p">:</span> <span class="n">StepContext</span><span class="p">,</span> <span class="n">state</span><span class="p">:</span> <span class="n">TankStepState</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+</span><span data-line="336"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Route the piece&#39;s AC load (``E_tot``) through PV, battery and grid.</span>
+</span><span data-line="337">
+</span><span data-line="338"><span class="sd">        Result: ``row`` with PV, battery and routing columns.  Effects: updates</span>
+</span><span data-line="339"><span class="sd">        the battery state of charge (one charge or discharge call per piece,</span>
+</span><span data-line="340"><span class="sd">        over the piece width ``state.dt``).  The terms read from the PV</span>
+</span><span data-line="341"><span class="sd">        performance and from the charge or discharge result are checked as</span>
+</span><span data-line="342"><span class="sd">        returned and used as their Python floats (:func:`_result_floats`) by</span>
+</span><span data-line="343"><span class="sd">        the routing, the DC balance, the state-of-charge bounds and the row.</span>
+</span><span data-line="344">
+</span><span data-line="345"><span class="sd">        Raises</span>
+</span><span data-line="346"><span class="sd">        ------</span>
+</span><span data-line="347"><span class="sd">        ValueError</span>
+</span><span data-line="348"><span class="sd">            If a PV or battery result term is missing or not a finite real</span>
+</span><span data-line="349"><span class="sd">            number, or the ledger fails :meth:`_check_ledger`.</span>
+</span><span data-line="350"><span class="sd">        &quot;&quot;&quot;</span>
+</span><span data-line="351">        <span class="n">load</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">row</span><span class="p">[</span><span class="s2">&quot;E_tot [W]&quot;</span><span class="p">])</span>
+</span><span data-line="352">        <span class="n">dt</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">dt</span>
+</span><span data-line="353">        <span class="n">T0_K</span> <span class="o">=</span> <span class="n">ctx</span><span class="o">.</span><span class="n">T0_K</span>
+</span><span data-line="354">        <span class="n">where</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">&quot;in the piece starting at </span><span class="si">{</span><span class="n">ctx</span><span class="o">.</span><span class="n">current_time_s</span><span class="si">}</span><span class="s2"> s&quot;</span>
+</span><span data-line="355">        <span class="n">pv_r</span> <span class="o">=</span> <span class="n">_result_floats</span><span class="p">(</span>
+</span><span data-line="356">            <span class="s2">&quot;PV performance&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">pv</span><span class="o">.</span><span class="n">calc_performance</span><span class="p">(</span><span class="n">ctx</span><span class="o">.</span><span class="n">I_DN</span><span class="p">,</span> <span class="n">ctx</span><span class="o">.</span><span class="n">I_dH</span><span class="p">,</span> <span class="n">T0_K</span><span class="p">),</span> <span class="n">PV_RESULT_KEYS</span><span class="p">,</span> <span class="n">where</span>
+</span><span data-line="357">        <span class="p">)</span>
+</span><span data-line="358">        <span class="n">E_ctrl_out</span> <span class="o">=</span> <span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;E_ctrl_out&quot;</span><span class="p">]</span>
+</span><span data-line="359">        <span class="n">E_dc_req</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">load</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">eta_inv</span>
+</span><span data-line="360">
+</span><span data-line="361">        <span class="k">if</span> <span class="n">E_ctrl_out</span> <span class="o">&gt;=</span> <span class="n">E_dc_req</span><span class="p">:</span>
+</span><span data-line="362">            <span class="n">E_dc_to_inv</span> <span class="o">=</span> <span class="n">E_dc_req</span>
+</span><span data-line="363">            <span class="n">ess_r</span> <span class="o">=</span> <span class="n">_result_floats</span><span class="p">(</span>
+</span><span data-line="364">                <span class="s2">&quot;battery charge&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">ess</span><span class="o">.</span><span class="n">charge</span><span class="p">(</span><span class="n">E_ctrl_out</span> <span class="o">-</span> <span class="n">E_dc_req</span><span class="p">,</span> <span class="n">dt</span><span class="p">,</span> <span class="n">T0_K</span><span class="p">),</span> <span class="n">ESS_RESULT_KEYS</span><span class="p">,</span> <span class="n">where</span>
+</span><span data-line="365">            <span class="p">)</span>
+</span><span data-line="366">            <span class="n">E_dump</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">E_ctrl_out</span> <span class="o">-</span> <span class="n">E_dc_req</span> <span class="o">-</span> <span class="n">ess_r</span><span class="p">[</span><span class="s2">&quot;E_ess_chg&quot;</span><span class="p">])</span>
+</span><span data-line="367">        <span class="k">else</span><span class="p">:</span>
+</span><span data-line="368">            <span class="n">ess_r</span> <span class="o">=</span> <span class="n">_result_floats</span><span class="p">(</span>
+</span><span data-line="369">                <span class="s2">&quot;battery discharge&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">ess</span><span class="o">.</span><span class="n">discharge</span><span class="p">(</span><span class="n">E_dc_req</span> <span class="o">-</span> <span class="n">E_ctrl_out</span><span class="p">,</span> <span class="n">dt</span><span class="p">,</span> <span class="n">T0_K</span><span class="p">),</span> <span class="n">ESS_RESULT_KEYS</span><span class="p">,</span> <span class="n">where</span>
+</span><span data-line="370">            <span class="p">)</span>
+</span><span data-line="371">            <span class="n">E_dc_to_inv</span> <span class="o">=</span> <span class="n">E_ctrl_out</span> <span class="o">+</span> <span class="n">ess_r</span><span class="p">[</span><span class="s2">&quot;E_ess_dis&quot;</span><span class="p">]</span>
+</span><span data-line="372">            <span class="n">E_dump</span> <span class="o">=</span> <span class="mf">0.0</span>
+</span><span data-line="373">        <span class="n">E_inv_out</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">eta_inv</span> <span class="o">*</span> <span class="n">E_dc_to_inv</span>
+</span><span data-line="374">        <span class="n">E_grid_import</span> <span class="o">=</span> <span class="n">load</span> <span class="o">-</span> <span class="n">E_inv_out</span>
+</span><span data-line="375">        <span class="k">if</span> <span class="n">E_grid_import</span> <span class="o">&lt;=</span> <span class="n">grid_tolerance</span><span class="p">(</span><span class="n">load</span><span class="p">):</span>
+</span><span data-line="376">            <span class="c1"># PV and battery cover the load; any remainder is round-off of load/η·η.</span>
+</span><span data-line="377">            <span class="n">E_grid_import</span> <span class="o">=</span> <span class="mf">0.0</span>
+</span><span data-line="378">
+</span><span data-line="379">        <span class="n">Q_l_inv</span> <span class="o">=</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">eta_inv</span><span class="p">)</span> <span class="o">*</span> <span class="n">E_dc_to_inv</span>
+</span><span data-line="380">        <span class="n">S_l_inv</span> <span class="o">=</span> <span class="n">Q_l_inv</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_inv_K</span>
+</span><span data-line="381">        <span class="n">ledger</span> <span class="o">=</span> <span class="p">{</span>
+</span><span data-line="382">            <span class="o">**</span><span class="p">{</span><span class="n">c</span><span class="p">:</span> <span class="n">pv_r</span><span class="p">[</span><span class="n">c</span><span class="p">]</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">&quot;I_sol_pv&quot;</span><span class="p">,</span> <span class="s2">&quot;E_pv_out&quot;</span><span class="p">,</span> <span class="s2">&quot;X_sol&quot;</span><span class="p">,</span> <span class="s2">&quot;X_pv_out&quot;</span><span class="p">,</span> <span class="s2">&quot;X_ctrl_out&quot;</span><span class="p">,</span> <span class="s2">&quot;X_l_pv&quot;</span><span class="p">,</span> <span class="s2">&quot;X_l_ctrl&quot;</span><span class="p">)},</span>
+</span><span data-line="383">            <span class="o">**</span><span class="p">{</span><span class="n">c</span><span class="p">:</span> <span class="n">ess_r</span><span class="p">[</span><span class="n">c</span><span class="p">]</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">&quot;E_ess_chg&quot;</span><span class="p">,</span> <span class="s2">&quot;E_ess_dis&quot;</span><span class="p">,</span> <span class="s2">&quot;X_l_ess&quot;</span><span class="p">)},</span>
+</span><span data-line="384">            <span class="s2">&quot;T_pv_K&quot;</span><span class="p">:</span> <span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;T_pv_K&quot;</span><span class="p">],</span>
+</span><span data-line="385">            <span class="s2">&quot;E_ctrl_out&quot;</span><span class="p">:</span> <span class="n">E_ctrl_out</span><span class="p">,</span>
+</span><span data-line="386">            <span class="s2">&quot;E_dc_to_inv&quot;</span><span class="p">:</span> <span class="n">E_dc_to_inv</span><span class="p">,</span>
+</span><span data-line="387">            <span class="s2">&quot;E_inv_out&quot;</span><span class="p">:</span> <span class="n">E_inv_out</span><span class="p">,</span>
+</span><span data-line="388">            <span class="s2">&quot;E_grid_import&quot;</span><span class="p">:</span> <span class="n">E_grid_import</span><span class="p">,</span>
+</span><span data-line="389">            <span class="s2">&quot;E_dump&quot;</span><span class="p">:</span> <span class="n">E_dump</span><span class="p">,</span>
+</span><span data-line="390">            <span class="s2">&quot;X_c_pv&quot;</span><span class="p">:</span> <span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;X_c_pv&quot;</span><span class="p">],</span>
+</span><span data-line="391">        <span class="p">}</span>
+</span><span data-line="392">        <span class="n">destruction</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;X_c_ctrl&quot;</span><span class="p">:</span> <span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;X_c_ctrl&quot;</span><span class="p">],</span> <span class="s2">&quot;X_c_ess&quot;</span><span class="p">:</span> <span class="n">ess_r</span><span class="p">[</span><span class="s2">&quot;X_c_ess&quot;</span><span class="p">],</span> <span class="s2">&quot;X_c_inv&quot;</span><span class="p">:</span> <span class="n">S_l_inv</span> <span class="o">*</span> <span class="n">T0_K</span><span class="p">}</span>
+</span><span data-line="393">        <span class="bp">self</span><span class="o">.</span><span class="n">_check_ledger</span><span class="p">(</span><span class="n">ctx</span><span class="p">,</span> <span class="n">ledger</span><span class="p">,</span> <span class="n">destruction</span><span class="p">,</span> <span class="n">ess_r</span><span class="p">[</span><span class="s2">&quot;SOC_ess&quot;</span><span class="p">])</span>
+</span><span data-line="394">        <span class="n">row</span><span class="o">.</span><span class="n">update</span><span class="p">(</span>
+</span><span data-line="395">            <span class="p">{</span>
+</span><span data-line="396">                <span class="s2">&quot;I_sol_pv [W/m2]&quot;</span><span class="p">:</span> <span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;I_sol_pv&quot;</span><span class="p">],</span>
+</span><span data-line="397">                <span class="s2">&quot;T_pv [°C]&quot;</span><span class="p">:</span> <span class="n">cu</span><span class="o">.</span><span class="n">K2C</span><span class="p">(</span><span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;T_pv_K&quot;</span><span class="p">]),</span>
+</span><span data-line="398">                <span class="s2">&quot;E_pv_out [W]&quot;</span><span class="p">:</span> <span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;E_pv_out&quot;</span><span class="p">],</span>
+</span><span data-line="399">                <span class="s2">&quot;E_ctrl_out [W]&quot;</span><span class="p">:</span> <span class="n">E_ctrl_out</span><span class="p">,</span>
+</span><span data-line="400">                <span class="s2">&quot;X_sol [W]&quot;</span><span class="p">:</span> <span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;X_sol&quot;</span><span class="p">],</span>
+</span><span data-line="401">                <span class="s2">&quot;X_pv_out [W]&quot;</span><span class="p">:</span> <span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;X_pv_out&quot;</span><span class="p">],</span>
+</span><span data-line="402">                <span class="s2">&quot;X_ctrl_out [W]&quot;</span><span class="p">:</span> <span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;X_ctrl_out&quot;</span><span class="p">],</span>
+</span><span data-line="403">                <span class="s2">&quot;X_c_pv [W]&quot;</span><span class="p">:</span> <span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;X_c_pv&quot;</span><span class="p">],</span>
+</span><span data-line="404">                <span class="s2">&quot;X_c_ctrl [W]&quot;</span><span class="p">:</span> <span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;X_c_ctrl&quot;</span><span class="p">],</span>
+</span><span data-line="405">                <span class="s2">&quot;X_l_pv [W]&quot;</span><span class="p">:</span> <span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;X_l_pv&quot;</span><span class="p">],</span>
+</span><span data-line="406">                <span class="s2">&quot;X_l_ctrl [W]&quot;</span><span class="p">:</span> <span class="n">pv_r</span><span class="p">[</span><span class="s2">&quot;X_l_ctrl&quot;</span><span class="p">],</span>
+</span><span data-line="407">                <span class="s2">&quot;E_ess_chg [W]&quot;</span><span class="p">:</span> <span class="n">ess_r</span><span class="p">[</span><span class="s2">&quot;E_ess_chg&quot;</span><span class="p">],</span>
+</span><span data-line="408">                <span class="s2">&quot;E_ess_dis [W]&quot;</span><span class="p">:</span> <span class="n">ess_r</span><span class="p">[</span><span class="s2">&quot;E_ess_dis&quot;</span><span class="p">],</span>
+</span><span data-line="409">                <span class="s2">&quot;SOC_ess [-]&quot;</span><span class="p">:</span> <span class="n">ess_r</span><span class="p">[</span><span class="s2">&quot;SOC_ess&quot;</span><span class="p">],</span>
+</span><span data-line="410">                <span class="s2">&quot;X_c_ess [W]&quot;</span><span class="p">:</span> <span class="n">ess_r</span><span class="p">[</span><span class="s2">&quot;X_c_ess&quot;</span><span class="p">],</span>
+</span><span data-line="411">                <span class="s2">&quot;X_l_ess [W]&quot;</span><span class="p">:</span> <span class="n">ess_r</span><span class="p">[</span><span class="s2">&quot;X_l_ess&quot;</span><span class="p">],</span>
+</span><span data-line="412">                <span class="s2">&quot;E_dc_to_inv [W]&quot;</span><span class="p">:</span> <span class="n">E_dc_to_inv</span><span class="p">,</span>
+</span><span data-line="413">                <span class="s2">&quot;E_inv_out [W]&quot;</span><span class="p">:</span> <span class="n">E_inv_out</span><span class="p">,</span>
+</span><span data-line="414">                <span class="s2">&quot;E_grid_import [W]&quot;</span><span class="p">:</span> <span class="n">E_grid_import</span><span class="p">,</span>
+</span><span data-line="415">                <span class="s2">&quot;E_dump [W]&quot;</span><span class="p">:</span> <span class="n">E_dump</span><span class="p">,</span>
+</span><span data-line="416">                <span class="s2">&quot;X_c_inv [W]&quot;</span><span class="p">:</span> <span class="n">S_l_inv</span> <span class="o">*</span> <span class="n">T0_K</span><span class="p">,</span>
+</span><span data-line="417">                <span class="s2">&quot;X_l_inv [W]&quot;</span><span class="p">:</span> <span class="n">Q_l_inv</span> <span class="o">-</span> <span class="n">S_l_inv</span> <span class="o">*</span> <span class="n">T0_K</span><span class="p">,</span>
+</span><span data-line="418">            <span class="p">}</span>
+</span><span data-line="419">        <span class="p">)</span>
+</span><span data-line="420">        <span class="k">return</span> <span class="n">row</span>
+</span><span data-line="421">
+</span><span data-line="422">    <span class="k">def</span><span class="w"> </span><span class="nf">_check_ledger</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">ctx</span><span class="p">:</span> <span class="n">StepContext</span><span class="p">,</span> <span class="n">ledger</span><span class="p">:</span> <span class="nb">dict</span><span class="p">,</span> <span class="n">destruction</span><span class="p">:</span> <span class="nb">dict</span><span class="p">,</span> <span class="n">soc</span><span class="p">:</span> <span class="nb">float</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="423"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Reject a piece whose PV, battery or inverter ledger is not physical, before it is published.</span>
+</span><span data-line="424">
+</span><span data-line="425"><span class="sd">        Raises</span>
+</span><span data-line="426"><span class="sd">        ------</span>
+</span><span data-line="427"><span class="sd">        ValueError</span>
+</span><span data-line="428"><span class="sd">            If a ledger value or destruction is not finite, a destruction is</span>
+</span><span data-line="429"><span class="sd">            negative beyond :data:`DESTRUCTION_TOL_W`, or the state of charge</span>
+</span><span data-line="430"><span class="sd">            leaves ``[SOC_min, SOC_max]`` beyond round-off (the message names</span>
+</span><span data-line="431"><span class="sd">            the value and the piece).</span>
+</span><span data-line="432"><span class="sd">        &quot;&quot;&quot;</span>
+</span><span data-line="433">        <span class="n">where</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">&quot;in the piece starting at </span><span class="si">{</span><span class="n">ctx</span><span class="o">.</span><span class="n">current_time_s</span><span class="si">}</span><span class="s2"> s&quot;</span>
+</span><span data-line="434">        <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="p">{</span><span class="o">**</span><span class="n">ledger</span><span class="p">,</span> <span class="o">**</span><span class="n">destruction</span><span class="p">}</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+</span><span data-line="435">            <span class="k">if</span> <span class="ow">not</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
+</span><span data-line="436">                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;PV/battery ledger value </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> is not finite (</span><span class="si">{</span><span class="n">value</span><span class="si">}</span><span class="s2">) </span><span class="si">{</span><span class="n">where</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="437">        <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">destruction</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+</span><span data-line="438">            <span class="k">if</span> <span class="n">value</span> <span class="o">&lt;</span> <span class="o">-</span><span class="n">DESTRUCTION_TOL_W</span><span class="p">:</span>
+</span><span data-line="439">                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="440">                    <span class="sa">f</span><span class="s2">&quot;PV/battery destruction </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> = </span><span class="si">{</span><span class="n">value</span><span class="si">:</span><span class="s2">.6g</span><span class="si">}</span><span class="s2"> W is negative beyond the round-off tolerance &quot;</span>
+</span><span data-line="441">                    <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">DESTRUCTION_TOL_W</span><span class="si">}</span><span class="s2"> W </span><span class="si">{</span><span class="n">where</span><span class="si">}</span><span class="s2">&quot;</span>
+</span><span data-line="442">                <span class="p">)</span>
+</span><span data-line="443">        <span class="n">lo</span><span class="p">,</span> <span class="n">hi</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">ess</span><span class="o">.</span><span class="n">SOC_min</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">ess</span><span class="o">.</span><span class="n">SOC_max</span>
+</span><span data-line="444">        <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">soc</span><span class="p">)</span> <span class="ow">and</span> <span class="n">lo</span> <span class="o">-</span> <span class="mf">1e-12</span> <span class="o">&lt;=</span> <span class="n">soc</span> <span class="o">&lt;=</span> <span class="n">hi</span> <span class="o">+</span> <span class="mf">1e-12</span><span class="p">):</span>
+</span><span data-line="445">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;battery SOC_ess = </span><span class="si">{</span><span class="n">soc</span><span class="si">}</span><span class="s2"> left [SOC_min, SOC_max] = [</span><span class="si">{</span><span class="n">lo</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">hi</span><span class="si">}</span><span class="s2">] </span><span class="si">{</span><span class="n">where</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="446">
+</span><span data-line="447">    <span class="k">def</span><span class="w"> </span><span class="nf">_postprocess</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">df</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">,</span> <span class="n">columns</span><span class="p">:</span> <span class="n">_RunColumns</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">snapshot</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">:</span>
+</span><span data-line="448"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Electric-boiler exergy plus the system totals of :meth:`_system_totals`.&quot;&quot;&quot;</span>
+</span><span data-line="449">        <span class="k">if</span> <span class="n">df</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
+</span><span data-line="450">            <span class="k">return</span> <span class="n">df</span>
+</span><span data-line="451">        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_system_totals</span><span class="p">(</span><span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">_postprocess</span><span class="p">(</span><span class="n">df</span><span class="p">,</span> <span class="n">columns</span><span class="p">,</span> <span class="n">snapshot</span><span class="o">=</span><span class="n">snapshot</span><span class="p">))</span>
+</span><span data-line="452">
+</span><span data-line="453">    <span class="k">def</span><span class="w"> </span><span class="nf">_system_totals</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">df</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">:</span>
+</span><span data-line="454"><span class="w">        </span><span class="sd">&quot;&quot;&quot;System input and destruction totals of every row (in place).</span>
+</span><span data-line="455">
+</span><span data-line="456"><span class="sd">        Result: ``X_tot_sys = X_sol + E_grid_import`` and ``Xc_sys_tot`` the</span>
+</span><span data-line="457"><span class="sd">        sum of :data:`SYSTEM_DESTRUCTION_COLUMNS` (a NaN in any term gives</span>
+</span><span data-line="458"><span class="sd">        NaN, it is never skipped): the host&#39;s tank, valve, PV,</span>
+</span><span data-line="459"><span class="sd">        charge-controller, battery and inverter destructions and ``Xc_sub``,</span>
+</span><span data-line="460"><span class="sd">        the destructions every subsystem declared.  Both are linear in their</span>
+</span><span data-line="461"><span class="sd">        terms, so on a split row they equal the time average of the pieces&#39;</span>
+</span><span data-line="462"><span class="sd">        totals exactly.</span>
+</span><span data-line="463"><span class="sd">        &quot;&quot;&quot;</span>
+</span><span data-line="464">        <span class="n">df</span><span class="p">[</span><span class="s2">&quot;X_tot_sys [W]&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;X_sol [W]&quot;</span><span class="p">]</span> <span class="o">+</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;E_grid_import [W]&quot;</span><span class="p">]</span>
+</span><span data-line="465">        <span class="n">df</span><span class="p">[</span><span class="s2">&quot;Xc_sys_tot [W]&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="nb">list</span><span class="p">(</span><span class="n">SYSTEM_DESTRUCTION_COLUMNS</span><span class="p">)]</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">skipna</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+</span><span data-line="466">        <span class="k">return</span> <span class="n">df</span>
+</span><span data-line="467">
+</span><span data-line="468">    <span class="k">def</span><span class="w"> </span><span class="nf">_ratio_columns</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">df</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">:</span>
+</span><span data-line="469"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Electric-boiler efficiency plus ``cop_grid`` and ``ex_eff_sys`` (definitions unchanged).</span>
+</span><span data-line="470">
+</span><span data-line="471"><span class="sd">        Both are NaN where their denominator is within :func:`grid_tolerance`</span>
+</span><span data-line="472"><span class="sd">        of the row&#39;s load.</span>
+</span><span data-line="473"><span class="sd">        &quot;&quot;&quot;</span>
+</span><span data-line="474">        <span class="k">if</span> <span class="n">df</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
+</span><span data-line="475">            <span class="k">return</span> <span class="n">df</span>
+</span><span data-line="476">        <span class="n">df</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">_ratio_columns</span><span class="p">(</span><span class="n">df</span><span class="p">)</span>
+</span><span data-line="477">        <span class="n">tol</span> <span class="o">=</span> <span class="n">grid_tolerance</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">&quot;E_tot [W]&quot;</span><span class="p">])</span>
+</span><span data-line="478">        <span class="n">grid</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;E_grid_import [W]&quot;</span><span class="p">]</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">&quot;E_grid_import [W]&quot;</span><span class="p">]</span><span class="o">.</span><span class="n">abs</span><span class="p">()</span> <span class="o">&gt;</span> <span class="n">tol</span><span class="p">)</span>
+</span><span data-line="479">        <span class="n">x_tot</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;X_tot_sys [W]&quot;</span><span class="p">]</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">&quot;X_tot_sys [W]&quot;</span><span class="p">]</span><span class="o">.</span><span class="n">abs</span><span class="p">()</span> <span class="o">&gt;</span> <span class="n">tol</span><span class="p">)</span>
+</span><span data-line="480">        <span class="n">df</span><span class="p">[</span><span class="s2">&quot;cop_grid [-]&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;Q_tank_w_out [W]&quot;</span><span class="p">]</span> <span class="o">/</span> <span class="n">grid</span>
+</span><span data-line="481">        <span class="n">df</span><span class="p">[</span><span class="s2">&quot;ex_eff_sys [-]&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">&quot;Xst_tank [W]&quot;</span><span class="p">]</span> <span class="o">+</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;X_mix_w_out [W]&quot;</span><span class="p">])</span> <span class="o">/</span> <span class="n">x_tot</span>
+</span><span data-line="482">        <span class="k">return</span> <span class="n">df</span></div>
+
+</span></pre></div>
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+<a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+  <iconify-icon icon="simple-icons:github"></iconify-icon>
+</a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script src="../../_static/design-tabs.js?v=f930bc37"></script>
+      <script src="../../_static/shibuya.js?v=cac61aee"></script></body>
+</html>

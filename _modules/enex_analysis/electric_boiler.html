@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.electric_boiler - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/electric_boiler.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=44020203" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/electric_boiler.html"/>
+  <meta property="og:title" content="enex_analysis.electric_boiler"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../../api/index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../api/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../api/core.html">Core &amp; Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">Module code</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.electric_boiler</strong>
+        <meta itemprop="position" content="3" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue" role="main">
+          <h1>Source code for enex_analysis.electric_boiler</h1><div class="highlight"><pre>
+<span></span><span data-line="1"><span class="sd">&quot;&quot;&quot;Electric storage boiler: resistance heater in a fully mixed hot-water tank.</span>
+</span><span data-line="2">
+</span><span data-line="3"><span class="sd">System chain::</span>
+</span><span data-line="4">
+</span><span data-line="5"><span class="sd">    mains → tank (heater, optional subsystems) → three-way valve ← mains bypass</span>
+</span><span data-line="6"><span class="sd">                                                     → service water</span>
+</span><span data-line="7">
+</span><span data-line="8"><span class="sd">The dynamic model is the shared tank engine of</span>
+</span><span data-line="9"><span class="sd">:mod:`enex_analysis.dynamic_context`; see that module for the balances,</span>
+</span><span data-line="10"><span class="sd">makeup modes and exergy conventions.</span>
+</span><span data-line="11"><span class="sd">&quot;&quot;&quot;</span>
+</span><span data-line="12">
+</span><span data-line="13"><span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
+</span><span data-line="14">
+</span><span data-line="15"><span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+</span><span data-line="16">
+</span><span data-line="17"><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+</span><span data-line="18"><span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+</span><span data-line="19">
+</span><span data-line="20"><span class="kn">from</span><span class="w"> </span><span class="nn">.dynamic_context</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="21">    <span class="n">StepContext</span><span class="p">,</span>
+</span><span data-line="22">    <span class="n">StorageTankModel</span><span class="p">,</span>
+</span><span data-line="23">    <span class="n">_RunColumns</span><span class="p">,</span>
+</span><span data-line="24">    <span class="n">_tank_core_exergy</span><span class="p">,</span>
+</span><span data-line="25">    <span class="n">celsius_K</span><span class="p">,</span>
+</span><span data-line="26">    <span class="n">real_number</span><span class="p">,</span>
+</span><span data-line="27"><span class="p">)</span>
+</span><span data-line="28"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp</span><span class="w"> </span><span class="kn">import</span> <span class="n">calc_util</span> <span class="k">as</span> <span class="n">cu</span>
+</span><span data-line="29">
+</span><span data-line="30">
+<div class="viewcode-block" id="ElectricBoiler">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.electric_boiler.html#enex_analysis.electric_boiler.ElectricBoiler">[docs]</a>
+</span><span data-line="31"><span class="k">class</span><span class="w"> </span><span class="nc">ElectricBoiler</span><span class="p">(</span><span class="n">StorageTankModel</span><span class="p">):</span>
+</span><span data-line="32"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Electric resistance storage boiler.</span>
+</span><span data-line="33">
+</span><span data-line="34"><span class="sd">    Parameters</span>
+</span><span data-line="35"><span class="sd">    ----------</span>
+</span><span data-line="36"><span class="sd">    heater_capacity : float</span>
+</span><span data-line="37"><span class="sd">        Rated heater power [W]; the heater is on/off with a hysteresis</span>
+</span><span data-line="38"><span class="sd">        thermostat and may switch off within a step at the upper bound.</span>
+</span><span data-line="39"><span class="sd">    V_tank_full : float</span>
+</span><span data-line="40"><span class="sd">        Tank water volume when full [m³].</span>
+</span><span data-line="41"><span class="sd">    T_sup_w_C : float</span>
+</span><span data-line="42"><span class="sd">        Mains temperature used by the valve bypass [°C].</span>
+</span><span data-line="43"><span class="sd">    T_tank_w_lower_bound_C, T_tank_w_upper_bound_C : float</span>
+</span><span data-line="44"><span class="sd">        Thermostat bounds [°C].</span>
+</span><span data-line="45"><span class="sd">    T_tank_w_in_C : float</span>
+</span><span data-line="46"><span class="sd">        Makeup inlet temperature [°C] (used when no supply schedule is given;</span>
+</span><span data-line="47"><span class="sd">        a supply schedule sets the makeup to the scheduled mains).  While the</span>
+</span><span data-line="48"><span class="sd">        valve can mix (``T_sup_w_C`` below ``T_mix_w_out_C``) it must not lie</span>
+</span><span data-line="49"><span class="sd">        below ``T_sup_w_C``: colder makeup would give the step balance</span>
+</span><span data-line="50"><span class="sd">        several end temperatures (see</span>
+</span><span data-line="51"><span class="sd">        :func:`enex_analysis.dynamic_context.check_makeup_against_bypass`).</span>
+</span><span data-line="52"><span class="sd">    T_mix_w_out_C : float</span>
+</span><span data-line="53"><span class="sd">        Service (mixed) delivery temperature target [°C].</span>
+</span><span data-line="54"><span class="sd">    dV_mix_w_out_max : float</span>
+</span><span data-line="55"><span class="sd">        Service flow at usage fraction 1 [m³/s].</span>
+</span><span data-line="56"><span class="sd">    on_schedule : dict, optional</span>
+</span><span data-line="57"><span class="sd">        ``{&quot;winter&quot;: [(start_h, end_h), ...]}`` heater operating windows;</span>
+</span><span data-line="58"><span class="sd">        default always allowed.  A window that opens or closes within a step</span>
+</span><span data-line="59"><span class="sd">        splits the step there (see :mod:`enex_analysis.dynamic_context`), so</span>
+</span><span data-line="60"><span class="sd">        the heater is offered only for the part of the step inside it.</span>
+</span><span data-line="61"><span class="sd">    UA_tank : float</span>
+</span><span data-line="62"><span class="sd">        Loss coefficient to the dead-state air [W/K].</span>
+</span><span data-line="63"><span class="sd">    M_tank_empty : float</span>
+</span><span data-line="64"><span class="sd">        Empty-tank (wall) mass [kg].  Only used together with ``c_tank_wall``;</span>
+</span><span data-line="65"><span class="sd">        it is never multiplied by the specific heat of water.</span>
+</span><span data-line="66"><span class="sd">    C_tank_empty : float</span>
+</span><span data-line="67"><span class="sd">        Wall heat capacity [J/K].  Not scaled by the fill level.</span>
+</span><span data-line="68"><span class="sd">    c_tank_wall : float, optional</span>
+</span><span data-line="69"><span class="sd">        Wall specific heat [J/(kg·K)] for ``M_tank_empty``.</span>
+</span><span data-line="70"><span class="sd">    dV_tank_w_in_refill : float, optional</span>
+</span><span data-line="71"><span class="sd">        Refill rate [m³/s]; required (&gt; 0) when ``prevent_simultaneous_flow``</span>
+</span><span data-line="72"><span class="sd">        is true or ``tank_always_full`` is false.</span>
+</span><span data-line="73"><span class="sd">    tank_always_full : bool</span>
+</span><span data-line="74"><span class="sd">        With ``prevent_simultaneous_flow=False`` the makeup equals the</span>
+</span><span data-line="75"><span class="sd">        withdrawal in every step.</span>
+</span><span data-line="76"><span class="sd">    tank_level_lower_bound, tank_level_upper_bound : float</span>
+</span><span data-line="77"><span class="sd">        Level band for ``tank_always_full=False``.</span>
+</span><span data-line="78"><span class="sd">    prevent_simultaneous_flow : bool</span>
+</span><span data-line="79"><span class="sd">        Default ``False``.  When true, no makeup enters while water is drawn.</span>
+</span><span data-line="80"><span class="sd">    tank_level_min : float</span>
+</span><span data-line="81"><span class="sd">        Minimum level kept in the tank; withdrawal stops there and the</span>
+</span><span data-line="82"><span class="sd">        shortfall is reported as unmet demand.  Default 0.05.</span>
+</span><span data-line="83"><span class="sd">    subsystems : dict, optional</span>
+</span><span data-line="84"><span class="sd">        ``{name: subsystem}`` following the coupling contract of</span>
+</span><span data-line="85"><span class="sd">        :class:`enex_analysis.dynamic_context.Subsystem` (e.g. a TMHP ``UVLamp``,</span>
+</span><span data-line="86"><span class="sd">        whose switching instants split the steps).  At most one subsystem of</span>
+</span><span data-line="87"><span class="sd">        each known kind (solar collector, UV lamp); the name ``&quot;tank&quot;`` and</span>
+</span><span data-line="88"><span class="sd">        columns the model reports itself are reserved.  Kept as the public</span>
+</span><span data-line="89"><span class="sd">        attribute ``subsystems``; the devices and their current ratings are</span>
+</span><span data-line="90"><span class="sd">        read and checked at the start of every run.</span>
+</span><span data-line="91">
+</span><span data-line="92"><span class="sd">    Attributes</span>
+</span><span data-line="93"><span class="sd">    ----------</span>
+</span><span data-line="94"><span class="sd">    pieces : pandas.DataFrame or None</span>
+</span><span data-line="95"><span class="sd">        Read-only diagnostic: the piece rows of the last successful dynamic</span>
+</span><span data-line="96"><span class="sd">        run (see :class:`enex_analysis.dynamic_context.StorageTankModel`).</span>
+</span><span data-line="97">
+</span><span data-line="98"><span class="sd">    Raises</span>
+</span><span data-line="99"><span class="sd">    ------</span>
+</span><span data-line="100"><span class="sd">    ValueError</span>
+</span><span data-line="101"><span class="sd">        For an inconsistent makeup policy, tank description or wall input,</span>
+</span><span data-line="102"><span class="sd">        a temperature that is not finite and above 0 K (or a lower thermostat</span>
+</span><span data-line="103"><span class="sd">        bound above the upper one), makeup colder than the valve bypass while</span>
+</span><span data-line="104"><span class="sd">        the valve can mix, two subsystems of the same kind or a reserved</span>
+</span><span data-line="105"><span class="sd">        subsystem name.  The same checks run again at every</span>
+</span><span data-line="106"><span class="sd">        ``analyze_dynamic`` and ``analyze_steady`` call.</span>
+</span><span data-line="107"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="108">
+</span><span data-line="109">    <span class="n">_progress_desc</span> <span class="o">=</span> <span class="s2">&quot;ElectricBoiler Simulating&quot;</span>
+</span><span data-line="110">    <span class="n">_SOURCE_COLUMNS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;heater_is_on&quot;</span><span class="p">,</span> <span class="s2">&quot;E_heater [W]&quot;</span><span class="p">,</span> <span class="s2">&quot;E_tot [W]&quot;</span><span class="p">)</span>
+</span><span data-line="111">    <span class="n">_LEDGER_COLUMNS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;X_heater [W]&quot;</span><span class="p">,</span> <span class="s2">&quot;X_tot [W]&quot;</span><span class="p">,</span> <span class="s2">&quot;Xc_tank [W]&quot;</span><span class="p">,</span> <span class="s2">&quot;X_eff_sys [-]&quot;</span><span class="p">)</span>
+</span><span data-line="112">    <span class="n">_RATIO_COLUMNS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;X_eff_sys [-]&quot;</span><span class="p">,)</span>
+</span><span data-line="113">
+<div class="viewcode-block" id="ElectricBoiler.__init__">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.electric_boiler.html#enex_analysis.electric_boiler.ElectricBoiler.__init__">[docs]</a>
+</span><span data-line="114">    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+</span><span data-line="115">        <span class="bp">self</span><span class="p">,</span>
+</span><span data-line="116">        <span class="o">*</span><span class="p">,</span>
+</span><span data-line="117">        <span class="n">heater_capacity</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="118">        <span class="n">V_tank_full</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="119">        <span class="n">T_sup_w_C</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="120">        <span class="n">T_tank_w_lower_bound_C</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="121">        <span class="n">T_tank_w_upper_bound_C</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="122">        <span class="n">T_tank_w_in_C</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="123">        <span class="n">T_mix_w_out_C</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="124">        <span class="n">dV_mix_w_out_max</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="125">        <span class="n">on_schedule</span><span class="p">:</span> <span class="nb">dict</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="126">        <span class="n">UA_tank</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span>
+</span><span data-line="127">        <span class="n">M_tank_empty</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span>
+</span><span data-line="128">        <span class="n">C_tank_empty</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span>
+</span><span data-line="129">        <span class="n">c_tank_wall</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="130">        <span class="n">dV_tank_w_in_refill</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="131">        <span class="n">tank_always_full</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+</span><span data-line="132">        <span class="n">tank_level_lower_bound</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.2</span><span class="p">,</span>
+</span><span data-line="133">        <span class="n">tank_level_upper_bound</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.8</span><span class="p">,</span>
+</span><span data-line="134">        <span class="n">prevent_simultaneous_flow</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+</span><span data-line="135">        <span class="n">tank_level_min</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.05</span><span class="p">,</span>
+</span><span data-line="136">        <span class="n">subsystems</span><span class="p">:</span> <span class="nb">dict</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="137">    <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="138"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Store and validate the configuration (see class docstring).&quot;&quot;&quot;</span>
+</span><span data-line="139">        <span class="bp">self</span><span class="o">.</span><span class="n">heater_capacity</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">heater_capacity</span>
+</span><span data-line="140">        <span class="bp">self</span><span class="o">.</span><span class="n">V_tank_full</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">V_tank_full</span>
+</span><span data-line="141">        <span class="bp">self</span><span class="o">.</span><span class="n">T_sup_w</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">T_sup_w_C</span>
+</span><span data-line="142">        <span class="bp">self</span><span class="o">.</span><span class="n">T_tank_w_lower_bound</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">T_tank_w_lower_bound_C</span>
+</span><span data-line="143">        <span class="bp">self</span><span class="o">.</span><span class="n">T_tank_w_upper_bound</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">T_tank_w_upper_bound_C</span>
+</span><span data-line="144">        <span class="bp">self</span><span class="o">.</span><span class="n">T_tank_w_in_K</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">celsius_K</span><span class="p">(</span><span class="s2">&quot;T_tank_w_in_C&quot;</span><span class="p">,</span> <span class="n">T_tank_w_in_C</span><span class="p">)</span>
+</span><span data-line="145">        <span class="bp">self</span><span class="o">.</span><span class="n">T_mix_w_out_K</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">celsius_K</span><span class="p">(</span><span class="s2">&quot;T_mix_w_out_C&quot;</span><span class="p">,</span> <span class="n">T_mix_w_out_C</span><span class="p">)</span>
+</span><span data-line="146">        <span class="bp">self</span><span class="o">.</span><span class="n">dV_mix_w_out_max</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">dV_mix_w_out_max</span>
+</span><span data-line="147">        <span class="bp">self</span><span class="o">.</span><span class="n">on_schedule</span><span class="p">:</span> <span class="nb">dict</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n">on_schedule</span>
+</span><span data-line="148">        <span class="bp">self</span><span class="o">.</span><span class="n">UA_tank</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">UA_tank</span>
+</span><span data-line="149">        <span class="bp">self</span><span class="o">.</span><span class="n">dV_tank_w_in_refill</span> <span class="o">=</span> <span class="n">dV_tank_w_in_refill</span>
+</span><span data-line="150">        <span class="bp">self</span><span class="o">.</span><span class="n">tank_always_full</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="n">tank_always_full</span>
+</span><span data-line="151">        <span class="bp">self</span><span class="o">.</span><span class="n">tank_level_lower_bound</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">tank_level_lower_bound</span>
+</span><span data-line="152">        <span class="bp">self</span><span class="o">.</span><span class="n">tank_level_upper_bound</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">tank_level_upper_bound</span>
+</span><span data-line="153">        <span class="bp">self</span><span class="o">.</span><span class="n">prevent_simultaneous_flow</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="n">prevent_simultaneous_flow</span>
+</span><span data-line="154">        <span class="bp">self</span><span class="o">.</span><span class="n">tank_level_min</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">tank_level_min</span>
+</span><span data-line="155">        <span class="bp">self</span><span class="o">.</span><span class="n">C_tank_wall</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_wall_capacity</span><span class="p">(</span><span class="n">M_tank_empty</span><span class="p">,</span> <span class="n">C_tank_empty</span><span class="p">,</span> <span class="n">c_tank_wall</span><span class="p">)</span>
+</span><span data-line="156">        <span class="bp">self</span><span class="o">.</span><span class="n">M_tank_empty</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">real_number</span><span class="p">(</span><span class="s2">&quot;M_tank_empty&quot;</span><span class="p">,</span> <span class="n">M_tank_empty</span><span class="p">)</span>
+</span><span data-line="157">        <span class="bp">self</span><span class="o">.</span><span class="n">subsystems</span><span class="p">:</span> <span class="nb">dict</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">subsystems</span> <span class="ow">or</span> <span class="p">{})</span>
+</span><span data-line="158">        <span class="c1"># Validate eagerly so that a bad configuration fails at construction.</span>
+</span><span data-line="159">        <span class="bp">self</span><span class="o">.</span><span class="n">validate_configuration</span><span class="p">()</span></div>
+
+</span><span data-line="160">
+</span><span data-line="161">    <span class="nd">@property</span>
+</span><span data-line="162">    <span class="k">def</span><span class="w"> </span><span class="nf">T_sup_w_K</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+</span><span data-line="163"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Mains (valve bypass) temperature [K], derived from ``T_sup_w`` [°C].</span>
+</span><span data-line="164">
+</span><span data-line="165"><span class="sd">        Converted like the makeup (:func:`celsius_K`), so equal °C values give</span>
+</span><span data-line="166"><span class="sd">        equal K values whatever their numeric type (a float32 mains is not</span>
+</span><span data-line="167"><span class="sd">        rounded above the same float32 makeup).</span>
+</span><span data-line="168"><span class="sd">        &quot;&quot;&quot;</span>
+</span><span data-line="169">        <span class="k">return</span> <span class="n">celsius_K</span><span class="p">(</span><span class="s2">&quot;T_sup_w_C&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_sup_w</span><span class="p">)</span>
+</span><span data-line="170">
+</span><span data-line="171">    <span class="nd">@T_sup_w_K</span><span class="o">.</span><span class="n">setter</span>
+</span><span data-line="172">    <span class="k">def</span><span class="w"> </span><span class="nf">T_sup_w_K</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">value</span><span class="p">:</span> <span class="nb">float</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="173"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Set the mains from a K value, checked as given before it is converted (:func:`real_number`).</span>
+</span><span data-line="174">
+</span><span data-line="175"><span class="sd">        Raises</span>
+</span><span data-line="176"><span class="sd">        ------</span>
+</span><span data-line="177"><span class="sd">        ValueError</span>
+</span><span data-line="178"><span class="sd">            If ``value`` is not a real number; ``T_sup_w`` is then unchanged.</span>
+</span><span data-line="179"><span class="sd">        &quot;&quot;&quot;</span>
+</span><span data-line="180">        <span class="bp">self</span><span class="o">.</span><span class="n">T_sup_w</span> <span class="o">=</span> <span class="n">cu</span><span class="o">.</span><span class="n">K2C</span><span class="p">(</span><span class="n">real_number</span><span class="p">(</span><span class="s2">&quot;T_sup_w_K&quot;</span><span class="p">,</span> <span class="n">value</span><span class="p">))</span>
+</span><span data-line="181">
+</span><span data-line="182">    <span class="k">def</span><span class="w"> </span><span class="nf">_number_fields</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+</span><span data-line="183"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Tank numbers plus heater power, mains, makeup, service target and thermostat bounds.&quot;&quot;&quot;</span>
+</span><span data-line="184">        <span class="k">return</span> <span class="p">{</span>
+</span><span data-line="185">            <span class="o">**</span><span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">_number_fields</span><span class="p">(),</span>
+</span><span data-line="186">            <span class="s2">&quot;heater_capacity&quot;</span><span class="p">:</span> <span class="s2">&quot;heater_capacity&quot;</span><span class="p">,</span>
+</span><span data-line="187">            <span class="s2">&quot;T_sup_w&quot;</span><span class="p">:</span> <span class="s2">&quot;T_sup_w_C&quot;</span><span class="p">,</span>
+</span><span data-line="188">            <span class="s2">&quot;T_tank_w_in_K&quot;</span><span class="p">:</span> <span class="s2">&quot;T_tank_w_in_K&quot;</span><span class="p">,</span>
+</span><span data-line="189">            <span class="s2">&quot;T_mix_w_out_K&quot;</span><span class="p">:</span> <span class="s2">&quot;T_mix_w_out_K&quot;</span><span class="p">,</span>
+</span><span data-line="190">            <span class="s2">&quot;T_tank_w_lower_bound&quot;</span><span class="p">:</span> <span class="s2">&quot;T_tank_w_lower_bound_C&quot;</span><span class="p">,</span>
+</span><span data-line="191">            <span class="s2">&quot;T_tank_w_upper_bound&quot;</span><span class="p">:</span> <span class="s2">&quot;T_tank_w_upper_bound_C&quot;</span><span class="p">,</span>
+</span><span data-line="192">        <span class="p">}</span>
+</span><span data-line="193">
+</span><span data-line="194">    <span class="k">def</span><span class="w"> </span><span class="nf">_configured_subsystems</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+</span><span data-line="195"><span class="w">        </span><span class="sd">&quot;&quot;&quot;The devices of ``subsystems`` (``{name: device}``, read at every run).&quot;&quot;&quot;</span>
+</span><span data-line="196">        <span class="k">return</span> <span class="nb">dict</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">subsystems</span><span class="p">)</span>
+</span><span data-line="197">
+</span><span data-line="198">    <span class="k">def</span><span class="w"> </span><span class="nf">_validate_parameters</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="199"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Heater power must be finite and &gt;= 0 (checked on every call, on the stored float).</span>
+</span><span data-line="200">
+</span><span data-line="201"><span class="sd">        Raises</span>
+</span><span data-line="202"><span class="sd">        ------</span>
+</span><span data-line="203"><span class="sd">        ValueError</span>
+</span><span data-line="204"><span class="sd">            For an invalid ``heater_capacity``.</span>
+</span><span data-line="205"><span class="sd">        &quot;&quot;&quot;</span>
+</span><span data-line="206">        <span class="n">power</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">heater_capacity</span>
+</span><span data-line="207">        <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">power</span><span class="p">)</span> <span class="ow">and</span> <span class="n">power</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">):</span>
+</span><span data-line="208">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;heater_capacity must be finite and &gt;= 0, got </span><span class="si">{</span><span class="n">power</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="209">
+</span><span data-line="210">    <span class="nd">@staticmethod</span>
+</span><span data-line="211">    <span class="k">def</span><span class="w"> </span><span class="nf">_wall_capacity</span><span class="p">(</span><span class="n">M_empty</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">C_empty</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">c_wall</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+</span><span data-line="212"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Wall heat capacity [J/K] from the wall inputs.</span>
+</span><span data-line="213">
+</span><span data-line="214"><span class="sd">        Result: ``C_tank_empty`` plus ``M_tank_empty · c_tank_wall`` when a wall</span>
+</span><span data-line="215"><span class="sd">        specific heat is given.  A wall mass alone is only accepted next to an</span>
+</span><span data-line="216"><span class="sd">        explicit ``C_tank_empty`` (then it is informational).</span>
+</span><span data-line="217">
+</span><span data-line="218"><span class="sd">        Raises</span>
+</span><span data-line="219"><span class="sd">        ------</span>
+</span><span data-line="220"><span class="sd">        ValueError</span>
+</span><span data-line="221"><span class="sd">            For inputs that are not real numbers (checked as given), negative</span>
+</span><span data-line="222"><span class="sd">            inputs, or a wall mass without ``c_tank_wall`` and without</span>
+</span><span data-line="223"><span class="sd">            ``C_tank_empty``.</span>
+</span><span data-line="224"><span class="sd">        &quot;&quot;&quot;</span>
+</span><span data-line="225">        <span class="n">M_empty</span> <span class="o">=</span> <span class="n">real_number</span><span class="p">(</span><span class="s2">&quot;M_tank_empty&quot;</span><span class="p">,</span> <span class="n">M_empty</span><span class="p">)</span>
+</span><span data-line="226">        <span class="n">C_empty</span> <span class="o">=</span> <span class="n">real_number</span><span class="p">(</span><span class="s2">&quot;C_tank_empty&quot;</span><span class="p">,</span> <span class="n">C_empty</span><span class="p">)</span>
+</span><span data-line="227">        <span class="n">c_wall</span> <span class="o">=</span> <span class="kc">None</span> <span class="k">if</span> <span class="n">c_wall</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">real_number</span><span class="p">(</span><span class="s2">&quot;c_tank_wall&quot;</span><span class="p">,</span> <span class="n">c_wall</span><span class="p">)</span>
+</span><span data-line="228">        <span class="k">if</span> <span class="n">M_empty</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">C_empty</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="ow">or</span> <span class="p">(</span><span class="n">c_wall</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">c_wall</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">):</span>
+</span><span data-line="229">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">&quot;tank wall mass, heat capacity and specific heat must be &gt;= 0&quot;</span><span class="p">)</span>
+</span><span data-line="230">        <span class="k">if</span> <span class="n">c_wall</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="231">            <span class="k">return</span> <span class="n">C_empty</span> <span class="o">+</span> <span class="n">M_empty</span> <span class="o">*</span> <span class="n">c_wall</span>
+</span><span data-line="232">        <span class="k">if</span> <span class="n">M_empty</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">C_empty</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="233">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="234">                <span class="s2">&quot;M_tank_empty needs c_tank_wall (wall specific heat [J/(kg K)]) or an explicit &quot;</span>
+</span><span data-line="235">                <span class="s2">&quot;C_tank_empty; it is not multiplied by the specific heat of water&quot;</span>
+</span><span data-line="236">            <span class="p">)</span>
+</span><span data-line="237">        <span class="k">return</span> <span class="n">C_empty</span>
+</span><span data-line="238">
+</span><span data-line="239">    <span class="c1"># ------------------------------------------------------------------</span>
+</span><span data-line="240">    <span class="c1"># Steady snapshot</span>
+</span><span data-line="241">    <span class="c1"># ------------------------------------------------------------------</span>
+</span><span data-line="242">
+</span><span data-line="243">    <span class="k">def</span><span class="w"> </span><span class="nf">_calc_state</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">T_tank_w</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">T0</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">heater_on</span><span class="p">:</span> <span class="nb">bool</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+</span><span data-line="244"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Fixed-capacity snapshot at a given tank temperature without flows.&quot;&quot;&quot;</span>
+</span><span data-line="245">        <span class="n">T_tank_w_K</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">cu</span><span class="o">.</span><span class="n">C2K</span><span class="p">(</span><span class="n">T_tank_w</span><span class="p">)</span>
+</span><span data-line="246">        <span class="n">E_heater</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">heater_capacity</span> <span class="k">if</span> <span class="n">heater_on</span> <span class="k">else</span> <span class="mf">0.0</span>
+</span><span data-line="247">        <span class="k">return</span> <span class="p">{</span>
+</span><span data-line="248">            <span class="s2">&quot;heater_is_on&quot;</span><span class="p">:</span> <span class="n">heater_on</span><span class="p">,</span>
+</span><span data-line="249">            <span class="s2">&quot;T_tank_w [°C]&quot;</span><span class="p">:</span> <span class="n">T_tank_w</span><span class="p">,</span>
+</span><span data-line="250">            <span class="s2">&quot;T_sup_w [°C]&quot;</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_sup_w</span><span class="p">,</span>
+</span><span data-line="251">            <span class="s2">&quot;T_tank_w_in [°C]&quot;</span><span class="p">:</span> <span class="n">cu</span><span class="o">.</span><span class="n">K2C</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">T_tank_w_in_K</span><span class="p">),</span>
+</span><span data-line="252">            <span class="s2">&quot;T_mix_w_out [°C]&quot;</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="253">            <span class="s2">&quot;T0 [°C]&quot;</span><span class="p">:</span> <span class="n">T0</span><span class="p">,</span>
+</span><span data-line="254">            <span class="s2">&quot;dV_mix_w_out [m3/s]&quot;</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="255">            <span class="s2">&quot;dV_tank_w_out [m3/s]&quot;</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="256">            <span class="s2">&quot;dV_tank_w_in [m3/s]&quot;</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="257">            <span class="s2">&quot;dV_mix_sup_w_in [m3/s]&quot;</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="258">            <span class="s2">&quot;E_heater [W]&quot;</span><span class="p">:</span> <span class="n">E_heater</span><span class="p">,</span>
+</span><span data-line="259">            <span class="s2">&quot;Q_tank_loss [W]&quot;</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">UA_tank</span> <span class="o">*</span> <span class="p">(</span><span class="n">T_tank_w_K</span> <span class="o">-</span> <span class="n">cu</span><span class="o">.</span><span class="n">C2K</span><span class="p">(</span><span class="n">T0</span><span class="p">)),</span>
+</span><span data-line="260">            <span class="s2">&quot;E_tot [W]&quot;</span><span class="p">:</span> <span class="n">E_heater</span><span class="p">,</span>
+</span><span data-line="261">        <span class="p">}</span>
+</span><span data-line="262">
+<div class="viewcode-block" id="ElectricBoiler.analyze_steady">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.electric_boiler.html#enex_analysis.electric_boiler.ElectricBoiler.analyze_steady">[docs]</a>
+</span><span data-line="263">    <span class="k">def</span><span class="w"> </span><span class="nf">analyze_steady</span><span class="p">(</span>
+</span><span data-line="264">        <span class="bp">self</span><span class="p">,</span>
+</span><span data-line="265">        <span class="n">T_tank_w</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="266">        <span class="n">T0</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="267">        <span class="n">Q_heat_target</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="268">        <span class="o">*</span><span class="p">,</span>
+</span><span data-line="269">        <span class="n">return_dict</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+</span><span data-line="270">    <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span> <span class="o">|</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">:</span>
+</span><span data-line="271"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Fixed-capacity steady snapshot.</span>
+</span><span data-line="272">
+</span><span data-line="273"><span class="sd">        Result: computed from the arguments and ratings as Python floats (the</span>
+</span><span data-line="274"><span class="sd">        arguments are checked as given, then converted, and only the floats</span>
+</span><span data-line="275"><span class="sd">        are used); the heater is on at full capacity iff the float</span>
+</span><span data-line="276"><span class="sd">        ``Q_heat_target &gt; 0`` (no modulation; the target only decides this and</span>
+</span><span data-line="277"><span class="sd">        is not reported in the snapshot); no tank balance is solved and the loss is reported as 0.</span>
+</span><span data-line="278"><span class="sd">        The exergy columns of the snapshot follow its state columns</span>
+</span><span data-line="279"><span class="sd">        (``Xst_tank = 0``: a snapshot has no start state; flow terms are NaN</span>
+</span><span data-line="280"><span class="sd">        because a snapshot has no flows), except for a model with subsystems,</span>
+</span><span data-line="281"><span class="sd">        whose devices have no steady state: its snapshot carries no exergy</span>
+</span><span data-line="282"><span class="sd">        columns.  Returns a dict, or a one-row DataFrame when ``return_dict``</span>
+</span><span data-line="283"><span class="sd">        is false (same columns, same order).</span>
+</span><span data-line="284">
+</span><span data-line="285"><span class="sd">        Raises</span>
+</span><span data-line="286"><span class="sd">        ------</span>
+</span><span data-line="287"><span class="sd">        ValueError</span>
+</span><span data-line="288"><span class="sd">            If the configuration is invalid (see ``validate_configuration``),</span>
+</span><span data-line="289"><span class="sd">            ``T_tank_w`` or ``T0`` is not finite and above 0 K, or</span>
+</span><span data-line="290"><span class="sd">            ``Q_heat_target`` is not finite.</span>
+</span><span data-line="291"><span class="sd">        &quot;&quot;&quot;</span>
+</span><span data-line="292">        <span class="bp">self</span><span class="o">.</span><span class="n">validate_configuration</span><span class="p">()</span>
+</span><span data-line="293">        <span class="n">T_tank_w</span><span class="p">,</span> <span class="n">T0</span><span class="p">,</span> <span class="n">Q_heat_target</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_check_steady_inputs</span><span class="p">(</span><span class="n">T_tank_w</span><span class="p">,</span> <span class="n">T0</span><span class="p">,</span> <span class="n">Q_heat_target</span><span class="p">)</span>
+</span><span data-line="294">        <span class="n">result</span><span class="p">:</span> <span class="nb">dict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_calc_state</span><span class="p">(</span><span class="n">T_tank_w</span><span class="p">,</span> <span class="n">T0</span><span class="p">,</span> <span class="n">Q_heat_target</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+</span><span data-line="295">        <span class="n">result</span><span class="p">[</span><span class="s2">&quot;Q_tank_loss [W]&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.0</span>
+</span><span data-line="296">        <span class="n">result</span><span class="p">[</span><span class="s2">&quot;tank_level [-]&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span>
+</span><span data-line="297">        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_steady_result</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="n">return_dict</span><span class="p">)</span></div>
+
+</span><span data-line="298">
+</span><span data-line="299">    <span class="c1"># ------------------------------------------------------------------</span>
+</span><span data-line="300">    <span class="c1"># Dynamic simulation hooks</span>
+</span><span data-line="301">    <span class="c1"># ------------------------------------------------------------------</span>
+</span><span data-line="302">
+</span><span data-line="303">    <span class="k">def</span><span class="w"> </span><span class="nf">_mains_K</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">]:</span>
+</span><span data-line="304"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Constructor mains temperatures ``(bypass, makeup)`` [K].&quot;&quot;&quot;</span>
+</span><span data-line="305">        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_sup_w_K</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_tank_w_in_K</span>
+</span><span data-line="306">
+</span><span data-line="307">    <span class="k">def</span><span class="w"> </span><span class="nf">_temperatures_K</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">float</span><span class="p">]:</span>
+</span><span data-line="308"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Mains, makeup, service target and thermostat bounds [K].&quot;&quot;&quot;</span>
+</span><span data-line="309">        <span class="k">return</span> <span class="p">{</span>
+</span><span data-line="310">            <span class="s2">&quot;T_sup_w_C&quot;</span><span class="p">:</span> <span class="n">celsius_K</span><span class="p">(</span><span class="s2">&quot;T_sup_w_C&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_sup_w</span><span class="p">),</span>
+</span><span data-line="311">            <span class="s2">&quot;T_tank_w_in_C&quot;</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_tank_w_in_K</span><span class="p">,</span>
+</span><span data-line="312">            <span class="s2">&quot;T_mix_w_out_C&quot;</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_mix_w_out_K</span><span class="p">,</span>
+</span><span data-line="313">            <span class="s2">&quot;T_tank_w_lower_bound_C&quot;</span><span class="p">:</span> <span class="n">celsius_K</span><span class="p">(</span><span class="s2">&quot;T_tank_w_lower_bound_C&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_tank_w_lower_bound</span><span class="p">),</span>
+</span><span data-line="314">            <span class="s2">&quot;T_tank_w_upper_bound_C&quot;</span><span class="p">:</span> <span class="n">celsius_K</span><span class="p">(</span><span class="s2">&quot;T_tank_w_upper_bound_C&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_tank_w_upper_bound</span><span class="p">),</span>
+</span><span data-line="315">        <span class="p">}</span>
+</span><span data-line="316">
+</span><span data-line="317">    <span class="k">def</span><span class="w"> </span><span class="nf">_source_windows</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">]]:</span>
+</span><span data-line="318"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Heater operating windows (``on_schedule[&quot;winter&quot;]``, default always).&quot;&quot;&quot;</span>
+</span><span data-line="319">        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">on_schedule</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;winter&quot;</span><span class="p">,</span> <span class="p">[])</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">on_schedule</span> <span class="k">else</span> <span class="p">[(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">24.0</span><span class="p">)]</span>
+</span><span data-line="320">
+</span><span data-line="321">    <span class="k">def</span><span class="w"> </span><span class="nf">_control</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">ctx</span><span class="p">:</span> <span class="n">StepContext</span><span class="p">,</span> <span class="n">is_on_prev</span><span class="p">:</span> <span class="nb">bool</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">bool</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span><span class="p">]:</span>
+</span><span data-line="322"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Thermostat decision from the start-of-piece tank temperature.</span>
+</span><span data-line="323">
+</span><span data-line="324"><span class="sd">        Result: ``(is_on, capacity [W], upper bound [K])``; see</span>
+</span><span data-line="325"><span class="sd">        :meth:`StorageTankModel._thermostat`.</span>
+</span><span data-line="326"><span class="sd">        &quot;&quot;&quot;</span>
+</span><span data-line="327">        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_thermostat</span><span class="p">(</span><span class="n">ctx</span><span class="p">,</span> <span class="n">is_on_prev</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_source_windows</span><span class="p">(),</span> <span class="bp">self</span><span class="o">.</span><span class="n">heater_capacity</span><span class="p">)</span>
+</span><span data-line="328">
+</span><span data-line="329">    <span class="k">def</span><span class="w"> </span><span class="nf">_source_columns</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">ctx</span><span class="p">:</span> <span class="n">StepContext</span><span class="p">,</span> <span class="n">is_on</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span> <span class="n">Q_delivered</span><span class="p">:</span> <span class="nb">float</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+</span><span data-line="330"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Heater columns: step-average electric power equals heat to the water.&quot;&quot;&quot;</span>
+</span><span data-line="331">        <span class="k">return</span> <span class="p">{</span><span class="s2">&quot;heater_is_on&quot;</span><span class="p">:</span> <span class="n">is_on</span><span class="p">,</span> <span class="s2">&quot;E_heater [W]&quot;</span><span class="p">:</span> <span class="n">Q_delivered</span><span class="p">,</span> <span class="s2">&quot;E_tot [W]&quot;</span><span class="p">:</span> <span class="n">Q_delivered</span><span class="p">}</span>
+</span><span data-line="332">
+</span><span data-line="333">    <span class="c1"># ------------------------------------------------------------------</span>
+</span><span data-line="334">    <span class="c1"># Exergy</span>
+</span><span data-line="335">    <span class="c1"># ------------------------------------------------------------------</span>
+</span><span data-line="336">
+</span><span data-line="337">    <span class="k">def</span><span class="w"> </span><span class="nf">_postprocess</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">df</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">,</span> <span class="n">columns</span><span class="p">:</span> <span class="n">_RunColumns</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">snapshot</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">:</span>
+</span><span data-line="338"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Exergy columns of tank, valve and subsystems (formulas documented in IO_DOCS).</span>
+</span><span data-line="339">
+</span><span data-line="340"><span class="sd">        Result: a copy of ``df`` (the run&#39;s piece rows, or with ``snapshot``</span>
+</span><span data-line="341"><span class="sd">        the one steady row) with ``X_tot = E_heater + subsystem purchased</span>
+</span><span data-line="342"><span class="sd">        exergy``, ``Xc_tank``, ``Xc_mix`` and exact ``Xst_tank``; the</span>
+</span><span data-line="343"><span class="sd">        efficiency follows in :meth:`_ratio_columns`.  Called once per run</span>
+</span><span data-line="344"><span class="sd">        and per snapshot; nothing else computes exergy.</span>
+</span><span data-line="345"><span class="sd">        &quot;&quot;&quot;</span>
+</span><span data-line="346">        <span class="k">if</span> <span class="n">df</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
+</span><span data-line="347">            <span class="k">return</span> <span class="n">df</span>
+</span><span data-line="348">        <span class="n">df</span> <span class="o">=</span> <span class="n">df</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+</span><span data-line="349">        <span class="n">T0_K</span> <span class="o">=</span> <span class="n">cu</span><span class="o">.</span><span class="n">C2K</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">&quot;T0 [°C]&quot;</span><span class="p">])</span>
+</span><span data-line="350">        <span class="n">_tank_core_exergy</span><span class="p">(</span><span class="n">df</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">C_tank_wall</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">V_tank_full</span><span class="p">,</span> <span class="n">snapshot</span><span class="o">=</span><span class="n">snapshot</span><span class="p">)</span>
+</span><span data-line="351">        <span class="bp">self</span><span class="o">.</span><span class="n">_electricity_exergy</span><span class="p">(</span><span class="n">df</span><span class="p">,</span> <span class="n">columns</span><span class="p">)</span>
+</span><span data-line="352">        <span class="n">X_sub_tot</span><span class="p">,</span> <span class="n">X_sub_in</span><span class="p">,</span> <span class="n">X_sub_out</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_subsystem_exergy</span><span class="p">(</span><span class="n">df</span><span class="p">,</span> <span class="n">T0_K</span><span class="p">,</span> <span class="n">columns</span><span class="p">)</span>
+</span><span data-line="353">        <span class="n">df</span><span class="p">[</span><span class="s2">&quot;X_tot [W]&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;E_heater [W]&quot;</span><span class="p">]</span> <span class="o">+</span> <span class="n">X_sub_tot</span>
+</span><span data-line="354">        <span class="n">X_in_tank</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;E_heater [W]&quot;</span><span class="p">]</span> <span class="o">+</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;X_tank_w_in [W]&quot;</span><span class="p">]</span> <span class="o">+</span> <span class="n">X_sub_in</span>
+</span><span data-line="355">        <span class="n">X_out_tank</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;X_tank_w_out [W]&quot;</span><span class="p">]</span> <span class="o">+</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;X_tank_loss [W]&quot;</span><span class="p">]</span> <span class="o">+</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;Xst_tank [W]&quot;</span><span class="p">]</span> <span class="o">+</span> <span class="n">X_sub_out</span>
+</span><span data-line="356">        <span class="n">df</span><span class="p">[</span><span class="s2">&quot;Xc_tank [W]&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">X_in_tank</span> <span class="o">-</span> <span class="n">X_out_tank</span>
+</span><span data-line="357">        <span class="k">return</span> <span class="n">df</span>
+</span><span data-line="358">
+</span><span data-line="359">    <span class="k">def</span><span class="w"> </span><span class="nf">_ratio_columns</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">df</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">:</span>
+</span><span data-line="360"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Unchanged efficiency definition ``X_eff_sys = X_mix_w_out / X_tot`` (in place).&quot;&quot;&quot;</span>
+</span><span data-line="361">        <span class="k">if</span> <span class="ow">not</span> <span class="n">df</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
+</span><span data-line="362">            <span class="n">df</span><span class="p">[</span><span class="s2">&quot;X_eff_sys [-]&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;X_mix_w_out [W]&quot;</span><span class="p">]</span> <span class="o">/</span> <span class="n">df</span><span class="p">[</span><span class="s2">&quot;X_tot [W]&quot;</span><span class="p">]</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+</span><span data-line="363">        <span class="k">return</span> <span class="n">df</span>
+</span><span data-line="364">
+<div class="viewcode-block" id="ElectricBoiler.analyze_dynamic">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.electric_boiler.html#enex_analysis.electric_boiler.ElectricBoiler.analyze_dynamic">[docs]</a>
+</span><span data-line="365">    <span class="k">def</span><span class="w"> </span><span class="nf">analyze_dynamic</span><span class="p">(</span>
+</span><span data-line="366">        <span class="bp">self</span><span class="p">,</span>
+</span><span data-line="367">        <span class="n">simulation_period_sec</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+</span><span data-line="368">        <span class="n">dt_s</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+</span><span data-line="369">        <span class="n">T_tank_w_init_C</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="370">        <span class="n">dhw_usage_schedule</span><span class="p">,</span>
+</span><span data-line="371">        <span class="n">T0_schedule</span><span class="p">,</span>
+</span><span data-line="372">        <span class="n">I_DN_schedule</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="373">        <span class="n">I_dH_schedule</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="374">        <span class="n">T_sup_w_schedule</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="375">        <span class="n">tank_level_init</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">1.0</span><span class="p">,</span>
+</span><span data-line="376">        <span class="n">result_save_csv_path</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="377">    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">:</span>
+</span><span data-line="378"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Run the dynamic simulation and return one row per step.</span>
+</span><span data-line="379">
+</span><span data-line="380"><span class="sd">        Preconditions: ``simulation_period_sec`` divisible by ``dt_s``; every</span>
+</span><span data-line="381"><span class="sd">        schedule has one value per step; ``dhw_usage_schedule`` holds</span>
+</span><span data-line="382"><span class="sd">        ``(&quot;HH:MM&quot;, &quot;HH:MM&quot;, fraction)`` entries applied every day;</span>
+</span><span data-line="383"><span class="sd">        ``T_sup_w_schedule`` [°C], when given, sets the mains temperature of</span>
+</span><span data-line="384"><span class="sd">        both the valve bypass and the makeup inlet.</span>
+</span><span data-line="385"><span class="sd">        Result: per-step DataFrame with core, subsystem and exergy columns; a</span>
+</span><span data-line="386"><span class="sd">        step split at schedule breakpoints aggregates its pieces</span>
+</span><span data-line="387"><span class="sd">        (``n_pieces [-]``, see :mod:`enex_analysis.dynamic_context`).</span>
+</span><span data-line="388"><span class="sd">        Effects: optionally writes the CSV at ``result_save_csv_path``, then</span>
+</span><span data-line="389"><span class="sd">        sets the read-only diagnostic ``self.pieces``; a run that fails,</span>
+</span><span data-line="390"><span class="sd">        including a failed CSV write, leaves the model state (``pieces``,</span>
+</span><span data-line="391"><span class="sd">        cached results, battery state) as it was. The CSV is written in</span>
+</span><span data-line="392"><span class="sd">        place, so a write that fails part-way may leave that file truncated.</span>
+</span><span data-line="393">
+</span><span data-line="394"><span class="sd">        Raises</span>
+</span><span data-line="395"><span class="sd">        ------</span>
+</span><span data-line="396"><span class="sd">        ValueError</span>
+</span><span data-line="397"><span class="sd">            For invalid inputs.</span>
+</span><span data-line="398"><span class="sd">        RuntimeError</span>
+</span><span data-line="399"><span class="sd">            If a step cannot be solved within tolerance.</span>
+</span><span data-line="400"><span class="sd">        &quot;&quot;&quot;</span>
+</span><span data-line="401">        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_run_dynamic</span><span class="p">(</span>
+</span><span data-line="402">            <span class="n">simulation_period_sec</span><span class="p">,</span>
+</span><span data-line="403">            <span class="n">dt_s</span><span class="p">,</span>
+</span><span data-line="404">            <span class="n">T_tank_w_init_C</span><span class="p">,</span>
+</span><span data-line="405">            <span class="n">dhw_usage_schedule</span><span class="p">,</span>
+</span><span data-line="406">            <span class="n">T0_schedule</span><span class="p">,</span>
+</span><span data-line="407">            <span class="n">I_DN_schedule</span><span class="o">=</span><span class="n">I_DN_schedule</span><span class="p">,</span>
+</span><span data-line="408">            <span class="n">I_dH_schedule</span><span class="o">=</span><span class="n">I_dH_schedule</span><span class="p">,</span>
+</span><span data-line="409">            <span class="n">T_sup_w_schedule</span><span class="o">=</span><span class="n">T_sup_w_schedule</span><span class="p">,</span>
+</span><span data-line="410">            <span class="n">tank_level_init</span><span class="o">=</span><span class="n">tank_level_init</span><span class="p">,</span>
+</span><span data-line="411">            <span class="n">result_save_csv_path</span><span class="o">=</span><span class="n">result_save_csv_path</span><span class="p">,</span>
+</span><span data-line="412">        <span class="p">)</span></div>
+</div>
+
+</span><span data-line="413">
+</span><span data-line="414">
+</span><span data-line="415"><span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;ElectricBoiler&quot;</span><span class="p">]</span>
+</span></pre></div>
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+<a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+  <iconify-icon icon="simple-icons:github"></iconify-icon>
+</a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script src="../../_static/design-tabs.js?v=f930bc37"></script>
+      <script src="../../_static/shibuya.js?v=cac61aee"></script></body>
+</html>

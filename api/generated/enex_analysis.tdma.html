@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.tdma - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" /><link rel="next" title="enex_analysis.visualization" href="enex_analysis.visualization.html" /><link rel="prev" title="Advanced &amp; Tools" href="../advanced.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.tdma.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=44020203" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.tdma.html"/>
+  <meta property="og:title" content="enex_analysis.tdma"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1 current"><a class="reference internal" href="../index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../core.html">Core &amp; Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="../advanced.html">Advanced &amp; Tools</a><ul class="current">
+<li class="toctree-l3 current"><a class="current reference internal" href="#">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div class="localtoc"><h3>On this page</h3><ul>
+<li><a class="reference internal" href="#enex_analysis.tdma.TDMA"><code class="docutils literal notranslate"><span class="pre">TDMA()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.tdma.solve_tridiagonal_with_entry"><code class="docutils literal notranslate"><span class="pre">solve_tridiagonal_with_entry()</span></code></a></li>
+</ul>
+</div><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">API Reference</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../advanced.html"><span itemprop="name">Advanced &amp; Tools</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="3" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.tdma</strong>
+        <meta itemprop="position" content="4" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <div class="copy-page-wrapper relative pb-4 lg:absolute lg:top-8 lg:right-6 xl:right-12">
+  <div id="copy-page-trigger">
+    <button
+      type="button"
+      class="js-copy px-3 py-1 inline-flex items-center gap-1"
+      data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tdma.rst.txt"
+    >
+      <i class="i-lucide" data-icon="copy"></i>
+      <span>Copy page</span>
+    </button>
+    <button class="js-menu px-2 py-1" type="button" aria-label="More actions"
+      aria-haspopup="menu" aria-expanded="false" aria-controls="copy-page-content">
+      <i class="i-lucide chevron-down"></i>
+    </button>
+  </div>
+  <div id="copy-page-content" role="menu" aria-orientation="vertical" aria-hidden="true">
+    <div role="presentation">
+      <div class="flex flex-col" role="group">
+        <button class="js-copy" type="button" role="menuitem"
+          data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tdma.rst.txt">
+          <span class="iconify-icon">
+            <i class="i-lucide" data-icon="copy"></i>
+          </span>
+          <span>Copy page</span>
+        </button>
+        <a role="menuitem" href="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tdma.rst.txt" target="_blank" rel="nofollow"><iconify-icon icon="bi:code-slash"></iconify-icon>
+            <span>View Source</span></a><a role="menuitem" href="https://chatgpt.com/?hints=search&q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tdma.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:openai"></iconify-icon>
+          <span>Open in ChatGPT</span>
+        </a><a role="menuitem" href="https://claude.ai/new?q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tdma.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:claude"></iconify-icon>
+          <span>Open in Claude</span>
+        </a></div>
+    </div>
+  </div>
+</div><article class="yue" role="main">
+          <section id="module-enex_analysis.tdma">
+<span id="enex-analysis-tdma"></span><h1>enex_analysis.tdma<a class="headerlink" href="#module-enex_analysis.tdma" title="Link to this heading">¶</a></h1>
+<p>Tri-diagonal solvers for strictly row diagonally dominant systems.</p>
+<p>Provides <code class="docutils literal notranslate"><span class="pre">TDMA</span></code> (Thomas algorithm), <code class="docutils literal notranslate"><span class="pre">solve_tridiagonal_with_entry</span></code>
+(Thomas plus one extra coefficient anywhere, by Sherman–Morrison) and
+<code class="docutils literal notranslate"><span class="pre">_add_loop_advection_terms</span></code> (the closed-loop coefficients of
+<code class="docutils literal notranslate"><span class="pre">StratifiedTankTDMA</span></code>).</p>
+<p>Off-diagonal conventions. <code class="docutils literal notranslate"><span class="pre">a</span></code> (lower) and <code class="docutils literal notranslate"><span class="pre">c</span></code> (upper) of an N×N matrix with
+main diagonal <code class="docutils literal notranslate"><span class="pre">b</span></code> are either compact, <code class="docutils literal notranslate"><span class="pre">len(a)</span> <span class="pre">==</span> <span class="pre">len(c)</span> <span class="pre">==</span> <span class="pre">N</span> <span class="pre">-</span> <span class="pre">1</span></code> with
+<code class="docutils literal notranslate"><span class="pre">A[i</span> <span class="pre">+</span> <span class="pre">1,</span> <span class="pre">i]</span> <span class="pre">=</span> <span class="pre">a[i]</span></code> and <code class="docutils literal notranslate"><span class="pre">A[i,</span> <span class="pre">i</span> <span class="pre">+</span> <span class="pre">1]</span> <span class="pre">=</span> <span class="pre">c[i]</span></code>, or padded,
+<code class="docutils literal notranslate"><span class="pre">len(a)</span> <span class="pre">==</span> <span class="pre">len(c)</span> <span class="pre">==</span> <span class="pre">N</span></code> with <code class="docutils literal notranslate"><span class="pre">A[i,</span> <span class="pre">i</span> <span class="pre">-</span> <span class="pre">1]</span> <span class="pre">=</span> <span class="pre">a[i]</span></code> and <code class="docutils literal notranslate"><span class="pre">A[i,</span> <span class="pre">i</span> <span class="pre">+</span> <span class="pre">1]</span> <span class="pre">=</span> <span class="pre">c[i]</span></code>.
+Anything else raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>. The pads <code class="docutils literal notranslate"><span class="pre">a[0]</span></code> and <code class="docutils literal notranslate"><span class="pre">c[N</span> <span class="pre">-</span> <span class="pre">1]</span></code> pass the
+type and exact-conversion checks below like every coefficient; only their
+finiteness and value are then ignored (a NaN pad is fine, a string pad is not).</p>
+<p>Inputs. Every coefficient must be real and convert to binary64 exactly: complex
+values, booleans, strings, and integers, long doubles or fractions that binary64 would
+round raise <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> naming the argument; float16/32/64 and integers up to
+2⁵³ convert exactly. A masked array with a masked entry raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>
+naming the argument: a masked entry has no value. Below, all data are binary64.
+Positions must be integers.</p>
+<p>Contract. <code class="docutils literal notranslate"><span class="pre">M</span></code> is the band <code class="docutils literal notranslate"><span class="pre">A</span></code> plus <code class="docutils literal notranslate"><span class="pre">value</span></code> at <code class="docutils literal notranslate"><span class="pre">(row,</span> <span class="pre">col)</span></code>,
+<code class="docutils literal notranslate"><span class="pre">δ_i</span> <span class="pre">=</span> <span class="pre">|M_ii|</span> <span class="pre">-</span> <span class="pre">Σ_{j≠i}</span> <span class="pre">|M_ij|</span></code> its row margins, <code class="docutils literal notranslate"><span class="pre">δ</span> <span class="pre">=</span> <span class="pre">min_i</span> <span class="pre">δ_i</span></code>,
+<code class="docutils literal notranslate"><span class="pre">κ</span> <span class="pre">=</span> <span class="pre">‖M‖∞</span> <span class="pre">/</span> <span class="pre">δ</span></code> and <code class="docutils literal notranslate"><span class="pre">D</span> <span class="pre">=</span> <span class="pre">‖d‖∞</span></code>. With <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">=</span> <span class="pre">2⁻⁵³</span></code>, <code class="docutils literal notranslate"><span class="pre">γ_k</span> <span class="pre">=</span> <span class="pre">ku</span> <span class="pre">/</span> <span class="pre">(1</span> <span class="pre">-</span> <span class="pre">ku)</span></code>,
+<code class="docutils literal notranslate"><span class="pre">η</span> <span class="pre">=</span> <span class="pre">2(1+u)²γ_4</span></code> and <code class="docutils literal notranslate"><span class="pre">f</span> <span class="pre">=</span> <span class="pre">u</span> <span class="pre">+</span> <span class="pre">(1+u)γ_3</span></code>, a system is solved only if</p>
+<ol class="loweralpha simple">
+<li><p>every <code class="docutils literal notranslate"><span class="pre">δ_i</span> <span class="pre">&gt;</span> <span class="pre">0</span></code> (strict row dominance) and <code class="docutils literal notranslate"><span class="pre">δ</span> <span class="pre">≥</span> <span class="pre">2⁻¹⁰²²</span></code> (the smallest
+normal number);</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">κ</span> <span class="pre">&lt;</span> <span class="pre">κ*</span> <span class="pre">=</span> <span class="pre">(1</span> <span class="pre">-</span> <span class="pre">f)</span> <span class="pre">/</span> <span class="pre">(6η)</span> <span class="pre">≈</span> <span class="pre">1.876e14</span></code>;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">Γ</span> <span class="pre">=</span> <span class="pre">max(2(1+κ)D,</span> <span class="pre">3D/δ,</span> <span class="pre">(1+u)²‖M‖∞)</span></code> does not exceed the largest float;</p></li>
+</ol>
+<p>otherwise <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> names the first failing row or the failing check. For
+<code class="docutils literal notranslate"><span class="pre">3ηκ</span> <span class="pre">&lt;</span> <span class="pre">1</span></code> let <code class="docutils literal notranslate"><span class="pre">E</span> <span class="pre">=</span> <span class="pre">(3ηκ</span> <span class="pre">+</span> <span class="pre">f)</span> <span class="pre">/</span> <span class="pre">(1</span> <span class="pre">-</span> <span class="pre">3ηκ)</span></code>; it increases with κ, and <code class="docutils literal notranslate"><span class="pre">E</span> <span class="pre">&lt;</span> <span class="pre">1</span></code>
+exactly when <code class="docutils literal notranslate"><span class="pre">κ</span> <span class="pre">&lt;</span> <span class="pre">κ*</span></code> (for <code class="docutils literal notranslate"><span class="pre">3ηκ</span> <span class="pre">≥</span> <span class="pre">1</span></code> the formula has no meaning and no bound
+is claimed). For every system solved the result <code class="docutils literal notranslate"><span class="pre">x̂</span></code> is finite and, with <code class="docutils literal notranslate"><span class="pre">x</span></code>
+the exact solution:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span data-line="1">‖x̂ - x‖∞ ≤ E ‖x‖∞ + 2⁻¹⁰⁷⁴ (1/δ + 4κ + 2).
+</span></pre></div>
+</div>
+<p>The absolute term, below 2⁻⁵¹, accounts for subnormal results and intermediates.
+<code class="docutils literal notranslate"><span class="pre">1/δ</span></code> bounds <code class="docutils literal notranslate"><span class="pre">‖M⁻¹‖∞</span></code> from above, so (b) can reject a dominant matrix whose
+true conditioning is better; that is the accepted price.</p>
+<p>Checks. (a) is exact: every margin and row sum is one <code class="docutils literal notranslate"><span class="pre">math.fsum</span></code> (correctly
+rounded) of exact signed pieces. The entry’s cell contributes its band
+coefficient and <code class="docutils literal notranslate"><span class="pre">value</span></code>, each times the sign of their exact sum, so the sign
+of every margin, the first failing row and the comparison with 2⁻¹⁰²² (below
+which a margin is computed exactly) are exact. (b) and (c) use the rounded norm
+<code class="docutils literal notranslate"><span class="pre">N̂</span></code>, margin <code class="docutils literal notranslate"><span class="pre">δ̂</span></code> and <code class="docutils literal notranslate"><span class="pre">κ̂</span> <span class="pre">=</span> <span class="pre">fl(N̂/δ̂)</span></code>, so <code class="docutils literal notranslate"><span class="pre">κ</span> <span class="pre">≤</span> <span class="pre">κ̂(1+u)³</span></code> and every term of
+<code class="docutils literal notranslate"><span class="pre">Γ</span></code> is at most <code class="docutils literal notranslate"><span class="pre">(1+u)⁵</span></code> times its float evaluation (or tiny, if that
+underflows). The solver therefore
+requires <code class="docutils literal notranslate"><span class="pre">κ̂</span> <span class="pre">&lt;</span> <span class="pre">κ*/(1+u)³</span></code> and each float term <code class="docutils literal notranslate"><span class="pre">≤</span> <span class="pre">max/(1+u)⁵</span></code>, both limits
+rounded down from exact fractions at import: a few values just below a limit
+are rejected, none above it. Such a rejection does not mean that the exact
+<code class="docutils literal notranslate"><span class="pre">κ</span></code> reaches <code class="docutils literal notranslate"><span class="pre">κ*</span></code> or that anything overflows, only that the rounded quantity
+fails the conservative cutoff; the message names that check and the cutoff.</p>
+<p>Proof. Thomas factors a band <code class="docutils literal notranslate"><span class="pre">B</span></code>: <code class="docutils literal notranslate"><span class="pre">A</span></code>, or for an entry inside the band <code class="docutils literal notranslate"><span class="pre">A</span></code>
+with <code class="docutils literal notranslate"><span class="pre">fl(A_rc</span> <span class="pre">+</span> <span class="pre">value)</span></code> in its cell, one rounding, <code class="docutils literal notranslate"><span class="pre">|B_rc</span> <span class="pre">-</span> <span class="pre">M_rc|</span> <span class="pre">≤</span> <span class="pre">u|M_rc|</span></code>.
+<code class="docutils literal notranslate"><span class="pre">L</span></code>, <code class="docutils literal notranslate"><span class="pre">U</span></code> are its lower and upper diagonals, <code class="docutils literal notranslate"><span class="pre">Σ_i</span></code> its absolute row sums.
+When the exact result is normal and rounds to a finite float,
+<code class="docutils literal notranslate"><span class="pre">fl(a∘b)</span> <span class="pre">=</span> <span class="pre">(a∘b)(1+ε)</span></code>, <code class="docutils literal notranslate"><span class="pre">|ε|</span> <span class="pre">≤</span> <span class="pre">u</span></code>; when the exact product or quotient is
+below 2⁻¹⁰²² in magnitude (even if it rounds up to 2⁻¹⁰²²) its absolute error
+is <code class="docutils literal notranslate"><span class="pre">≤</span> <span class="pre">μ</span> <span class="pre">=</span> <span class="pre">2⁻¹⁰⁷⁵</span></code> instead, and a subnormal sum is exact. (a) gives <code class="docutils literal notranslate"><span class="pre">μ</span> <span class="pre">≤</span> <span class="pre">uδ</span></code> and (b) gives <code class="docutils literal notranslate"><span class="pre">δ</span> <span class="pre">&gt;</span> <span class="pre">6η‖M‖∞</span></code>, so
+<code class="docutils literal notranslate"><span class="pre">uκ</span> <span class="pre">&lt;</span> <span class="pre">1/48</span></code> and <code class="docutils literal notranslate"><span class="pre">δ_i(B)</span> <span class="pre">≥</span> <span class="pre">(47/48)δ</span></code>.</p>
+<ol class="arabic simple">
+<li><p>Pivots. <code class="docutils literal notranslate"><span class="pre">β_0</span> <span class="pre">=</span> <span class="pre">B_00</span></code>, <code class="docutils literal notranslate"><span class="pre">c'_i</span> <span class="pre">=</span> <span class="pre">fl(U_i/β_i)</span></code>,
+<code class="docutils literal notranslate"><span class="pre">β_i</span> <span class="pre">=</span> <span class="pre">fl(B_ii</span> <span class="pre">-</span> <span class="pre">fl(L_{i-1}</span> <span class="pre">c'_{i-1}))</span></code>. If <code class="docutils literal notranslate"><span class="pre">|c'_{i-1}|</span> <span class="pre">≤</span> <span class="pre">1</span></code>, monotone
+rounding gives <code class="docutils literal notranslate"><span class="pre">|fl(L_{i-1}</span> <span class="pre">c'_{i-1})|</span> <span class="pre">≤</span> <span class="pre">|L_{i-1}|</span></code>, so the exact difference
+exceeds <code class="docutils literal notranslate"><span class="pre">|U_i|</span></code> in magnitude. It is a non-zero multiple of 2⁻¹⁰⁷⁴, hence
+<code class="docutils literal notranslate"><span class="pre">β_i</span> <span class="pre">≠</span> <span class="pre">0</span></code>, <code class="docutils literal notranslate"><span class="pre">|β_i|</span> <span class="pre">≥</span> <span class="pre">|U_i|</span></code>, <code class="docutils literal notranslate"><span class="pre">|c'_i|</span> <span class="pre">≤</span> <span class="pre">1</span></code> and
+<code class="docutils literal notranslate"><span class="pre">|β_i|</span> <span class="pre">≤</span> <span class="pre">(1+u)(|B_ii|</span> <span class="pre">+</span> <span class="pre">|L_{i-1}|)</span></code>.</p></li>
+<li><p>One solve. Forward and back substitution of <code class="docutils literal notranslate"><span class="pre">h</span></code> return <code class="docutils literal notranslate"><span class="pre">ĝ</span></code> with
+<code class="docutils literal notranslate"><span class="pre">(B</span> <span class="pre">+</span> <span class="pre">ΔB)</span> <span class="pre">ĝ</span> <span class="pre">=</span> <span class="pre">h</span> <span class="pre">-</span> <span class="pre">r</span></code>, <code class="docutils literal notranslate"><span class="pre">|r_i|</span> <span class="pre">≤</span> <span class="pre">ρ</span> <span class="pre">=</span> <span class="pre">μ(1</span> <span class="pre">+</span> <span class="pre">4‖M‖∞)</span> <span class="pre">&lt;</span> <span class="pre">2uδ</span></code> and
+<code class="docutils literal notranslate"><span class="pre">Σ_j</span> <span class="pre">|ΔB_ij|</span> <span class="pre">+</span> <span class="pre">ρ</span> <span class="pre">≤</span> <span class="pre">η</span> <span class="pre">Σ_i</span></code>. The factors satisfy <code class="docutils literal notranslate"><span class="pre">|L̂Û</span> <span class="pre">-</span> <span class="pre">B|</span> <span class="pre">≤</span> <span class="pre">γ_1|L̂||Û|</span></code>
+plus <code class="docutils literal notranslate"><span class="pre">μ</span></code> (diagonal) and <code class="docutils literal notranslate"><span class="pre">μ|β_i|</span></code> (upper) where a product or quotient
+underflows; the substitutions perturb <code class="docutils literal notranslate"><span class="pre">L̂</span></code> by <code class="docutils literal notranslate"><span class="pre">γ_2</span></code> on the diagonal and <code class="docutils literal notranslate"><span class="pre">u</span></code>
+below it and <code class="docutils literal notranslate"><span class="pre">Û</span></code> by <code class="docutils literal notranslate"><span class="pre">γ_1</span></code>, in all <code class="docutils literal notranslate"><span class="pre">γ_4|L̂||Û|</span></code>, and their underflowing
+products and quotients make <code class="docutils literal notranslate"><span class="pre">r</span></code>. By 1 a row of <code class="docutils literal notranslate"><span class="pre">|L̂||Û|</span></code> sums to at most
+<code class="docutils literal notranslate"><span class="pre">(1+u)Σ_i</span> <span class="pre">+</span> <span class="pre">2|L_{i-1}|</span> <span class="pre">+</span> <span class="pre">μ|β_i|</span> <span class="pre">≤</span> <span class="pre">2(1+u)Σ_i</span> <span class="pre">-</span> <span class="pre">δ_i(B)</span> <span class="pre">+</span> <span class="pre">μ|β_i|</span></code>, so
+<code class="docutils literal notranslate"><span class="pre">Σ_j</span> <span class="pre">|ΔB_ij|</span> <span class="pre">≤</span> <span class="pre">2(1+u)γ_4</span> <span class="pre">Σ_i</span> <span class="pre">-</span> <span class="pre">γ_4</span> <span class="pre">δ_i(B)</span> <span class="pre">+</span> <span class="pre">μ</span> <span class="pre">+</span> <span class="pre">2μ|β_i|</span></code>. The second <code class="docutils literal notranslate"><span class="pre">(1+u)</span></code>
+of <code class="docutils literal notranslate"><span class="pre">η</span></code> covers <code class="docutils literal notranslate"><span class="pre">2μ|β_i|</span></code>, and <code class="docutils literal notranslate"><span class="pre">γ_4</span> <span class="pre">δ_i(B)</span> <span class="pre">&gt;</span> <span class="pre">3.9uδ</span></code> exceeds <code class="docutils literal notranslate"><span class="pre">μ</span> <span class="pre">+</span> <span class="pre">ρ</span></code>. No
+factor N appears.</p></li>
+<li><p>Varah. If <code class="docutils literal notranslate"><span class="pre">G</span></code> has row margins <code class="docutils literal notranslate"><span class="pre">m_i</span> <span class="pre">&gt;</span> <span class="pre">0</span></code> and <code class="docutils literal notranslate"><span class="pre">|w_k|</span> <span class="pre">=</span> <span class="pre">‖w‖∞</span></code>, then
+<code class="docutils literal notranslate"><span class="pre">|(Gw)_k|</span> <span class="pre">≥</span> <span class="pre">m_k</span> <span class="pre">‖w‖∞</span></code>. Hence <code class="docutils literal notranslate"><span class="pre">‖M⁻¹‖∞</span> <span class="pre">≤</span> <span class="pre">1/δ</span></code> and <code class="docutils literal notranslate"><span class="pre">‖x‖∞</span> <span class="pre">≤</span> <span class="pre">D/δ</span></code>.</p></li>
+<li><p>Plain solve (no entry, or one inside the band). <code class="docutils literal notranslate"><span class="pre">(M</span> <span class="pre">+</span> <span class="pre">ΔM)</span> <span class="pre">x̂</span> <span class="pre">=</span> <span class="pre">d</span> <span class="pre">-</span> <span class="pre">r</span></code> with
+rows of <code class="docutils literal notranslate"><span class="pre">|ΔM|</span> <span class="pre">≤</span> <span class="pre">|B</span> <span class="pre">-</span> <span class="pre">M|</span> <span class="pre">+</span> <span class="pre">|ΔB|</span></code> summing to <code class="docutils literal notranslate"><span class="pre">≤</span> <span class="pre">(η</span> <span class="pre">+</span> <span class="pre">u(1+η))‖M‖∞</span> <span class="pre">≤</span> <span class="pre">3η‖M‖∞</span></code>,
+so by 3 <code class="docutils literal notranslate"><span class="pre">‖x̂</span> <span class="pre">-</span> <span class="pre">x‖∞</span> <span class="pre">≤</span> <span class="pre">3ηκ‖x̂‖∞</span> <span class="pre">+</span> <span class="pre">ρ/δ</span></code>.</p></li>
+<li><p>Sherman–Morrison (entry off the band, <code class="docutils literal notranslate"><span class="pre">B</span> <span class="pre">=</span> <span class="pre">A</span></code>). 2 gives <code class="docutils literal notranslate"><span class="pre">ŷ</span></code> for <code class="docutils literal notranslate"><span class="pre">h</span> <span class="pre">=</span> <span class="pre">d</span></code> and
+<code class="docutils literal notranslate"><span class="pre">ẑ</span></code> for <code class="docutils literal notranslate"><span class="pre">h</span> <span class="pre">=</span> <span class="pre">value·e_row</span></code>. At the largest <code class="docutils literal notranslate"><span class="pre">|ẑ_k|</span></code> row <code class="docutils literal notranslate"><span class="pre">k</span></code> of
+<code class="docutils literal notranslate"><span class="pre">A</span> <span class="pre">+</span> <span class="pre">ΔA₂</span></code> keeps a margin <code class="docutils literal notranslate"><span class="pre">&gt;</span> <span class="pre">|value|·[k</span> <span class="pre">=</span> <span class="pre">row]</span> <span class="pre">+</span> <span class="pre">ρ</span></code> (<code class="docutils literal notranslate"><span class="pre">δ_row(A)</span> <span class="pre">=</span> <span class="pre">δ_row(M)</span> <span class="pre">+</span>
+<span class="pre">|value|</span></code>), so by 3 <code class="docutils literal notranslate"><span class="pre">‖ẑ‖∞</span> <span class="pre">&lt;</span> <span class="pre">1</span></code> and <code class="docutils literal notranslate"><span class="pre">1</span> <span class="pre">+</span> <span class="pre">ẑ_col</span> <span class="pre">&gt;</span> <span class="pre">0</span></code>. Let <code class="docutils literal notranslate"><span class="pre">s*</span> <span class="pre">=</span> <span class="pre">ŷ_col</span> <span class="pre">/</span> <span class="pre">(1</span> <span class="pre">+</span>
+<span class="pre">ẑ_col)</span></code> and <code class="docutils literal notranslate"><span class="pre">x̃</span> <span class="pre">=</span> <span class="pre">ŷ</span> <span class="pre">-</span> <span class="pre">s*ẑ</span></code> in exact arithmetic; then <code class="docutils literal notranslate"><span class="pre">x̃_col</span> <span class="pre">=</span> <span class="pre">s*</span></code> and
+<code class="docutils literal notranslate"><span class="pre">(M</span> <span class="pre">+</span> <span class="pre">ΔA₁</span> <span class="pre">-</span> <span class="pre">r₂e_colᵀ)</span> <span class="pre">x̃</span> <span class="pre">=</span> <span class="pre">d</span> <span class="pre">-</span> <span class="pre">r₁</span> <span class="pre">-</span> <span class="pre">s*(ΔA₁</span> <span class="pre">-</span> <span class="pre">ΔA₂)</span> <span class="pre">ẑ</span></code>, where by 2 the rows of
+<code class="docutils literal notranslate"><span class="pre">|ΔA₁|</span> <span class="pre">+</span> <span class="pre">|r₂e_colᵀ|</span></code> sum to <code class="docutils literal notranslate"><span class="pre">≤</span> <span class="pre">η‖M‖∞</span></code>. With <code class="docutils literal notranslate"><span class="pre">|s*|</span> <span class="pre">≤</span> <span class="pre">‖x̃‖∞</span></code>,
+<code class="docutils literal notranslate"><span class="pre">‖x̃</span> <span class="pre">-</span> <span class="pre">x‖∞</span> <span class="pre">≤</span> <span class="pre">3ηκ‖x̃‖∞</span> <span class="pre">+</span> <span class="pre">ρ/δ</span></code>. Rounding <code class="docutils literal notranslate"><span class="pre">ŝ</span> <span class="pre">=</span> <span class="pre">fl(ŷ_col</span> <span class="pre">/</span> <span class="pre">fl(1</span> <span class="pre">+</span> <span class="pre">ẑ_col))</span></code> and
+<code class="docutils literal notranslate"><span class="pre">x̂</span> <span class="pre">=</span> <span class="pre">fl(ŷ</span> <span class="pre">-</span> <span class="pre">fl(ŝẑ))</span></code> moves each component by <code class="docutils literal notranslate"><span class="pre">≤</span> <span class="pre">f‖x̃‖∞</span> <span class="pre">+</span> <span class="pre">3μ</span></code>.</p></li>
+<li><p>Bound. In both cases <code class="docutils literal notranslate"><span class="pre">‖x̂</span> <span class="pre">-</span> <span class="pre">x‖∞</span> <span class="pre">≤</span> <span class="pre">(3ηκ</span> <span class="pre">+</span> <span class="pre">f)‖x̃‖∞</span> <span class="pre">+</span> <span class="pre">ρ/δ</span> <span class="pre">+</span> <span class="pre">3μ</span></code> (<code class="docutils literal notranslate"><span class="pre">x̃</span> <span class="pre">=</span> <span class="pre">x̂</span></code> for a
+plain solve) and <code class="docutils literal notranslate"><span class="pre">‖x̃‖∞</span> <span class="pre">≤</span> <span class="pre">(‖x‖∞</span> <span class="pre">+</span> <span class="pre">ρ/δ)</span> <span class="pre">/</span> <span class="pre">(1</span> <span class="pre">-</span> <span class="pre">3ηκ)</span></code>; so
+<code class="docutils literal notranslate"><span class="pre">‖x̂</span> <span class="pre">-</span> <span class="pre">x‖∞</span> <span class="pre">≤</span> <span class="pre">E‖x‖∞</span> <span class="pre">+</span> <span class="pre">(1</span> <span class="pre">+</span> <span class="pre">E)ρ/δ</span> <span class="pre">+</span> <span class="pre">3μ</span></code>, and <code class="docutils literal notranslate"><span class="pre">E</span> <span class="pre">&lt;</span> <span class="pre">1</span></code> gives the stated bound.</p></li>
+<li><p>Overflow. With <code class="docutils literal notranslate"><span class="pre">m</span> <span class="pre">=</span> <span class="pre">1</span> <span class="pre">-</span> <span class="pre">(η</span> <span class="pre">+</span> <span class="pre">u(1+η))κ</span> <span class="pre">&gt;</span> <span class="pre">4/5</span></code>, every row of <code class="docutils literal notranslate"><span class="pre">B</span> <span class="pre">+</span> <span class="pre">ΔB</span></code> keeps a
+margin <code class="docutils literal notranslate"><span class="pre">≥</span> <span class="pre">mδ</span></code>. By induction over each pass, the values computed so far,
+completed in exact arithmetic, solve a system of the form 2 (its leading rows
+for a forward prefix, all rows for a back suffix), so by 3 they are
+<code class="docutils literal notranslate"><span class="pre">≤</span> <span class="pre">(5/4)(D/δ</span> <span class="pre">+</span> <span class="pre">2u)</span></code> for <code class="docutils literal notranslate"><span class="pre">ŷ</span></code> and <code class="docutils literal notranslate"><span class="pre">≤</span> <span class="pre">1</span></code> for <code class="docutils literal notranslate"><span class="pre">ẑ</span></code> (as in 5); forward values
+are at most twice that. Using <code class="docutils literal notranslate"><span class="pre">2|L_{i-1}|</span> <span class="pre">≤</span> <span class="pre">Σ_i</span> <span class="pre">≤</span> <span class="pre">(1+u)‖M‖∞</span></code>, forward
+differences are <code class="docutils literal notranslate"><span class="pre">≤</span> <span class="pre">D</span> <span class="pre">+</span> <span class="pre">(5/4)(1+u)²(κD</span> <span class="pre">+</span> <span class="pre">2u‖M‖∞)</span> <span class="pre">+</span> <span class="pre">μ</span></code> (<code class="docutils literal notranslate"><span class="pre">y</span></code>) and
+<code class="docutils literal notranslate"><span class="pre">≤</span> <span class="pre">(1+u)‖M‖∞</span> <span class="pre">+</span> <span class="pre">μ</span></code> (<code class="docutils literal notranslate"><span class="pre">z</span></code>), pivot differences <code class="docutils literal notranslate"><span class="pre">≤</span> <span class="pre">(1+u)‖M‖∞</span></code>, and the
+Sherman–Morrison values <code class="docutils literal notranslate"><span class="pre">≤</span> <span class="pre">(1+γ_3)·2(D/δ</span> <span class="pre">+</span> <span class="pre">2u)</span> <span class="pre">+</span> <span class="pre">3μ</span></code>, with <code class="docutils literal notranslate"><span class="pre">1</span> <span class="pre">+</span> <span class="pre">ẑ_col</span> <span class="pre">≤</span> <span class="pre">2</span></code>.
+Each is at most <code class="docutils literal notranslate"><span class="pre">max(Γ,</span> <span class="pre">2)</span></code>, so (c) rules out overflow.</p></li>
+</ol>
+<p class="rubric">Functions</p>
+<div class="table-wrapper autosummary longtable docutils container">
+<table class="autosummary longtable docutils align-default">
+<tbody>
+<tr class="row-odd"><td><p><a class="reference internal" href="#enex_analysis.tdma.TDMA" title="enex_analysis.tdma.TDMA"><code class="xref py py-obj docutils literal notranslate"><span class="pre">TDMA</span></code></a>(a, b, c, d)</p></td>
+<td><p>Solve a strictly row diagonally dominant tri-diagonal system <code class="docutils literal notranslate"><span class="pre">A</span> <span class="pre">x</span> <span class="pre">=</span> <span class="pre">d</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#enex_analysis.tdma.solve_tridiagonal_with_entry" title="enex_analysis.tdma.solve_tridiagonal_with_entry"><code class="xref py py-obj docutils literal notranslate"><span class="pre">solve_tridiagonal_with_entry</span></code></a>(a, b, c, d, ...)</p></td>
+<td><p>Solve <code class="docutils literal notranslate"><span class="pre">(A</span> <span class="pre">+</span> <span class="pre">value</span> <span class="pre">·</span> <span class="pre">e_row</span> <span class="pre">e_colᵀ)</span> <span class="pre">x</span> <span class="pre">=</span> <span class="pre">d</span></code> for tri-diagonal <code class="docutils literal notranslate"><span class="pre">A</span></code>.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.tdma.TDMA">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.tdma.</span></span><span class="sig-name descname"><span class="pre">TDMA</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">a</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">b</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">c</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">d</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/tdma.html#TDMA"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.tdma.TDMA" title="Link to this definition">¶</a></dt>
+<dd><p>Solve a strictly row diagonally dominant tri-diagonal system <code class="docutils literal notranslate"><span class="pre">A</span> <span class="pre">x</span> <span class="pre">=</span> <span class="pre">d</span></code>.</p>
+<p>Thomas algorithm (Gaussian elimination without pivoting, O(N)). Only
+strictly row diagonally dominant matrices that pass the checks (a)–(c) of
+the module docstring are solved; for them every pivot is provably non-zero
+and the error bound there holds. Every other matrix, a nonsingular one
+included, raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>: a caller that needs such a system needs a
+solver of its own, not a wider contract here.</p>
+<p>Reference: <a class="reference external" href="https://doi.org/10.1016/j.ijheatmasstransfer.2017.09.057">https://doi.org/10.1016/j.ijheatmasstransfer.2017.09.057</a>
+[Appendix B - Eq.(B7)]</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>a</strong> (<em>array_like</em>) – Lower diagonal: length N-1 (compact, <code class="docutils literal notranslate"><span class="pre">A[i+1,</span> <span class="pre">i]</span> <span class="pre">=</span> <span class="pre">a[i]</span></code>) or N
+(padded, <code class="docutils literal notranslate"><span class="pre">A[i,</span> <span class="pre">i-1]</span> <span class="pre">=</span> <span class="pre">a[i]</span></code>, <code class="docutils literal notranslate"><span class="pre">a[0]</span></code> ignored).</p></li>
+<li><p><strong>b</strong> (<em>array_like</em>) – Main diagonal, length N ≥ 1.</p></li>
+<li><p><strong>c</strong> (<em>array_like</em>) – Upper diagonal: length N-1 (compact) or N (padded, <code class="docutils literal notranslate"><span class="pre">c[N-1]</span></code>
+ignored), <code class="docutils literal notranslate"><span class="pre">A[i,</span> <span class="pre">i+1]</span> <span class="pre">=</span> <span class="pre">c[i]</span></code>. Must use the same convention as <code class="docutils literal notranslate"><span class="pre">a</span></code>.</p></li>
+<li><p><strong>d</strong> (<em>array_like</em>) – Right-hand side, a 1-D array of length N.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Solution, shape (N,), with <code class="docutils literal notranslate"><span class="pre">‖x̂</span> <span class="pre">-</span> <span class="pre">x‖∞</span> <span class="pre">≤</span> <span class="pre">E</span> <span class="pre">‖x‖∞</span> <span class="pre">+</span> <span class="pre">2⁻¹⁰⁷⁴</span> <span class="pre">(1/δ</span> <span class="pre">+</span> <span class="pre">4κ</span> <span class="pre">+</span> <span class="pre">2)</span></code>
+(module docstring). The inputs are not modified.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>np.ndarray</p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>ValueError</strong> – If an argument is complex (also inside an object array), non-numeric,
+    not exactly representable in float64 or not one-dimensional, the
+    lengths match neither convention or each other, a used coefficient is
+    not finite, or a masked array has a masked entry; if a row is not
+    strictly diagonally dominant, has a margin below 2⁻¹⁰²² or an absolute
+    sum above the conservative limit <code class="docutils literal notranslate"><span class="pre">max/(1+u)⁵</span></code> (the message names the
+    first such row); if <code class="docutils literal notranslate"><span class="pre">‖A‖∞</span> <span class="pre">/</span> <span class="pre">min</span> <span class="pre">margin</span></code> does not pass the
+    conservative cutoff below <code class="docutils literal notranslate"><span class="pre">κ*</span></code>; or if a term of the a priori bound on
+    the solution exceeds <code class="docutils literal notranslate"><span class="pre">max/(1+u)⁵</span></code>. Each message names the check that
+    failed and its cutoff.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.tdma.solve_tridiagonal_with_entry">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.tdma.</span></span><span class="sig-name descname"><span class="pre">solve_tridiagonal_with_entry</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">a</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">b</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">c</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">d</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">row</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">col</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">value</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/tdma.html#solve_tridiagonal_with_entry"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.tdma.solve_tridiagonal_with_entry" title="Link to this definition">¶</a></dt>
+<dd><p>Solve <code class="docutils literal notranslate"><span class="pre">(A</span> <span class="pre">+</span> <span class="pre">value</span> <span class="pre">·</span> <span class="pre">e_row</span> <span class="pre">e_colᵀ)</span> <span class="pre">x</span> <span class="pre">=</span> <span class="pre">d</span></code> for tri-diagonal <code class="docutils literal notranslate"><span class="pre">A</span></code>.</p>
+<p>Dominance and the other checks are decided on the exact matrix with the
+entry. Inside the band the entry is then folded into its diagonal (one
+rounding) and the system is solved by Thomas. Outside it, two Thomas solves
+with one factorization give <code class="docutils literal notranslate"><span class="pre">y</span> <span class="pre">=</span> <span class="pre">A⁻¹</span> <span class="pre">d</span></code> and <code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">=</span> <span class="pre">A⁻¹</span> <span class="pre">value·e_row</span></code> and
+<code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">=</span> <span class="pre">y</span> <span class="pre">-</span> <span class="pre">z</span> <span class="pre">·</span> <span class="pre">y[col]</span> <span class="pre">/</span> <span class="pre">(1</span> <span class="pre">+</span> <span class="pre">z[col])</span></code> (Sherman–Morrison, O(N)), with
+<code class="docutils literal notranslate"><span class="pre">1</span> <span class="pre">+</span> <span class="pre">z[col]</span> <span class="pre">&gt;</span> <span class="pre">0</span></code> guaranteed. <code class="docutils literal notranslate"><span class="pre">value</span> <span class="pre">==</span> <span class="pre">0</span></code> is the plain <code class="docutils literal notranslate"><span class="pre">TDMA</span></code> solve.
+The closed-loop matrices of <code class="docutils literal notranslate"><span class="pre">StratifiedTankTDMA</span></code> are strictly dominant
+when assembled in exact arithmetic; their rounded coefficients can still
+fail the checks at extreme inputs (see <code class="docutils literal notranslate"><span class="pre">update_tank_temp</span></code>), and then the
+step raises instead of solving.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>a</strong> (<em>array_like</em>) – Tri-diagonal system in either convention accepted by <code class="docutils literal notranslate"><span class="pre">TDMA</span></code>.</p></li>
+<li><p><strong>b</strong> (<em>array_like</em>) – Tri-diagonal system in either convention accepted by <code class="docutils literal notranslate"><span class="pre">TDMA</span></code>.</p></li>
+<li><p><strong>c</strong> (<em>array_like</em>) – Tri-diagonal system in either convention accepted by <code class="docutils literal notranslate"><span class="pre">TDMA</span></code>.</p></li>
+<li><p><strong>d</strong> (<em>array_like</em>) – Tri-diagonal system in either convention accepted by <code class="docutils literal notranslate"><span class="pre">TDMA</span></code>.</p></li>
+<li><p><strong>row</strong> (<em>int</em>) – 0-based position of the extra coefficient, <code class="docutils literal notranslate"><span class="pre">0</span> <span class="pre">&lt;=</span> <span class="pre">row,</span> <span class="pre">col</span> <span class="pre">&lt;</span> <span class="pre">N</span></code>.
+Python and NumPy integers and integer-valued reals are accepted;
+fractional values, <code class="docutils literal notranslate"><span class="pre">bool</span></code> and NumPy durations are not.</p></li>
+<li><p><strong>col</strong> (<em>int</em>) – 0-based position of the extra coefficient, <code class="docutils literal notranslate"><span class="pre">0</span> <span class="pre">&lt;=</span> <span class="pre">row,</span> <span class="pre">col</span> <span class="pre">&lt;</span> <span class="pre">N</span></code>.
+Python and NumPy integers and integer-valued reals are accepted;
+fractional values, <code class="docutils literal notranslate"><span class="pre">bool</span></code> and NumPy durations are not.</p></li>
+<li><p><strong>value</strong> (<em>float</em>) – Finite real value added to <code class="docutils literal notranslate"><span class="pre">A[row,</span> <span class="pre">col]</span></code>, exactly representable in
+float64.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Solution vector, shape (N,), within the bound of the module docstring.
+The inputs are not modified.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>np.ndarray</p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>ValueError</strong> – As <code class="docutils literal notranslate"><span class="pre">TDMA</span></code> for the matrix with the entry, or if <code class="docutils literal notranslate"><span class="pre">row</span></code>/<code class="docutils literal notranslate"><span class="pre">col</span></code> are not
+    integers in range or <code class="docutils literal notranslate"><span class="pre">value</span></code> is complex, not a scalar, not finite or
+    not exactly representable in float64.</p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"><div class="navigation-prev">
+    <a href="../advanced.html">
+      <i class="i-lucide chevron-left"></i>
+      <div class="page-info">
+        <span>Previous</span><div class="title">Advanced &amp; Tools</div></div>
+    </a>
+  </div><div class="navigation-next">
+    <a href="enex_analysis.visualization.html">
+      <div class="page-info">
+        <span>Next</span>
+        <div class="title">enex_analysis.visualization</div>
+      </div>
+      <i class="i-lucide chevron-right"></i>
+    </a>
+  </div></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+<a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+  <iconify-icon icon="simple-icons:github"></iconify-icon>
+</a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script src="../../_static/design-tabs.js?v=f930bc37"></script>
+      <script src="../../_static/shibuya.js?v=cac61aee"></script></body>
+</html>

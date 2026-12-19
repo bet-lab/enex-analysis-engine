@@ -1,0 +1,1116 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.api.routers.ashpb_router - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../../../genindex.html" /><link rel="search" title="Search" href="../../../../search.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/api/routers/ashpb_router.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/shibuya.css?v=44020203" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/api/routers/ashpb_router.html"/>
+  <meta property="og:title" content="enex_analysis.api.routers.ashpb_router"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../../../theory/index.html">Theory</a></li><li class="link"><a href="../../../../api/index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../api/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../../api/core.html">Core &amp; Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../api/engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../api/subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../api/advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../api/generated/enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../../index.html"><span itemprop="name">Module code</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.api.routers.ashpb_router</strong>
+        <meta itemprop="position" content="3" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue" role="main">
+          <h1>Source code for enex_analysis.api.routers.ashpb_router</h1><div class="highlight"><pre>
+<span></span><span data-line="1"><span class="sd">&quot;&quot;&quot;FastAPI routes for the air-source heat-pump boiler (ASHPB) model.</span>
+</span><span data-line="2">
+</span><span data-line="3"><span class="sd">Data files are configured explicitly:</span>
+</span><span data-line="4">
+</span><span data-line="5"><span class="sd">* ``ENEX_DATA_DIR`` (or the module variable ``DATA_DIR``) holds the one-day,</span>
+</span><span data-line="6"><span class="sd">  one-minute DHW and outdoor-temperature profiles used by the ``Mild``,</span>
+</span><span data-line="7"><span class="sd">  ``Summer`` and ``Winter`` season profiles. Each is looked up under its</span>
+</span><span data-line="8"><span class="sd">  ``.csv`` name or that name plus ``.gz``, ``.bz2``, ``.xz`` or ``.zip``;</span>
+</span><span data-line="9"><span class="sd">  exactly one of those forms must exist.</span>
+</span><span data-line="10"><span class="sd">* ``ENEX_ANNUAL_DATA_PATH`` (or ``ANNUAL_DATA_PATH``) is the annual result table</span>
+</span><span data-line="11"><span class="sd">  served by ``/annual-data`` and ``/cycle-diagram``. Both require a finite,</span>
+</span><span data-line="12"><span class="sd">  strictly increasing ``time_h`` [h] column and a finite, numeric (not</span>
+</span><span data-line="13"><span class="sd">  boolean) ``E_tot [W]`` column.</span>
+</span><span data-line="14"><span class="sd">* The outdoor temperature of a weather profile is the column named exactly</span>
+</span><span data-line="15"><span class="sd">  ``기온(°C)``; the station is the column named exactly ``지점``, whose</span>
+</span><span data-line="16"><span class="sd">  cells must be station numbers written as ASCII digits (read as text and</span>
+</span><span data-line="17"><span class="sd">  compared with 108 by their digits after any leading zeros, so a code of</span>
+</span><span data-line="18"><span class="sd">  any length the CSV reader accepts is compared exactly; any other cell is</span>
+</span><span data-line="19"><span class="sd">  422 naming the rows).</span>
+</span><span data-line="20">
+</span><span data-line="21"><span class="sd">Every table (profiles and annual) must be unambiguous: each record has exactly</span>
+</span><span data-line="22"><span class="sd">as many fields as the header (empty trailing fields count), no column name</span>
+</span><span data-line="23"><span class="sd">repeats, no column is taken as an index, and no C0 control character other</span>
+</span><span data-line="24"><span class="sd">than tab, CR and LF appears; lines holding only spaces and tabs outside quotes</span>
+</span><span data-line="25"><span class="sd">are skipped. Records are split with Python&#39;s ``csv`` module, which accepts a</span>
+</span><span data-line="26"><span class="sd">field of at most ``csv.field_size_limit()`` characters (131,072 by default);</span>
+</span><span data-line="27"><span class="sd">a longer field makes the file unreadable as a CSV table (422). Files may be plain or compressed</span>
+</span><span data-line="28"><span class="sd">as ``.gz``, ``.bz2``, ``.xz`` or a single-file ``.zip``; tar and zstd are</span>
+</span><span data-line="29"><span class="sd">refused.</span>
+</span><span data-line="30">
+</span><span data-line="31"><span class="sd">Nothing is assumed when a file is absent or unusable: the routes answer with an</span>
+</span><span data-line="32"><span class="sd">explicit HTTP error (503 not configured, 404 absent, 422 unreadable, unopenable</span>
+</span><span data-line="33"><span class="sd">or invalid content, naming only the file&#39;s base name) instead of simulating</span>
+</span><span data-line="34"><span class="sd">with placeholder weather and zero draw.</span>
+</span><span data-line="35"><span class="sd">&quot;&quot;&quot;</span>
+</span><span data-line="36">
+</span><span data-line="37"><span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
+</span><span data-line="38">
+</span><span data-line="39"><span class="kn">import</span><span class="w"> </span><span class="nn">bz2</span>
+</span><span data-line="40"><span class="kn">import</span><span class="w"> </span><span class="nn">csv</span>
+</span><span data-line="41"><span class="kn">import</span><span class="w"> </span><span class="nn">gzip</span>
+</span><span data-line="42"><span class="kn">import</span><span class="w"> </span><span class="nn">io</span>
+</span><span data-line="43"><span class="kn">import</span><span class="w"> </span><span class="nn">lzma</span>
+</span><span data-line="44"><span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+</span><span data-line="45"><span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+</span><span data-line="46"><span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
+</span><span data-line="47"><span class="kn">import</span><span class="w"> </span><span class="nn">zipfile</span>
+</span><span data-line="48"><span class="kn">import</span><span class="w"> </span><span class="nn">zlib</span>
+</span><span data-line="49"><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+</span><span data-line="50"><span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Literal</span><span class="p">,</span> <span class="n">NamedTuple</span>
+</span><span data-line="51">
+</span><span data-line="52"><span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib</span>
+</span><span data-line="53"><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+</span><span data-line="54"><span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+</span><span data-line="55"><span class="kn">from</span><span class="w"> </span><span class="nn">fastapi</span><span class="w"> </span><span class="kn">import</span> <span class="n">APIRouter</span><span class="p">,</span> <span class="n">HTTPException</span>
+</span><span data-line="56"><span class="kn">from</span><span class="w"> </span><span class="nn">pydantic</span><span class="w"> </span><span class="kn">import</span> <span class="n">BaseModel</span><span class="p">,</span> <span class="n">Field</span><span class="p">,</span> <span class="n">model_validator</span>
+</span><span data-line="57">
+</span><span data-line="58"><span class="n">matplotlib</span><span class="o">.</span><span class="n">use</span><span class="p">(</span><span class="s2">&quot;Agg&quot;</span><span class="p">)</span>
+</span><span data-line="59"><span class="kn">import</span><span class="w"> </span><span class="nn">dartwork_mpl</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">dm</span>
+</span><span data-line="60"><span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib.pyplot</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">plt</span>
+</span><span data-line="61">
+</span><span data-line="62"><span class="kn">from</span><span class="w"> </span><span class="nn">enex_analysis.tmhp.air_source_heat_pump_boiler</span><span class="w"> </span><span class="kn">import</span> <span class="n">AirSourceHeatPumpBoiler</span>
+</span><span data-line="63"><span class="kn">from</span><span class="w"> </span><span class="nn">enex_analysis.tmhp.visualization</span><span class="w"> </span><span class="kn">import</span> <span class="n">plot_ph_diagram</span><span class="p">,</span> <span class="n">plot_th_diagram</span>
+</span><span data-line="64">
+</span><span data-line="65"><span class="n">router</span> <span class="o">=</span> <span class="n">APIRouter</span><span class="p">()</span>
+</span><span data-line="66">
+</span><span data-line="67"><span class="n">DATA_DIR_ENV</span> <span class="o">=</span> <span class="s2">&quot;ENEX_DATA_DIR&quot;</span>
+</span><span data-line="68"><span class="n">ANNUAL_PATH_ENV</span> <span class="o">=</span> <span class="s2">&quot;ENEX_ANNUAL_DATA_PATH&quot;</span>
+</span><span data-line="69"><span class="n">DATA_DIR</span><span class="p">:</span> <span class="n">Path</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span data-line="70"><span class="n">ANNUAL_DATA_PATH</span><span class="p">:</span> <span class="n">Path</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span data-line="71">
+</span><span data-line="72"><span class="n">DHW_FILE</span> <span class="o">=</span> <span class="s2">&quot;Annex_42_DHW_1min_200L.csv&quot;</span>
+</span><span data-line="73"><span class="n">SEASON_FILES</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;Mild&quot;</span><span class="p">:</span> <span class="s2">&quot;Seoul_251101_T0.csv&quot;</span><span class="p">,</span> <span class="s2">&quot;Summer&quot;</span><span class="p">:</span> <span class="s2">&quot;Seoul_250801_T0.csv&quot;</span><span class="p">,</span> <span class="s2">&quot;Winter&quot;</span><span class="p">:</span> <span class="s2">&quot;Seoul_250101_T0.csv&quot;</span><span class="p">}</span>
+</span><span data-line="74"><span class="n">POWER_COLUMN</span> <span class="o">=</span> <span class="s2">&quot;E_tot [W]&quot;</span>
+</span><span data-line="75"><span class="c1"># Weather profile columns, matched by exact name; both are required. The station code</span>
+</span><span data-line="76"><span class="c1"># column is STATION_COLUMN (KMA downloads also carry &quot;지점명&quot;, the station name), read as</span>
+</span><span data-line="77"><span class="c1"># text: every cell must be ASCII digits, and only the rows whose digits, without leading zeros, spell STATION_ID are</span>
+</span><span data-line="78"><span class="c1"># used; the outdoor temperature is TEMPERATURE_COLUMN, the KMA</span>
+</span><span data-line="79"><span class="c1"># download header of the hourly air temperature in °C. Every other column (지점명, 일시,</span>
+</span><span data-line="80"><span class="c1"># 기온 QC플래그, ...) is ignored.</span>
+</span><span data-line="81"><span class="n">STATION_COLUMN</span> <span class="o">=</span> <span class="s2">&quot;지점&quot;</span>
+</span><span data-line="82"><span class="n">STATION_ID</span> <span class="o">=</span> <span class="mi">108</span>
+</span><span data-line="83"><span class="n">TEMPERATURE_COLUMN</span> <span class="o">=</span> <span class="s2">&quot;기온(°C)&quot;</span>
+</span><span data-line="84"><span class="n">PROFILE_DT_S</span> <span class="o">=</span> <span class="mi">60</span>
+</span><span data-line="85"><span class="n">PROFILE_ROWS</span> <span class="o">=</span> <span class="mi">1440</span>
+</span><span data-line="86"><span class="n">ANNUAL_THIN_STEP</span> <span class="o">=</span> <span class="mi">15</span>
+</span><span data-line="87">
+</span><span data-line="88"><span class="n">_ANNUAL_CACHE</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">],</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+</span><span data-line="89">
+</span><span data-line="90">
+<div class="viewcode-block" id="ProfileDataError">
+<a class="viewcode-back" href="../../../../api/generated/enex_analysis.api.routers.html#enex_analysis.api.routers.ashpb_router.ProfileDataError">[docs]</a>
+</span><span data-line="91"><span class="k">class</span><span class="w"> </span><span class="nc">ProfileDataError</span><span class="p">(</span><span class="ne">Exception</span><span class="p">):</span>
+</span><span data-line="92"><span class="w">    </span><span class="sd">&quot;&quot;&quot;A required input file is unconfigured, absent or unusable.</span>
+</span><span data-line="93">
+</span><span data-line="94"><span class="sd">    Attributes</span>
+</span><span data-line="95"><span class="sd">    ----------</span>
+</span><span data-line="96"><span class="sd">    status_code:</span>
+</span><span data-line="97"><span class="sd">        HTTP status the routes report: 503 not configured, 404 file missing,</span>
+</span><span data-line="98"><span class="sd">        422 file content unusable.</span>
+</span><span data-line="99"><span class="sd">    detail:</span>
+</span><span data-line="100"><span class="sd">        Human-readable explanation that names the file or variable.</span>
+</span><span data-line="101"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="102">
+<div class="viewcode-block" id="ProfileDataError.__init__">
+<a class="viewcode-back" href="../../../../api/generated/enex_analysis.api.routers.html#enex_analysis.api.routers.ashpb_router.ProfileDataError.__init__">[docs]</a>
+</span><span data-line="103">    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">status_code</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">detail</span><span class="p">:</span> <span class="nb">str</span><span class="p">):</span>
+</span><span data-line="104">        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">detail</span><span class="p">)</span>
+</span><span data-line="105">        <span class="bp">self</span><span class="o">.</span><span class="n">status_code</span> <span class="o">=</span> <span class="n">status_code</span>
+</span><span data-line="106">        <span class="bp">self</span><span class="o">.</span><span class="n">detail</span> <span class="o">=</span> <span class="n">detail</span></div>
+</div>
+
+</span><span data-line="107">
+</span><span data-line="108">
+<div class="viewcode-block" id="ASHPBSimulationRequest">
+<a class="viewcode-back" href="../../../../api/generated/enex_analysis.api.routers.html#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest">[docs]</a>
+</span><span data-line="109"><span class="k">class</span><span class="w"> </span><span class="nc">ASHPBSimulationRequest</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
+</span><span data-line="110"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Request body of ``/simulate/ashpb``.</span>
+</span><span data-line="111">
+</span><span data-line="112"><span class="sd">    The run length ``simulation_period_hours`` must be a whole number of</span>
+</span><span data-line="113"><span class="sd">    ``dt_s`` steps; otherwise validation fails (HTTP 422 through FastAPI).</span>
+</span><span data-line="114"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="115">
+</span><span data-line="116">    <span class="n">season_profile</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;Constant&quot;</span><span class="p">,</span> <span class="s2">&quot;Mild&quot;</span><span class="p">,</span> <span class="s2">&quot;Summer&quot;</span><span class="p">,</span> <span class="s2">&quot;Winter&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;Constant&quot;</span>
+</span><span data-line="117">    <span class="n">simulation_period_hours</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">Field</span><span class="p">(</span><span class="n">default</span><span class="o">=</span><span class="mi">24</span><span class="p">,</span> <span class="n">gt</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+</span><span data-line="118">    <span class="n">dt_s</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">Field</span><span class="p">(</span><span class="n">default</span><span class="o">=</span><span class="mi">180</span><span class="p">,</span> <span class="n">gt</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+</span><span data-line="119">    <span class="n">T_tank_init_C</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">45.0</span>
+</span><span data-line="120">    <span class="n">T0_C</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">5.0</span>
+</span><span data-line="121">    <span class="n">dhw_usage_LPM</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.0</span>
+</span><span data-line="122">    <span class="n">hp_capacity</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">15000.0</span>
+</span><span data-line="123">
+</span><span data-line="124">    <span class="nd">@model_validator</span><span class="p">(</span><span class="n">mode</span><span class="o">=</span><span class="s2">&quot;after&quot;</span><span class="p">)</span>
+</span><span data-line="125">    <span class="k">def</span><span class="w"> </span><span class="nf">_whole_number_of_steps</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ASHPBSimulationRequest</span><span class="p">:</span>
+</span><span data-line="126"><span class="w">        </span><span class="sd">&quot;&quot;&quot;Require ``simulation_period_hours * 3600`` to be a multiple of ``dt_s``.&quot;&quot;&quot;</span>
+</span><span data-line="127">        <span class="k">if</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">simulation_period_hours</span> <span class="o">*</span> <span class="mi">3600</span><span class="p">)</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">dt_s</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="128">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="129">                <span class="sa">f</span><span class="s2">&quot;simulation_period_hours * 3600 = </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">simulation_period_hours</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">3600</span><span class="si">}</span><span class="s2"> s must be a multiple of &quot;</span>
+</span><span data-line="130">                <span class="sa">f</span><span class="s2">&quot;dt_s = </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">dt_s</span><span class="si">}</span><span class="s2"> s&quot;</span>
+</span><span data-line="131">            <span class="p">)</span>
+</span><span data-line="132">        <span class="k">return</span> <span class="bp">self</span></div>
+
+</span><span data-line="133">
+</span><span data-line="134">
+<div class="viewcode-block" id="get_weather_files">
+<a class="viewcode-back" href="../../../../api/generated/enex_analysis.api.routers.html#enex_analysis.api.routers.ashpb_router.get_weather_files">[docs]</a>
+</span><span data-line="135"><span class="nd">@router</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;/weather-files&quot;</span><span class="p">)</span>
+</span><span data-line="136"><span class="k">def</span><span class="w"> </span><span class="nf">get_weather_files</span><span class="p">():</span>
+</span><span data-line="137"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the accepted ``season_profile`` names.&quot;&quot;&quot;</span>
+</span><span data-line="138">    <span class="k">return</span> <span class="p">[</span><span class="s2">&quot;Constant&quot;</span><span class="p">,</span> <span class="s2">&quot;Mild&quot;</span><span class="p">,</span> <span class="s2">&quot;Summer&quot;</span><span class="p">,</span> <span class="s2">&quot;Winter&quot;</span><span class="p">]</span></div>
+
+</span><span data-line="139">
+</span><span data-line="140">
+</span><span data-line="141"><span class="k">def</span><span class="w"> </span><span class="nf">_data_dir</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">Path</span><span class="p">:</span>
+</span><span data-line="142"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the configured profile directory.</span>
+</span><span data-line="143">
+</span><span data-line="144"><span class="sd">    Raises ``ProfileDataError`` (503) when neither ``DATA_DIR`` nor</span>
+</span><span data-line="145"><span class="sd">    ``ENEX_DATA_DIR`` is set.</span>
+</span><span data-line="146"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="147">    <span class="k">if</span> <span class="n">DATA_DIR</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="148">        <span class="k">return</span> <span class="n">Path</span><span class="p">(</span><span class="n">DATA_DIR</span><span class="p">)</span>
+</span><span data-line="149">    <span class="n">configured</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">DATA_DIR_ENV</span><span class="p">,</span> <span class="s2">&quot;&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+</span><span data-line="150">    <span class="k">if</span> <span class="ow">not</span> <span class="n">configured</span><span class="p">:</span>
+</span><span data-line="151">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">503</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;Profile data directory is not configured: set </span><span class="si">{</span><span class="n">DATA_DIR_ENV</span><span class="si">}</span><span class="s2">.&quot;</span><span class="p">)</span>
+</span><span data-line="152">    <span class="k">return</span> <span class="n">Path</span><span class="p">(</span><span class="n">configured</span><span class="p">)</span>
+</span><span data-line="153">
+</span><span data-line="154">
+</span><span data-line="155"><span class="k">def</span><span class="w"> </span><span class="nf">_not_found</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="n">Path</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ProfileDataError</span><span class="p">:</span>
+</span><span data-line="156"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the 404 error for ``path``, naming only its base name.&quot;&quot;&quot;</span>
+</span><span data-line="157">    <span class="k">return</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">404</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;Profile file not found: </span><span class="si">{</span><span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">.&quot;</span><span class="p">)</span>
+</span><span data-line="158">
+</span><span data-line="159">
+</span><span data-line="160"><span class="k">def</span><span class="w"> </span><span class="nf">_is_file</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="n">Path</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+</span><span data-line="161"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return whether ``path`` is a file, or raise ``ProfileDataError`` (422) if it cannot be examined.</span>
+</span><span data-line="162">
+</span><span data-line="163"><span class="sd">    The message names only the base name; the server&#39;s directory is not disclosed.</span>
+</span><span data-line="164"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="165">    <span class="n">failure</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span data-line="166">    <span class="n">exists</span> <span class="o">=</span> <span class="kc">False</span>
+</span><span data-line="167">    <span class="k">try</span><span class="p">:</span>
+</span><span data-line="168">        <span class="n">exists</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">is_file</span><span class="p">()</span>
+</span><span data-line="169">    <span class="k">except</span> <span class="ne">OSError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>  <span class="c1"># e.g. PermissionError on a parent directory</span>
+</span><span data-line="170">        <span class="n">failure</span> <span class="o">=</span> <span class="nb">type</span><span class="p">(</span><span class="n">exc</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span>
+</span><span data-line="171">    <span class="k">if</span> <span class="n">failure</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="172">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">422</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2"> cannot be accessed (</span><span class="si">{</span><span class="n">failure</span><span class="si">}</span><span class="s2">).&quot;</span><span class="p">)</span>
+</span><span data-line="173">    <span class="k">return</span> <span class="n">exists</span>
+</span><span data-line="174">
+</span><span data-line="175">
+</span><span data-line="176"><span class="k">def</span><span class="w"> </span><span class="nf">_require_file</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="n">Path</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Path</span><span class="p">:</span>
+</span><span data-line="177"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return ``path``, or raise ``ProfileDataError``: 404 if it is not a file, 422 if it cannot be examined.</span>
+</span><span data-line="178">
+</span><span data-line="179"><span class="sd">    Messages name only the base name; the server&#39;s directory is not disclosed.</span>
+</span><span data-line="180"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="181">    <span class="k">if</span> <span class="ow">not</span> <span class="n">_is_file</span><span class="p">(</span><span class="n">path</span><span class="p">):</span>
+</span><span data-line="182">        <span class="k">raise</span> <span class="n">_not_found</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+</span><span data-line="183">    <span class="k">return</span> <span class="n">path</span>
+</span><span data-line="184">
+</span><span data-line="185">
+</span><span data-line="186"><span class="c1"># Stored forms a season profile is looked up in: the plain file, or the same</span>
+</span><span data-line="187"><span class="c1"># name with one of the compression suffixes the table reader supports.</span>
+</span><span data-line="188"><span class="n">PROFILE_SUFFIXES</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;&quot;</span><span class="p">,</span> <span class="s2">&quot;.gz&quot;</span><span class="p">,</span> <span class="s2">&quot;.bz2&quot;</span><span class="p">,</span> <span class="s2">&quot;.xz&quot;</span><span class="p">,</span> <span class="s2">&quot;.zip&quot;</span><span class="p">)</span>
+</span><span data-line="189">
+</span><span data-line="190">
+</span><span data-line="191"><span class="k">def</span><span class="w"> </span><span class="nf">_profile_file</span><span class="p">(</span><span class="n">data_dir</span><span class="p">:</span> <span class="n">Path</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Path</span><span class="p">:</span>
+</span><span data-line="192"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the one stored form of the profile ``name`` in ``data_dir``.</span>
+</span><span data-line="193">
+</span><span data-line="194"><span class="sd">    ``name`` and ``name`` plus each suffix of :data:`PROFILE_SUFFIXES` are</span>
+</span><span data-line="195"><span class="sd">    looked up. Raises ``ProfileDataError``: 404 naming ``name`` when none</span>
+</span><span data-line="196"><span class="sd">    exists, 422 naming every form found when more than one exists (which</span>
+</span><span data-line="197"><span class="sd">    one is meant is not guessed), 422 when a form cannot be examined.</span>
+</span><span data-line="198"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="199">    <span class="n">present</span> <span class="o">=</span> <span class="p">[</span><span class="n">data_dir</span> <span class="o">/</span> <span class="p">(</span><span class="n">name</span> <span class="o">+</span> <span class="n">suffix</span><span class="p">)</span> <span class="k">for</span> <span class="n">suffix</span> <span class="ow">in</span> <span class="n">PROFILE_SUFFIXES</span> <span class="k">if</span> <span class="n">_is_file</span><span class="p">(</span><span class="n">data_dir</span> <span class="o">/</span> <span class="p">(</span><span class="n">name</span> <span class="o">+</span> <span class="n">suffix</span><span class="p">))]</span>
+</span><span data-line="200">    <span class="k">if</span> <span class="ow">not</span> <span class="n">present</span><span class="p">:</span>
+</span><span data-line="201">        <span class="k">raise</span> <span class="n">_not_found</span><span class="p">(</span><span class="n">data_dir</span> <span class="o">/</span> <span class="n">name</span><span class="p">)</span>
+</span><span data-line="202">    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">present</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+</span><span data-line="203">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span>
+</span><span data-line="204">            <span class="mi">422</span><span class="p">,</span>
+</span><span data-line="205">            <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> is present in more than one form (</span><span class="si">{</span><span class="s1">&#39;, &#39;</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="w"> </span><span class="k">for</span><span class="w"> </span><span class="n">path</span><span class="w"> </span><span class="ow">in</span><span class="w"> </span><span class="n">present</span><span class="p">)</span><span class="si">}</span><span class="s2">); keep exactly one.&quot;</span><span class="p">,</span>
+</span><span data-line="206">        <span class="p">)</span>
+</span><span data-line="207">    <span class="k">return</span> <span class="n">present</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+</span><span data-line="208">
+</span><span data-line="209">
+</span><span data-line="210"><span class="c1"># Compressions decided by the file name, as pandas would infer them, and read</span>
+</span><span data-line="211"><span class="c1"># with the standard library. Other compressions pandas would try (tar, zstd)</span>
+</span><span data-line="212"><span class="c1"># need archives or optional decoders and are refused with a 422.</span>
+</span><span data-line="213"><span class="n">_DECOMPRESS</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;.gz&quot;</span><span class="p">:</span> <span class="n">gzip</span><span class="o">.</span><span class="n">decompress</span><span class="p">,</span> <span class="s2">&quot;.bz2&quot;</span><span class="p">:</span> <span class="n">bz2</span><span class="o">.</span><span class="n">decompress</span><span class="p">,</span> <span class="s2">&quot;.xz&quot;</span><span class="p">:</span> <span class="n">lzma</span><span class="o">.</span><span class="n">decompress</span><span class="p">}</span>
+</span><span data-line="214"><span class="n">_UNSUPPORTED_SUFFIXES</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;.tar&quot;</span><span class="p">,</span> <span class="s2">&quot;.tar.gz&quot;</span><span class="p">,</span> <span class="s2">&quot;.tar.bz2&quot;</span><span class="p">,</span> <span class="s2">&quot;.tar.xz&quot;</span><span class="p">,</span> <span class="s2">&quot;.tgz&quot;</span><span class="p">,</span> <span class="s2">&quot;.zst&quot;</span><span class="p">)</span>
+</span><span data-line="215"><span class="c1"># Zip member methods the standard library decodes on every supported Python.</span>
+</span><span data-line="216"><span class="n">_ZIP_METHODS</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">({</span><span class="n">zipfile</span><span class="o">.</span><span class="n">ZIP_STORED</span><span class="p">,</span> <span class="n">zipfile</span><span class="o">.</span><span class="n">ZIP_DEFLATED</span><span class="p">,</span> <span class="n">zipfile</span><span class="o">.</span><span class="n">ZIP_BZIP2</span><span class="p">,</span> <span class="n">zipfile</span><span class="o">.</span><span class="n">ZIP_LZMA</span><span class="p">})</span>
+</span><span data-line="217">
+</span><span data-line="218"><span class="c1"># C0 control characters other than tab, LF and CR. pandas 2.2 stops reading a</span>
+</span><span data-line="219"><span class="c1"># number at a NUL (``1\x00000`` became 1), and none of them belongs in a CSV</span>
+</span><span data-line="220"><span class="c1"># table, so a table holding one is refused before it is parsed.</span>
+</span><span data-line="221"><span class="n">_CONTROL_CHARACTER</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="sa">r</span><span class="s2">&quot;[\x00-\x08\x0b\x0c\x0e-\x1f]&quot;</span><span class="p">)</span>
+</span><span data-line="222">
+</span><span data-line="223"><span class="c1"># Everything reading, decompressing, decoding or parsing can raise for content</span>
+</span><span data-line="224"><span class="c1"># or access it cannot use: unopenable files (``PermissionError``), corrupt or</span>
+</span><span data-line="225"><span class="c1"># truncated compressed files (``gzip.BadGzipFile`` is an ``OSError``),</span>
+</span><span data-line="226"><span class="c1"># undecodable text, NUL bytes (``csv.Error``) and pandas parse errors.</span>
+</span><span data-line="227"><span class="n">_READ_FAILURES</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">type</span><span class="p">[</span><span class="ne">BaseException</span><span class="p">],</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+</span><span data-line="228">    <span class="n">pd</span><span class="o">.</span><span class="n">errors</span><span class="o">.</span><span class="n">EmptyDataError</span><span class="p">,</span>
+</span><span data-line="229">    <span class="n">pd</span><span class="o">.</span><span class="n">errors</span><span class="o">.</span><span class="n">ParserError</span><span class="p">,</span>
+</span><span data-line="230">    <span class="n">pd</span><span class="o">.</span><span class="n">errors</span><span class="o">.</span><span class="n">ParserWarning</span><span class="p">,</span>
+</span><span data-line="231">    <span class="ne">UnicodeDecodeError</span><span class="p">,</span>
+</span><span data-line="232">    <span class="ne">ValueError</span><span class="p">,</span>
+</span><span data-line="233">    <span class="ne">OSError</span><span class="p">,</span>
+</span><span data-line="234">    <span class="ne">EOFError</span><span class="p">,</span>
+</span><span data-line="235">    <span class="n">zlib</span><span class="o">.</span><span class="n">error</span><span class="p">,</span>
+</span><span data-line="236">    <span class="n">lzma</span><span class="o">.</span><span class="n">LZMAError</span><span class="p">,</span>
+</span><span data-line="237">    <span class="n">zipfile</span><span class="o">.</span><span class="n">BadZipFile</span><span class="p">,</span>
+</span><span data-line="238">    <span class="n">csv</span><span class="o">.</span><span class="n">Error</span><span class="p">,</span>
+</span><span data-line="239"><span class="p">)</span>
+</span><span data-line="240">
+</span><span data-line="241">
+</span><span data-line="242"><span class="k">class</span><span class="w"> </span><span class="nc">_UnsupportedCompression</span><span class="p">(</span><span class="ne">Exception</span><span class="p">):</span>
+</span><span data-line="243"><span class="w">    </span><span class="sd">&quot;&quot;&quot;The file asks for a compression (or zip encryption) this router does not read.&quot;&quot;&quot;</span>
+</span><span data-line="244">
+</span><span data-line="245">
+</span><span data-line="246"><span class="k">def</span><span class="w"> </span><span class="nf">_unzip_single</span><span class="p">(</span><span class="n">data</span><span class="p">:</span> <span class="nb">bytes</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bytes</span><span class="p">:</span>
+</span><span data-line="247"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the only file of a zip archive.</span>
+</span><span data-line="248">
+</span><span data-line="249"><span class="sd">    Raises ``ValueError`` unless there is exactly one file, and</span>
+</span><span data-line="250"><span class="sd">    ``_UnsupportedCompression`` when that file is encrypted or stored with a</span>
+</span><span data-line="251"><span class="sd">    method outside :data:`_ZIP_METHODS` (``zipfile`` would raise</span>
+</span><span data-line="252"><span class="sd">    ``RuntimeError`` or ``NotImplementedError``, which are not read failures).</span>
+</span><span data-line="253"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="254">    <span class="k">with</span> <span class="n">zipfile</span><span class="o">.</span><span class="n">ZipFile</span><span class="p">(</span><span class="n">io</span><span class="o">.</span><span class="n">BytesIO</span><span class="p">(</span><span class="n">data</span><span class="p">))</span> <span class="k">as</span> <span class="n">archive</span><span class="p">:</span>
+</span><span data-line="255">        <span class="n">members</span> <span class="o">=</span> <span class="p">[</span><span class="n">info</span> <span class="k">for</span> <span class="n">info</span> <span class="ow">in</span> <span class="n">archive</span><span class="o">.</span><span class="n">infolist</span><span class="p">()</span> <span class="k">if</span> <span class="ow">not</span> <span class="n">info</span><span class="o">.</span><span class="n">is_dir</span><span class="p">()]</span>
+</span><span data-line="256">        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">members</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
+</span><span data-line="257">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">&quot;a zip archive must hold exactly one file&quot;</span><span class="p">)</span>
+</span><span data-line="258">        <span class="n">member</span> <span class="o">=</span> <span class="n">members</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+</span><span data-line="259">        <span class="k">if</span> <span class="n">member</span><span class="o">.</span><span class="n">flag_bits</span> <span class="o">&amp;</span> <span class="mh">0x1</span> <span class="ow">or</span> <span class="n">member</span><span class="o">.</span><span class="n">compress_type</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">_ZIP_METHODS</span><span class="p">:</span>
+</span><span data-line="260">            <span class="k">raise</span> <span class="n">_UnsupportedCompression</span>
+</span><span data-line="261">        <span class="k">return</span> <span class="n">archive</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">member</span><span class="p">)</span>
+</span><span data-line="262">
+</span><span data-line="263">
+</span><span data-line="264"><span class="k">def</span><span class="w"> </span><span class="nf">_decoded_text</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="n">Path</span><span class="p">,</span> <span class="n">encoding</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+</span><span data-line="265"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the text of ``path``, decompressed by its suffix and decoded strictly.&quot;&quot;&quot;</span>
+</span><span data-line="266">    <span class="n">name</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
+</span><span data-line="267">    <span class="k">if</span> <span class="n">name</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="n">_UNSUPPORTED_SUFFIXES</span><span class="p">):</span>
+</span><span data-line="268">        <span class="k">raise</span> <span class="n">_UnsupportedCompression</span>
+</span><span data-line="269">    <span class="n">data</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">read_bytes</span><span class="p">()</span>
+</span><span data-line="270">    <span class="k">if</span> <span class="n">name</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">&quot;.zip&quot;</span><span class="p">):</span>
+</span><span data-line="271">        <span class="n">data</span> <span class="o">=</span> <span class="n">_unzip_single</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+</span><span data-line="272">    <span class="k">else</span><span class="p">:</span>
+</span><span data-line="273">        <span class="n">decompress</span> <span class="o">=</span> <span class="n">_DECOMPRESS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="n">name</span><span class="p">)</span><span class="o">.</span><span class="n">suffix</span><span class="p">)</span>
+</span><span data-line="274">        <span class="k">if</span> <span class="n">decompress</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="275">            <span class="n">data</span> <span class="o">=</span> <span class="n">decompress</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+</span><span data-line="276">    <span class="k">return</span> <span class="n">data</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="n">encoding</span><span class="p">)</span>
+</span><span data-line="277">
+</span><span data-line="278">
+</span><span data-line="279"><span class="k">def</span><span class="w"> </span><span class="nf">_reject_control_characters</span><span class="p">(</span><span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="280"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Raise ``ProfileDataError`` (422) if ``text`` holds a C0 control character other than tab, CR or LF.</span>
+</span><span data-line="281">
+</span><span data-line="282"><span class="sd">    The message names the file only; the position and the character are not shown.</span>
+</span><span data-line="283"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="284">    <span class="k">if</span> <span class="n">_CONTROL_CHARACTER</span><span class="o">.</span><span class="n">search</span><span class="p">(</span><span class="n">text</span><span class="p">):</span>
+</span><span data-line="285">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span>
+</span><span data-line="286">            <span class="mi">422</span><span class="p">,</span>
+</span><span data-line="287">            <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> contains a control character (U+0000 to U+001F other than tab, CR and LF); &quot;</span>
+</span><span data-line="288">            <span class="s2">&quot;the table cannot be read safely.&quot;</span><span class="p">,</span>
+</span><span data-line="289">        <span class="p">)</span>
+</span><span data-line="290">
+</span><span data-line="291">
+</span><span data-line="292"><span class="k">def</span><span class="w"> </span><span class="nf">_drop_blank_lines</span><span class="p">(</span><span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+</span><span data-line="293"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return ``text`` without the lines that hold only spaces and tabs outside quoted fields.</span>
+</span><span data-line="294">
+</span><span data-line="295"><span class="sd">    Lines are split as the ``csv`` module splits records (CR, LF or CRLF), and</span>
+</span><span data-line="296"><span class="sd">    a line is removed only when it is a whole record by itself with nothing</span>
+</span><span data-line="297"><span class="sd">    but spaces and tabs in it, so a quoted cell (``&quot;  &quot;``) and the lines of a</span>
+</span><span data-line="298"><span class="sd">    quoted multi-line field are kept. pandas skips such lines too; removing</span>
+</span><span data-line="299"><span class="sd">    them here makes the layout check and pandas read the same records.</span>
+</span><span data-line="300"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="301">    <span class="n">lines</span> <span class="o">=</span> <span class="n">io</span><span class="o">.</span><span class="n">StringIO</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="n">newline</span><span class="o">=</span><span class="s2">&quot;&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">readlines</span><span class="p">()</span>
+</span><span data-line="302">    <span class="n">reader</span> <span class="o">=</span> <span class="n">csv</span><span class="o">.</span><span class="n">reader</span><span class="p">(</span><span class="nb">iter</span><span class="p">(</span><span class="n">lines</span><span class="p">))</span>
+</span><span data-line="303">    <span class="n">keep</span> <span class="o">=</span> <span class="p">[</span><span class="kc">True</span><span class="p">]</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">lines</span><span class="p">)</span>
+</span><span data-line="304">    <span class="n">start</span> <span class="o">=</span> <span class="mi">0</span>
+</span><span data-line="305">    <span class="k">for</span> <span class="n">_record</span> <span class="ow">in</span> <span class="n">reader</span><span class="p">:</span>
+</span><span data-line="306">        <span class="n">end</span> <span class="o">=</span> <span class="n">reader</span><span class="o">.</span><span class="n">line_num</span>
+</span><span data-line="307">        <span class="k">if</span> <span class="n">end</span> <span class="o">-</span> <span class="n">start</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">lines</span><span class="p">[</span><span class="n">start</span><span class="p">]</span><span class="o">.</span><span class="n">strip</span><span class="p">(</span><span class="s2">&quot; </span><span class="se">\t\r\n</span><span class="s2">&quot;</span><span class="p">)</span> <span class="o">==</span> <span class="s2">&quot;&quot;</span><span class="p">:</span>
+</span><span data-line="308">            <span class="n">keep</span><span class="p">[</span><span class="n">start</span><span class="p">]</span> <span class="o">=</span> <span class="kc">False</span>
+</span><span data-line="309">        <span class="n">start</span> <span class="o">=</span> <span class="n">end</span>
+</span><span data-line="310">    <span class="k">return</span> <span class="s2">&quot;&quot;</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">line</span> <span class="k">for</span> <span class="n">line</span><span class="p">,</span> <span class="n">kept</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">keep</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">if</span> <span class="n">kept</span><span class="p">)</span>
+</span><span data-line="311">
+</span><span data-line="312">
+</span><span data-line="313"><span class="k">def</span><span class="w"> </span><span class="nf">_check_layout</span><span class="p">(</span><span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="314"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Raise ``ProfileDataError`` (422) unless every record has the header&#39;s width and no name repeats.</span>
+</span><span data-line="315">
+</span><span data-line="316"><span class="sd">    Records are split with the ``csv`` module (pandas&#39; quoting rules), so empty</span>
+</span><span data-line="317"><span class="sd">    trailing fields count: ``0,1000,`` under a two-field header is three fields.</span>
+</span><span data-line="318"><span class="sd">    Blank lines (empty, or spaces and tabs only, outside quotes) are removed</span>
+</span><span data-line="319"><span class="sd">    before this check by :func:`_drop_blank_lines`. An empty text passes, so</span>
+</span><span data-line="320"><span class="sd">    pandas reports it as ``EmptyDataError``.</span>
+</span><span data-line="321"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="322">    <span class="n">reader</span> <span class="o">=</span> <span class="n">csv</span><span class="o">.</span><span class="n">reader</span><span class="p">(</span><span class="n">io</span><span class="o">.</span><span class="n">StringIO</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="n">newline</span><span class="o">=</span><span class="s2">&quot;&quot;</span><span class="p">))</span>
+</span><span data-line="323">    <span class="n">header</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span data-line="324">    <span class="k">for</span> <span class="n">record</span> <span class="ow">in</span> <span class="n">reader</span><span class="p">:</span>
+</span><span data-line="325">        <span class="k">if</span> <span class="ow">not</span> <span class="n">record</span><span class="p">:</span>
+</span><span data-line="326">            <span class="k">continue</span>
+</span><span data-line="327">        <span class="k">if</span> <span class="n">header</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="328">            <span class="n">header</span> <span class="o">=</span> <span class="n">record</span>
+</span><span data-line="329">            <span class="n">repeated</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">({</span><span class="n">field</span> <span class="k">for</span> <span class="n">field</span> <span class="ow">in</span> <span class="n">header</span> <span class="k">if</span> <span class="n">header</span><span class="o">.</span><span class="n">count</span><span class="p">(</span><span class="n">field</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">})</span>
+</span><span data-line="330">            <span class="k">if</span> <span class="n">repeated</span><span class="p">:</span>
+</span><span data-line="331">                <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">422</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> repeats the column name(s) </span><span class="si">{</span><span class="n">repeated</span><span class="si">}</span><span class="s2">; the table is ambiguous.&quot;</span><span class="p">)</span>
+</span><span data-line="332">            <span class="k">continue</span>
+</span><span data-line="333">        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">record</span><span class="p">)</span> <span class="o">!=</span> <span class="nb">len</span><span class="p">(</span><span class="n">header</span><span class="p">):</span>
+</span><span data-line="334">            <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span>
+</span><span data-line="335">                <span class="mi">422</span><span class="p">,</span>
+</span><span data-line="336">                <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> line </span><span class="si">{</span><span class="n">reader</span><span class="o">.</span><span class="n">line_num</span><span class="si">}</span><span class="s2"> has </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">record</span><span class="p">)</span><span class="si">}</span><span class="s2"> fields but the header has </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">header</span><span class="p">)</span><span class="si">}</span><span class="s2">; &quot;</span>
+</span><span data-line="337">                <span class="s2">&quot;the table is ambiguous.&quot;</span><span class="p">,</span>
+</span><span data-line="338">            <span class="p">)</span>
+</span><span data-line="339">
+</span><span data-line="340">
+</span><span data-line="341"><span class="k">def</span><span class="w"> </span><span class="nf">_read_table</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="n">Path</span><span class="p">,</span> <span class="n">encoding</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;utf-8-sig&quot;</span><span class="p">,</span> <span class="n">text_columns</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">())</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">:</span>
+</span><span data-line="342"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Read ``path`` as an unambiguous CSV table, or raise ``ProfileDataError`` naming its base name.</span>
+</span><span data-line="343">
+</span><span data-line="344"><span class="sd">    The file is read once: decompressed by its suffix (none, ``.gz``,</span>
+</span><span data-line="345"><span class="sd">    ``.bz2``, ``.xz``, or a ``.zip`` holding one file) and decoded with</span>
+</span><span data-line="346"><span class="sd">    ``encoding`` (the default also drops a UTF-8 byte-order mark). A C0 control</span>
+</span><span data-line="347"><span class="sd">    character other than tab, CR and LF is refused (see</span>
+</span><span data-line="348"><span class="sd">    :func:`_reject_control_characters`); lines holding only spaces and tabs</span>
+</span><span data-line="349"><span class="sd">    outside quotes are dropped (:func:`_drop_blank_lines`). Every record must</span>
+</span><span data-line="350"><span class="sd">    have as many fields as the header, and no column name may repeat (see</span>
+</span><span data-line="351"><span class="sd">    :func:`_check_layout`); the same text is then parsed by pandas with</span>
+</span><span data-line="352"><span class="sd">    ``index_col=False``, so no field is ever moved into the index. The</span>
+</span><span data-line="353"><span class="sd">    columns named in ``text_columns`` are kept as the text written (no number</span>
+</span><span data-line="354"><span class="sd">    parsing, no space stripped; an empty cell is NaN), so a caller can check</span>
+</span><span data-line="355"><span class="sd">    them without the loss of a float conversion.</span>
+</span><span data-line="356">
+</span><span data-line="357"><span class="sd">    A file that disappeared since it was checked is 404. A tar or zstd file,</span>
+</span><span data-line="358"><span class="sd">    an empty file, a malformed or ambiguous table, undecodable text, a file</span>
+</span><span data-line="359"><span class="sd">    that cannot be opened, a corrupt compressed file or any other read failure</span>
+</span><span data-line="360"><span class="sd">    is 422, reported by file name and a fixed reason or exception class only;</span>
+</span><span data-line="361"><span class="sd">    the server&#39;s directory is not disclosed. A field longer than the ``csv``</span>
+</span><span data-line="362"><span class="sd">    module&#39;s limit (``csv.field_size_limit()``, 131,072 characters by</span>
+</span><span data-line="363"><span class="sd">    default; this module does not raise it) makes the file unreadable as a</span>
+</span><span data-line="364"><span class="sd">    CSV table: 422 ``&lt;name&gt; cannot be read as a CSV table (Error).``, before</span>
+</span><span data-line="365"><span class="sd">    any column is read.</span>
+</span><span data-line="366"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="367">    <span class="n">failure</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span data-line="368">    <span class="k">try</span><span class="p">:</span>
+</span><span data-line="369">        <span class="n">text</span> <span class="o">=</span> <span class="n">_decoded_text</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">encoding</span><span class="p">)</span>
+</span><span data-line="370">        <span class="n">_reject_control_characters</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="p">)</span>
+</span><span data-line="371">        <span class="n">text</span> <span class="o">=</span> <span class="n">_drop_blank_lines</span><span class="p">(</span><span class="n">text</span><span class="p">)</span>
+</span><span data-line="372">        <span class="n">_check_layout</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="p">)</span>
+</span><span data-line="373">        <span class="k">with</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">():</span>
+</span><span data-line="374">            <span class="n">warnings</span><span class="o">.</span><span class="n">simplefilter</span><span class="p">(</span><span class="s2">&quot;error&quot;</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">errors</span><span class="o">.</span><span class="n">ParserWarning</span><span class="p">)</span>
+</span><span data-line="375">            <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">read_csv</span><span class="p">(</span><span class="n">io</span><span class="o">.</span><span class="n">StringIO</span><span class="p">(</span><span class="n">text</span><span class="p">),</span> <span class="n">index_col</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">dict</span><span class="o">.</span><span class="n">fromkeys</span><span class="p">(</span><span class="n">text_columns</span><span class="p">,</span> <span class="nb">str</span><span class="p">))</span>
+</span><span data-line="376">    <span class="k">except</span> <span class="ne">FileNotFoundError</span><span class="p">:</span>
+</span><span data-line="377">        <span class="n">failure</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span data-line="378">    <span class="k">except</span> <span class="n">_UnsupportedCompression</span><span class="p">:</span>
+</span><span data-line="379">        <span class="n">failure</span> <span class="o">=</span> <span class="s2">&quot;compression&quot;</span>
+</span><span data-line="380">    <span class="k">except</span> <span class="n">_READ_FAILURES</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+</span><span data-line="381">        <span class="n">failure</span> <span class="o">=</span> <span class="nb">type</span><span class="p">(</span><span class="n">exc</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span>
+</span><span data-line="382">    <span class="k">if</span> <span class="n">failure</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="383">        <span class="k">raise</span> <span class="n">_not_found</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+</span><span data-line="384">    <span class="k">if</span> <span class="n">failure</span> <span class="o">==</span> <span class="s2">&quot;compression&quot;</span><span class="p">:</span>
+</span><span data-line="385">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span>
+</span><span data-line="386">            <span class="mi">422</span><span class="p">,</span>
+</span><span data-line="387">            <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2"> uses a compression or encryption that is not supported; use plain text, .gz, .bz2, &quot;</span>
+</span><span data-line="388">            <span class="s2">&quot;.xz or an unencrypted single-file .zip (stored, deflate, bzip2 or lzma).&quot;</span><span class="p">,</span>
+</span><span data-line="389">        <span class="p">)</span>
+</span><span data-line="390">    <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">422</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2"> cannot be read as a CSV table (</span><span class="si">{</span><span class="n">failure</span><span class="si">}</span><span class="s2">).&quot;</span><span class="p">)</span>
+</span><span data-line="391">
+</span><span data-line="392">
+</span><span data-line="393"><span class="n">_STATION_CODE</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="sa">r</span><span class="s2">&quot;[0-9]+&quot;</span><span class="p">)</span>
+</span><span data-line="394">
+</span><span data-line="395">
+</span><span data-line="396"><span class="k">def</span><span class="w"> </span><span class="nf">_station_codes</span><span class="p">(</span><span class="n">cells</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
+</span><span data-line="397"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the station codes of ``cells`` (the ``지점`` text as written) as digit strings without leading zeros.</span>
+</span><span data-line="398">
+</span><span data-line="399"><span class="sd">    A code is a string of ASCII digits and nothing else. It is not converted to</span>
+</span><span data-line="400"><span class="sd">    a number: leading zeros are removed (``0108`` is ``108``, ``000`` is ``0``)</span>
+</span><span data-line="401"><span class="sd">    and the digits are compared as text, so no digit is lost and a code of any</span>
+</span><span data-line="402"><span class="sd">    length the table reader accepts is compared exactly (``int`` refuses more</span>
+</span><span data-line="403"><span class="sd">    than 4,300 digits). The table reader accepts a field of at most</span>
+</span><span data-line="404"><span class="sd">    ``csv.field_size_limit()`` characters (131,072 by default); a longer one</span>
+</span><span data-line="405"><span class="sd">    makes the whole file a 422 from :func:`_read_table` before this check. Any</span>
+</span><span data-line="406"><span class="sd">    other cell (``108.0``,</span>
+</span><span data-line="407"><span class="sd">    ``108.000000000000001``, empty, ``inf``, ``invalid``, a code with spaces)</span>
+</span><span data-line="408"><span class="sd">    raises ``ProfileDataError`` (422) naming the column and the 0-based data</span>
+</span><span data-line="409"><span class="sd">    rows (at most five, then a count of the rest); no row is dropped or read</span>
+</span><span data-line="410"><span class="sd">    as another station.</span>
+</span><span data-line="411"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="412">    <span class="n">text</span> <span class="o">=</span> <span class="p">[</span><span class="n">cell</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">cell</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="k">else</span> <span class="kc">None</span> <span class="k">for</span> <span class="n">cell</span> <span class="ow">in</span> <span class="n">cells</span><span class="p">]</span>
+</span><span data-line="413">    <span class="n">bad</span> <span class="o">=</span> <span class="p">[</span><span class="n">row</span> <span class="k">for</span> <span class="n">row</span><span class="p">,</span> <span class="n">cell</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">text</span><span class="p">)</span> <span class="k">if</span> <span class="n">cell</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">_STATION_CODE</span><span class="o">.</span><span class="n">fullmatch</span><span class="p">(</span><span class="n">cell</span><span class="p">)]</span>
+</span><span data-line="414">    <span class="k">if</span> <span class="n">bad</span><span class="p">:</span>
+</span><span data-line="415">        <span class="n">shown</span> <span class="o">=</span> <span class="s2">&quot;, &quot;</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">row</span><span class="p">)</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">bad</span><span class="p">[:</span><span class="mi">5</span><span class="p">])</span> <span class="o">+</span> <span class="p">(</span><span class="sa">f</span><span class="s2">&quot; and </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">bad</span><span class="p">)</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">5</span><span class="si">}</span><span class="s2"> more&quot;</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">bad</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">5</span> <span class="k">else</span> <span class="s2">&quot;&quot;</span><span class="p">)</span>
+</span><span data-line="416">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span>
+</span><span data-line="417">            <span class="mi">422</span><span class="p">,</span>
+</span><span data-line="418">            <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> column &#39;</span><span class="si">{</span><span class="n">STATION_COLUMN</span><span class="si">}</span><span class="s2">&#39; holds a value that is not a station number written as digits at row &quot;</span>
+</span><span data-line="419">            <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">shown</span><span class="si">}</span><span class="s2"> (0-based data rows); the rows of station </span><span class="si">{</span><span class="n">STATION_ID</span><span class="si">}</span><span class="s2"> cannot be selected exactly.&quot;</span><span class="p">,</span>
+</span><span data-line="420">        <span class="p">)</span>
+</span><span data-line="421">    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">cell</span><span class="o">.</span><span class="n">lstrip</span><span class="p">(</span><span class="s2">&quot;0&quot;</span><span class="p">)</span> <span class="ow">or</span> <span class="s2">&quot;0&quot;</span> <span class="k">for</span> <span class="n">cell</span> <span class="ow">in</span> <span class="n">text</span> <span class="k">if</span> <span class="n">cell</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">object</span><span class="p">)</span>
+</span><span data-line="422">
+</span><span data-line="423">
+</span><span data-line="424"><span class="k">def</span><span class="w"> </span><span class="nf">_numeric</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">what</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
+</span><span data-line="425"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return ``values`` as finite floats, or raise ``ProfileDataError`` (422).</span>
+</span><span data-line="426">
+</span><span data-line="427"><span class="sd">    Text that is not a number, an empty cell (NaN), ±inf and booleans</span>
+</span><span data-line="428"><span class="sd">    (``True``/``False``, which pandas would count as 1 and 0) are all errors;</span>
+</span><span data-line="429"><span class="sd">    no value is coerced to zero or dropped.</span>
+</span><span data-line="430"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="431">    <span class="n">series</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">values</span><span class="p">)</span>
+</span><span data-line="432">    <span class="n">mixed_bool</span> <span class="o">=</span> <span class="n">series</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="nb">object</span> <span class="ow">and</span> <span class="n">series</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="k">lambda</span> <span class="n">v</span><span class="p">:</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">)))</span><span class="o">.</span><span class="n">any</span><span class="p">()</span>
+</span><span data-line="433">    <span class="k">if</span> <span class="n">pd</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">types</span><span class="o">.</span><span class="n">is_bool_dtype</span><span class="p">(</span><span class="n">series</span><span class="p">)</span> <span class="ow">or</span> <span class="n">mixed_bool</span><span class="p">:</span>
+</span><span data-line="434">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">422</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">what</span><span class="si">}</span><span class="s2"> contains boolean values, not numbers.&quot;</span><span class="p">)</span>
+</span><span data-line="435">    <span class="n">numbers</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">to_numeric</span><span class="p">(</span><span class="n">series</span><span class="p">,</span> <span class="n">errors</span><span class="o">=</span><span class="s2">&quot;coerce&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+</span><span data-line="436">    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">numbers</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+</span><span data-line="437">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">422</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">what</span><span class="si">}</span><span class="s2"> contains missing, non-numeric or non-finite values.&quot;</span><span class="p">)</span>
+</span><span data-line="438">    <span class="k">return</span> <span class="n">numbers</span>
+</span><span data-line="439">
+</span><span data-line="440">
+</span><span data-line="441"><span class="k">def</span><span class="w"> </span><span class="nf">_one_day</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">what</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
+</span><span data-line="442"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the first ``PROFILE_ROWS`` one-minute values, or raise ``ProfileDataError`` (422).</span>
+</span><span data-line="443">
+</span><span data-line="444"><span class="sd">    Fewer rows than one day, or any non-numeric or non-finite value, is an</span>
+</span><span data-line="445"><span class="sd">    error; the series is never padded or filled.</span>
+</span><span data-line="446"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="447">    <span class="n">values</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">values</span><span class="p">)</span>
+</span><span data-line="448">    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">PROFILE_ROWS</span><span class="p">:</span>
+</span><span data-line="449">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">422</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">what</span><span class="si">}</span><span class="s2"> has </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="si">}</span><span class="s2"> rows; </span><span class="si">{</span><span class="n">PROFILE_ROWS</span><span class="si">}</span><span class="s2"> one-minute rows are required.&quot;</span><span class="p">)</span>
+</span><span data-line="450">    <span class="k">return</span> <span class="n">_numeric</span><span class="p">(</span><span class="n">values</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:</span><span class="n">PROFILE_ROWS</span><span class="p">],</span> <span class="n">what</span><span class="p">)</span>
+</span><span data-line="451">
+</span><span data-line="452">
+<div class="viewcode-block" id="rebin_mean">
+<a class="viewcode-back" href="../../../../api/generated/enex_analysis.api.routers.html#enex_analysis.api.routers.ashpb_router.rebin_mean">[docs]</a>
+</span><span data-line="453"><span class="k">def</span><span class="w"> </span><span class="nf">rebin_mean</span><span class="p">(</span><span class="n">values_per_period</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">period_s</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">dt_s</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">n_steps</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
+</span><span data-line="454"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Average a piecewise-constant series over each step by time overlap.</span>
+</span><span data-line="455">
+</span><span data-line="456"><span class="sd">    Parameters</span>
+</span><span data-line="457"><span class="sd">    ----------</span>
+</span><span data-line="458"><span class="sd">    values_per_period:</span>
+</span><span data-line="459"><span class="sd">        Value held during each consecutive source period of ``period_s``</span>
+</span><span data-line="460"><span class="sd">        seconds. It is repeated cyclically if the run is longer.</span>
+</span><span data-line="461"><span class="sd">    period_s:</span>
+</span><span data-line="462"><span class="sd">        Source period width [s].</span>
+</span><span data-line="463"><span class="sd">    dt_s:</span>
+</span><span data-line="464"><span class="sd">        Step width of the result [s].</span>
+</span><span data-line="465"><span class="sd">    n_steps:</span>
+</span><span data-line="466"><span class="sd">        Number of result steps, covering ``[0, n_steps * dt_s]``.</span>
+</span><span data-line="467">
+</span><span data-line="468"><span class="sd">    Returns</span>
+</span><span data-line="469"><span class="sd">    -------</span>
+</span><span data-line="470"><span class="sd">    numpy.ndarray</span>
+</span><span data-line="471"><span class="sd">        ``n_steps`` values; step ``j`` is the time-weighted mean over</span>
+</span><span data-line="472"><span class="sd">        ``[j*dt_s, (j+1)*dt_s)``. The time integral is conserved exactly, so a</span>
+</span><span data-line="473"><span class="sd">        short pulse is neither dropped nor stretched whatever ``dt_s`` is.</span>
+</span><span data-line="474"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="475">    <span class="n">n_src</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">values_per_period</span><span class="p">)</span>
+</span><span data-line="476">    <span class="n">needed</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="n">n_steps</span> <span class="o">*</span> <span class="n">dt_s</span> <span class="o">/</span> <span class="n">period_s</span><span class="p">))</span>
+</span><span data-line="477">    <span class="n">tiled</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">resize</span><span class="p">(</span><span class="n">values_per_period</span><span class="p">,</span> <span class="nb">max</span><span class="p">(</span><span class="n">needed</span><span class="p">,</span> <span class="n">n_src</span><span class="p">))</span>
+</span><span data-line="478">    <span class="n">cumulative</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([[</span><span class="mf">0.0</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">tiled</span><span class="p">)</span> <span class="o">*</span> <span class="n">period_s</span><span class="p">])</span>
+</span><span data-line="479">    <span class="n">src_edges</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">tiled</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">period_s</span>
+</span><span data-line="480">    <span class="n">dst_edges</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n_steps</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">dt_s</span>
+</span><span data-line="481">    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">interp</span><span class="p">(</span><span class="n">dst_edges</span><span class="p">,</span> <span class="n">src_edges</span><span class="p">,</span> <span class="n">cumulative</span><span class="p">))</span> <span class="o">/</span> <span class="n">dt_s</span></div>
+
+</span><span data-line="482">
+</span><span data-line="483">
+<div class="viewcode-block" id="load_season_data">
+<a class="viewcode-back" href="../../../../api/generated/enex_analysis.api.routers.html#enex_analysis.api.routers.ashpb_router.load_season_data">[docs]</a>
+</span><span data-line="484"><span class="k">def</span><span class="w"> </span><span class="nf">load_season_data</span><span class="p">(</span><span class="n">season</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">tN</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">dt_s</span><span class="p">:</span> <span class="nb">int</span><span class="p">):</span>
+</span><span data-line="485"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Load one season&#39;s outdoor temperature and DHW draw on the simulation grid.</span>
+</span><span data-line="486">
+</span><span data-line="487"><span class="sd">    Parameters</span>
+</span><span data-line="488"><span class="sd">    ----------</span>
+</span><span data-line="489"><span class="sd">    season:</span>
+</span><span data-line="490"><span class="sd">        ``&quot;Mild&quot;``, ``&quot;Summer&quot;`` or ``&quot;Winter&quot;``.</span>
+</span><span data-line="491"><span class="sd">    tN, dt_s:</span>
+</span><span data-line="492"><span class="sd">        Number of steps and step width [s].</span>
+</span><span data-line="493">
+</span><span data-line="494"><span class="sd">    Returns</span>
+</span><span data-line="495"><span class="sd">    -------</span>
+</span><span data-line="496"><span class="sd">    (T0 [°C], draw [m³/s])</span>
+</span><span data-line="497"><span class="sd">        Two arrays of length ``tN``, each the time-weighted mean over its</span>
+</span><span data-line="498"><span class="sd">        step, repeating the one-day profile. The temperature is the column</span>
+</span><span data-line="499"><span class="sd">        named exactly :data:`TEMPERATURE_COLUMN` (``기온(°C)``).</span>
+</span><span data-line="500">
+</span><span data-line="501"><span class="sd">    Raises</span>
+</span><span data-line="502"><span class="sd">    ------</span>
+</span><span data-line="503"><span class="sd">    ProfileDataError</span>
+</span><span data-line="504"><span class="sd">        If the data directory is unconfigured (503), a file is absent in every</span>
+</span><span data-line="505"><span class="sd">        stored form of :data:`PROFILE_SUFFIXES` (404), present in more than</span>
+</span><span data-line="506"><span class="sd">        one form (422), or a file cannot be read as an unambiguous CSV table (a record whose</span>
+</span><span data-line="507"><span class="sd">        field count differs from the header&#39;s, a repeated column name, an</span>
+</span><span data-line="508"><span class="sd">        unsupported compression), has no column named exactly ``기온(°C)``</span>
+</span><span data-line="509"><span class="sd">        (no other name, unit or spelling is taken for it) or no column named</span>
+</span><span data-line="510"><span class="sd">        exactly ``지점`` (``지점명`` or ``지점 `` with a space is not it), has</span>
+</span><span data-line="511"><span class="sd">        fewer than one day of rows for station 108, or has non-numeric or</span>
+</span><span data-line="512"><span class="sd">        non-finite values (422), or has a ``지점`` cell that is not a station</span>
+</span><span data-line="513"><span class="sd">        number written as ASCII digits (``108.0``, ``108.000000000000001``,</span>
+</span><span data-line="514"><span class="sd">        empty, ``inf``, text or a padded `` 108``; 422 naming the column and up</span>
+</span><span data-line="515"><span class="sd">        to five 0-based rows). Only the rows whose ``지점`` is 108 are used</span>
+</span><span data-line="516"><span class="sd">        (its digits after any leading zeros, read from the text without a</span>
+</span><span data-line="517"><span class="sd">        number conversion); the rows of other stations are always left out.</span>
+</span><span data-line="518"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="519">    <span class="n">data_dir</span> <span class="o">=</span> <span class="n">_data_dir</span><span class="p">()</span>
+</span><span data-line="520">
+</span><span data-line="521">    <span class="n">dhw_path</span> <span class="o">=</span> <span class="n">_profile_file</span><span class="p">(</span><span class="n">data_dir</span><span class="p">,</span> <span class="n">DHW_FILE</span><span class="p">)</span>
+</span><span data-line="522">    <span class="n">df_dhw</span> <span class="o">=</span> <span class="n">_read_table</span><span class="p">(</span><span class="n">dhw_path</span><span class="p">)</span>
+</span><span data-line="523">    <span class="n">dhw_column</span> <span class="o">=</span> <span class="n">df_dhw</span><span class="p">[</span><span class="s2">&quot;Jan&quot;</span><span class="p">]</span> <span class="k">if</span> <span class="s2">&quot;Jan&quot;</span> <span class="ow">in</span> <span class="n">df_dhw</span><span class="o">.</span><span class="n">columns</span> <span class="k">else</span> <span class="n">df_dhw</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span>
+</span><span data-line="524">    <span class="n">dhw_lph</span> <span class="o">=</span> <span class="n">_one_day</span><span class="p">(</span><span class="n">dhw_column</span><span class="p">,</span> <span class="n">dhw_path</span><span class="o">.</span><span class="n">name</span><span class="p">)</span>  <span class="c1"># L/h</span>
+</span><span data-line="525">    <span class="n">dhw_m3s_1day</span> <span class="o">=</span> <span class="n">dhw_lph</span> <span class="o">/</span> <span class="mf">3600.0</span> <span class="o">/</span> <span class="mf">1000.0</span>
+</span><span data-line="526">
+</span><span data-line="527">    <span class="n">weather_path</span> <span class="o">=</span> <span class="n">_profile_file</span><span class="p">(</span><span class="n">data_dir</span><span class="p">,</span> <span class="n">SEASON_FILES</span><span class="p">[</span><span class="n">season</span><span class="p">])</span>
+</span><span data-line="528">    <span class="n">weather_name</span> <span class="o">=</span> <span class="n">weather_path</span><span class="o">.</span><span class="n">name</span>
+</span><span data-line="529">    <span class="n">t0_df</span> <span class="o">=</span> <span class="n">_read_table</span><span class="p">(</span><span class="n">weather_path</span><span class="p">,</span> <span class="n">encoding</span><span class="o">=</span><span class="s2">&quot;cp949&quot;</span><span class="p">,</span> <span class="n">text_columns</span><span class="o">=</span><span class="p">(</span><span class="n">STATION_COLUMN</span><span class="p">,))</span>
+</span><span data-line="530">    <span class="k">if</span> <span class="n">TEMPERATURE_COLUMN</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">t0_df</span><span class="o">.</span><span class="n">columns</span><span class="p">:</span>
+</span><span data-line="531">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span>
+</span><span data-line="532">            <span class="mi">422</span><span class="p">,</span>
+</span><span data-line="533">            <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">weather_name</span><span class="si">}</span><span class="s2"> has no column named exactly &#39;</span><span class="si">{</span><span class="n">TEMPERATURE_COLUMN</span><span class="si">}</span><span class="s2">&#39; (the KMA download header of the &quot;</span>
+</span><span data-line="534">            <span class="s2">&quot;hourly air temperature in °C); no other column is taken as the outdoor temperature.&quot;</span><span class="p">,</span>
+</span><span data-line="535">        <span class="p">)</span>
+</span><span data-line="536">    <span class="k">if</span> <span class="n">STATION_COLUMN</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">t0_df</span><span class="o">.</span><span class="n">columns</span><span class="p">:</span>
+</span><span data-line="537">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span>
+</span><span data-line="538">            <span class="mi">422</span><span class="p">,</span>
+</span><span data-line="539">            <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">weather_name</span><span class="si">}</span><span class="s2"> has no column named exactly &#39;</span><span class="si">{</span><span class="n">STATION_COLUMN</span><span class="si">}</span><span class="s2">&#39; (the KMA download header of the station &quot;</span>
+</span><span data-line="540">            <span class="sa">f</span><span class="s2">&quot;code); the rows of station </span><span class="si">{</span><span class="n">STATION_ID</span><span class="si">}</span><span class="s2"> cannot be selected, and no other column is taken for it.&quot;</span><span class="p">,</span>
+</span><span data-line="541">        <span class="p">)</span>
+</span><span data-line="542">    <span class="n">t0_df</span> <span class="o">=</span> <span class="n">t0_df</span><span class="p">[</span><span class="n">_station_codes</span><span class="p">(</span><span class="n">t0_df</span><span class="p">[</span><span class="n">STATION_COLUMN</span><span class="p">],</span> <span class="n">weather_name</span><span class="p">)</span> <span class="o">==</span> <span class="nb">str</span><span class="p">(</span><span class="n">STATION_ID</span><span class="p">)]</span>
+</span><span data-line="543">    <span class="n">t0_1day</span> <span class="o">=</span> <span class="n">_one_day</span><span class="p">(</span><span class="n">t0_df</span><span class="p">[</span><span class="n">TEMPERATURE_COLUMN</span><span class="p">],</span> <span class="n">weather_name</span><span class="p">)</span>
+</span><span data-line="544">
+</span><span data-line="545">    <span class="k">return</span> <span class="p">(</span>
+</span><span data-line="546">        <span class="n">rebin_mean</span><span class="p">(</span><span class="n">t0_1day</span><span class="p">,</span> <span class="n">PROFILE_DT_S</span><span class="p">,</span> <span class="n">dt_s</span><span class="p">,</span> <span class="n">tN</span><span class="p">),</span>
+</span><span data-line="547">        <span class="n">rebin_mean</span><span class="p">(</span><span class="n">dhw_m3s_1day</span><span class="p">,</span> <span class="n">PROFILE_DT_S</span><span class="p">,</span> <span class="n">dt_s</span><span class="p">,</span> <span class="n">tN</span><span class="p">),</span>
+</span><span data-line="548">    <span class="p">)</span></div>
+
+</span><span data-line="549">
+</span><span data-line="550">
+</span><span data-line="551"><span class="k">def</span><span class="w"> </span><span class="nf">_cumulative_kwh</span><span class="p">(</span><span class="n">power_w</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">width_s</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
+</span><span data-line="552"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the running energy [kWh] at the end of each interval.</span>
+</span><span data-line="553">
+</span><span data-line="554"><span class="sd">    ``power_w[i]`` is held over an interval of ``width_s[i]`` seconds; a NaN</span>
+</span><span data-line="555"><span class="sd">    power contributes nothing.</span>
+</span><span data-line="556"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="557">    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nan_to_num</span><span class="p">(</span><span class="n">power_w</span><span class="p">)</span> <span class="o">*</span> <span class="n">width_s</span><span class="p">)</span> <span class="o">/</span> <span class="mf">3.6e6</span>
+</span><span data-line="558">
+</span><span data-line="559">
+<div class="viewcode-block" id="simulate_ashpb">
+<a class="viewcode-back" href="../../../../api/generated/enex_analysis.api.routers.html#enex_analysis.api.routers.ashpb_router.simulate_ashpb">[docs]</a>
+</span><span data-line="560"><span class="nd">@router</span><span class="o">.</span><span class="n">post</span><span class="p">(</span><span class="s2">&quot;/simulate/ashpb&quot;</span><span class="p">)</span>
+</span><span data-line="561"><span class="k">def</span><span class="w"> </span><span class="nf">simulate_ashpb</span><span class="p">(</span><span class="n">req</span><span class="p">:</span> <span class="n">ASHPBSimulationRequest</span><span class="p">):</span>
+</span><span data-line="562"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Run the dynamic ASHPB model and return per-step results.</span>
+</span><span data-line="563">
+</span><span data-line="564"><span class="sd">    Each row describes the interval ``[time_h, time_end_h)``.</span>
+</span><span data-line="565"><span class="sd">    ``cumulative_energy [kWh]`` is the energy used up to and including that</span>
+</span><span data-line="566"><span class="sd">    interval, i.e. it belongs to ``time_end_h``.</span>
+</span><span data-line="567">
+</span><span data-line="568"><span class="sd">    Raises</span>
+</span><span data-line="569"><span class="sd">    ------</span>
+</span><span data-line="570"><span class="sd">    HTTPException</span>
+</span><span data-line="571"><span class="sd">        With the status of a ``ProfileDataError`` when a season profile cannot</span>
+</span><span data-line="572"><span class="sd">        be loaded; no placeholder data is substituted.</span>
+</span><span data-line="573"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="574">    <span class="n">ashpb</span> <span class="o">=</span> <span class="n">AirSourceHeatPumpBoiler</span><span class="p">(</span><span class="n">hp_capacity</span><span class="o">=</span><span class="n">req</span><span class="o">.</span><span class="n">hp_capacity</span><span class="p">)</span>
+</span><span data-line="575">
+</span><span data-line="576">    <span class="n">simulation_period_sec</span> <span class="o">=</span> <span class="n">req</span><span class="o">.</span><span class="n">simulation_period_hours</span> <span class="o">*</span> <span class="mi">3600</span>
+</span><span data-line="577">    <span class="n">tN</span> <span class="o">=</span> <span class="n">simulation_period_sec</span> <span class="o">//</span> <span class="n">req</span><span class="o">.</span><span class="n">dt_s</span>
+</span><span data-line="578">
+</span><span data-line="579">    <span class="k">if</span> <span class="n">req</span><span class="o">.</span><span class="n">season_profile</span> <span class="o">==</span> <span class="s2">&quot;Constant&quot;</span><span class="p">:</span>
+</span><span data-line="580">        <span class="n">T0_schedule</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">tN</span><span class="p">,</span> <span class="n">req</span><span class="o">.</span><span class="n">T0_C</span><span class="p">)</span>
+</span><span data-line="581">        <span class="n">dhw_m3s</span> <span class="o">=</span> <span class="p">(</span><span class="n">req</span><span class="o">.</span><span class="n">dhw_usage_LPM</span> <span class="o">/</span> <span class="mf">60.0</span><span class="p">)</span> <span class="o">/</span> <span class="mf">1000.0</span>
+</span><span data-line="582">        <span class="n">dhw_usage_schedule</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">tN</span><span class="p">,</span> <span class="n">dhw_m3s</span><span class="p">)</span>
+</span><span data-line="583">    <span class="k">else</span><span class="p">:</span>
+</span><span data-line="584">        <span class="k">try</span><span class="p">:</span>
+</span><span data-line="585">            <span class="n">T0_schedule</span><span class="p">,</span> <span class="n">dhw_usage_schedule</span> <span class="o">=</span> <span class="n">load_season_data</span><span class="p">(</span><span class="n">req</span><span class="o">.</span><span class="n">season_profile</span><span class="p">,</span> <span class="n">tN</span><span class="p">,</span> <span class="n">req</span><span class="o">.</span><span class="n">dt_s</span><span class="p">)</span>
+</span><span data-line="586">        <span class="k">except</span> <span class="n">ProfileDataError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+</span><span data-line="587">            <span class="k">raise</span> <span class="n">HTTPException</span><span class="p">(</span><span class="n">status_code</span><span class="o">=</span><span class="n">exc</span><span class="o">.</span><span class="n">status_code</span><span class="p">,</span> <span class="n">detail</span><span class="o">=</span><span class="n">exc</span><span class="o">.</span><span class="n">detail</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">exc</span>
+</span><span data-line="588">
+</span><span data-line="589">    <span class="n">I_DN_schedule</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">tN</span><span class="p">)</span>
+</span><span data-line="590">    <span class="n">I_dH_schedule</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">tN</span><span class="p">)</span>
+</span><span data-line="591">
+</span><span data-line="592">    <span class="n">df</span> <span class="o">=</span> <span class="n">ashpb</span><span class="o">.</span><span class="n">analyze_dynamic</span><span class="p">(</span>
+</span><span data-line="593">        <span class="n">simulation_period_sec</span><span class="o">=</span><span class="n">simulation_period_sec</span><span class="p">,</span>
+</span><span data-line="594">        <span class="n">dt_s</span><span class="o">=</span><span class="n">req</span><span class="o">.</span><span class="n">dt_s</span><span class="p">,</span>
+</span><span data-line="595">        <span class="n">T_tank_w_init_C</span><span class="o">=</span><span class="n">req</span><span class="o">.</span><span class="n">T_tank_init_C</span><span class="p">,</span>
+</span><span data-line="596">        <span class="n">dhw_usage_schedule</span><span class="o">=</span><span class="n">dhw_usage_schedule</span><span class="p">,</span>
+</span><span data-line="597">        <span class="n">T0_schedule</span><span class="o">=</span><span class="n">T0_schedule</span><span class="p">,</span>
+</span><span data-line="598">        <span class="n">I_DN_schedule</span><span class="o">=</span><span class="n">I_DN_schedule</span><span class="p">,</span>
+</span><span data-line="599">        <span class="n">I_dH_schedule</span><span class="o">=</span><span class="n">I_dH_schedule</span><span class="p">,</span>
+</span><span data-line="600">        <span class="n">result_save_csv_path</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="601">    <span class="p">)</span>
+</span><span data-line="602">
+</span><span data-line="603">    <span class="n">columns_to_keep</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;T_tank_w [°C]&quot;</span><span class="p">,</span> <span class="s2">&quot;E_cmp [W]&quot;</span><span class="p">,</span> <span class="s2">&quot;E_ou_fan [W]&quot;</span><span class="p">,</span> <span class="s2">&quot;cop_sys [-]&quot;</span><span class="p">,</span> <span class="s2">&quot;E_tot [W]&quot;</span><span class="p">]</span>
+</span><span data-line="604">    <span class="n">cols</span> <span class="o">=</span> <span class="p">[</span><span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">columns_to_keep</span> <span class="k">if</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">df</span><span class="o">.</span><span class="n">columns</span><span class="p">]</span>
+</span><span data-line="605">
+</span><span data-line="606">    <span class="n">df_out</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="n">cols</span><span class="p">]</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+</span><span data-line="607">    <span class="n">df_out</span><span class="p">[</span><span class="s2">&quot;time_h&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">df_out</span><span class="p">))</span> <span class="o">*</span> <span class="n">req</span><span class="o">.</span><span class="n">dt_s</span> <span class="o">/</span> <span class="mf">3600.0</span>
+</span><span data-line="608">    <span class="n">df_out</span><span class="p">[</span><span class="s2">&quot;time_end_h&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">df_out</span><span class="p">))</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">req</span><span class="o">.</span><span class="n">dt_s</span> <span class="o">/</span> <span class="mf">3600.0</span>
+</span><span data-line="609">
+</span><span data-line="610">    <span class="k">if</span> <span class="s2">&quot;E_tot [W]&quot;</span> <span class="ow">in</span> <span class="n">df_out</span><span class="o">.</span><span class="n">columns</span><span class="p">:</span>
+</span><span data-line="611">        <span class="n">widths</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">df_out</span><span class="p">),</span> <span class="nb">float</span><span class="p">(</span><span class="n">req</span><span class="o">.</span><span class="n">dt_s</span><span class="p">))</span>
+</span><span data-line="612">        <span class="n">df_out</span><span class="p">[</span><span class="s2">&quot;cumulative_energy [kWh]&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">_cumulative_kwh</span><span class="p">(</span><span class="n">df_out</span><span class="p">[</span><span class="s2">&quot;E_tot [W]&quot;</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">),</span> <span class="n">widths</span><span class="p">)</span>
+</span><span data-line="613">
+</span><span data-line="614">    <span class="n">df_out</span> <span class="o">=</span> <span class="n">df_out</span><span class="o">.</span><span class="n">replace</span><span class="p">({</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">:</span> <span class="kc">None</span><span class="p">})</span>
+</span><span data-line="615">    <span class="k">return</span> <span class="p">{</span><span class="s2">&quot;results&quot;</span><span class="p">:</span> <span class="n">df_out</span><span class="o">.</span><span class="n">to_dict</span><span class="p">(</span><span class="n">orient</span><span class="o">=</span><span class="s2">&quot;records&quot;</span><span class="p">)}</span></div>
+
+</span><span data-line="616">
+</span><span data-line="617">
+</span><span data-line="618"><span class="k">def</span><span class="w"> </span><span class="nf">_annual_path</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">Path</span><span class="p">:</span>
+</span><span data-line="619"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the configured annual-results path.</span>
+</span><span data-line="620">
+</span><span data-line="621"><span class="sd">    Raises ``ProfileDataError`` (503) when neither ``ANNUAL_DATA_PATH`` nor</span>
+</span><span data-line="622"><span class="sd">    ``ENEX_ANNUAL_DATA_PATH`` is set.</span>
+</span><span data-line="623"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="624">    <span class="k">if</span> <span class="n">ANNUAL_DATA_PATH</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="625">        <span class="k">return</span> <span class="n">Path</span><span class="p">(</span><span class="n">ANNUAL_DATA_PATH</span><span class="p">)</span>
+</span><span data-line="626">    <span class="n">configured</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">ANNUAL_PATH_ENV</span><span class="p">,</span> <span class="s2">&quot;&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+</span><span data-line="627">    <span class="k">if</span> <span class="ow">not</span> <span class="n">configured</span><span class="p">:</span>
+</span><span data-line="628">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">503</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;Annual data file is not configured: set </span><span class="si">{</span><span class="n">ANNUAL_PATH_ENV</span><span class="si">}</span><span class="s2">.&quot;</span><span class="p">)</span>
+</span><span data-line="629">    <span class="k">return</span> <span class="n">Path</span><span class="p">(</span><span class="n">configured</span><span class="p">)</span>
+</span><span data-line="630">
+</span><span data-line="631">
+</span><span data-line="632"><span class="k">def</span><span class="w"> </span><span class="nf">_load_annual_df</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">:</span>
+</span><span data-line="633"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Read the annual table, cached per file identity (path, mtime, size).</span>
+</span><span data-line="634">
+</span><span data-line="635"><span class="sd">    Raises ``ProfileDataError`` when the file is unconfigured (503), absent or</span>
+</span><span data-line="636"><span class="sd">    removed while being read (404), or cannot be examined, opened or read as an</span>
+</span><span data-line="637"><span class="sd">    unambiguous CSV table (422).</span>
+</span><span data-line="638"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="639">    <span class="n">path</span> <span class="o">=</span> <span class="n">_require_file</span><span class="p">(</span><span class="n">_annual_path</span><span class="p">())</span>
+</span><span data-line="640">    <span class="n">failure</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span data-line="641">    <span class="k">try</span><span class="p">:</span>
+</span><span data-line="642">        <span class="n">stat</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">stat</span><span class="p">()</span>
+</span><span data-line="643">    <span class="k">except</span> <span class="ne">FileNotFoundError</span><span class="p">:</span>
+</span><span data-line="644">        <span class="n">failure</span> <span class="o">=</span> <span class="s2">&quot;FileNotFoundError&quot;</span>
+</span><span data-line="645">    <span class="k">except</span> <span class="ne">OSError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+</span><span data-line="646">        <span class="n">failure</span> <span class="o">=</span> <span class="nb">type</span><span class="p">(</span><span class="n">exc</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span>
+</span><span data-line="647">    <span class="k">if</span> <span class="n">failure</span> <span class="o">==</span> <span class="s2">&quot;FileNotFoundError&quot;</span><span class="p">:</span>
+</span><span data-line="648">        <span class="k">raise</span> <span class="n">_not_found</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+</span><span data-line="649">    <span class="k">if</span> <span class="n">failure</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="650">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">422</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2"> cannot be accessed (</span><span class="si">{</span><span class="n">failure</span><span class="si">}</span><span class="s2">).&quot;</span><span class="p">)</span>
+</span><span data-line="651">    <span class="n">key</span> <span class="o">=</span> <span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">path</span><span class="p">),</span> <span class="n">stat</span><span class="o">.</span><span class="n">st_mtime_ns</span><span class="p">,</span> <span class="n">stat</span><span class="o">.</span><span class="n">st_size</span><span class="p">)</span>
+</span><span data-line="652">    <span class="k">if</span> <span class="n">key</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">_ANNUAL_CACHE</span><span class="p">:</span>
+</span><span data-line="653">        <span class="n">table</span> <span class="o">=</span> <span class="n">_read_table</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+</span><span data-line="654">        <span class="n">_ANNUAL_CACHE</span><span class="o">.</span><span class="n">clear</span><span class="p">()</span>
+</span><span data-line="655">        <span class="n">_ANNUAL_CACHE</span><span class="p">[</span><span class="n">key</span><span class="p">]</span> <span class="o">=</span> <span class="n">table</span>
+</span><span data-line="656">    <span class="k">return</span> <span class="n">_ANNUAL_CACHE</span><span class="p">[</span><span class="n">key</span><span class="p">]</span>
+</span><span data-line="657">
+</span><span data-line="658">
+</span><span data-line="659"><span class="k">def</span><span class="w"> </span><span class="nf">_annual_series</span><span class="p">(</span><span class="n">df</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]:</span>
+</span><span data-line="660"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return ``(time_h, power_w, widths_s)`` of the annual table as validated arrays.</span>
+</span><span data-line="661">
+</span><span data-line="662"><span class="sd">    Row ``i`` spans ``time_h[i]`` to ``time_h[i+1]``; the last row repeats the</span>
+</span><span data-line="663"><span class="sd">    previous width. ``power_w`` is the ``E_tot [W]`` column.</span>
+</span><span data-line="664">
+</span><span data-line="665"><span class="sd">    Raises</span>
+</span><span data-line="666"><span class="sd">    ------</span>
+</span><span data-line="667"><span class="sd">    ProfileDataError</span>
+</span><span data-line="668"><span class="sd">        (422) if ``time_h`` or ``E_tot [W]`` is missing, either holds a</span>
+</span><span data-line="669"><span class="sd">        non-numeric, boolean, missing or non-finite value, the table has fewer</span>
+</span><span data-line="670"><span class="sd">        than two rows, the times are not strictly increasing, or a row width</span>
+</span><span data-line="671"><span class="sd">        in seconds overflows to infinity.</span>
+</span><span data-line="672"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="673">    <span class="k">for</span> <span class="n">column</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">&quot;time_h&quot;</span><span class="p">,</span> <span class="n">POWER_COLUMN</span><span class="p">):</span>
+</span><span data-line="674">        <span class="k">if</span> <span class="n">column</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">df</span><span class="o">.</span><span class="n">columns</span><span class="p">:</span>
+</span><span data-line="675">            <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">422</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;Annual table has no </span><span class="si">{</span><span class="n">column</span><span class="si">}</span><span class="s2"> column; energy cannot be determined.&quot;</span><span class="p">)</span>
+</span><span data-line="676">    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">df</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+</span><span data-line="677">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">422</span><span class="p">,</span> <span class="s2">&quot;Annual table needs at least two rows.&quot;</span><span class="p">)</span>
+</span><span data-line="678">    <span class="n">time_h</span> <span class="o">=</span> <span class="n">_numeric</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">&quot;time_h&quot;</span><span class="p">],</span> <span class="s2">&quot;Annual table column time_h&quot;</span><span class="p">)</span>
+</span><span data-line="679">    <span class="n">power_w</span> <span class="o">=</span> <span class="n">_numeric</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="n">POWER_COLUMN</span><span class="p">],</span> <span class="sa">f</span><span class="s2">&quot;Annual table column </span><span class="si">{</span><span class="n">POWER_COLUMN</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="680">    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">over</span><span class="o">=</span><span class="s2">&quot;ignore&quot;</span><span class="p">):</span>
+</span><span data-line="681">        <span class="n">steps</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">time_h</span><span class="p">)</span> <span class="o">*</span> <span class="mf">3600.0</span>
+</span><span data-line="682">    <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">steps</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+</span><span data-line="683">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">422</span><span class="p">,</span> <span class="s2">&quot;Annual table time_h must be strictly increasing.&quot;</span><span class="p">)</span>
+</span><span data-line="684">    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">steps</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+</span><span data-line="685">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">422</span><span class="p">,</span> <span class="s2">&quot;Annual table time_h steps are too large: a row width overflows.&quot;</span><span class="p">)</span>
+</span><span data-line="686">    <span class="k">return</span> <span class="n">time_h</span><span class="p">,</span> <span class="n">power_w</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">steps</span><span class="p">,</span> <span class="n">steps</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+</span><span data-line="687">
+</span><span data-line="688">
+</span><span data-line="689"><span class="k">class</span><span class="w"> </span><span class="nc">_AnnualEnergy</span><span class="p">(</span><span class="n">NamedTuple</span><span class="p">):</span>
+</span><span data-line="690"><span class="w">    </span><span class="sd">&quot;&quot;&quot;The validated arrays of an annual table and its derived energy, as :func:`_annual_energy` returns them.&quot;&quot;&quot;</span>
+</span><span data-line="691">
+</span><span data-line="692">    <span class="n">positions</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span>
+</span><span data-line="693">    <span class="n">end_h</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span>
+</span><span data-line="694">    <span class="n">cumulative</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span>
+</span><span data-line="695">    <span class="n">block_mean</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span>
+</span><span data-line="696">
+</span><span data-line="697">
+</span><span data-line="698"><span class="k">def</span><span class="w"> </span><span class="nf">_annual_energy</span><span class="p">(</span><span class="n">df</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">,</span> <span class="n">step</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">ANNUAL_THIN_STEP</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">_AnnualEnergy</span><span class="p">:</span>
+</span><span data-line="699"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Validate an annual table and derive its energy: the one check shared by ``/annual-data`` and ``/cycle-diagram``.</span>
+</span><span data-line="700">
+</span><span data-line="701"><span class="sd">    Runs :func:`_annual_series`, then integrates on the original row grid:</span>
+</span><span data-line="702"><span class="sd">    ``end_h`` (end time of each kept row), ``cumulative`` (running energy in</span>
+</span><span data-line="703"><span class="sd">    kWh at the end of every row) and ``block_mean`` (energy over duration of</span>
+</span><span data-line="704"><span class="sd">    the ``step`` rows starting at each kept row); ``positions`` are the kept</span>
+</span><span data-line="705"><span class="sd">    row positions ``0, step, 2*step, ...``. Pure.</span>
+</span><span data-line="706">
+</span><span data-line="707"><span class="sd">    Raises</span>
+</span><span data-line="708"><span class="sd">    ------</span>
+</span><span data-line="709"><span class="sd">    ProfileDataError</span>
+</span><span data-line="710"><span class="sd">        See ``_annual_series``; also (422) when a derived value (end time,</span>
+</span><span data-line="711"><span class="sd">        cumulative energy, block mean) overflows to infinity, for example two</span>
+</span><span data-line="712"><span class="sd">        rows of 1e307 W one hour apart, whose energy in joules exceeds the</span>
+</span><span data-line="713"><span class="sd">        float range.</span>
+</span><span data-line="714"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="715">    <span class="n">time_h</span><span class="p">,</span> <span class="n">power</span><span class="p">,</span> <span class="n">widths</span> <span class="o">=</span> <span class="n">_annual_series</span><span class="p">(</span><span class="n">df</span><span class="p">)</span>
+</span><span data-line="716">    <span class="n">positions</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">df</span><span class="p">),</span> <span class="n">step</span><span class="p">)</span>
+</span><span data-line="717">    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">over</span><span class="o">=</span><span class="s2">&quot;ignore&quot;</span><span class="p">,</span> <span class="n">invalid</span><span class="o">=</span><span class="s2">&quot;ignore&quot;</span><span class="p">):</span>
+</span><span data-line="718">        <span class="n">end_h</span> <span class="o">=</span> <span class="n">time_h</span><span class="p">[</span><span class="n">positions</span><span class="p">]</span> <span class="o">+</span> <span class="n">widths</span><span class="p">[</span><span class="n">positions</span><span class="p">]</span> <span class="o">/</span> <span class="mf">3600.0</span>
+</span><span data-line="719">        <span class="n">cumulative</span> <span class="o">=</span> <span class="n">_cumulative_kwh</span><span class="p">(</span><span class="n">power</span><span class="p">,</span> <span class="n">widths</span><span class="p">)</span>
+</span><span data-line="720">        <span class="n">block_mean</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">add</span><span class="o">.</span><span class="n">reduceat</span><span class="p">(</span><span class="n">power</span> <span class="o">*</span> <span class="n">widths</span><span class="p">,</span> <span class="n">positions</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">add</span><span class="o">.</span><span class="n">reduceat</span><span class="p">(</span><span class="n">widths</span><span class="p">,</span> <span class="n">positions</span><span class="p">)</span>
+</span><span data-line="721">    <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">end_h</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">cumulative</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">block_mean</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()):</span>
+</span><span data-line="722">        <span class="k">raise</span> <span class="n">ProfileDataError</span><span class="p">(</span><span class="mi">422</span><span class="p">,</span> <span class="s2">&quot;Annual table values are too large: the derived energy is not finite.&quot;</span><span class="p">)</span>
+</span><span data-line="723">    <span class="k">return</span> <span class="n">_AnnualEnergy</span><span class="p">(</span><span class="n">positions</span><span class="p">,</span> <span class="n">end_h</span><span class="p">,</span> <span class="n">cumulative</span><span class="p">,</span> <span class="n">block_mean</span><span class="p">)</span>
+</span><span data-line="724">
+</span><span data-line="725">
+<div class="viewcode-block" id="summarize_annual">
+<a class="viewcode-back" href="../../../../api/generated/enex_analysis.api.routers.html#enex_analysis.api.routers.ashpb_router.summarize_annual">[docs]</a>
+</span><span data-line="726"><span class="k">def</span><span class="w"> </span><span class="nf">summarize_annual</span><span class="p">(</span><span class="n">df</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">,</span> <span class="n">step</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">ANNUAL_THIN_STEP</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+</span><span data-line="727"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Thin an annual table for plotting without changing its energy.</span>
+</span><span data-line="728">
+</span><span data-line="729"><span class="sd">    Energy is integrated on the original row grid first; thinning only selects</span>
+</span><span data-line="730"><span class="sd">    rows afterwards. Each kept row carries the cumulative energy at the end of</span>
+</span><span data-line="731"><span class="sd">    its own interval (``time_end_h``), taken from the full-resolution sum.</span>
+</span><span data-line="732">
+</span><span data-line="733"><span class="sd">    Parameters</span>
+</span><span data-line="734"><span class="sd">    ----------</span>
+</span><span data-line="735"><span class="sd">    df:</span>
+</span><span data-line="736"><span class="sd">        Annual results with ``time_h`` [h] and ``E_tot [W]`` (both required).</span>
+</span><span data-line="737"><span class="sd">        Rows are used by position; the index labels are ignored.</span>
+</span><span data-line="738"><span class="sd">    step:</span>
+</span><span data-line="739"><span class="sd">        Keep every ``step``-th row, starting with row 0.</span>
+</span><span data-line="740">
+</span><span data-line="741"><span class="sd">    Returns</span>
+</span><span data-line="742"><span class="sd">    -------</span>
+</span><span data-line="743"><span class="sd">    dict</span>
+</span><span data-line="744"><span class="sd">        ``results``: list of records with ``original_idx`` (row position in the</span>
+</span><span data-line="745"><span class="sd">        table), ``time_end_h``, ``cumulative_energy [kWh]`` and</span>
+</span><span data-line="746"><span class="sd">        ``E_tot_block_mean [W]`` (time-weighted mean power of the ``step`` rows</span>
+</span><span data-line="747"><span class="sd">        starting at that row, i.e. their energy divided by their duration,</span>
+</span><span data-line="748"><span class="sd">        which keeps short pulses visible); ``total_energy_kWh``: exact total</span>
+</span><span data-line="749"><span class="sd">        over all rows. Missing or non-finite values in the other columns are</span>
+</span><span data-line="750"><span class="sd">        reported as ``null``.</span>
+</span><span data-line="751">
+</span><span data-line="752"><span class="sd">    Raises</span>
+</span><span data-line="753"><span class="sd">    ------</span>
+</span><span data-line="754"><span class="sd">    ProfileDataError</span>
+</span><span data-line="755"><span class="sd">        See :func:`_annual_energy`: the table checks of ``_annual_series``,</span>
+</span><span data-line="756"><span class="sd">        and (422) a derived value (end time, cumulative energy, block mean)</span>
+</span><span data-line="757"><span class="sd">        that overflows to infinity.</span>
+</span><span data-line="758"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="759">    <span class="n">energy</span> <span class="o">=</span> <span class="n">_annual_energy</span><span class="p">(</span><span class="n">df</span><span class="p">,</span> <span class="n">step</span><span class="p">)</span>
+</span><span data-line="760">    <span class="n">positions</span> <span class="o">=</span> <span class="n">energy</span><span class="o">.</span><span class="n">positions</span>
+</span><span data-line="761">    <span class="n">cols_to_keep</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;time_h&quot;</span><span class="p">,</span> <span class="s2">&quot;T_tank_w [°C]&quot;</span><span class="p">,</span> <span class="n">POWER_COLUMN</span><span class="p">,</span> <span class="s2">&quot;E_cmp [W]&quot;</span><span class="p">,</span> <span class="s2">&quot;cop_sys [-]&quot;</span><span class="p">,</span> <span class="s2">&quot;hp_is_on&quot;</span><span class="p">]</span>
+</span><span data-line="762">    <span class="n">kept</span> <span class="o">=</span> <span class="p">[</span><span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">cols_to_keep</span> <span class="k">if</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">df</span><span class="o">.</span><span class="n">columns</span><span class="p">]</span>
+</span><span data-line="763">    <span class="n">out</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="n">kept</span><span class="p">]</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">positions</span><span class="p">]</span><span class="o">.</span><span class="n">reset_index</span><span class="p">(</span><span class="n">drop</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</span><span data-line="764">    <span class="n">out</span><span class="p">[</span><span class="s2">&quot;original_idx&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">positions</span>
+</span><span data-line="765">    <span class="n">out</span><span class="p">[</span><span class="s2">&quot;time_end_h&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">energy</span><span class="o">.</span><span class="n">end_h</span>
+</span><span data-line="766">    <span class="n">out</span><span class="p">[</span><span class="s2">&quot;cumulative_energy [kWh]&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">energy</span><span class="o">.</span><span class="n">cumulative</span><span class="p">[</span><span class="n">positions</span><span class="p">]</span>
+</span><span data-line="767">    <span class="n">out</span><span class="p">[</span><span class="s2">&quot;E_tot_block_mean [W]&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">energy</span><span class="o">.</span><span class="n">block_mean</span>
+</span><span data-line="768">
+</span><span data-line="769">    <span class="n">out</span> <span class="o">=</span> <span class="n">out</span><span class="o">.</span><span class="n">replace</span><span class="p">({</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">:</span> <span class="kc">None</span><span class="p">})</span>
+</span><span data-line="770">    <span class="k">return</span> <span class="p">{</span><span class="s2">&quot;results&quot;</span><span class="p">:</span> <span class="n">out</span><span class="o">.</span><span class="n">to_dict</span><span class="p">(</span><span class="n">orient</span><span class="o">=</span><span class="s2">&quot;records&quot;</span><span class="p">),</span> <span class="s2">&quot;total_energy_kWh&quot;</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">energy</span><span class="o">.</span><span class="n">cumulative</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])}</span></div>
+
+</span><span data-line="771">
+</span><span data-line="772">
+<div class="viewcode-block" id="get_annual_data">
+<a class="viewcode-back" href="../../../../api/generated/enex_analysis.api.routers.html#enex_analysis.api.routers.ashpb_router.get_annual_data">[docs]</a>
+</span><span data-line="773"><span class="nd">@router</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;/annual-data&quot;</span><span class="p">,</span> <span class="n">operation_id</span><span class="o">=</span><span class="s2">&quot;get_annual_data&quot;</span><span class="p">)</span>
+</span><span data-line="774"><span class="k">def</span><span class="w"> </span><span class="nf">get_annual_data</span><span class="p">():</span>
+</span><span data-line="775"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the thinned annual table with exact, phase-independent energy.</span>
+</span><span data-line="776">
+</span><span data-line="777"><span class="sd">    See ``summarize_annual``. Raises ``HTTPException`` with the status of a</span>
+</span><span data-line="778"><span class="sd">    ``ProfileDataError`` when the file is unconfigured, absent or unusable.</span>
+</span><span data-line="779"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="780">    <span class="k">try</span><span class="p">:</span>
+</span><span data-line="781">        <span class="k">return</span> <span class="n">summarize_annual</span><span class="p">(</span><span class="n">_load_annual_df</span><span class="p">())</span>
+</span><span data-line="782">    <span class="k">except</span> <span class="n">ProfileDataError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+</span><span data-line="783">        <span class="k">raise</span> <span class="n">HTTPException</span><span class="p">(</span><span class="n">status_code</span><span class="o">=</span><span class="n">exc</span><span class="o">.</span><span class="n">status_code</span><span class="p">,</span> <span class="n">detail</span><span class="o">=</span><span class="n">exc</span><span class="o">.</span><span class="n">detail</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">exc</span></div>
+
+</span><span data-line="784">
+</span><span data-line="785">
+<div class="viewcode-block" id="CycleDiagramRequest">
+<a class="viewcode-back" href="../../../../api/generated/enex_analysis.api.routers.html#enex_analysis.api.routers.ashpb_router.CycleDiagramRequest">[docs]</a>
+</span><span data-line="786"><span class="k">class</span><span class="w"> </span><span class="nc">CycleDiagramRequest</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
+</span><span data-line="787"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Request body of ``/cycle-diagram``: row index in the annual table.&quot;&quot;&quot;</span>
+</span><span data-line="788">
+</span><span data-line="789">    <span class="n">index</span><span class="p">:</span> <span class="nb">int</span></div>
+
+</span><span data-line="790">
+</span><span data-line="791">
+<div class="viewcode-block" id="generate_cycle_diagram">
+<a class="viewcode-back" href="../../../../api/generated/enex_analysis.api.routers.html#enex_analysis.api.routers.ashpb_router.generate_cycle_diagram">[docs]</a>
+</span><span data-line="792"><span class="nd">@router</span><span class="o">.</span><span class="n">post</span><span class="p">(</span><span class="s2">&quot;/cycle-diagram&quot;</span><span class="p">,</span> <span class="n">operation_id</span><span class="o">=</span><span class="s2">&quot;generate_cycle_diagram&quot;</span><span class="p">)</span>
+</span><span data-line="793"><span class="k">def</span><span class="w"> </span><span class="nf">generate_cycle_diagram</span><span class="p">(</span><span class="n">req</span><span class="p">:</span> <span class="n">CycleDiagramRequest</span><span class="p">):</span>
+</span><span data-line="794"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Render the P–h and T–h diagrams of one annual-table row as SVG.</span>
+</span><span data-line="795">
+</span><span data-line="796"><span class="sd">    The table must pass the same checks as ``/annual-data``, through the one</span>
+</span><span data-line="797"><span class="sd">    shared function :func:`_annual_energy` (the table checks and the</span>
+</span><span data-line="798"><span class="sd">    derived-energy overflow check). The row&#39;s refrigerant states (enthalpies,</span>
+</span><span data-line="799"><span class="sd">    temperatures, pressures) are drawn with the T-h and P-h functions of the</span>
+</span><span data-line="800"><span class="sd">    pinned TMHP package; states the row lacks are not drawn.</span>
+</span><span data-line="801">
+</span><span data-line="802"><span class="sd">    Raises ``HTTPException``: 503/404/422 for an unconfigured, absent or</span>
+</span><span data-line="803"><span class="sd">    unusable annual file (the same status and message as ``/annual-data``),</span>
+</span><span data-line="804"><span class="sd">    400 for an index outside the table, 500 if plotting fails.</span>
+</span><span data-line="805"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="806">    <span class="k">try</span><span class="p">:</span>
+</span><span data-line="807">        <span class="n">annual</span> <span class="o">=</span> <span class="n">_load_annual_df</span><span class="p">()</span>
+</span><span data-line="808">        <span class="n">_annual_energy</span><span class="p">(</span><span class="n">annual</span><span class="p">)</span>
+</span><span data-line="809">    <span class="k">except</span> <span class="n">ProfileDataError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+</span><span data-line="810">        <span class="k">raise</span> <span class="n">HTTPException</span><span class="p">(</span><span class="n">status_code</span><span class="o">=</span><span class="n">exc</span><span class="o">.</span><span class="n">status_code</span><span class="p">,</span> <span class="n">detail</span><span class="o">=</span><span class="n">exc</span><span class="o">.</span><span class="n">detail</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">exc</span>
+</span><span data-line="811">
+</span><span data-line="812">    <span class="k">if</span> <span class="n">req</span><span class="o">.</span><span class="n">index</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">req</span><span class="o">.</span><span class="n">index</span> <span class="o">&gt;=</span> <span class="nb">len</span><span class="p">(</span><span class="n">annual</span><span class="p">):</span>
+</span><span data-line="813">        <span class="k">raise</span> <span class="n">HTTPException</span><span class="p">(</span><span class="n">status_code</span><span class="o">=</span><span class="mi">400</span><span class="p">,</span> <span class="n">detail</span><span class="o">=</span><span class="sa">f</span><span class="s2">&quot;Index out of bounds (table has </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">annual</span><span class="p">)</span><span class="si">}</span><span class="s2"> rows)&quot;</span><span class="p">)</span>
+</span><span data-line="814">
+</span><span data-line="815">    <span class="n">row</span> <span class="o">=</span> <span class="n">annual</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">req</span><span class="o">.</span><span class="n">index</span><span class="p">]</span>
+</span><span data-line="816">    <span class="n">result_dict</span> <span class="o">=</span> <span class="n">row</span><span class="o">.</span><span class="n">to_dict</span><span class="p">()</span>
+</span><span data-line="817">
+</span><span data-line="818">    <span class="n">refrigerant</span> <span class="o">=</span> <span class="s2">&quot;R134a&quot;</span>  <span class="c1"># Model default</span>
+</span><span data-line="819">
+</span><span data-line="820">    <span class="n">dm</span><span class="o">.</span><span class="n">style</span><span class="o">.</span><span class="n">use</span><span class="p">(</span><span class="s2">&quot;scientific&quot;</span><span class="p">)</span>
+</span><span data-line="821">    <span class="n">plt</span><span class="o">.</span><span class="n">rcParams</span><span class="p">[</span><span class="s2">&quot;lines.linewidth&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.5</span>
+</span><span data-line="822">
+</span><span data-line="823">    <span class="n">FIG_W</span> <span class="o">=</span> <span class="mf">16.0</span> <span class="o">/</span> <span class="mf">2.54</span>  <span class="c1"># 16 cm</span>
+</span><span data-line="824">    <span class="n">FIG_H</span> <span class="o">=</span> <span class="mf">6.0</span> <span class="o">/</span> <span class="mf">2.54</span>  <span class="c1"># 6 cm</span>
+</span><span data-line="825">    <span class="n">fig</span><span class="p">,</span> <span class="n">axes</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="n">FIG_W</span><span class="p">,</span> <span class="n">FIG_H</span><span class="p">))</span>
+</span><span data-line="826">    <span class="n">fig</span><span class="o">.</span><span class="n">subplots_adjust</span><span class="p">(</span><span class="n">wspace</span><span class="o">=</span><span class="mf">0.3</span><span class="p">)</span>
+</span><span data-line="827">
+</span><span data-line="828">    <span class="k">try</span><span class="p">:</span>
+</span><span data-line="829">        <span class="n">plot_ph_diagram</span><span class="p">(</span><span class="n">axes</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">result_dict</span><span class="p">,</span> <span class="n">refrigerant</span><span class="p">)</span>
+</span><span data-line="830">        <span class="n">plot_th_diagram</span><span class="p">(</span><span class="n">axes</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">result_dict</span><span class="p">,</span> <span class="n">refrigerant</span><span class="p">)</span>
+</span><span data-line="831">        <span class="n">dm</span><span class="o">.</span><span class="n">simple_layout</span><span class="p">(</span><span class="n">fig</span><span class="p">)</span>
+</span><span data-line="832">
+</span><span data-line="833">        <span class="n">buf</span> <span class="o">=</span> <span class="n">io</span><span class="o">.</span><span class="n">BytesIO</span><span class="p">()</span>
+</span><span data-line="834">        <span class="n">fig</span><span class="o">.</span><span class="n">savefig</span><span class="p">(</span><span class="n">buf</span><span class="p">,</span> <span class="nb">format</span><span class="o">=</span><span class="s2">&quot;svg&quot;</span><span class="p">,</span> <span class="n">bbox_inches</span><span class="o">=</span><span class="s2">&quot;tight&quot;</span><span class="p">)</span>
+</span><span data-line="835">        <span class="n">plt</span><span class="o">.</span><span class="n">close</span><span class="p">(</span><span class="n">fig</span><span class="p">)</span>
+</span><span data-line="836">        <span class="n">buf</span><span class="o">.</span><span class="n">seek</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+</span><span data-line="837">        <span class="n">svg_str</span> <span class="o">=</span> <span class="n">buf</span><span class="o">.</span><span class="n">read</span><span class="p">()</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="s2">&quot;utf-8&quot;</span><span class="p">)</span>
+</span><span data-line="838">
+</span><span data-line="839">        <span class="k">return</span> <span class="p">{</span><span class="s2">&quot;svg&quot;</span><span class="p">:</span> <span class="n">svg_str</span><span class="p">}</span>
+</span><span data-line="840">    <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+</span><span data-line="841">        <span class="n">plt</span><span class="o">.</span><span class="n">close</span><span class="p">(</span><span class="n">fig</span><span class="p">)</span>
+</span><span data-line="842">        <span class="k">raise</span> <span class="n">HTTPException</span><span class="p">(</span><span class="n">status_code</span><span class="o">=</span><span class="mi">500</span><span class="p">,</span> <span class="n">detail</span><span class="o">=</span><span class="sa">f</span><span class="s2">&quot;Failed to generate diagram: </span><span class="si">{</span><span class="n">e</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">e</span></div>
+
+</span></pre></div>
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+<a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+  <iconify-icon icon="simple-icons:github"></iconify-icon>
+</a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../../../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../../../../_static/sphinx_highlight.js?v=dc90522c"></script>
+      <script src="../../../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../../../_static/copybutton.js?v=f281be69"></script>
+      <script src="../../../../_static/design-tabs.js?v=f930bc37"></script>
+      <script src="../../../../_static/shibuya.js?v=cac61aee"></script></body>
+</html>

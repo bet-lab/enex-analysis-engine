@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.external_api.kma_loader - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../../genindex.html" /><link rel="search" title="Search" href="../../../search.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/external_api/kma_loader.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/shibuya.css?v=44020203" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/external_api/kma_loader.html"/>
+  <meta property="og:title" content="enex_analysis.external_api.kma_loader"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../../theory/index.html">Theory</a></li><li class="link"><a href="../../../api/index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../../api/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../api/core.html">Core &amp; Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../api/engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../api/subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../api/advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../api/generated/enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Module code</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../external_api.html"><span itemprop="name">enex_analysis.external_api</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="3" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.external_api.kma_loader</strong>
+        <meta itemprop="position" content="4" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue" role="main">
+          <h1>Source code for enex_analysis.external_api.kma_loader</h1><div class="highlight"><pre>
+<span></span><span data-line="1"><span class="sd">&quot;&quot;&quot;Korea Meteorological Administration (KMA) ASOS hourly weather loader.</span>
+</span><span data-line="2">
+</span><span data-line="3"><span class="sd">The loader returns the measured series with explicit quality columns instead of</span>
+</span><span data-line="4"><span class="sd">a gap-free series: missing readings are counted before anything is filled, only</span>
+</span><span data-line="5"><span class="sd">short interior temperature gaps are interpolated, and every reconstructed or</span>
+</span><span data-line="6"><span class="sd">absent value is flagged.</span>
+</span><span data-line="7"><span class="sd">&quot;&quot;&quot;</span>
+</span><span data-line="8">
+</span><span data-line="9"><span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
+</span><span data-line="10">
+</span><span data-line="11"><span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
+</span><span data-line="12"><span class="kn">import</span><span class="w"> </span><span class="nn">urllib.parse</span>
+</span><span data-line="13"><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+</span><span data-line="14">
+</span><span data-line="15"><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+</span><span data-line="16"><span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+</span><span data-line="17"><span class="kn">import</span><span class="w"> </span><span class="nn">requests</span>  <span class="c1"># noqa: F401  (tests replace requests.get through this module)</span>
+</span><span data-line="18">
+</span><span data-line="19"><span class="kn">from</span><span class="w"> </span><span class="nn">..tmhp</span><span class="w"> </span><span class="kn">import</span> <span class="n">calc_util</span> <span class="k">as</span> <span class="n">cu</span>
+</span><span data-line="20"><span class="kn">from</span><span class="w"> </span><span class="nn">.</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_api_key</span>
+</span><span data-line="21"><span class="kn">from</span><span class="w"> </span><span class="nn">._http</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_result_code</span><span class="p">,</span> <span class="n">fetch_json</span>
+</span><span data-line="22"><span class="kn">from</span><span class="w"> </span><span class="nn">._quality</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="23">    <span class="n">DEFAULT_MAX_GAP_HOURS</span><span class="p">,</span>
+</span><span data-line="24">    <span class="n">cache_token</span><span class="p">,</span>
+</span><span data-line="25">    <span class="n">finite_readings</span><span class="p">,</span>
+</span><span data-line="26">    <span class="n">instant_keys</span><span class="p">,</span>
+</span><span data-line="27">    <span class="n">interpolate_limited</span><span class="p">,</span>
+</span><span data-line="28">    <span class="n">measurement_instants</span><span class="p">,</span>
+</span><span data-line="29">    <span class="n">missing_fraction</span><span class="p">,</span>
+</span><span data-line="30">    <span class="n">normalize_period</span><span class="p">,</span>
+</span><span data-line="31">    <span class="n">read_cached_frame</span><span class="p">,</span>
+</span><span data-line="32">    <span class="n">require_unique_times</span><span class="p">,</span>
+</span><span data-line="33">    <span class="n">require_within_days</span><span class="p">,</span>
+</span><span data-line="34">    <span class="n">to_local_index</span><span class="p">,</span>
+</span><span data-line="35">    <span class="n">warn_if_mostly_missing</span><span class="p">,</span>
+</span><span data-line="36">    <span class="n">write_cache_atomically</span><span class="p">,</span>
+</span><span data-line="37"><span class="p">)</span>
+</span><span data-line="38"><span class="kn">from</span><span class="w"> </span><span class="nn">._response</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="39">    <span class="n">Collected</span><span class="p">,</span>
+</span><span data-line="40">    <span class="n">Page</span><span class="p">,</span>
+</span><span data-line="41">    <span class="n">collect_pages</span><span class="p">,</span>
+</span><span data-line="42">    <span class="n">envelope</span><span class="p">,</span>
+</span><span data-line="43">    <span class="n">member</span><span class="p">,</span>
+</span><span data-line="44">    <span class="n">page_number</span><span class="p">,</span>
+</span><span data-line="45">    <span class="n">refuse_if_stopped_early</span><span class="p">,</span>
+</span><span data-line="46">    <span class="n">rows</span><span class="p">,</span>
+</span><span data-line="47">    <span class="n">total_count</span><span class="p">,</span>
+</span><span data-line="48"><span class="p">)</span>
+</span><span data-line="49">
+</span><span data-line="50"><span class="n">logger</span> <span class="o">=</span> <span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="vm">__name__</span><span class="p">)</span>
+</span><span data-line="51">
+</span><span data-line="52"><span class="n">CACHE_DIR</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;00_data/.api_cache&quot;</span><span class="p">)</span>
+</span><span data-line="53"><span class="c1"># v4: files written by v3 may hold gaps bridged beyond max_gap_hours (pandas 3 indexes in</span>
+</span><span data-line="54"><span class="c1"># us/ms/s were measured as if in ns) and a fixed-offset index; they are never read.</span>
+</span><span data-line="55"><span class="c1"># v5: files written by v4 may hold non-finite readings reported as observed, and frames</span>
+</span><span data-line="56"><span class="c1"># built after a row with a missing or off-grid time was dropped; they are never read.</span>
+</span><span data-line="57"><span class="c1"># v6: files written by v5 may hold a partial answer cached as complete, boolean readings</span>
+</span><span data-line="58"><span class="c1"># counted as values, or (NIER) a row with a blank hour read as midnight; they are never read.</span>
+</span><span data-line="59"><span class="c1"># v7: files written by v6 may hold a repeated page cached as a complete answer, a clock-only</span>
+</span><span data-line="60"><span class="c1"># or date-only time completed with the run date or midnight, or rows outside the requested</span>
+</span><span data-line="61"><span class="c1"># days; they are never read.</span>
+</span><span data-line="62"><span class="c1"># v8: files written by v7 may hold an answer whose repeated times were collapsed keeping the</span>
+</span><span data-line="63"><span class="c1"># first row (a page served again in another order or number spelling, cached as complete),</span>
+</span><span data-line="64"><span class="c1"># an irradiance of inf from an overflowing unit conversion, an inf filled between extreme</span>
+</span><span data-line="65"><span class="c1"># temperatures, or only the first rows of an interrupted write; they are never read.</span>
+</span><span data-line="66"><span class="c1"># v9: files written by v8 may have lost a local on-the-hour reading where Seoul&#39;s offset changed</span>
+</span><span data-line="67"><span class="c1"># by 30 minutes (1912-01-01, 1954-03-21, 1961-08-10: off the hourly grid of the first row, dropped</span>
+</span><span data-line="68"><span class="c1"># by the reindex), hold a time wrapped from 2262 to 1677 by pandas 2&#39;s UTC conversion, or a fill whose</span>
+</span><span data-line="69"><span class="c1"># small weight at the far end of a long gap was lost to ``1 - w``; they are never read.</span>
+</span><span data-line="70"><span class="c1"># v10: files written by v9 may hold times before 1908-04-01 00:02:08 (Seoul&#39;s local mean time),</span>
+</span><span data-line="71"><span class="c1"># placed at an instant that depends on the time-zone database of the pandas that wrote them</span>
+</span><span data-line="72"><span class="c1"># (+08:28 or +08:27:52), so another pandas reads them back seconds or a day apart; they are never read.</span>
+</span><span data-line="73"><span class="n">CACHE_VERSION</span> <span class="o">=</span> <span class="s2">&quot;v10&quot;</span>
+</span><span data-line="74"><span class="c1"># The field every KMA row carries its measurement time in.</span>
+</span><span data-line="75"><span class="n">TIME_FIELD</span> <span class="o">=</span> <span class="s2">&quot;tm&quot;</span>
+</span><span data-line="76"><span class="n">_HOUR_NS</span> <span class="o">=</span> <span class="mi">3_600_000_000_000</span>
+</span><span data-line="77"><span class="c1"># MJ/m² accumulated over one hour to mean W/m²: one factor, applied once, so a large finite</span>
+</span><span data-line="78"><span class="c1"># reading is not pushed through an intermediate in J/m² that overflows.</span>
+</span><span data-line="79"><span class="n">MJ_PER_HOUR_TO_W</span> <span class="o">=</span> <span class="n">cu</span><span class="o">.</span><span class="n">MJ2J</span> <span class="o">*</span> <span class="n">cu</span><span class="o">.</span><span class="n">s2h</span>
+</span><span data-line="80"><span class="n">PAGE_SIZE</span> <span class="o">=</span> <span class="mi">999</span>
+</span><span data-line="81"><span class="n">REQUEST_TIMEOUT_S</span> <span class="o">=</span> <span class="mi">30</span>
+</span><span data-line="82"><span class="n">URL</span> <span class="o">=</span> <span class="s2">&quot;https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList&quot;</span>
+</span><span data-line="83"><span class="n">TIMEZONE</span> <span class="o">=</span> <span class="s2">&quot;Asia/Seoul&quot;</span>
+</span><span data-line="84"><span class="n">_FLAG_COLUMNS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;T0_missing&quot;</span><span class="p">,</span> <span class="s2">&quot;T0_filled&quot;</span><span class="p">,</span> <span class="s2">&quot;ghi_missing&quot;</span><span class="p">,</span> <span class="s2">&quot;ghi_night_assumed&quot;</span><span class="p">)</span>
+</span><span data-line="85">
+</span><span data-line="86">
+<div class="viewcode-block" id="get_kma_api_key">
+<a class="viewcode-back" href="../../../api/generated/enex_analysis.external_api.html#enex_analysis.external_api.kma_loader.get_kma_api_key">[docs]</a>
+</span><span data-line="87"><span class="k">def</span><span class="w"> </span><span class="nf">get_kma_api_key</span><span class="p">(</span><span class="n">api_key</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+</span><span data-line="88"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the KMA service key from ``api_key`` or ``KMA_API_KEY``.</span>
+</span><span data-line="89">
+</span><span data-line="90"><span class="sd">    Raises ``MissingApiKeyError`` (a ``RuntimeError``) when neither is set.</span>
+</span><span data-line="91"><span class="sd">    No key is built into the package.</span>
+</span><span data-line="92"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="93">    <span class="k">return</span> <span class="n">resolve_api_key</span><span class="p">(</span><span class="n">api_key</span><span class="p">,</span> <span class="s2">&quot;KMA_API_KEY&quot;</span><span class="p">,</span> <span class="s2">&quot;KMA&quot;</span><span class="p">)</span></div>
+
+</span><span data-line="94">
+</span><span data-line="95">
+</span><span data-line="96"><span class="k">def</span><span class="w"> </span><span class="nf">_fetch_kma_items</span><span class="p">(</span><span class="n">start_date</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">end_date</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">stn_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">api_key</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Collected</span><span class="p">:</span>
+</span><span data-line="97"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Download every page of hourly ASOS rows for the period.</span>
+</span><span data-line="98">
+</span><span data-line="99"><span class="sd">    Preconditions: ``api_key`` is a non-empty service key.</span>
+</span><span data-line="100"><span class="sd">    Result: the raw row dictionaries in the order served, and whether paging</span>
+</span><span data-line="101"><span class="sd">    stopped early at a repeated or unreadable time (:class:`~._response.Collected`).</span>
+</span><span data-line="102"><span class="sd">    Effects: one HTTP GET per page, each with ``REQUEST_TIMEOUT_S``.</span>
+</span><span data-line="103"><span class="sd">    Failures: ``ServiceConnectionError`` (a ``ConnectionError``) on a transport</span>
+</span><span data-line="104"><span class="sd">    failure or a non-200 status; ``ServiceResponseError`` (a ``ValueError``) on</span>
+</span><span data-line="105"><span class="sd">    an undecodable body, a service error code, a body of an unexpected shape,</span>
+</span><span data-line="106"><span class="sd">    a total count or page number that is not a whole number in range, a page</span>
+</span><span data-line="107"><span class="sd">    that reports another page number than requested, or a number of rows</span>
+</span><span data-line="108"><span class="sd">    different from the announced total (a partial answer); ``ValueError`` on</span>
+</span><span data-line="109"><span class="sd">    an answer that announces and holds no rows. Paging stops at the first</span>
+</span><span data-line="110"><span class="sd">    page that repeats a measurement time already received or earlier on the</span>
+</span><span data-line="111"><span class="sd">    same page, the times read as :func:`build_kma_frame` reads them (so</span>
+</span><span data-line="112"><span class="sd">    ``2024-01-01T00:00+09:00`` and ``2023-12-31T15:00:00Z`` are one time);</span>
+</span><span data-line="113"><span class="sd">    a page served again costs one request, and the rows are then returned</span>
+</span><span data-line="114"><span class="sd">    for the frame builder to refuse. Paging also stops at the first page</span>
+</span><span data-line="115"><span class="sd">    holding a time that cannot be read, which the frame builder refuses too.</span>
+</span><span data-line="116"><span class="sd">    No message or exception chain contains the key: the request URL is never</span>
+</span><span data-line="117"><span class="sd">    shown, and a service error is reported by its result code with a message</span>
+</span><span data-line="118"><span class="sd">    written in this package, never with text from the response.</span>
+</span><span data-line="119"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="120">    <span class="n">start_day</span><span class="p">,</span> <span class="n">end_day</span> <span class="o">=</span> <span class="n">normalize_period</span><span class="p">(</span><span class="n">start_date</span><span class="p">,</span> <span class="n">end_date</span><span class="p">)</span>
+</span><span data-line="121">    <span class="n">start_dt</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">(</span><span class="n">start_day</span><span class="p">)</span><span class="o">.</span><span class="n">strftime</span><span class="p">(</span><span class="s2">&quot;%Y%m</span><span class="si">%d</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="122">    <span class="n">end_dt</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">(</span><span class="n">end_day</span><span class="p">)</span><span class="o">.</span><span class="n">strftime</span><span class="p">(</span><span class="s2">&quot;%Y%m</span><span class="si">%d</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span data-line="123">    <span class="c1"># requests encodes parameters itself, so pass the key in decoded form.</span>
+</span><span data-line="124">    <span class="n">service_key</span> <span class="o">=</span> <span class="n">urllib</span><span class="o">.</span><span class="n">parse</span><span class="o">.</span><span class="n">unquote</span><span class="p">(</span><span class="n">api_key</span><span class="p">)</span>
+</span><span data-line="125">
+</span><span data-line="126">    <span class="n">secrets</span> <span class="o">=</span> <span class="p">(</span><span class="n">api_key</span><span class="p">,</span> <span class="n">service_key</span><span class="p">)</span>
+</span><span data-line="127">
+</span><span data-line="128">    <span class="k">def</span><span class="w"> </span><span class="nf">fetch_page</span><span class="p">(</span><span class="n">page_no</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Page</span><span class="p">:</span>
+</span><span data-line="129">        <span class="n">params</span> <span class="o">=</span> <span class="p">{</span>
+</span><span data-line="130">            <span class="s2">&quot;serviceKey&quot;</span><span class="p">:</span> <span class="n">service_key</span><span class="p">,</span>
+</span><span data-line="131">            <span class="s2">&quot;pageNo&quot;</span><span class="p">:</span> <span class="n">page_no</span><span class="p">,</span>
+</span><span data-line="132">            <span class="s2">&quot;numOfRows&quot;</span><span class="p">:</span> <span class="n">PAGE_SIZE</span><span class="p">,</span>
+</span><span data-line="133">            <span class="s2">&quot;dataType&quot;</span><span class="p">:</span> <span class="s2">&quot;JSON&quot;</span><span class="p">,</span>
+</span><span data-line="134">            <span class="s2">&quot;dataCd&quot;</span><span class="p">:</span> <span class="s2">&quot;ASOS&quot;</span><span class="p">,</span>
+</span><span data-line="135">            <span class="s2">&quot;dateCd&quot;</span><span class="p">:</span> <span class="s2">&quot;HR&quot;</span><span class="p">,</span>
+</span><span data-line="136">            <span class="s2">&quot;stnIds&quot;</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">stn_id</span><span class="p">),</span>
+</span><span data-line="137">            <span class="s2">&quot;endDt&quot;</span><span class="p">:</span> <span class="n">end_dt</span><span class="p">,</span>
+</span><span data-line="138">            <span class="s2">&quot;endHh&quot;</span><span class="p">:</span> <span class="s2">&quot;23&quot;</span><span class="p">,</span>
+</span><span data-line="139">            <span class="s2">&quot;startHh&quot;</span><span class="p">:</span> <span class="s2">&quot;00&quot;</span><span class="p">,</span>
+</span><span data-line="140">            <span class="s2">&quot;startDt&quot;</span><span class="p">:</span> <span class="n">start_dt</span><span class="p">,</span>
+</span><span data-line="141">        <span class="p">}</span>
+</span><span data-line="142">        <span class="n">data</span> <span class="o">=</span> <span class="n">envelope</span><span class="p">(</span><span class="s2">&quot;KMA&quot;</span><span class="p">,</span> <span class="n">fetch_json</span><span class="p">(</span><span class="s2">&quot;KMA&quot;</span><span class="p">,</span> <span class="n">URL</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">secrets</span><span class="p">,</span> <span class="n">REQUEST_TIMEOUT_S</span><span class="p">))</span>
+</span><span data-line="143">        <span class="n">response</span> <span class="o">=</span> <span class="n">member</span><span class="p">(</span><span class="s2">&quot;KMA&quot;</span><span class="p">,</span> <span class="n">data</span><span class="p">,</span> <span class="s2">&quot;response&quot;</span><span class="p">)</span>
+</span><span data-line="144">        <span class="n">header</span> <span class="o">=</span> <span class="n">member</span><span class="p">(</span><span class="s2">&quot;KMA&quot;</span><span class="p">,</span> <span class="n">response</span><span class="p">,</span> <span class="s2">&quot;header&quot;</span><span class="p">)</span>
+</span><span data-line="145">        <span class="c1"># Only the result code is read; the service&#39;s message text is never shown.</span>
+</span><span data-line="146">        <span class="n">check_result_code</span><span class="p">(</span><span class="s2">&quot;KMA&quot;</span><span class="p">,</span> <span class="n">header</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;resultCode&quot;</span><span class="p">),</span> <span class="n">secrets</span><span class="p">)</span>
+</span><span data-line="147">        <span class="n">body</span> <span class="o">=</span> <span class="n">member</span><span class="p">(</span><span class="s2">&quot;KMA&quot;</span><span class="p">,</span> <span class="n">response</span><span class="p">,</span> <span class="s2">&quot;body&quot;</span><span class="p">)</span>
+</span><span data-line="148">        <span class="n">items</span> <span class="o">=</span> <span class="n">body</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;items&quot;</span><span class="p">)</span>
+</span><span data-line="149">        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">items</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
+</span><span data-line="150">            <span class="n">items</span> <span class="o">=</span> <span class="n">items</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;item&quot;</span><span class="p">)</span>
+</span><span data-line="151">        <span class="k">return</span> <span class="n">Page</span><span class="p">(</span>
+</span><span data-line="152">            <span class="n">rows</span><span class="p">(</span><span class="s2">&quot;KMA&quot;</span><span class="p">,</span> <span class="n">items</span><span class="p">),</span> <span class="n">total_count</span><span class="p">(</span><span class="s2">&quot;KMA&quot;</span><span class="p">,</span> <span class="n">body</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;totalCount&quot;</span><span class="p">)),</span> <span class="n">page_number</span><span class="p">(</span><span class="s2">&quot;KMA&quot;</span><span class="p">,</span> <span class="n">body</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;pageNo&quot;</span><span class="p">))</span>
+</span><span data-line="153">        <span class="p">)</span>
+</span><span data-line="154">
+</span><span data-line="155">    <span class="n">collected</span> <span class="o">=</span> <span class="n">collect_pages</span><span class="p">(</span>
+</span><span data-line="156">        <span class="s2">&quot;KMA&quot;</span><span class="p">,</span> <span class="n">fetch_page</span><span class="p">,</span> <span class="n">instants</span><span class="o">=</span><span class="k">lambda</span> <span class="n">rows</span><span class="p">:</span> <span class="n">instant_keys</span><span class="p">(</span><span class="n">measurement_instants</span><span class="p">(</span><span class="n">_times</span><span class="p">(</span><span class="n">rows</span><span class="p">),</span> <span class="n">TIMEZONE</span><span class="p">))</span>
+</span><span data-line="157">    <span class="p">)</span>
+</span><span data-line="158">    <span class="k">if</span> <span class="ow">not</span> <span class="n">collected</span><span class="o">.</span><span class="n">items</span><span class="p">:</span>
+</span><span data-line="159">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;No KMA data found for </span><span class="si">{</span><span class="n">start_date</span><span class="si">}</span><span class="s2"> to </span><span class="si">{</span><span class="n">end_date</span><span class="si">}</span><span class="s2">.&quot;</span><span class="p">)</span>
+</span><span data-line="160">    <span class="k">return</span> <span class="n">collected</span>
+</span><span data-line="161">
+</span><span data-line="162">
+</span><span data-line="163"><span class="k">def</span><span class="w"> </span><span class="nf">_times</span><span class="p">(</span><span class="n">items</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">:</span>
+</span><span data-line="164"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return the raw ``tm`` value of each row (``None`` where a row has none), as the time column of an answer.&quot;&quot;&quot;</span>
+</span><span data-line="165">    <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">([</span><span class="n">row</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">TIME_FIELD</span><span class="p">)</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">items</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">object</span><span class="p">)</span>
+</span><span data-line="166">
+</span><span data-line="167">
+</span><span data-line="168"><span class="k">def</span><span class="w"> </span><span class="nf">_assume_night</span><span class="p">(</span><span class="n">index</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">DatetimeIndex</span><span class="p">,</span> <span class="n">latitude</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">longitude</span><span class="p">:</span> <span class="nb">float</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
+</span><span data-line="169"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Return a boolean array, ``True`` where the sun stayed below the horizon all hour.</span>
+</span><span data-line="170">
+</span><span data-line="171"><span class="sd">    KMA labels each hourly irradiance sum with the end of the hour, so the</span>
+</span><span data-line="172"><span class="sd">    hour spans ``t-60 min`` to ``t``. The sun counts as down only when its</span>
+</span><span data-line="173"><span class="sd">    elevation is at or below zero at the start, middle and end of that hour.</span>
+</span><span data-line="174"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="175">    <span class="kn">import</span><span class="w"> </span><span class="nn">pvlib</span>
+</span><span data-line="176">
+</span><span data-line="177">    <span class="n">elevations</span> <span class="o">=</span> <span class="p">[</span>
+</span><span data-line="178">        <span class="n">pvlib</span><span class="o">.</span><span class="n">solarposition</span><span class="o">.</span><span class="n">get_solarposition</span><span class="p">(</span><span class="n">index</span> <span class="o">-</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="n">minutes</span><span class="o">=</span><span class="n">m</span><span class="p">),</span> <span class="n">latitude</span><span class="p">,</span> <span class="n">longitude</span><span class="p">)[</span>
+</span><span data-line="179">            <span class="s2">&quot;elevation&quot;</span>
+</span><span data-line="180">        <span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
+</span><span data-line="181">        <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">60</span><span class="p">,</span> <span class="mi">30</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
+</span><span data-line="182">    <span class="p">]</span>
+</span><span data-line="183">    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">(</span><span class="n">elevations</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mf">0.0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span><span class="p">)</span>
+</span><span data-line="184">
+</span><span data-line="185">
+<div class="viewcode-block" id="build_kma_frame">
+<a class="viewcode-back" href="../../../api/generated/enex_analysis.external_api.html#enex_analysis.external_api.kma_loader.build_kma_frame">[docs]</a>
+</span><span data-line="186"><span class="k">def</span><span class="w"> </span><span class="nf">build_kma_frame</span><span class="p">(</span>
+</span><span data-line="187">    <span class="n">items</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">],</span>
+</span><span data-line="188">    <span class="n">max_gap_hours</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">DEFAULT_MAX_GAP_HOURS</span><span class="p">,</span>
+</span><span data-line="189">    <span class="n">latitude</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="190">    <span class="n">longitude</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="191">    <span class="n">days</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="192"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">:</span>
+</span><span data-line="193"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Turn raw KMA rows into a quality-flagged hourly frame.</span>
+</span><span data-line="194">
+</span><span data-line="195"><span class="sd">    Parameters</span>
+</span><span data-line="196"><span class="sd">    ----------</span>
+</span><span data-line="197"><span class="sd">    items:</span>
+</span><span data-line="198"><span class="sd">        Row dictionaries with ``tm`` (hour label), ``ta`` (°C) and optionally</span>
+</span><span data-line="199"><span class="sd">        ``icsr`` (MJ/m² accumulated over the hour).</span>
+</span><span data-line="200"><span class="sd">    max_gap_hours:</span>
+</span><span data-line="201"><span class="sd">        Largest time between the two observed temperatures that bracket a</span>
+</span><span data-line="202"><span class="sd">        gap that may be interpolated.</span>
+</span><span data-line="203"><span class="sd">    latitude, longitude:</span>
+</span><span data-line="204"><span class="sd">        Station position in degrees. When both are given, a missing</span>
+</span><span data-line="205"><span class="sd">        irradiance in an hour with the sun below the horizon is set to 0 and</span>
+</span><span data-line="206"><span class="sd">        flagged ``ghi_night_assumed``; without them no night is assumed.</span>
+</span><span data-line="207"><span class="sd">    days:</span>
+</span><span data-line="208"><span class="sd">        First and last requested day (ISO ``YYYY-MM-DD``, local). When given,</span>
+</span><span data-line="209"><span class="sd">        every row must lie on one of those local days.</span>
+</span><span data-line="210">
+</span><span data-line="211"><span class="sd">    Returns</span>
+</span><span data-line="212"><span class="sd">    -------</span>
+</span><span data-line="213"><span class="sd">    pandas.DataFrame</span>
+</span><span data-line="214"><span class="sd">        Index: complete hourly ``Asia/Seoul`` grid (``datetime64[ns, Asia/Seoul]``)</span>
+</span><span data-line="215"><span class="sd">        from the first to the last row, so absent hours are visible. Times</span>
+</span><span data-line="216"><span class="sd">        with a UTC offset are converted; times without one are local. Columns: ``T0_K``, ``ghi`` (W/m²,</span>
+</span><span data-line="217"><span class="sd">        NaN when unknown), ``T0_missing`` (no finite numeric raw reading: blank,</span>
+</span><span data-line="218"><span class="sd">        text, ``±inf`` and booleans count as missing), ``T0_filled``</span>
+</span><span data-line="219"><span class="sd">        (interpolated), ``ghi_missing`` (no finite, non-negative numeric raw</span>
+</span><span data-line="220"><span class="sd">        irradiance, or one whose value in W/m² is not a finite number),</span>
+</span><span data-line="221"><span class="sd">        ``ghi_night_assumed``. No value is ``inf``.</span>
+</span><span data-line="222">
+</span><span data-line="223"><span class="sd">    Raises</span>
+</span><span data-line="224"><span class="sd">    ------</span>
+</span><span data-line="225"><span class="sd">    ValueError</span>
+</span><span data-line="226"><span class="sd">        If no row has a ``tm`` field, no temperature was read at all, a time</span>
+</span><span data-line="227"><span class="sd">        is missing, is not a full date and time, lies outside the supported</span>
+</span><span data-line="228"><span class="sd">        window or cannot be placed (the message names the field ``tm``; see</span>
+</span><span data-line="229"><span class="sd">        :func:`~enex_analysis.external_api._quality.to_local_index`), a time</span>
+</span><span data-line="230"><span class="sd">        is not on the hour (it would vanish from the hourly grid; the message</span>
+</span><span data-line="231"><span class="sd">        names the row and the time with its fractional seconds), a time</span>
+</span><span data-line="232"><span class="sd">        on the hour is not a whole number of hours after the earliest time</span>
+</span><span data-line="233"><span class="sd">        (the 30-minute Seoul offset changes of 1912-01-01, 1954-03-21 and</span>
+</span><span data-line="234"><span class="sd">        1961-08-10; it would vanish from the grid too; the message names the</span>
+</span><span data-line="235"><span class="sd">        row and its local time), a time occurs more than once (see</span>
+</span><span data-line="236"><span class="sd">        :func:`~enex_analysis.external_api._quality.require_unique_times`), or,</span>
+</span><span data-line="237"><span class="sd">        with ``days``, a time lies outside the requested days.</span>
+</span><span data-line="238">
+</span><span data-line="239"><span class="sd">    Effects</span>
+</span><span data-line="240"><span class="sd">    -------</span>
+</span><span data-line="241"><span class="sd">    Emits a ``UserWarning`` when more than half of the raw hourly</span>
+</span><span data-line="242"><span class="sd">    temperatures are missing (measured before filling).</span>
+</span><span data-line="243"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="244">    <span class="n">df</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">items</span><span class="p">)</span>
+</span><span data-line="245">    <span class="k">if</span> <span class="n">TIME_FIELD</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">df</span><span class="o">.</span><span class="n">columns</span><span class="p">:</span>
+</span><span data-line="246">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="247">            <span class="sa">f</span><span class="s2">&quot;KMA response: none of the </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">df</span><span class="p">)</span><span class="si">}</span><span class="s2"> rows has a &#39;tm&#39; (measurement time) field; cannot place the readings.&quot;</span>
+</span><span data-line="248">        <span class="p">)</span>
+</span><span data-line="249">    <span class="n">stamps</span> <span class="o">=</span> <span class="n">to_local_index</span><span class="p">(</span><span class="n">_times</span><span class="p">(</span><span class="n">items</span><span class="p">),</span> <span class="n">TIMEZONE</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;KMA field &#39;</span><span class="si">{</span><span class="n">TIME_FIELD</span><span class="si">}</span><span class="s2">&#39;&quot;</span><span class="p">)</span>
+</span><span data-line="250">    <span class="k">if</span> <span class="n">days</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="251">        <span class="n">require_within_days</span><span class="p">(</span><span class="n">stamps</span><span class="p">,</span> <span class="n">days</span><span class="p">,</span> <span class="n">TIMEZONE</span><span class="p">,</span> <span class="s2">&quot;KMA&quot;</span><span class="p">)</span>
+</span><span data-line="252">    <span class="n">off_grid</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span>
+</span><span data-line="253">        <span class="p">(</span><span class="n">stamps</span><span class="o">.</span><span class="n">minute</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">)</span> <span class="o">|</span> <span class="p">(</span><span class="n">stamps</span><span class="o">.</span><span class="n">second</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">)</span> <span class="o">|</span> <span class="p">(</span><span class="n">stamps</span><span class="o">.</span><span class="n">microsecond</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">)</span> <span class="o">|</span> <span class="p">(</span><span class="n">stamps</span><span class="o">.</span><span class="n">nanosecond</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">)</span>
+</span><span data-line="254">    <span class="p">)</span>
+</span><span data-line="255">    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">off_grid</span><span class="p">):</span>
+</span><span data-line="256">        <span class="c1"># isoformat keeps every fraction digit, down to the nanosecond: 01:00:00.500 is not shown as 01:00:00.</span>
+</span><span data-line="257">        <span class="n">shown</span> <span class="o">=</span> <span class="s2">&quot;, &quot;</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;row </span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2"> (</span><span class="si">{</span><span class="n">stamps</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">isoformat</span><span class="p">()</span><span class="si">}</span><span class="s2">)&quot;</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">off_grid</span><span class="p">[:</span><span class="mi">5</span><span class="p">])</span>
+</span><span data-line="258">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="259">            <span class="sa">f</span><span class="s2">&quot;KMA hourly times are not on the hour at </span><span class="si">{</span><span class="n">shown</span><span class="si">}</span><span class="s2">&quot;</span>
+</span><span data-line="260">            <span class="o">+</span> <span class="p">(</span><span class="sa">f</span><span class="s2">&quot; and </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">off_grid</span><span class="p">)</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">5</span><span class="si">}</span><span class="s2"> more&quot;</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">off_grid</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">5</span> <span class="k">else</span> <span class="s2">&quot;&quot;</span><span class="p">)</span>
+</span><span data-line="261">            <span class="o">+</span> <span class="s2">&quot; (0-based positions in the response); the hourly grid would drop them.&quot;</span>
+</span><span data-line="262">        <span class="p">)</span>
+</span><span data-line="263">    <span class="n">require_unique_times</span><span class="p">(</span><span class="n">stamps</span><span class="p">,</span> <span class="s2">&quot;KMA&quot;</span><span class="p">)</span>
+</span><span data-line="264">    <span class="c1"># The grid is built on absolute (zone-aware) times from the earliest row, so a daylight-saving</span>
+</span><span data-line="265">    <span class="c1"># change never creates a non-existent or doubled hour. A local on-the-hour time that is not a</span>
+</span><span data-line="266">    <span class="c1"># whole number of hours after that row (Seoul moved by 30 minutes on 1912-01-01, 1954-03-21</span>
+</span><span data-line="267">    <span class="c1"># and 1961-08-10) is not on the grid: the reindex would drop it, so the answer is refused. Each</span>
+</span><span data-line="268">    <span class="c1"># time&#39;s remainder modulo one hour (of its UTC instant) is compared with the earliest one&#39;s,</span>
+</span><span data-line="269">    <span class="c1"># so no difference of two times is formed, and the rows named are those off that grid,</span>
+</span><span data-line="270">    <span class="c1"># whatever the order of the response.</span>
+</span><span data-line="271">    <span class="n">remainders</span> <span class="o">=</span> <span class="n">stamps</span><span class="o">.</span><span class="n">asi8</span> <span class="o">%</span> <span class="n">_HOUR_NS</span>
+</span><span data-line="272">    <span class="n">off_hours</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="n">remainders</span> <span class="o">!=</span> <span class="n">stamps</span><span class="o">.</span><span class="n">asi8</span><span class="o">.</span><span class="n">min</span><span class="p">()</span> <span class="o">%</span> <span class="n">_HOUR_NS</span><span class="p">)</span>
+</span><span data-line="273">    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">off_hours</span><span class="p">):</span>
+</span><span data-line="274">        <span class="n">shown</span> <span class="o">=</span> <span class="s2">&quot;, &quot;</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;row </span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2"> (</span><span class="si">{</span><span class="n">stamps</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">isoformat</span><span class="p">()</span><span class="si">}</span><span class="s2">)&quot;</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">off_hours</span><span class="p">[:</span><span class="mi">5</span><span class="p">])</span>
+</span><span data-line="275">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="276">            <span class="sa">f</span><span class="s2">&quot;KMA hourly times are not a whole number of hours after the earliest one &quot;</span>
+</span><span data-line="277">            <span class="sa">f</span><span class="s2">&quot;(</span><span class="si">{</span><span class="n">stamps</span><span class="o">.</span><span class="n">min</span><span class="p">()</span><span class="o">.</span><span class="n">isoformat</span><span class="p">()</span><span class="si">}</span><span class="s2">) at </span><span class="si">{</span><span class="n">shown</span><span class="si">}</span><span class="s2">&quot;</span>
+</span><span data-line="278">            <span class="o">+</span> <span class="p">(</span><span class="sa">f</span><span class="s2">&quot; and </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">off_hours</span><span class="p">)</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">5</span><span class="si">}</span><span class="s2"> more&quot;</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">off_hours</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">5</span> <span class="k">else</span> <span class="s2">&quot;&quot;</span><span class="p">)</span>
+</span><span data-line="279">            <span class="o">+</span> <span class="s2">&quot; (0-based positions in the response, with the local time of each; the UTC offset of &quot;</span>
+</span><span data-line="280">            <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">TIMEZONE</span><span class="si">}</span><span class="s2"> changed by a fraction of an hour in between); the hourly grid would drop them, so nothing &quot;</span>
+</span><span data-line="281">            <span class="s2">&quot;is returned or cached.&quot;</span>
+</span><span data-line="282">        <span class="p">)</span>
+</span><span data-line="283">    <span class="n">df</span> <span class="o">=</span> <span class="n">df</span><span class="o">.</span><span class="n">assign</span><span class="p">(</span><span class="n">_t</span><span class="o">=</span><span class="n">stamps</span><span class="p">)</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="s2">&quot;_t&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">sort_index</span><span class="p">()</span>
+</span><span data-line="284">    <span class="n">grid</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">date_range</span><span class="p">(</span><span class="n">df</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">min</span><span class="p">(),</span> <span class="n">df</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">max</span><span class="p">(),</span> <span class="n">freq</span><span class="o">=</span><span class="s2">&quot;h&quot;</span><span class="p">)</span>
+</span><span data-line="285">    <span class="n">df</span> <span class="o">=</span> <span class="n">df</span><span class="o">.</span><span class="n">reindex</span><span class="p">(</span><span class="n">grid</span><span class="p">)</span>
+</span><span data-line="286">
+</span><span data-line="287">    <span class="c1"># A non-finite or boolean reading is not an observation: it is missing like a blank.</span>
+</span><span data-line="288">    <span class="n">raw_temp</span> <span class="o">=</span> <span class="n">finite_readings</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">&quot;ta&quot;</span><span class="p">])</span> <span class="k">if</span> <span class="s2">&quot;ta&quot;</span> <span class="ow">in</span> <span class="n">df</span><span class="o">.</span><span class="n">columns</span> <span class="k">else</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="n">df</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+</span><span data-line="289">    <span class="n">fraction</span> <span class="o">=</span> <span class="n">missing_fraction</span><span class="p">(</span><span class="n">raw_temp</span><span class="p">)</span>
+</span><span data-line="290">    <span class="k">if</span> <span class="n">fraction</span> <span class="o">==</span> <span class="mf">1.0</span><span class="p">:</span>
+</span><span data-line="291">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">&quot;KMA response contains no valid temperature reading; nothing to report.&quot;</span><span class="p">)</span>
+</span><span data-line="292">    <span class="n">warn_if_mostly_missing</span><span class="p">(</span><span class="n">fraction</span><span class="p">,</span> <span class="s2">&quot;KMA temperature&quot;</span><span class="p">)</span>
+</span><span data-line="293">    <span class="n">temp_c</span><span class="p">,</span> <span class="n">temp_filled</span> <span class="o">=</span> <span class="n">interpolate_limited</span><span class="p">(</span><span class="n">raw_temp</span><span class="p">,</span> <span class="n">max_gap_hours</span><span class="p">)</span>
+</span><span data-line="294">
+</span><span data-line="295">    <span class="n">raw_icsr</span> <span class="o">=</span> <span class="n">finite_readings</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">&quot;icsr&quot;</span><span class="p">])</span> <span class="k">if</span> <span class="s2">&quot;icsr&quot;</span> <span class="ow">in</span> <span class="n">df</span><span class="o">.</span><span class="n">columns</span> <span class="k">else</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="n">df</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+</span><span data-line="296">    <span class="c1"># Negative values are missing-data sentinels; non-finite and boolean ones are not observations.</span>
+</span><span data-line="297">    <span class="n">raw_icsr</span> <span class="o">=</span> <span class="n">raw_icsr</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">raw_icsr</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">)</span>
+</span><span data-line="298">    <span class="n">ghi</span> <span class="o">=</span> <span class="n">raw_icsr</span> <span class="o">*</span> <span class="n">MJ_PER_HOUR_TO_W</span>
+</span><span data-line="299">    <span class="c1"># A finite reading above about 6.5e305 MJ/m² has no finite W/m² value: it is missing, never inf.</span>
+</span><span data-line="300">    <span class="n">ghi</span> <span class="o">=</span> <span class="n">ghi</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">ghi</span><span class="p">))</span>
+</span><span data-line="301">    <span class="n">ghi_missing</span> <span class="o">=</span> <span class="n">ghi</span><span class="o">.</span><span class="n">isna</span><span class="p">()</span>
+</span><span data-line="302">    <span class="n">night</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="kc">False</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="n">df</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+</span><span data-line="303">    <span class="k">if</span> <span class="n">latitude</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">longitude</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="304">        <span class="n">night</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">_assume_night</span><span class="p">(</span><span class="n">df</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">latitude</span><span class="p">,</span> <span class="n">longitude</span><span class="p">),</span> <span class="n">index</span><span class="o">=</span><span class="n">df</span><span class="o">.</span><span class="n">index</span><span class="p">)</span> <span class="o">&amp;</span> <span class="n">ghi_missing</span>
+</span><span data-line="305">        <span class="n">ghi</span> <span class="o">=</span> <span class="n">ghi</span><span class="o">.</span><span class="n">mask</span><span class="p">(</span><span class="n">night</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)</span>
+</span><span data-line="306">
+</span><span data-line="307">    <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span>
+</span><span data-line="308">        <span class="p">{</span>
+</span><span data-line="309">            <span class="s2">&quot;T0_K&quot;</span><span class="p">:</span> <span class="n">cu</span><span class="o">.</span><span class="n">C2K</span><span class="p">(</span><span class="n">temp_c</span><span class="p">),</span>
+</span><span data-line="310">            <span class="s2">&quot;ghi&quot;</span><span class="p">:</span> <span class="n">ghi</span><span class="p">,</span>
+</span><span data-line="311">            <span class="s2">&quot;T0_missing&quot;</span><span class="p">:</span> <span class="n">raw_temp</span><span class="o">.</span><span class="n">isna</span><span class="p">(),</span>
+</span><span data-line="312">            <span class="s2">&quot;T0_filled&quot;</span><span class="p">:</span> <span class="n">temp_filled</span><span class="p">,</span>
+</span><span data-line="313">            <span class="s2">&quot;ghi_missing&quot;</span><span class="p">:</span> <span class="n">ghi_missing</span><span class="p">,</span>
+</span><span data-line="314">            <span class="s2">&quot;ghi_night_assumed&quot;</span><span class="p">:</span> <span class="n">night</span><span class="p">,</span>
+</span><span data-line="315">        <span class="p">}</span>
+</span><span data-line="316">    <span class="p">)</span></div>
+
+</span><span data-line="317">
+</span><span data-line="318">
+<div class="viewcode-block" id="get_kma_weather_data">
+<a class="viewcode-back" href="../../../api/generated/enex_analysis.external_api.html#enex_analysis.external_api.kma_loader.get_kma_weather_data">[docs]</a>
+</span><span data-line="319"><span class="k">def</span><span class="w"> </span><span class="nf">get_kma_weather_data</span><span class="p">(</span>
+</span><span data-line="320">    <span class="n">start_date</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+</span><span data-line="321">    <span class="n">end_date</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+</span><span data-line="322">    <span class="n">stn_id</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">108</span><span class="p">,</span>
+</span><span data-line="323">    <span class="n">api_key</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="324">    <span class="n">max_gap_hours</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">DEFAULT_MAX_GAP_HOURS</span><span class="p">,</span>
+</span><span data-line="325">    <span class="n">latitude</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="326">    <span class="n">longitude</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="327"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">:</span>
+</span><span data-line="328"><span class="w">    </span><span class="sd">&quot;&quot;&quot;Fetch KMA ASOS hourly temperature and global horizontal irradiance.</span>
+</span><span data-line="329">
+</span><span data-line="330"><span class="sd">    Parameters</span>
+</span><span data-line="331"><span class="sd">    ----------</span>
+</span><span data-line="332"><span class="sd">    start_date, end_date:</span>
+</span><span data-line="333"><span class="sd">        First and last day, anything ``pandas.Timestamp`` accepts</span>
+</span><span data-line="334"><span class="sd">        (``2024-01-01``, ``2024/01/01``, ...). Whole days are requested.</span>
+</span><span data-line="335"><span class="sd">        Both must lie from 1908-04-01 to 2099-12-31, the local days of the</span>
+</span><span data-line="336"><span class="sd">        supported window (:data:`~enex_analysis.external_api._quality.WINDOW_TEXT`):</span>
+</span><span data-line="337"><span class="sd">        before 1908-04-01 00:02:08 Seoul kept local mean time, whose offset</span>
+</span><span data-line="338"><span class="sd">        differs between time-zone databases (pytz +08:28, zoneinfo</span>
+</span><span data-line="339"><span class="sd">        +08:27:52), so pandas 2 and 3 would place its times apart; a day</span>
+</span><span data-line="340"><span class="sd">        outside is a ``ValueError`` naming the argument, before any request.</span>
+</span><span data-line="341"><span class="sd">        ``start_date`` may be the same day as ``end_date`` but not a later</span>
+</span><span data-line="342"><span class="sd">        one (times of day are dropped first); a later start day is a</span>
+</span><span data-line="343"><span class="sd">        ``ValueError`` naming both days, before the cache lookup and any</span>
+</span><span data-line="344"><span class="sd">        request.</span>
+</span><span data-line="345"><span class="sd">    stn_id:</span>
+</span><span data-line="346"><span class="sd">        ASOS station number.</span>
+</span><span data-line="347"><span class="sd">    api_key:</span>
+</span><span data-line="348"><span class="sd">        Service key; defaults to the ``KMA_API_KEY`` environment variable.</span>
+</span><span data-line="349"><span class="sd">        Only needed on a cache miss.</span>
+</span><span data-line="350"><span class="sd">    max_gap_hours, latitude, longitude:</span>
+</span><span data-line="351"><span class="sd">        See :func:`build_kma_frame`.</span>
+</span><span data-line="352">
+</span><span data-line="353"><span class="sd">    Returns</span>
+</span><span data-line="354"><span class="sd">    -------</span>
+</span><span data-line="355"><span class="sd">    pandas.DataFrame</span>
+</span><span data-line="356"><span class="sd">        The frame of :func:`build_kma_frame`. Values the station did not</span>
+</span><span data-line="357"><span class="sd">        report are NaN and flagged, never silently filled; callers choose how</span>
+</span><span data-line="358"><span class="sd">        to treat flagged rows.</span>
+</span><span data-line="359">
+</span><span data-line="360"><span class="sd">    Effects</span>
+</span><span data-line="361"><span class="sd">    -------</span>
+</span><span data-line="362"><span class="sd">    Reads or writes ``CACHE_DIR`` (the file name carries the format version,</span>
+</span><span data-line="363"><span class="sd">    ``max_gap_hours`` and the position, so a call with other options never</span>
+</span><span data-line="364"><span class="sd">    reuses another call&#39;s frame; caches written by earlier format versions,</span>
+</span><span data-line="365"><span class="sd">    including v3 files that may hold over-bridged gaps, v4 files that may hold</span>
+</span><span data-line="366"><span class="sd">    unchecked values, v6 files that may hold a repeated page, completed</span>
+</span><span data-line="367"><span class="sd">    times or rows outside the requested days, v7 files that may hold</span>
+</span><span data-line="368"><span class="sd">    collapsed repeated times or ``inf``, v8 files that may have lost a</span>
+</span><span data-line="369"><span class="sd">    reading at a 30-minute offset change or hold a wrapped date, and v9</span>
+</span><span data-line="370"><span class="sd">    files that may hold a time before the supported window placed by</span>
+</span><span data-line="371"><span class="sd">    another time-zone database, are not reused) and may issue HTTP requests. On a cache hit no key is needed and nothing is requested.</span>
+</span><span data-line="372"><span class="sd">    The file is written to a temporary name and renamed when complete, so an</span>
+</span><span data-line="373"><span class="sd">    interrupted write leaves no cache behind. Nothing is written when the</span>
+</span><span data-line="374"><span class="sd">    answer is refused, nor when paging stopped at a repeated or unreadable</span>
+</span><span data-line="375"><span class="sd">    time (even if the frame builder accepted the rows).</span>
+</span><span data-line="376">
+</span><span data-line="377"><span class="sd">    Raises</span>
+</span><span data-line="378"><span class="sd">    ------</span>
+</span><span data-line="379"><span class="sd">    MissingApiKeyError</span>
+</span><span data-line="380"><span class="sd">        On a cache miss without a key; no request is sent.</span>
+</span><span data-line="381"><span class="sd">    ServiceConnectionError, ServiceResponseError, ValueError</span>
+</span><span data-line="382"><span class="sd">        On transport, service or data failure (the first two subclass</span>
+</span><span data-line="383"><span class="sd">        ``ConnectionError`` and ``ValueError``; neither message nor chain holds</span>
+</span><span data-line="384"><span class="sd">        the key).</span>
+</span><span data-line="385"><span class="sd">    &quot;&quot;&quot;</span>
+</span><span data-line="386">    <span class="n">start_day</span><span class="p">,</span> <span class="n">end_day</span> <span class="o">=</span> <span class="n">normalize_period</span><span class="p">(</span><span class="n">start_date</span><span class="p">,</span> <span class="n">end_date</span><span class="p">)</span>
+</span><span data-line="387">    <span class="n">CACHE_DIR</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</span><span data-line="388">    <span class="n">position</span> <span class="o">=</span> <span class="p">(</span>
+</span><span data-line="389">        <span class="s2">&quot;nopos&quot;</span> <span class="k">if</span> <span class="n">latitude</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">longitude</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="sa">f</span><span class="s2">&quot;pos</span><span class="si">{</span><span class="n">cache_token</span><span class="p">(</span><span class="n">latitude</span><span class="p">)</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">cache_token</span><span class="p">(</span><span class="n">longitude</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span>
+</span><span data-line="390">    <span class="p">)</span>
+</span><span data-line="391">    <span class="n">gap</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">&quot;gap</span><span class="si">{</span><span class="n">cache_token</span><span class="p">(</span><span class="n">max_gap_hours</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span>
+</span><span data-line="392">    <span class="n">cache_path</span> <span class="o">=</span> <span class="n">CACHE_DIR</span> <span class="o">/</span> <span class="sa">f</span><span class="s2">&quot;kma_</span><span class="si">{</span><span class="n">CACHE_VERSION</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">stn_id</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">start_day</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">end_day</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">gap</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">position</span><span class="si">}</span><span class="s2">.csv&quot;</span>
+</span><span data-line="393">
+</span><span data-line="394">    <span class="k">if</span> <span class="n">cache_path</span><span class="o">.</span><span class="n">exists</span><span class="p">():</span>
+</span><span data-line="395">        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">&quot;Loading KMA weather data from cache: </span><span class="si">%s</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">cache_path</span><span class="p">)</span>
+</span><span data-line="396">        <span class="k">return</span> <span class="n">read_cached_frame</span><span class="p">(</span><span class="n">cache_path</span><span class="p">,</span> <span class="n">TIMEZONE</span><span class="p">,</span> <span class="n">_FLAG_COLUMNS</span><span class="p">)</span>
+</span><span data-line="397">
+</span><span data-line="398">    <span class="n">key</span> <span class="o">=</span> <span class="n">get_kma_api_key</span><span class="p">(</span><span class="n">api_key</span><span class="p">)</span>
+</span><span data-line="399">    <span class="n">collected</span> <span class="o">=</span> <span class="n">_fetch_kma_items</span><span class="p">(</span><span class="n">start_day</span><span class="p">,</span> <span class="n">end_day</span><span class="p">,</span> <span class="n">stn_id</span><span class="p">,</span> <span class="n">key</span><span class="p">)</span>
+</span><span data-line="400">    <span class="n">frame</span> <span class="o">=</span> <span class="n">build_kma_frame</span><span class="p">(</span>
+</span><span data-line="401">        <span class="n">collected</span><span class="o">.</span><span class="n">items</span><span class="p">,</span> <span class="n">max_gap_hours</span><span class="o">=</span><span class="n">max_gap_hours</span><span class="p">,</span> <span class="n">latitude</span><span class="o">=</span><span class="n">latitude</span><span class="p">,</span> <span class="n">longitude</span><span class="o">=</span><span class="n">longitude</span><span class="p">,</span> <span class="n">days</span><span class="o">=</span><span class="p">(</span><span class="n">start_day</span><span class="p">,</span> <span class="n">end_day</span><span class="p">)</span>
+</span><span data-line="402">    <span class="p">)</span>
+</span><span data-line="403">    <span class="n">refuse_if_stopped_early</span><span class="p">(</span><span class="n">collected</span><span class="p">,</span> <span class="s2">&quot;KMA&quot;</span><span class="p">)</span>
+</span><span data-line="404">    <span class="n">frame</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">name</span> <span class="o">=</span> <span class="s2">&quot;datetime&quot;</span>
+</span><span data-line="405">    <span class="n">write_cache_atomically</span><span class="p">(</span><span class="n">frame</span><span class="p">,</span> <span class="n">cache_path</span><span class="p">)</span>
+</span><span data-line="406">    <span class="k">return</span> <span class="n">frame</span></div>
+
+</span></pre></div>
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+<a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+  <iconify-icon icon="simple-icons:github"></iconify-icon>
+</a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
+      <script src="../../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../../_static/copybutton.js?v=f281be69"></script>
+      <script src="../../../_static/design-tabs.js?v=f930bc37"></script>
+      <script src="../../../_static/shibuya.js?v=cac61aee"></script></body>
+</html>
