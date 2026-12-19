@@ -303,7 +303,7 @@ def test_uv_energy_does_not_depend_on_step(dt):
     model = boiler(heater_capacity=0.0, subsystems={"uv": uv})
     df = model.analyze_dynamic(HOUR, dt, 55.0, [], np.full(HOUR // dt, 20.0))
     assert (df["E_uv [W]"] * dt).sum() == pytest.approx(6000.0, rel=1e-12)
-    np.testing.assert_allclose(df["Q_sub_tank [W]"], df["E_uv [W]"])
+    np.testing.assert_allclose(df["Q_sub_tank [W]"], uv.heat_to_water_fraction * df["E_uv [W]"])
     assert_closed(df, model)
 
 

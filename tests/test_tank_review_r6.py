@@ -40,8 +40,8 @@ def _boiler(**kw) -> ElectricBoiler:
 
 
 def _lamp(watts: float) -> UVLamp:
-    """A lamp that is on for the whole hour (one switching window covering the period)."""
-    return UVLamp(lamp_watts=watts, period_sec=HOUR, exposure_sec=HOUR, num_switching=1)
+    """A lamp on for the whole hour (one switching window covering the period), ballast in the tank: all heat."""
+    return UVLamp(lamp_watts=watts, period_sec=HOUR, exposure_sec=HOUR, num_switching=1, heat_to_water_fraction=1.0)
 
 
 # ------------------------------------------------ W1 cold makeup is an input error

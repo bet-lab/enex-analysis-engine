@@ -86,7 +86,7 @@ class GasBoilerTank(StorageTankModel):
     stc : SolarThermalCollector, optional
         TMHP collector, placed according to ``stc_mode``.
     uv : UVLamp, optional
-        TMHP UV lamp dissipating its electricity in the tank.
+        TMHP UV lamp; its ``heat_to_water_fraction`` of the electricity heats the tank water.
     stc_mode : str
         ``"tank_circuit"`` (default; a pumped loop on the tank) or
         ``"mains_preheat"`` (the collector in the mains makeup line, driven

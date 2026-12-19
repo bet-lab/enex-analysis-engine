@@ -2754,14 +2754,22 @@ class UVLampAdapter:
     power at the start of a step; this adapter reports its switching instants
     through :meth:`breakpoints`, so the host splits a step there and each
     piece sees a constant power, and the lamp energy does not depend on the
-    step width.  All electricity becomes heat in the tank.  The switching
-    schedule is rebuilt from the lamp's current ratings at the start of every
-    run (:meth:`check_ratings`), so a lamp changed after construction is used
+    step width.  As in TMHP, the lamp's electricity ``E_uv`` enters
+    ``E_tot``/``X_tot``, the share ``heat_to_water_fraction`` (TMHP default
+    0.9: the ballast sits outside the tank) heats the tank water
+    (``Q_uv_tank``), and the rest leaves the tank boundary; its exergy is
+    destroyed and counted in the lamp's destruction ``Xc_uv``
+    (:meth:`calc_exergy`).  The switching schedule and the fraction are
+    read from the lamp's current ratings at the start of every run
+    (:meth:`check_ratings`), so a lamp changed after construction is used
     as it is.
     """
 
-    RESULT_COLUMNS: tuple[str, ...] = ("E_uv [W]",)
-    """Result column the lamp owns (declared at run start, see :func:`_declared_columns`)."""
+    RESULT_COLUMNS: tuple[str, ...] = ("E_uv [W]", "Q_uv_tank [W]")
+    """Result columns the lamp owns (declared at run start, see :func:`_declared_columns`)."""
+
+    _fraction: float
+    """``heat_to_water_fraction`` checked by the last :meth:`check_ratings`."""
 
     _schedule: PeriodicSchedule
     """Switching schedule built by the last :meth:`check_ratings` from the lamp's values then."""
@@ -2785,14 +2793,18 @@ class UVLampAdapter:
         ValueError
             For ratings that are not real numbers (checked as given, then
             stored back on the lamp as Python floats), non-finite or negative
-            ratings, a switching count ``num_switching`` that is not a finite
-            non-negative integer (checked before it is converted), a
-            non-positive period or more on-time per period than the period holds.
+            ratings, a switching count ``num_switching`` that is not an
+            integer of at least 1 (checked before it is converted; TMHP's
+            own contract: a lamp is disabled by not attaching it), a
+            non-positive period, more on-time per period than the period
+            holds, or a ``heat_to_water_fraction`` outside ``[0, 1]``.
         """
         lamp = self.lamp
         n_raw = lamp.num_switching
-        if not (is_real_number(n_raw) and math.isfinite(n_raw) and n_raw >= 0 and n_raw == int(n_raw)):
-            raise ValueError(f"UV lamp num_switching must be a finite non-negative integer, got {n_raw!r}")
+        if not (is_real_number(n_raw) and math.isfinite(n_raw) and n_raw >= 1 and n_raw == int(n_raw)):
+            raise ValueError(
+                f"UV lamp num_switching must be an integer >= 1, got {n_raw!r} (to disable a lamp, do not attach it)"
+            )
         n = int(n_raw)
 
         def check(values: dict[str, float]) -> None:
@@ -2801,14 +2813,19 @@ class UVLampAdapter:
                 raise ValueError(f"UV lamp period_sec must be positive and finite, got {P}")
             if not (math.isfinite(watts) and watts >= 0 and math.isfinite(exposure) and exposure >= 0):
                 raise ValueError("UV lamp lamp_watts and exposure_sec must be finite and >= 0")
-            if n > 0 and n * exposure > P:
+            if n * exposure > P:
                 raise ValueError(f"UV lamp on-time {n} x {exposure} s exceeds its period {P} s")
+            fraction = values["heat_to_water_fraction"]
+            if not 0.0 <= fraction <= 1.0:
+                raise ValueError(f"UV lamp heat_to_water_fraction must lie in [0, 1], got {fraction}")
 
-        fields = {name: f"UV lamp {name}" for name in ("period_sec", "lamp_watts", "exposure_sec")}
+        names = ("period_sec", "lamp_watts", "exposure_sec", "heat_to_water_fraction")
+        fields = {name: f"UV lamp {name}" for name in names}
         values = store_real_numbers(lamp, fields, check=check, device=True)
         P, watts, exposure = values["period_sec"], values["lamp_watts"], values["exposure_sec"]
+        self._fraction = values["heat_to_water_fraction"]
         windows: list[tuple[float, float, float]] = []
-        if n > 0 and watts > 0:
+        if watts > 0:
             interval = (P - n * exposure) / (n + 1)
             for i in range(n):
                 start = interval * (i + 1) + i * exposure
@@ -2820,22 +2837,33 @@ class UVLampAdapter:
         return self._schedule.breakpoints(t0, t1)
 
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
-        """Lamp power over the piece (constant between switching instants); all of it is heat in the tank."""
+        """Lamp power over the piece (constant between switching instants); its in-tank share heats the water."""
         E_uv = float(self._schedule.instant(ctx.mid_time_s))
-        return {"Q_contribution": E_uv, "E_subsystem": E_uv, "T_tank_w_in_override_K": None, "E_uv": E_uv}
+        Q_uv = self._fraction * E_uv
+        return {"Q_contribution": Q_uv, "E_subsystem": E_uv, "T_tank_w_in_override_K": None, "E_uv": E_uv}
 
     def assemble_results(self, ctx: StepContext, ctrl: ControlState, step_state: dict, T_solved_K: float) -> dict:
-        """UV power column, in every piece: zero while the lamp is off or has no power.
+        """UV power and its heat to the tank water, in every piece: zero while the lamp is off or has no power.
 
-        The lamp's column is declared at run start (:func:`_declared_columns`),
-        so a configured lamp reports it even at zero watts (TMHP's own lamp
-        omits it then).
+        The lamp's columns are declared at run start (:func:`_declared_columns`),
+        so a configured lamp reports them even at zero watts (TMHP's own lamp
+        omits them then).
         """
-        return {"E_uv [W]": float(step_state.get("E_uv", 0.0))}
+        E_uv = float(step_state.get("E_uv", 0.0))
+        return {"E_uv [W]": E_uv, "Q_uv_tank [W]": self._fraction * E_uv}
 
-    def calc_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> None:
-        """No own exergy model: an in-tank electrical load (see :class:`Subsystem`)."""
-        return None
+    def calc_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> SubsystemExergy:
+        """The lamp's electricity is purchased exergy; its in-tank share enters the tank, the rest is destroyed.
+
+        ``X_tot`` gains ``E_uv``; the tank boundary receives the in-tank
+        share ``Q_uv_tank`` as an electrical load dissipated inside the tank
+        (its conversion to heat is part of ``Xc_tank``, as for the heater);
+        the share that leaves the boundary, ``E_uv − Q_uv_tank``, is the
+        lamp's own destruction ``Xc_uv``.
+        """
+        E_uv, Q_uv = df["E_uv [W]"], df["Q_uv_tank [W]"]
+        Xc = E_uv - Q_uv
+        return SubsystemExergy(columns={"Xc_uv [W]": Xc}, Xc=Xc, X_tot_add=E_uv, X_in_tank_add=Q_uv)
 
 
 # ------------------------------------------------------------------

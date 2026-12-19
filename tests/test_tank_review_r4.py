@@ -318,16 +318,26 @@ def _lamp():
     return UVLamp(lamp_watts=100.0, exposure_sec=60.0, period_sec=3600.0, num_switching=1)
 
 
-@pytest.mark.parametrize("attr, value", [("lamp_watts", 200.0), ("exposure_sec", 120.0), ("num_switching", 0)])
+@pytest.mark.parametrize("attr, value", [("lamp_watts", 200.0), ("exposure_sec", 120.0), ("num_switching", 2)])
 def test_lamp_changed_after_construction_is_used_by_the_next_run(attr, value):
-    """The lamp schedule compiled at construction kept spending 6,000 J (12,000, 12,000 and 0 J fresh)."""
+    """The lamp schedule compiled at construction kept spending 6,000 J (12,000 J fresh in each case)."""
     lamp = _lamp()
     model = ElectricBoiler(**BASE, subsystems={"uv": lamp})
     _run(model)
     setattr(lamp, attr, value)
     got = _run(model)
     pd.testing.assert_frame_equal(got, _run(ElectricBoiler(**BASE, subsystems={"uv": lamp})), check_exact=True)
-    assert got["E_uv [W]"].iloc[0] * HOUR == pytest.approx({"num_switching": 0.0}.get(attr, 12000.0), abs=1e-9)
+    assert got["E_uv [W]"].iloc[0] * HOUR == pytest.approx(12000.0, abs=1e-9)
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.5, float("nan"), True])
+def test_lamp_switching_count_below_one_after_construction_is_rejected(value):
+    """TMHP's contract at every run: an integer >= 1; a lamp is disabled by not attaching it."""
+    lamp = _lamp()
+    model = ElectricBoiler(**BASE, subsystems={"uv": lamp})
+    lamp.num_switching = value
+    with pytest.raises(ValueError, match="num_switching must be an integer >= 1"):
+        _run(model)
 
 
 def test_lamp_with_invalid_ratings_after_construction_is_rejected():
