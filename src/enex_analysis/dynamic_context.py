@@ -1896,16 +1896,26 @@ def _among(name: Any, names: Any) -> bool:
         return False
 
 
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
 def _names_copy(rule: Any, copies: dict[str, str]) -> bool:
     """Whether ``rule`` is ``("flow", weight)`` whose weight names one of ``copies`` (:func:`_copied_exergy`).
 
     A weight names a copy when it is the same key (equal and with the same
     hash, such as ``np.str_`` or ``collections.UserString`` of the name),
-    as when the rows are looked up; an unhashable weight names none.
+    as when the rows are looked up.  Only used rules are asked: a used
+    subsystem rule's weight was found among the reported columns, so it is
+    hashable, and the host's weights are column names.
     """
     if not (isinstance(rule, tuple) and len(rule) > 1 and rule[:1] == ("flow",)):
         return False
-    return _among(rule[1], copies)
+    return rule[1] in copies
 
 
 def _copied_exergy(columns: _RunColumns) -> dict[str, str]:
@@ -3460,9 +3470,11 @@ class StorageTankModel:
             copies from its electricity (:func:`_copied_exergy`; the copy
             follows the electricity column in every row).
 
-        With ``reported`` given, a ``("flow", weight)`` rule whose weight is
-        such a copy weights by the electricity column instead: the two hold
-        the same values, and the electricity column is read once.
+        With ``reported`` given, a ``("flow", weight)`` rule of a reported
+        column whose weight is such a copy weights by the electricity column
+        instead: the two hold the same values, and the electricity column is
+        read once.  The rules of columns nobody reported are not used and are
+        left as they are, whatever their weight.
         """
         rules = dict(CORE_AGGREGATION)
         rules.update(self._AGGREGATION)
@@ -3498,14 +3510,22 @@ class StorageTankModel:
                 setter[col] = name
                 weight = rule[1] if isinstance(rule, tuple) and rule[:1] == ("flow",) else None
                 if reported is not None and col in reported and weight is not None and not _among(weight, reported):
-                    raise ValueError(
-                        f"subsystem {name!r} weights its column {col!r} by the column {weight!r}, "
-                        "which no device reported in this run"
+                    why = (
+                        f"the column {weight!r}, which no device reported in this run"
+                        if _hashable(weight)
+                        else f"{weight!r}, which cannot name a column: it cannot be hashed"
                     )
+                    raise ValueError(f"subsystem {name!r} weights its column {col!r} by {why}")
             rules.update(sub_rules)
         rules.update(dict.fromkeys(copies, "last"))  # not read: _steps copies the aggregated electricity
-        # a copy holds its electricity's values: a weight naming the copy reads the electricity column, once
-        return {col: ("flow", copies[rule[1]]) if _names_copy(rule, copies) else rule for col, rule in rules.items()}
+        if reported is None:
+            return rules
+        # a copy holds its electricity's values: a weight naming the copy reads the electricity column, once.
+        # Only the rules of reported columns are used; the others are left as they are, whatever their weight
+        return {
+            col: ("flow", copies[rule[1]]) if col in reported and _names_copy(rule, copies) else rule
+            for col, rule in rules.items()
+        }
 
     def _electricity_exergy(self, df: pd.DataFrame, columns: _RunColumns) -> pd.DataFrame:
         """:func:`_electricity_to_exergy` with ownership of the columns it creates.

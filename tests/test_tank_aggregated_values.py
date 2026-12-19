@@ -403,8 +403,37 @@ def test_a_weight_that_names_no_column_is_refused_only_where_it_is_used(weight):
     df = _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
     assert df["reading [-]"].tolist() == [15.0, 30]
     lamp = _Lamp([1.0, 1.0, 2.0], {"reading [-]": ("flow", weight)}, [10, 20, 30])
-    with pytest.raises(ValueError, match=re.escape(f"by the column {weight!r}, which no device reported")):
+    with pytest.raises(ValueError, match=re.escape(f"by {weight!r}, which cannot name a column: it cannot be hashed")):
         _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+
+
+def test_a_weight_equal_to_a_reported_column_but_unhashable_is_not_called_unreported():
+    """``"X_uv [W]"`` is reported; a string equal to it that cannot be hashed still names no column, and the
+    error says why instead of calling the column unreported."""
+    lamp = _Lamp([1.0, 1.0, 2.0], {"reading [-]": ("flow", _UnhashableText("X_uv [W]"))}, [10, 20, 30])
+    with pytest.raises(ValueError, match=r"by 'X_uv \[W\]', which cannot name a column: it cannot be hashed$"):
+        _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    lamp = _Lamp([1.0, 1.0, 2.0], {"reading [-]": ("flow", "q")}, [10, 20, 30])
+    with pytest.raises(ValueError, match=re.escape("by the column 'q', which no device reported in this run")):
+        _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+
+
+class _OddKey:
+    """A key equal in hash to ``"X_uv [W]"`` whose comparison gives an array, which has no truth value."""
+
+    def __hash__(self) -> int:
+        return hash("X_uv [W]")
+
+    def __eq__(self, other: object) -> Any:
+        return np.array([True, False])
+
+
+def test_an_unused_rule_does_not_compare_its_weight():
+    """A rule for a column the lamp does not report is not used: its weight is not compared with the copied
+    exergy columns.  Mapping weights that name a copy compared it and stopped the run with ``ValueError``."""
+    lamp = _Lamp([1.0, 1.0, 2.0], {"unused": ("flow", _OddKey())}, [10, 20, 30])
+    df = _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert df["reading [-]"].tolist() == [15.0, 30]
 
 
 class _Lamp:
