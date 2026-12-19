@@ -382,6 +382,17 @@ def calc_HX_perf_for_target_heat(
             - converged : Whether the solver converged
         Returns dict with all values as np.nan if is_active=False
 
+        Two early exits come before any input of the search is read or
+        validated: an inactive call (``is_active`` false, or no air inlet or
+        refrigerant temperature) returns ``converged`` True with every value
+        NaN, and a target with ``abs(Q_ref_target) < 1e-6`` W returns the
+        zero-load result (``converged`` True, ``dV_fan``, ``UA``, ``Q_air``
+        and ``epsilon`` 0, the outlet at the inlet temperature) without
+        checking ``UA_design``, ``dV_fan_design``, ``A_cross`` or
+        ``exponent``, so a sub-threshold target with invalid scaling inputs
+        still reports ``converged`` True and ``UA = 0``.  Only a target at or
+        above the threshold reaches the search and the failure contract below.
+
         The UA scaling is TMHP's ``calc_UA_from_dV_fan``, which rejects a
         missing ``UA_design`` or ``A_cross``, a non-finite or non-positive
         ``UA_design``, ``dV_fan_design`` or ``A_cross``, and a non-finite or

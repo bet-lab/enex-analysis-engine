@@ -546,16 +546,16 @@ Calculate Darcy friction factor for pipe flow.
 Calculate g-function for finite line source model (ground heat exchanger).
 
 **Parameters:**
-- `t` (float): Time [s]
+- `t` (float or array): Positive time or times [s], in any order or shape
 - `ks` (float): Ground thermal conductivity [W/mK]
 - `as_` (float): Thermal diffusivity [m²/s]
 - `rb` (float): Borehole radius [m]
 - `H` (float): Borehole height [m]
 
 **Returns:**
-- `g` (float): g-function [mK/W]
+- `g`: g-function [mK/W] — a float for a scalar or zero-dimensional `t`; for an array `t`, a flat array with one value per time (also for an array of length one; an empty array returns an empty array)
 
-**Note:** Uses caching for performance optimization.
+**Note:** Scalar results are cached by their exact inputs (no rounding of any argument, types kept apart) in a bounded cache of 1,024 entries, so two nearly equal diffusivities are evaluated separately. Array inputs are evaluated together without the cache.
 
 ---
 
