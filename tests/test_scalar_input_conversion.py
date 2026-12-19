@@ -246,7 +246,7 @@ def test_hx_target_heat_reports_an_invalid_ua_scaling_input_as_not_converged(ove
 
 @pytest.mark.parametrize("name", ["dV_fan_design", "exponent"])
 def test_hx_target_heat_without_a_search_number_raises(name):
-    """A missing design flow or exponent cannot bound or scale the search: ``TypeError`` before it starts."""
+    """A missing design flow (search bracket) or exponent (UA scaling inside the search) raises ``TypeError``."""
     from enex_analysis.enex_functions import calc_HX_perf_for_target_heat
 
     base = dict(Q_ref_target=3000.0, T_a_in_C=7.0, T_ref_sat_K=273.15, A_cross=0.5, UA_design=1000.0, dV_fan_design=1.0)

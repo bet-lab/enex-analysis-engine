@@ -386,9 +386,12 @@ def calc_HX_perf_for_target_heat(
         ``UA_design``, ``dV_fan_design`` or ``A_cross``, and a non-finite or
         negative ``exponent``.  Such an input returns the failure result
         (``converged`` False, the other values NaN), as an unreachable target
-        does and as ``UA_design = 0`` always did; it does not raise.  A
-        missing ``dV_fan_design`` or ``exponent`` (``None``) is not a number
-        the search can use and raises ``TypeError`` before the search.
+        does and as ``UA_design = 0`` always did; it does not raise.
+        ``None`` for the two numbers the search reads directly raises
+        ``TypeError``: ``dV_fan_design = None`` before the search (it sets the
+        search bracket), ``exponent = None`` at the first UA evaluation in the
+        search (TMHP's finiteness check rejects it with a ``TypeError``, which
+        the failure path does not catch).
         (Before TMHP's pinned revision a negative exponent was scaled as
         given, a non-positive ``A_cross`` raised ``ZeroDivisionError``,
         ``A_cross = None`` and ``UA_design = None`` raised ``TypeError``, and
