@@ -1578,9 +1578,10 @@ def heat_exergy(Q: Any, T_C: Any, T0_C: Any) -> Any:
     """Exergy of the heat ``Q`` [W] at ``T_C`` for the dead state ``T0_C`` [°C]: ``Q (T - T0)/T_K`` [W].
 
     The offset from the dead state is the difference of the two Celsius values
-    in floating point (one rounding; integer temperatures are promoted first,
-    so an unsigned array does not wrap), divided by the kelvin value of
-    ``T_C``.  The equal form ``Q (1 - T0_K/T_K)`` from the two rounded kelvin
+    in floating point (one rounding), divided by the kelvin value of ``T_C``.
+    Both temperatures are read as floats first, as ``float()`` reads each
+    value: an unsigned integer array does not wrap, and an ``object`` Series
+    of numbers or a ``Fraction`` works as before.  The equal form ``Q (1 - T0_K/T_K)`` from the two rounded kelvin
     values cancels the leading digits where ``T`` is near ``T0``: at
     ``T0 = 20`` °C an offset of 1.4e-14 K gave 0 and 1e-9 K a coefficient
     1.85e-5 too small (relative), at ``T0 = 1e20`` °C an offset of 16,384 K
@@ -1590,8 +1591,16 @@ def heat_exergy(Q: Any, T_C: Any, T0_C: Any) -> Any:
     ``Q (T - T0)``.  A pandas Series argument keeps its index; scalar
     arguments give a Python float, as the other snapshot terms are.
     """
-    exergy = Q * (np.subtract(T_C, T0_C, dtype=float) / cu.C2K(T_C))
+    T, T0 = _to_float(T_C), _to_float(T0_C)
+    exergy = Q * ((T - T0) / cu.C2K(T))
     return float(exergy) if np.ndim(exergy) == 0 else exergy
+
+
+def _to_float(value: Any) -> Any:
+    """A Series or array as float64 (``float()`` per value of an ``object`` one), any other value by ``float()``."""
+    if isinstance(value, (pd.Series, np.ndarray)):
+        return value.astype(float)
+    return float(value)
 
 
 def specific_exergy(T_K: Any, T0_K: Any) -> Any:

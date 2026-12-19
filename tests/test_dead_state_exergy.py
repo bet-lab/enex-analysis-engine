@@ -16,6 +16,7 @@ platform rounds anything upstream.
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
@@ -64,6 +65,30 @@ def test_integer_temperatures_are_promoted_before_the_offset(T0):
     assert list(X.index) == [7, 8]
     assert_heat_exergy(X, [100.0, 100.0], [10.0, 30.0], [20.0, 20.0])
     assert X.iloc[0] < 0 < X.iloc[1]
+
+
+@pytest.mark.parametrize(
+    "T, T0",
+    [
+        (pd.Series([10.0, 30.0], dtype=object), 20.0),
+        (pd.Series([10.0, 30.0]), pd.Series([20.0, 20.0], dtype=object)),
+        (np.array([Fraction(10), Fraction(30)], dtype=object), Fraction(20)),
+    ],
+    ids=["object-temperature", "object-dead-state", "fractions"],
+)
+def test_object_temperatures_are_read_as_floats(T, T0):
+    """Numbers held in an ``object`` Series or array give the result of the same floats."""
+    X = dc.heat_exergy(100.0, T, T0)
+    assert np.asarray(X, dtype=float).tolist() == [dc.heat_exergy(100.0, 10.0, 20.0), dc.heat_exergy(100.0, 30.0, 20.0)]
+
+
+@pytest.mark.parametrize("T", [Fraction(10), Decimal(10), np.float32(10.0)], ids=repr)
+def test_a_scalar_temperature_of_any_real_type_gives_a_python_float(T):
+    """``float()`` reads the temperature, so a ``Decimal`` (which does not add a float) works too."""
+    expected = dc.heat_exergy(100.0, 10.0, 20.0)
+    exergy = dc.heat_exergy(100.0, T, Decimal(20))
+    assert type(exergy) is float
+    assert exergy == expected
 
 
 @pytest.mark.parametrize("Q, T", [(-45.6, 10.0), (45.6, 10.0), (-45.6, 30.0), (45.6, 30.0)], ids=repr)
