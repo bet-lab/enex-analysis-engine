@@ -585,6 +585,36 @@ def test_an_infinite_value_beside_finite_products_summing_beyond_the_float_range
     np.testing.assert_equal(float(df["meter [W]"].iloc[0]), sign * expected)  # NaN equals NaN
 
 
+@pytest.mark.parametrize(
+    "cuts, values, rule, flows, expected",
+    [
+        ((0.25, 300.0), [math.inf, -4e305, -4e305], FLOW, [5e-324, 1.0, 1.0], math.inf),
+        ((300.0, 599.75), [-4e305, -4e305, math.inf], FLOW, [1.0, 1.0, 5e-324], math.nan),
+        ((200.0, 400.0), [math.inf, -7.5e305, -7.5e305], "mean", None, math.inf),
+        ((200.0, 400.0), [-7.5e305, -7.5e305, math.inf], "mean", None, math.nan),
+    ],
+    ids=[
+        "flow-weighted-infinity-first",
+        "flow-weighted-infinity-last",
+        "time-averaged-infinity-first",
+        "time-averaged-infinity-last",
+    ],
+)
+@pytest.mark.parametrize("sign", [1.0, -1.0], ids=["positive-infinity", "negative-infinity"])
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_an_infinite_value_and_finite_products_of_the_other_sign_meet_in_the_order_of_the_pieces(
+    cuts, values, rule, flows, expected, sign
+):
+    """``Σ x · weight`` adds its terms in the order of the pieces.  Two finite products of the other sign, each
+    finite but summing beyond the float range (∓4e305 W at 1 m³/s over 299.75 s and 300 s, or ∓7.5e305 W over
+    200 s each), overflow only where they are added before the infinite value: the infinity added first stays
+    that infinity, the overflow added first meets it as ∓∞ ± ∞ = NaN."""
+    extra = None if flows is None else {"q [m3/s]": [*flows, 1.0]}
+    device = _SplitInThree(cuts, "meter [W]", [sign * v for v in values] + [3.0], rule, extra)
+    df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    np.testing.assert_equal(float(df["meter [W]"].iloc[0]), sign * expected)  # NaN equals NaN
+
+
 @pytest.mark.parametrize("strict", ["raise", "warn"])
 def test_a_time_average_of_the_smallest_values_over_short_pieces_is_not_lost(strict):
     """1 and 2 units of the smallest float (5e-324) over two 0.25 s pieces average to 1.5 units, rounded to 2

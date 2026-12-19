@@ -3033,11 +3033,19 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     subnormal ``Σ x · weight`` left by normal products that cancel, or a
     quotient that alone falls below the normal range, is not recomputed,
     and neither is a step with a NaN or infinite value or with products or
-    their sum beyond the float range, so the judgements above stand.  An
-    infinite value gives its infinity, or NaN beside the other infinity or
-    an overflow of the other sign (∞ W at 5e-324 m³/s over 0.25 s beside
-    1e306 W at 1 m³/s over 599.75 s gives ∞; beside -1e306 W,
-    ``inf + -inf`` = NaN).
+    their sum beyond the float range, so the judgements above stand.
+    ``Σ x · weight`` adds the entering terms in the order of the pieces, so
+    an infinite value gives its infinity, or NaN where infinities of both
+    signs meet in that running sum: an infinite value of the other sign, a
+    product of the other sign that overflows by itself, or finite products
+    of the other sign added before it whose sum has already overflowed.
+    Added after the infinity, finite products cannot overflow the sum.
+    Weights summing beyond the float range give NaN, ∞/∞.  (∞ W at
+    5e-324 m³/s over 0.25 s beside 1e306 W at 1 m³/s over 599.75 s gives
+    ∞; beside -1e306 W, whose product alone overflows, ``inf + -inf`` =
+    NaN.  ∞, -4e305 and -4e305 W at 5e-324, 1 and 1 m³/s over 0.25 s,
+    299.75 s and 300 s give ∞, and the same pieces in the reverse order
+    NaN.)
     Reading the values and weights is the exception: it runs under the
     caller's settings, so a NumPy error a value's ``__float__`` raises
     under them is that column's ``ValueError``, whether the column is read
@@ -3092,7 +3100,11 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         and the float64 ``Σ w``.  The entering factors are positive: piece widths, and flows that flow.
 
         Plain float64 arithmetic, in which an entering infinite value adds its infinity to ``Σ x·w`` also
-        where its weight ``a·b`` rounds to 0, for the weight is positive.  The exception is a step whose float64
+        where its weight ``a·b`` rounds to 0, for the weight is positive.  ``np.bincount`` adds the terms in the
+        order of the pieces, so the sum is NaN where infinities of both signs meet in that order: beside an
+        infinite value or an overflowing product of the other sign, or where finite products of the other sign
+        overflow in their partial sum before the infinity is added.  Added after it, they keep the sum infinite.
+        The exception is a step whose float64
         ``Σ x·w`` and ``Σ w`` are finite (so are its entering values, their products and the factors) and where
         either some product ``a·b``, or ``x·w`` of a nonzero ``x``, falls below the normal range (rounded to a
         subnormal or to 0), or only the quotient leaves the float range.  That step's average is computed
