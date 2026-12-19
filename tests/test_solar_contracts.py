@@ -1135,25 +1135,50 @@ def test_a_rounded_opening_can_put_a_piece_in_line_where_tmhps_predicate_is_off(
     assert not stc.is_preheat_on(3e-7 / HOUR)
 
 
+def seconds_oracle(start_h: float, end_h: float, pieces: pd.DataFrame) -> list[bool]:
+    """The documented rule: each piece midpoint in seconds against the edges rounded to the microsecond."""
+    start_s, end_s = round(3600 * start_h, 6), round(3600 * end_h, 6)
+    midpoints_s = pieces["time [s]"] + 0.5 * pieces["dt [s]"]
+    return [bool(start_s <= mid < end_s) for mid in midpoints_s]
+
+
 @pytest.mark.parametrize(
     ("start_s", "end_s", "period", "dt"),
     [(1e-6, 3e-6, 4.8e-6, 6e-7), (0.0, 2e-6, 60.0, 60.0), (2.000001, 2.000003, 60.0, 60.0)],
     ids=["1-3us-in-0.6us-steps", "0-2us-in-a-60s-step", "2.000001-2.000003s-in-a-60s-step"],
 )
-def test_an_implicit_window_on_whole_microseconds_is_tmhps_predicate_at_every_piece_midpoint(
-    start_s, end_s, period, dt
-):
-    """With both edges on whole microseconds the rounding moves no edge, so each piece is TMHP's predicate at its midpoint.
+def test_an_implicit_window_compares_each_piece_midpoint_in_seconds_with_the_rounded_edges(start_s, end_s, period, dt):
+    """Each piece is in line exactly where its midpoint in seconds lies in the rounded window.
 
+    In these examples ``is_preheat_on`` at the midpoint hour agrees as well.
     In 0.6 µs steps the 1 µs opening lies within 1 µs of its step's edges
     and does not split it: that step (0.6–1.2 µs, midpoint 0.9 µs) stays off
-    and the next (midpoint 1.5 µs) is on, as ``is_preheat_on`` says.
+    and the next (midpoint 1.5 µs) is on.
     """
     stc, pieces = preheat_run(start_s / HOUR, end_s / HOUR, period, dt)
-    midpoints_h = (pieces["time [s]"] + pieces["dt [s]"] / 2) / HOUR
-    expected = [stc.is_preheat_on(h) for h in midpoints_h]
+    expected = seconds_oracle(start_s / HOUR, end_s / HOUR, pieces)
     assert any(expected) and not all(expected)
     assert [bool(active) for active in pieces["stc_active [-]"]] == expected
+    midpoints_h = (pieces["time [s]"] + 0.5 * pieces["dt [s]"]) / HOUR
+    assert [stc.is_preheat_on(h) for h in midpoints_h] == expected
+
+
+def test_a_midpoint_converted_to_hours_can_land_on_an_edge_the_seconds_comparison_leaves_closed():
+    """55 µs opening, 2 µs steps: the 54–56 µs piece is off, as in seconds, while ``is_preheat_on`` is on.
+
+    Both edges are whole microseconds, so the rounding moves no edge.  The
+    piece midpoint 54e-6 + 0.5 * 2e-6 is 5.4999999999999995e-05 s, below
+    55 µs; divided by 3600 it equals the opening hour 55e-6 / 3600.
+    """
+    start_h = 55e-6 / HOUR
+    assert round(3600 * start_h, 6) == 55e-6
+    stc, pieces = preheat_run(start_h, 1.0, 32 * 2e-6, 2e-6)
+    piece = pieces[pieces["time [s]"] == 54e-6].iloc[0]
+    mid_s = piece["time [s]"] + 0.5 * piece["dt [s]"]
+    assert mid_s == 5.4999999999999995e-05 < 55e-6 and mid_s / HOUR == start_h
+    assert not bool(piece["stc_active [-]"])
+    assert stc.is_preheat_on(mid_s / HOUR)
+    assert [bool(active) for active in pieces["stc_active [-]"]] == seconds_oracle(start_h, 1.0, pieces)
 
 
 @pytest.mark.parametrize(

@@ -3085,9 +3085,11 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
       never open when ``start >= end``; at the resolution of every window:
       each edge rounded to the nearest microsecond
       (:func:`hour_window_schedule`), the step split by the float
-      comparisons of :data:`BREAKPOINT_TOL_S`, each piece read at its
-      midpoint, which differs from the unrounded ``is_preheat_on`` only
-      where the rounding moves an edge across a midpoint);
+      comparisons of :data:`BREAKPOINT_TOL_S`, each piece's midpoint
+      compared in seconds, which differs from ``is_preheat_on`` read at the
+      midpoint hour only where the edge rounding moves an edge across the
+      midpoint or the conversion to hours moves the midpoint onto or across
+      an edge);
     * the idle collector is not below ``T_stc_freeze`` (drain-back freeze
       protection, ``stc_freeze_protected [-]``);
     * the makeup flow the start-of-piece tank temperature implies
@@ -3134,12 +3136,14 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         window each edge is rounded to the nearest microsecond
         (:func:`hour_window_schedule`), a step is split only by the float
         comparisons of :data:`BREAKPOINT_TOL_S`, and each piece is read at its
-        midpoint: TMHP's predicate on the rounded edges.  That agrees with the
-        unrounded ``is_preheat_on`` at every piece midpoint unless the
-        rounding moves an edge across it, so always when both edges fall on
-        whole microseconds (a 0.4 µs opening rounds to midnight and puts a
-        0.6 µs step in line, although ``is_preheat_on`` at its 0.3 µs
-        midpoint is off).
+        midpoint, compared in seconds with the rounded edges.  That agrees
+        with ``is_preheat_on`` read at the midpoint hour unless the edge
+        rounding moves an edge across the midpoint (a 0.4 µs opening rounds to
+        midnight and puts a 0.6 µs step in line, although ``is_preheat_on`` at
+        its 0.3 µs midpoint is off) or converting the midpoint to hours moves
+        it onto or across an edge (with a 55 µs opening and 2 µs steps the
+        54–56 µs piece's midpoint lies just below 55 µs, so the piece is off,
+        but divides by 3600 to exactly the opening hour).
         """
         if self.schedule is not None:
             return self.schedule

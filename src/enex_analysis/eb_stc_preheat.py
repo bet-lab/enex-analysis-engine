@@ -47,8 +47,10 @@ class EB_STC_preheat(ElectricBoiler):
         only when it lies more than 1 µs (``BREAKPOINT_TOL_S``, a float
         comparison) after the step start, before the step end and after the
         previous kept breakpoint, and each piece takes the window's value
-        at its midpoint; it differs from the unrounded ``is_preheat_on`` only
-        where the rounding moves an edge across a midpoint)
+        at its midpoint, compared in seconds; it differs from
+        ``is_preheat_on`` read at the midpoint hour only where the edge
+        rounding moves an edge across the midpoint or the conversion to hours
+        moves the midpoint onto or across an edge)
         and the protections ``T_stc_freeze``, ``T_stc_tank_max`` and
         ``T_stc_boil`` are used.  The pump and loop settings ``E_stc_pump``
         and ``dV_stc_w`` and the controller settings ``dT_stc_on``,
