@@ -1899,11 +1899,13 @@ def _among(name: Any, names: Any) -> bool:
 def _names_copy(rule: Any, copies: dict[str, str]) -> bool:
     """Whether ``rule`` is ``("flow", weight)`` whose weight names one of ``copies`` (:func:`_copied_exergy`).
 
-    Only a string can name a copy; any other weight, used or not, is left as it is.
+    A weight names a copy when it is the same key (equal and with the same
+    hash, such as ``np.str_`` or ``collections.UserString`` of the name),
+    as when the rows are looked up; an unhashable weight names none.
     """
     if not (isinstance(rule, tuple) and len(rule) > 1 and rule[:1] == ("flow",)):
         return False
-    return isinstance(rule[1], str) and rule[1] in copies
+    return _among(rule[1], copies)
 
 
 def _copied_exergy(columns: _RunColumns) -> dict[str, str]:
@@ -3003,7 +3005,10 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     ``np.errstate(all="raise")`` or warnings turned into errors the
     arithmetic still runs, an underflow still gives the nearest float, an
     infinite flow still gives NaN and an overflow still raises the
-    ``ValueError`` above.
+    ``ValueError`` above.  Reading the values and weights does: it runs
+    under the caller's settings, so a NumPy error a value's ``__float__``
+    raises under them is that column's ``ValueError``, whether the column is
+    read by its own rule or as a weight.
     """
     step = pieces["step [-]"].to_numpy()
     n = len(step)
@@ -3069,14 +3074,16 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
             vals = func.reduceat(x[read].astype(bool), first)
         else:
             xf = floats(col, f"by its rule {rule!r}")
+            flow = isinstance(rule, tuple) and rule[0] == "flow"
+            q = floats(rule[1], f"as the flow weight of {col!r}") if flow else None
             finite = np.logical_and.reduceat(np.isfinite(xf), first)
-            # the arithmetic may leave the float range either way or meet infinite pieces; the checks here
-            # judge its results, so NumPy's error settings (np.errstate, warnings as errors) do not stop it
+            # values and weights are read above, under the caller's NumPy settings: an error a device's value
+            # raises when read is that value's.  The arithmetic may leave the float range either way or meet
+            # infinite pieces; the checks here judge its results, so those settings do not stop it
             with np.errstate(all="ignore"):
                 if rule == "sum":
                     vals, how = np.bincount(group, xf), "sum"
-                elif isinstance(rule, tuple) and rule[0] == "flow":
-                    q = floats(rule[1], f"as the flow weight of {col!r}")
+                elif q is not None:
                     w = q * dt
                     flows = w > 0
                     w = np.where(flows, w, 0.0)  # a zero, negative or missing flow carries no weight

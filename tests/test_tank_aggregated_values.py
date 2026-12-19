@@ -16,11 +16,14 @@ negative or missing carries no weight.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import re
+import warnings
+from collections import UserString
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -323,6 +326,8 @@ def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, f
         ([1.0, 1.0], ("flow", "q [m3/s]"), [1e306, 1.0], "the weights 'q [m3/s]' · dt of its finite pieces sum"),
         ([1e306, 5e305], "mean", [1.0, 1.0], "is inf in step 0: the time average of its finite pieces exceeds"),
         ([1e-200, 1e-200], ("flow", "q [m3/s]"), [1e-200, 1e-200], 1e-200),
+        ([1e-200, 1.0], ("flow", "q [m3/s]"), [1e-200, 1e306], "the weights 'q [m3/s]' · dt of its finite pieces sum"),
+        ([1e-200, 1.0], ("flow", "q [m3/s]"), [1e-200, math.inf], math.nan),
     ],
     ids=[
         "infinite-flow",
@@ -330,28 +335,67 @@ def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, f
         "one-weight-overflows",
         "time-average-overflows",
         "tiny-product-underflows",
+        "underflow-beside-a-weight-overflow",
+        "underflow-beside-an-infinite-flow",
     ],
 )
-def test_numpy_error_settings_do_not_change_the_aggregation(values, rule, weights, outcome):
+@pytest.mark.parametrize("strict", ["raise", "warn"])
+def test_numpy_error_settings_do_not_change_the_aggregation(values, rule, weights, outcome, strict):
     """Under ``np.errstate(... "raise")`` an infinite flow stopped the run with ``FloatingPointError`` instead
     of giving NaN, and so did the division or product before the check that names the column; under
-    ``np.errstate(under="raise")`` so did the product of a tiny value and a tiny flow."""
+    ``np.errstate(under="raise")`` so did the product of a tiny value and a tiny flow, also beside an infinite
+    flow or weights summing beyond the float range.  Warnings turned into errors did the same."""
 
     def run():
         device = _Column("meter [W]", [*values, 3.0, 3.0], rule, {"q [m3/s]": [*weights, 1.0, 1.0]})
         return _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
 
     if isinstance(outcome, str):
-        with np.errstate(all="raise"), pytest.raises(ValueError, match=re.escape(outcome)):
+        with _strict(strict), pytest.raises(ValueError, match=re.escape(outcome)):
             run()
     else:
-        with np.errstate(all="raise"):
+        with _strict(strict):
             df = run()
         assert float(df["meter [W]"].iloc[0]) == pytest.approx(outcome, nan_ok=True)
         pd.testing.assert_frame_equal(df, run())  # the same as under NumPy's default settings
 
 
-@pytest.mark.parametrize("weight", [["q"], {}], ids=["list", "dict"])
+@contextlib.contextmanager
+def _strict(how: Literal["raise", "warn"]):
+    """NumPy errors of every kind raised (``"raise"``) or warned with warnings turned into errors (``"warn"``)."""
+    with np.errstate(all=how), warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        yield
+
+
+class _Sensor:
+    """A flow whose ``__float__`` takes the square root of −1 with NumPy (NaN, or an error under strict settings)."""
+
+    def __float__(self) -> float:
+        return float(np.sqrt(np.float64(-1.0)))
+
+
+@pytest.mark.parametrize("first", ["meter [W]", "q [m3/s]"])
+@pytest.mark.parametrize("strict", ["raise", "warn"])
+def test_an_error_a_device_value_raises_when_read_is_kept(first, strict):
+    """A flow that raises under the caller's NumPy settings stops the run with a ``ValueError`` naming the flow
+    column, whether the flow is first read by its own rule or as the weight of the readings.  Read as a weight,
+    the error was ignored: the flow became NaN and the readings 10 and 20 averaged to 20, saved."""
+    columns = {"meter [W]": [10.0, 20.0, 3.0, 3.0], "q [m3/s]": [_Sensor(), 1.0, 1.0, 1.0]}
+    second = next(c for c in columns if c != first)
+    device = _Column(first, columns[first], None, {second: columns[second]})
+    device.aggregation = {"meter [W]": ("flow", "q [m3/s]"), "q [m3/s]": "mean"}
+    with _strict(strict), pytest.raises(ValueError, match=re.escape("column 'q [m3/s]' cannot be aggregated")):
+        _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+
+
+class _UnhashableText(str):
+    """A string that cannot be hashed."""
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+@pytest.mark.parametrize("weight", [["q"], {}, _UnhashableText("q")], ids=["list", "dict", "unhashable-string"])
 def test_a_weight_that_names_no_column_is_refused_only_where_it_is_used(weight):
     """A rule for a column the lamp does not report is not used, whatever its weight; preparing the rules hashed
     the weight and stopped the run with ``TypeError``.  Used, the weight is named in a ``ValueError``."""
@@ -398,11 +442,15 @@ def test_the_copied_exergy_follows_the_rule_of_the_electricity():
     assert df["E_uv [W]"].tolist() == df["X_uv [W]"].tolist() == [5e305, 3.0]
 
 
-@pytest.mark.parametrize("weight", ["E_uv [W]", "X_uv [W]"])
+@pytest.mark.parametrize(
+    "weight",
+    ["E_uv [W]", "X_uv [W]", np.str_("X_uv [W]"), UserString("X_uv [W]")],
+    ids=["electricity", "copy", "numpy-string", "user-string"],
+)
 def test_a_weight_naming_the_copied_exergy_reads_the_electricity_once(weight):
     """Readings of 10 and 20 weighted by the lamp's power (1 W in both pieces) average to 15 whichever of the
-    two equal columns names the weight.  By ``X_uv`` the first power was read a second time (a value read
-    once stopped the run; one that reads 1, then 3, gave 12.5)."""
+    two equal columns names the weight, also by a key equal to the copy's name.  By ``X_uv`` the first power
+    was read a second time (a value read once stopped the run; one that reads 1, then 3, gave 12.5)."""
     lamp = _Lamp([_ReadOnce(1.0), 1.0, 2.0], {"E_uv [W]": "mean", "reading [-]": ("flow", weight)}, [10, 20, 30])
     df = _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
     assert df["reading [-]"].tolist() == [15.0, 30]
