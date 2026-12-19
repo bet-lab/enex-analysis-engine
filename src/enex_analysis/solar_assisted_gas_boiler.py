@@ -35,9 +35,12 @@ class SolarAssistedGasBoiler(GasBoilerTank):
         collector is governed by its controller alone, a mains-preheat
         collector by its own ``preheat_start_hour`` / ``preheat_end_hour``
         window, read as TMHP's ``is_preheat_on`` (``start <= hour < end``,
-        not over midnight; at microsecond resolution: window edges are
-        resolved to the microsecond and breakpoints closer than 1 µs to a
-        step edge or to each other are merged).  A public attribute (``stc_schedule`` is
+        not over midnight; at the resolution of every enex window: each edge is rounded
+        separately to the nearest microsecond, a breakpoint splits a step
+        only when it lies more than 1 µs (``BREAKPOINT_TOL_S``, a float
+        comparison) after the step start, before the step end and after the
+        previous kept breakpoint, and each piece takes the window's value
+        at its midpoint).  A public attribute (``stc_schedule`` is
         the same list), read at every run.
     I_DN_schedule, I_dH_schedule : array-like, optional
         Default irradiance schedules [W/m²] used when ``analyze_dynamic`` is

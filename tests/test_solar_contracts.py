@@ -1119,19 +1119,31 @@ def test_an_implicit_window_on_whole_seconds_is_tmhps_predicate_at_every_piece_m
 
 
 @pytest.mark.parametrize(
-    ("start_s", "end_s", "dt", "active", "probe_s"),
-    [(4e-7, 3600.0, 6e-7, True, 3e-7), (0.0, 1e-6, 60.0, False, 0.0)],
-    ids=["edge-rounded-to-midnight", "microsecond-window-merged"],
+    ("start_s", "end_s", "dt", "cuts", "on"),
+    [
+        (4e-7, 3600.0, 6e-7, [], [True]),
+        (8e-7, 3600.0, 6e-7, [], [False]),
+        (0.0, 1e-6, 60.0, [], [False]),
+        (0.0, 2e-6, 60.0, [2e-6], [True, False]),
+        (2.0000001, 2.0000009, 60.0, [2.0, 2.000001], [False, True, False]),
+        (1.0000001, 1.0000009, 60.0, [1.0], [False, False]),
+    ],
+    ids=["0.4us-opening", "0.8us-opening", "0-1us", "0-2us", "2.0000001-2.0000009s", "1.0000001-1.0000009s"],
 )
-def test_an_implicit_window_below_a_microsecond_follows_the_documented_resolution(start_s, end_s, dt, active, probe_s):
-    """Edges are resolved to the microsecond and breakpoints within 1 µs of a step edge are merged.
+def test_an_implicit_window_near_a_microsecond_follows_the_documented_rule(start_s, end_s, dt, cuts, on):
+    """Each edge rounds to the nearest microsecond; a cut needs more than 1 µs (float) from the step edges and the last cut.
 
-    An opening 0.4 µs after midnight rounds to midnight, so a 0.6 µs step is
-    in line although TMHP's predicate is false at its midpoint (0.3 µs); a
-    window of the first microsecond does not split a 60 s step, which is
-    not in line although TMHP's predicate is true at its start.
+    The documented examples: 0.4 µs rounds to midnight and turns a 0.6 µs
+    step on, 0.8 µs rounds to 1 µs and leaves it off; in a 60 s step a cut
+    exactly 1 µs after the start is dropped (0–1 µs unseen, 0–2 µs on for
+    2 µs); 2.0000001–2.0000009 s rounds to 2.0–2.000001 s, a float difference
+    above 1 µs, and is on for that difference, while 1.0000001–1.0000009 s
+    rounds to 1.0–1.000001 s, whose float difference 1.000001 − 1.0 is not
+    above 1 µs, so the closing cut is dropped and every piece is off.
     """
-    stc, pieces = preheat_run(start_s / HOUR, end_s / HOUR, dt, dt)
-    assert len(pieces) == 1
-    assert stc.is_preheat_on(probe_s / HOUR) is not active
-    assert bool(pieces["stc_active [-]"].iloc[0]) is active
+    assert (2.000001 - 2.0 > 1e-6, 1.000001 - 1.0 > 1e-6) == (True, False)
+    _, pieces = preheat_run(start_s / HOUR, end_s / HOUR, dt, dt)
+    edges = [0.0, *cuts, dt]
+    assert list(pieces["time [s]"]) == edges[:-1]
+    assert list(pieces["dt [s]"]) == [b - a for a, b in zip(edges[:-1], edges[1:], strict=True)]
+    assert [bool(active) for active in pieces["stc_active [-]"]] == on

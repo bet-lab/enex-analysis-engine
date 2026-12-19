@@ -109,8 +109,13 @@ THERMOSTAT_TOL_K: float = 1e-9
 bound counts as having reached it, so a round-off below the upper bound after
 an in-step cutoff does not keep the heat source on."""
 BREAKPOINT_TOL_S: float = 1e-6
-"""Schedule breakpoints closer than this to a step boundary [s] do not split
-the step (hour windows are rounded to a microsecond)."""
+"""Threshold [s] of the step splitting: a schedule breakpoint ``t`` splits the step ``[t0, t1)``
+only when ``t0 + BREAKPOINT_TOL_S < t < t1 - BREAKPOINT_TOL_S`` and, among the sorted breakpoints,
+``t - previous > BREAKPOINT_TOL_S`` for the previous kept one, each compared in float arithmetic
+(:meth:`PeriodicSchedule.breakpoints`, :meth:`StorageTankModel._breakpoints`); a breakpoint exactly
+1 µs from a step edge does not split it.  Hour windows are rounded to the microsecond first
+(:func:`hour_window_schedule`), so the float differences of rounded edges fall on either side of
+the threshold: 2.000001 − 2.0 s exceeds it, 1.000001 − 1.0 s does not."""
 
 
 # ------------------------------------------------------------------
@@ -572,9 +577,12 @@ def dhw_schedule(entries: Sequence[tuple[str, str, float]] | None) -> PeriodicSc
 def hour_window_schedule(windows: Sequence[tuple[float, float]]) -> PeriodicSchedule:
     """Daily 0/1 schedule from ``(start_h, end_h)`` hour windows.
 
-    Hours are clipped to ``[0, 24]`` (``(0, 24)`` is always on) and rounded to
-    a microsecond so that clock times such as 7.0833… h fall on their second;
-    ``start_h > end_h`` runs over midnight.
+    Hours are clipped to ``[0, 24]`` (``(0, 24)`` is always on) and each
+    edge, in seconds, is rounded separately to the nearest microsecond
+    (``round(3600 * hour, 6)``), so that clock times such as 7.0833… h fall on
+    their second; ``start_h > end_h`` runs over midnight.  An opening at
+    0.4 µs thus rounds to midnight and one at 0.8 µs to 1 µs; how a rounded
+    edge splits a step is the rule of :data:`BREAKPOINT_TOL_S`.
 
     Raises
     ------
@@ -2973,10 +2981,11 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
       ``schedule`` (daily windows, ``start > end`` runs over midnight), else
       TMHP's ``is_preheat_on`` on the collector's
       ``preheat_start_hour``/``preheat_end_hour`` (``start <= hour < end``,
-      never open when ``start >= end``; at microsecond resolution, as every
-      window: edges are resolved to the microsecond and breakpoints closer
-      than :data:`BREAKPOINT_TOL_S` to a step edge or to each other are
-      merged);
+      never open when ``start >= end``; at the resolution of every window:
+      each edge rounded to the nearest microsecond
+      (:func:`hour_window_schedule`), the step split by the float
+      comparisons of :data:`BREAKPOINT_TOL_S`, each piece read at its
+      midpoint);
     * the idle collector is not below ``T_stc_freeze`` (drain-back freeze
       protection, ``stc_freeze_protected [-]``);
     * the makeup flow the start-of-piece tank temperature implies
@@ -3020,10 +3029,11 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         half-open interval ``start <= hour < end``, so a pair with
         ``start >= end`` (18–06 h) is never open, and its breakpoints are
         those of ``(start, end)`` only when ``start < end``.  Like every
-        window it is resolved to the microsecond (:func:`hour_window_schedule`),
-        and breakpoints closer than :data:`BREAKPOINT_TOL_S` to a step edge or
-        to each other are merged, so it equals ``is_preheat_on`` at that
-        resolution.
+        window each edge is rounded to the nearest microsecond
+        (:func:`hour_window_schedule`), a step is split only by the float
+        comparisons of :data:`BREAKPOINT_TOL_S`, and each piece is read at its
+        midpoint, so it equals ``is_preheat_on`` at the piece midpoints of
+        that rule.
         """
         if self.schedule is not None:
             return self.schedule
@@ -4686,8 +4696,9 @@ class StorageTankModel:
         """Sorted instants in ``(t0, t1)`` [s] where any schedule of the model changes.
 
         Gathers the draw schedule, the heat-source windows and every
-        subsystem offering ``breakpoints``; instants closer than
-        :data:`BREAKPOINT_TOL_S` are merged.
+        subsystem offering ``breakpoints``; an instant is kept only when it
+        lies more than :data:`BREAKPOINT_TOL_S` inside the step and more than
+        that after the previous kept instant, each a float comparison.
 
         Raises
         ------
