@@ -1992,8 +1992,19 @@ def test_a_zone_name_followed_by_an_offset_is_a_named_value_error(text, host):
         ("2026-06-21 00:00:00,5Z", r"gives the seconds fraction '5', which pandas does not hold exactly"),
         ("20260621T000000.000000001", r"which is 00:00:00\.000000001 local standard time"),
         ("2026-06-21 00:00:00,000001Z", r"which is 00:00:00\.000001 local standard time"),
+        ("21 Jun 2026 000000.000000001", r"gives the seconds fraction '000000001', which pandas does not hold exactly"),
+        ("21 Jun 2026 000000.0000000001", r"gives seconds finer than one nanosecond"),
     ],
-    ids=["basic-10-digits", "comma-ns-Z", "comma-ns", "comma-half-Z", "basic-1ns", "comma-1us-Z"],
+    ids=[
+        "basic-10-digits",
+        "comma-ns-Z",
+        "comma-ns",
+        "comma-half-Z",
+        "basic-1ns",
+        "comma-1us-Z",
+        "month-name-basic-1ns",
+        "month-name-basic-10-digits",
+    ],
 )
 def test_a_basic_format_or_comma_fraction_is_held_exactly_or_rejected(text, match):
     """The fraction check covers ``Thhmmss`` and the strings pandas reads with dateutil, on every host.
@@ -2019,6 +2030,8 @@ def test_a_basic_format_or_comma_fraction_is_held_exactly_or_rejected(text, matc
         " 2026.06.21",
         "21 Jun 2026 00:00 +0000",
         "00:00 Jun-21-2026",
+        "21 Jun 2026 000000.000000000",
+        "21.06.2026 00:00:00.000000000",
     ],
 )
 def test_a_zero_fraction_or_a_dotted_date_is_still_midnight(text):

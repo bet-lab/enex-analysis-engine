@@ -159,9 +159,26 @@ _PANDAS_UNIT: dict[str, str] = {
     "as": "ns",
 }
 
-#: The seconds fraction of a date-time string, after ``hh:mm[:ss]``, a basic-format ``Thhmm[ss]`` or the
-#: ``hhmmss`` that follows an eight-digit date and a space (``20260621 000000.5``), never after a year.
-_SECONDS_FRACTION = re.compile(r"(?:\d:\d{2}|[Tt]\d{4}(?:\d{2})?|(?<=\d{8}) \d{6})[.,](\d+)")
+#: Digits after a ``.`` or ``,`` that follows a digit: a seconds fraction unless part of a dotted date.
+_DIGITS_AFTER_SEPARATOR = re.compile(r"(?<=\d)[.,](\d+)")
+
+#: A dotted date such as ``21.06.2026`` or ``2026.06.21``: three numbers joined by ``.`` (or ``,``).
+_DOTTED_DATE = re.compile(r"(?<![\d.,])\d{1,4}[.,]\d{1,2}[.,]\d{1,4}(?![\d.,])")
+
+
+def _seconds_fractions(text: str) -> list[str]:
+    """The digit runs of ``text`` that can be a seconds fraction: every ``.``/``,`` after a digit but a dotted date's.
+
+    The time of day may be written ``hh:mm:ss``, ``Thhmmss`` or ``hhmmss``
+    after a date in any form, so the fraction is found by what it is not.
+    """
+    dates = [m.span() for m in _DOTTED_DATE.finditer(text)]
+    return [
+        m.group(1)
+        for m in _DIGITS_AFTER_SEPARATOR.finditer(text)
+        if not any(start <= m.start() < end for start, end in dates)
+    ]
+
 
 #: A string ending in a UTC designator: ``Z`` after a digit, the word ``UTC`` or ``GMT``, or a zero offset
 #: (``+00:00``, ``+0000``, which dateutil names ``UTC``).
@@ -254,8 +271,8 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
             f"{name} = {text!r} gives its time zone as a name with an offset, which pandas reads with the POSIX "
             "sign ('UTC+03:00' as UTC-3); write the time zone as an ISO 8601 offset such as '+09:00'"
         )
-    fraction = _SECONDS_FRACTION.search(text)
-    if fraction is not None and fraction.group(1)[9:].strip("0"):
+    fractions = _seconds_fractions(text)
+    if any(digits[9:].strip("0") for digits in fractions):
         raise ValueError(f"{name} = {text!r} gives seconds finer than one nanosecond, the clock's resolution")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -275,10 +292,11 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
             "time zone as an ISO 8601 offset such as '+09:00', or as 'Z' or 'UTC', or give a naive local "
             "standard time"
         )
-    if fraction is not None and _held_fraction_ns(ts) != int(fraction.group(1)[:9].ljust(9, "0")):
+    held = _held_fraction_ns(ts)
+    if fractions and held != int(fractions[-1][:9].ljust(9, "0")):  # the last one is the seconds
         raise ValueError(
-            f"{name} = {text!r} gives the seconds fraction {fraction.group(1)!r}, which pandas does not hold "
-            f"exactly (it keeps {_held_fraction_ns(ts):09d} ns); write it as an ISO 8601 date-time with a '.' "
+            f"{name} = {text!r} gives the seconds fraction {fractions[-1]!r}, which pandas does not hold "
+            f"exactly (it keeps {held:09d} ns); write it as an ISO 8601 date-time with a '.' "
             "before the fraction"
         )
     return ts
