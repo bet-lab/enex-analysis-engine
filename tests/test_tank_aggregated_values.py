@@ -322,21 +322,33 @@ def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, f
         ([1.0, 1.0], ("flow", "q [m3/s]"), [4e305, 4e305], "the weights 'q [m3/s]' · dt of its finite pieces sum"),
         ([1.0, 1.0], ("flow", "q [m3/s]"), [1e306, 1.0], "the weights 'q [m3/s]' · dt of its finite pieces sum"),
         ([1e306, 5e305], "mean", [1.0, 1.0], "is inf in step 0: the time average of its finite pieces exceeds"),
+        ([1e-200, 1e-200], ("flow", "q [m3/s]"), [1e-200, 1e-200], 1e-200),
     ],
-    ids=["infinite-flow", "weights-and-numerator-overflow", "one-weight-overflows", "time-average-overflows"],
+    ids=[
+        "infinite-flow",
+        "weights-and-numerator-overflow",
+        "one-weight-overflows",
+        "time-average-overflows",
+        "tiny-product-underflows",
+    ],
 )
 def test_numpy_error_settings_do_not_change_the_aggregation(values, rule, weights, outcome):
     """Under ``np.errstate(... "raise")`` an infinite flow stopped the run with ``FloatingPointError`` instead
-    of giving NaN, and so did the division or product before the check that names the column."""
-    device = _Column("meter [W]", [*values, 3.0, 3.0], rule, {"q [m3/s]": [*weights, 1.0, 1.0]})
-    model = _boiler(subsystems={"meter": device})
-    with np.errstate(over="raise", invalid="raise", divide="raise"):
-        if isinstance(outcome, str):
-            with pytest.raises(ValueError, match=re.escape(outcome)):
-                model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
-        else:
-            df = model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
-            assert math.isnan(float(df["meter [W]"].iloc[0]))
+    of giving NaN, and so did the division or product before the check that names the column; under
+    ``np.errstate(under="raise")`` so did the product of a tiny value and a tiny flow."""
+
+    def run():
+        device = _Column("meter [W]", [*values, 3.0, 3.0], rule, {"q [m3/s]": [*weights, 1.0, 1.0]})
+        return _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+
+    if isinstance(outcome, str):
+        with np.errstate(all="raise"), pytest.raises(ValueError, match=re.escape(outcome)):
+            run()
+    else:
+        with np.errstate(all="raise"):
+            df = run()
+        assert float(df["meter [W]"].iloc[0]) == pytest.approx(outcome, nan_ok=True)
+        pd.testing.assert_frame_equal(df, run())  # the same as under NumPy's default settings
 
 
 @pytest.mark.parametrize("weight", [["q"], {}], ids=["list", "dict"])

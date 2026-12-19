@@ -3000,9 +3000,10 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     ``ValueError`` naming the column, the rule and the step (the quotient
     would be a wrong finite value, 0 for a finite numerator).  These
     judgements do not depend on NumPy's error settings: under
-    ``np.errstate(... "raise")`` or warnings turned into errors the
-    arithmetic still runs, an infinite flow still gives NaN and an
-    overflow still raises the ``ValueError`` above.
+    ``np.errstate(all="raise")`` or warnings turned into errors the
+    arithmetic still runs, an underflow still gives the nearest float, an
+    infinite flow still gives NaN and an overflow still raises the
+    ``ValueError`` above.
     """
     step = pieces["step [-]"].to_numpy()
     n = len(step)
@@ -3069,9 +3070,9 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         else:
             xf = floats(col, f"by its rule {rule!r}")
             finite = np.logical_and.reduceat(np.isfinite(xf), first)
-            # the arithmetic may leave the float range or meet infinite pieces; the checks here judge its
-            # results, so NumPy's error settings (np.errstate, warnings as errors) do not stop it
-            with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            # the arithmetic may leave the float range either way or meet infinite pieces; the checks here
+            # judge its results, so NumPy's error settings (np.errstate, warnings as errors) do not stop it
+            with np.errstate(all="ignore"):
                 if rule == "sum":
                     vals, how = np.bincount(group, xf), "sum"
                 elif isinstance(rule, tuple) and rule[0] == "flow":
