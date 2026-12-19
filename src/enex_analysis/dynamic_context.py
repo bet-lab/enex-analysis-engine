@@ -1888,14 +1888,6 @@ def _electricity_to_exergy(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _among(name: Any, names: Any) -> bool:
-    """Whether ``name`` is one of ``names``; a list, dict or other unhashable value names none."""
-    try:
-        return name in names
-    except TypeError:
-        return False
-
-
 def _hashable(value: Any) -> bool:
     try:
         hash(value)
@@ -1910,8 +1902,8 @@ def _names_copy(rule: Any, copies: dict[str, str]) -> bool:
     A weight names a copy when it is the same key (equal and with the same
     hash, such as ``np.str_`` or ``collections.UserString`` of the name),
     as when the rows are looked up.  Only used rules are asked: a used
-    subsystem rule's weight was found among the reported columns, so it is
-    hashable, and the host's weights are column names.
+    subsystem rule's weight was checked to be hashable and found among the
+    reported columns, and the host's weights are column names.
     """
     if not (isinstance(rule, tuple) and len(rule) > 1 and rule[:1] == ("flow",)):
         return False
@@ -2963,8 +2955,9 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     ``("flow", flow_col)``
         temperature weighted by ``flow_col · dt`` (energy-consistent stream
         temperature); a piece whose flow is zero, negative or missing
-        carries no weight, and a step where nothing flows takes the last
-        piece's value;
+        carries no weight, a positive flow does however small its product
+        with ``dt``, and a step where nothing flows takes the last piece's
+        value;
     ``"mean"`` (default for numbers)
         time average ``Σ x_k dt_k / Σ dt_k``, exactly the common value when
         all pieces agree;
@@ -3014,14 +3007,25 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     judgements do not depend on NumPy's error settings: under
     ``np.errstate(all="raise")`` or warnings turned into errors the
     arithmetic still runs, an infinite flow still gives NaN and an overflow
-    still raises the ``ValueError`` above.  Flow weights ``flow_col · dt``
-    summing below 1 in a step are scaled by a power of two to sum within
-    [0.5, 1) before they multiply the values; the scaling is exact, so the
-    average keeps its bits, and the products of tiny values and tiny weights
-    do not underflow to 0 (1e-200 weighted by 1e-200 m³/s averages to
-    1e-200).  Reading the values and weights does: it runs
-    under the caller's settings, so a NumPy error a value's ``__float__``
-    raises under them is that column's ``ValueError``, whether the column is
+    still raises the ``ValueError`` above.  Powers of two keep the two
+    averages from underflowing.  In a step whose weights (``dt``, or
+    ``flow_col · dt``) sum below 1, the weights are built from the exponents
+    and significands of their factors and scaled to sum within [0.5, 1), so
+    a positive flow times a short ``dt`` that rounds to 0 or loses digits
+    below the float range keeps its weight relative to the others (5e-324
+    m³/s over 0.25 s beside a piece without flow gives that piece's value,
+    not the last).  Values whose largest finite magnitude in a step is below
+    0.5 are scaled to within [0.5, 1) and the average scaled back (two values
+    of 5e-324 weighted by 1e-200 m³/s average to 5e-324, not 0).  The
+    scalings themselves are exact and each weight is rounded once, as its
+    product is, so where no product, sum or average of plain float64
+    arithmetic falls below the normal range (about 2.2e-308) the average has
+    its bits.  An average below that range is rounded to its spacing,
+    5e-324, and a value times a weight more than about 1e308 times smaller
+    than the step's largest value times its largest weight can still lose
+    digits.  Reading the values and weights is the exception: it runs under
+    the caller's settings, so a NumPy error a value's ``__float__`` raises
+    under them is that column's ``ValueError``, whether the column is
     read by its own rule or as a weight.
     """
     step = pieces["step [-]"].to_numpy()
@@ -3041,7 +3045,6 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     first = np.r_[0, np.cumsum(sizes)[:-1]]  # its first and last piece among the read ones
     last = first + sizes - 1
     dt = pieces["dt [s]"].to_numpy(dtype=float)[read]
-    dt_sum = np.bincount(group, dt)
     time = pieces["time [s]"].to_numpy()
 
     cache: dict = {}  # each column is read once, also when it weights several columns
@@ -3068,6 +3071,38 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
                     f"{time[read[j]]} s holds {_value_text(value)}, which float() cannot read"
                 ) from err
         return out
+
+    def average(x: np.ndarray, a: Any, b: np.ndarray, enters: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """``Σ x·w / Σ w`` with weights ``w = a·b`` over the read pieces that ``enters`` marks, per split step,
+        and ``Σ w``: the float64 sum of the products, except in the steps described next.
+
+        Powers of two keep the arithmetic within the float range.  In a step where some piece enters and the
+        products ``a·b`` sum below 1, the weights are built from the significands and exponents of ``a`` and
+        ``b`` (so a product below the float range keeps its size relative to the others) and scaled to sum
+        within [0.5, 1); that sum is the step's ``Σ w``.  Values whose largest finite magnitude among the
+        entering pieces is below 0.5 are scaled to within [0.5, 1), and the average is scaled back.  Each
+        weight is rounded once, as the product is; where no product, sum or average was below the normal
+        range the average keeps its bits.  Values and weights summing 1 or more are never scaled down, so a
+        product or sum that leaves the float range still does, and a step whose weights are all 0 divides 0
+        by 0.
+        """
+        w = np.where(enters, a * b, 0.0)
+        den = np.bincount(group, w)
+        small = np.logical_or.reduceat(enters, first) & (den < 1)
+        if small.any():
+            (ma, ea), (mb, eb) = np.frexp(a), np.frexp(b)
+            m, e = ma * mb, np.add(ea, eb, dtype=np.int64)  # a·b = m·2**e, m rounded as a·b is
+            weighs = enters & (m > 0)
+            e -= np.maximum.reduceat(np.where(weighs, e, -(2**31)), first)[group]
+            e = np.where(weighs, e, 0)  # the largest weight of a step becomes m, within [0.25, 1)
+            e -= np.frexp(np.bincount(group, np.where(weighs, np.ldexp(m, e), 0.0)))[1][group]
+            scaled = np.where(weighs, np.ldexp(m, e), 0.0)  # summing within about [0.5, 1)
+            w = np.where(small[group], scaled, w)
+            den = np.where(small, np.bincount(group, scaled), den)
+        top = np.maximum.reduceat(np.where(enters & np.isfinite(x), np.abs(x), 0.0), first)
+        shift = -np.minimum(np.frexp(top)[1], 0)
+        num = np.bincount(group, np.multiply(np.ldexp(x, shift[group]), w, out=np.zeros(len(x)), where=enters))
+        return np.ldexp(num / den, -shift), den
 
     for col in out.columns:
         if col == "n_pieces [-]":
@@ -3098,19 +3133,12 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
                 if rule == "sum":
                     vals, how = np.bincount(group, xf), "sum"
                 elif q is not None:
-                    w = q * dt
-                    flows = w > 0
-                    w = np.where(flows, w, 0.0)  # a zero, negative or missing flow carries no weight
-                    den = np.bincount(group, w)
-                    # weights summing below 1 are scaled by a power of two to sum within [0.5, 1): exact, so
-                    # the average keeps its bits, and a tiny value times a tiny weight does not underflow to 0
-                    small = (den > 0) & (den < 1)
-                    if small.any():
-                        w = np.ldexp(w, np.where(small, -np.frexp(den)[1], 0)[group])
-                        den = np.bincount(group, w)
-                    num = np.bincount(group, np.multiply(xf, w, out=np.zeros(len(read)), where=flows))
+                    # a zero, negative or missing flow carries no weight; a positive one does, however small
+                    flows = (q > 0) & (dt > 0)
+                    mean, den = average(xf, q, dt, flows)
+                    something = np.logical_or.reduceat(flows, first)
                     # only the pieces that flow enter the average; a step without flow keeps its last piece
-                    finite = np.logical_and.reduceat(~flows | (np.isfinite(xf) & np.isfinite(q)), first) & (den > 0)
+                    finite = np.logical_and.reduceat(~flows | (np.isfinite(xf) & np.isfinite(q)), first) & something
                     spread = np.flatnonzero(finite & ~np.isfinite(den))
                     if len(spread):  # a finite numerator over an infinite total weight would give 0
                         i = spread[0]
@@ -3119,13 +3147,12 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
                             f"{step[starts[rows[i]]]}: the weights {rule[1]!r} · dt of its finite pieces sum "
                             "beyond the float range"
                         )
-                    vals, how = np.divide(num, den, out=xf[last], where=den > 0), "flow-weighted average"
+                    vals, how = np.where(something, mean, xf[last]), "flow-weighted average"
                 elif rule == "mean":
                     vals, how = xf[first], "time average"
                     differ = np.maximum.reduceat(xf, first) != np.minimum.reduceat(xf, first)
                     if differ.any():
-                        weighted = np.multiply(xf, dt, out=np.zeros(len(read)), where=differ[group])
-                        vals = np.divide(np.bincount(group, weighted), dt_sum, out=vals, where=differ)
+                        vals = np.where(differ, average(xf, 1.0, dt, differ[group])[0], vals)
                 else:
                     raise ValueError(f"unknown aggregation rule {rule!r} for column {col!r}")
             if _is_power_column(col):
@@ -3519,13 +3546,17 @@ class StorageTankModel:
                     )
                 setter[col] = name
                 weight = rule[1] if isinstance(rule, tuple) and rule[:1] == ("flow",) else None
-                if reported is not None and col in reported and weight is not None and not _among(weight, reported):
-                    why = (
-                        f"the column {weight!r}, which no device reported in this run"
-                        if _hashable(weight)
-                        else f"{weight!r}, which cannot name a column: it cannot be hashed"
-                    )
-                    raise ValueError(f"subsystem {name!r} weights its column {col!r} by {why}")
+                if reported is None or col not in reported or weight is None:
+                    continue
+                # hashability is asked first: a set is found among the reported columns when they hold the
+                # frozenset of its elements, yet cannot be looked up as a key
+                if not _hashable(weight):
+                    why = f"{weight!r}, which cannot name a column: it cannot be hashed"
+                elif weight not in reported:
+                    why = f"the column {weight!r}, which no device reported in this run"
+                else:
+                    continue
+                raise ValueError(f"subsystem {name!r} weights its column {col!r} by {why}")
             rules.update(sub_rules)
         rules.update(dict.fromkeys(copies, "last"))  # not read: _steps copies the aggregated electricity
         if reported is None:

@@ -329,6 +329,8 @@ def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, f
         ([1e-200, 3e-200], ("flow", "q [m3/s]"), [1e-200, 3e-200], 2.5e-200),
         ([1e-200, 1.0], ("flow", "q [m3/s]"), [1e-200, 1e306], "the weights 'q [m3/s]' · dt of its finite pieces sum"),
         ([1e-200, 1.0], ("flow", "q [m3/s]"), [1e-200, math.inf], math.nan),
+        ([5e-324, 5e-324], ("flow", "q [m3/s]"), [1e-200, 1e-200], 5e-324),
+        ([1.7e308, 1.7e308], ("flow", "q [m3/s]"), [0.99 * 2.0**-600] * 2, 1.7e308),
     ],
     ids=[
         "infinite-flow",
@@ -339,6 +341,8 @@ def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, f
         "tiny-products-of-unequal-weights",
         "underflow-beside-a-weight-overflow",
         "underflow-beside-an-infinite-flow",
+        "smallest-values-and-tiny-flows",
+        "largest-values-and-tiny-flows",
     ],
 )
 @pytest.mark.parametrize("strict", ["raise", "warn"])
@@ -347,7 +351,9 @@ def test_numpy_error_settings_do_not_change_the_aggregation(values, rule, weight
     of giving NaN, and so did the division or product before the check that names the column; under
     ``np.errstate(under="raise")`` so did the product of a tiny value and a tiny flow, also beside an infinite
     flow or weights summing beyond the float range.  Warnings turned into errors did the same.  Under the
-    default settings that product underflowed to 0, and 1e-200 W weighted by 1e-200 m³/s averaged to 0 W."""
+    default settings that product underflowed to 0: 1e-200 W weighted by 1e-200 m³/s averaged to 0 W, and so
+    did two values of 5e-324 W, the smallest float, after the weights alone were scaled.  Scaling tiny weights up
+    must not make values near the float limit overflow: 1.7e308 W stays 1.7e308 W."""
 
     def run():
         device = _Column("meter [W]", [*values, 3.0, 3.0], rule, {"q [m3/s]": [*weights, 1.0, 1.0]})
@@ -361,6 +367,74 @@ def test_numpy_error_settings_do_not_change_the_aggregation(values, rule, weight
             df = run()
         assert float(df["meter [W]"].iloc[0]) == pytest.approx(outcome, nan_ok=True, abs=0)
         pd.testing.assert_frame_equal(df, run())  # the same as under NumPy's default settings
+
+
+class _SplitAt(_Column):
+    """Like ``_Column``, but only the first step is split, at ``cut`` seconds: three pieces in two steps."""
+
+    def __init__(self, cut: float, *args: Any) -> None:
+        super().__init__(*args)
+        self.cut = cut
+
+    def breakpoints(self, t0, t1):
+        return [self.cut] if t0 < self.cut < t1 else []
+
+
+@pytest.mark.parametrize(
+    "cut, values, flows, expected",
+    [
+        (0.25, [10.0, 20.0], [5e-324, 0.0], 10.0),
+        (0.25, [10.0, math.nan], [5e-324, 0.0], 10.0),
+        (2e-6, [10.0, 20.0], [1e-319, 0.0], 10.0),
+        (0.25, [10.0, 20.0], [5e-324, 5e-324], 19.995833333333334),
+        (300.0, [0.75 * 2.0**-1000, 0.0], [2.0**-400, 2.0**-326], 5e-324),
+        (256.0, [5e-324, 100.0], [2.0**-600, 0.0], 5e-324),
+    ],
+    ids=[
+        "the-only-flow-in-a-short-piece",
+        "beside-a-missing-value-without-flow",
+        "two-microseconds",
+        "two-tiny-flows",
+        "normal-factors-of-a-subnormal-average",
+        "beside-a-larger-value-without-flow",
+    ],
+)
+@pytest.mark.parametrize("strict", ["raise", "warn"])
+def test_a_positive_flow_whose_weight_underflows_still_weighs(cut, values, flows, expected, strict, tmp_path):
+    """A positive flow times its piece's width can round to 0 or to a few digits below the float range; the piece
+    still flows and keeps its weight relative to the others, and the saved step is the exact average rounded
+    once.  Before, 5e-324 m³/s over 0.25 s weighed 0 and the step, counted as one without flow, saved its last
+    piece: 20 W, or NaN.  Two such flows gave 20 W instead of 19.9958 W, and values and flows of normal size
+    whose average is 5e-324 W gave 0 W, also when the only flowing value is the smallest float beside a larger
+    one that does not flow.  The NumPy error settings change nothing."""
+
+    def run(csv=None):
+        device = _SplitAt(cut, "meter [W]", [*values, 30.0], ("flow", "q [m3/s]"), {"q [m3/s]": [*flows, 1.0]})
+        return _boiler(subsystems={"meter": device}).analyze_dynamic(
+            1200, 600, 45.0, [], [20.0, 20.0], result_save_csv_path=csv
+        )
+
+    csv = tmp_path / "steps.csv"
+    with _strict(strict):
+        df = run(str(csv))
+    assert float(df["meter [W]"].iloc[0]) == expected
+    assert pd.read_csv(csv, float_precision="round_trip")["meter [W]"].iloc[0] == expected
+    pd.testing.assert_frame_equal(df, run())
+
+
+@pytest.mark.parametrize("strict", ["raise", "warn"])
+def test_a_time_average_of_the_smallest_values_over_short_pieces_is_not_lost(strict):
+    """1 and 2 units of the smallest float (5e-324) over two 0.25 s pieces average to 1.5 units, rounded to 2
+    (1e-323).  Before, each product with 0.25 s rounded to 0 and the average was 0."""
+
+    def run():
+        device = _SplitAt(0.25, "meter [W]", [5e-324, 1e-323, 3.0], "mean")
+        return _boiler(subsystems={"meter": device}).analyze_dynamic(1.0, 0.5, 45.0, [], [20.0, 20.0])
+
+    with _strict(strict):
+        df = run()
+    assert float(df["meter [W]"].iloc[0]) == 1e-323
+    pd.testing.assert_frame_equal(df, run())
 
 
 @contextlib.contextmanager
@@ -419,6 +493,17 @@ def test_a_weight_equal_to_a_reported_column_but_unhashable_is_not_called_unrepo
     lamp = _Lamp([1.0, 1.0, 2.0], {"reading [-]": ("flow", "q")}, [10, 20, 30])
     with pytest.raises(ValueError, match=re.escape("by the column 'q', which no device reported in this run")):
         _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+
+
+@pytest.mark.parametrize("step", [600, 300], ids=["split", "unsplit"])
+def test_a_set_weight_beside_its_frozenset_column_says_it_cannot_be_hashed(step):
+    """A set is found among the reported columns when one of them is the frozenset of its elements, yet cannot be
+    looked up as a column.  The run stopped with an unnamed ``TypeError``, also without a split step; now the
+    ``ValueError`` names the device, the column and why."""
+    n = 1200 // step + (step == 600)
+    device = _HalfSplit("reading [-]", [10.0] * n, ("flow", {"q"}), {frozenset({"q"}): [1.0] * n})
+    with pytest.raises(ValueError, match=re.escape("by {'q'}, which cannot name a column: it cannot be hashed")):
+        _boiler(subsystems={"meter": device}).analyze_dynamic(1200, step, 45.0, [], [20.0] * (1200 // step))
 
 
 class _OddKey:
