@@ -1587,9 +1587,11 @@ def heat_exergy(Q: Any, T_C: Any, T0_C: Any) -> Any:
     was 32 % off, and in ordinary runs the coefficient was off by up to
     9.4e-13 (water 0.05 K from the dead state).  Here the result is within
     about four roundings of the exact value, and its sign is that of
-    ``Q (T - T0)``.  A pandas Series argument keeps its index.
+    ``Q (T - T0)``.  A pandas Series argument keeps its index; scalar
+    arguments give a Python float, as the other snapshot terms are.
     """
-    return Q * (np.subtract(T_C, T0_C, dtype=float) / cu.C2K(T_C))
+    exergy = Q * (np.subtract(T_C, T0_C, dtype=float) / cu.C2K(T_C))
+    return float(exergy) if np.ndim(exergy) == 0 else exergy
 
 
 def specific_exergy(T_K: Any, T0_K: Any) -> Any:
