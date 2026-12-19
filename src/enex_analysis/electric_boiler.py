@@ -97,8 +97,8 @@ class ElectricBoiler(StorageTankModel):
         required when a device needs the sun (a solar collector among
         ``subsystems``, or the PV array of :class:`~enex_analysis.eb_pv_ess.EB_PV_ESS`).
     start_time : str or datetime, optional
-        Local standard time of simulation second 0; required with ``site``.
-        Both are public attributes read at every run (see
+        Local standard time of simulation second 0; required with ``site``,
+        and it must be local standard midnight.  Both are public attributes read at every run (see
         :mod:`enex_analysis.solar_site`).
 
     Attributes

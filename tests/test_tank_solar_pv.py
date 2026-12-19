@@ -9,7 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import NOON, RHO_C, Array, energy_residual, flow, mass_residual, solar_clock, valve_residuals
+from tank_checks import RHO_C, Array, energy_residual, flow, mass_residual, noon_sun_clock, solar_clock, valve_residuals
 
 from enex_analysis.eb_pv_ess import EB_PV_ESS
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
@@ -27,7 +27,7 @@ BASE = dict(
     T_mix_w_out_C=40.0,
     dV_mix_w_out_max=1e-4,
     UA_tank=2.0,
-    **solar_clock(NOON),
+    **noon_sun_clock(),
 )
 #: ``BASE`` with the run starting at local midnight, for the daily irradiance profiles.
 DAY = BASE | solar_clock()

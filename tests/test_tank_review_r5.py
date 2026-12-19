@@ -16,7 +16,7 @@ import math
 
 import numpy as np
 import pytest
-from tank_checks import NOON, RHO_C, solar_clock
+from tank_checks import RHO_C, noon_sun_clock
 from test_tank_review_fixes import one_step
 from test_tank_solar_pv import BASE, pv_model
 
@@ -518,7 +518,7 @@ def test_failed_direct_gas_run_leaves_the_last_results(kwargs, error, tmp_path):
         lambda: EB_STC_tank(stc=SolarThermalCollector(), **BASE),
         lambda: EB_STC_preheat(stc=SolarThermalCollector(), **BASE),
         lambda: GasBoilerTank(),
-        lambda: SolarAssistedGasBoiler(**solar_clock(NOON)),
+        lambda: SolarAssistedGasBoiler(**noon_sun_clock()),
         lambda: pv_model(ess=EnergyStorageSystem(SOC_init=0.8)),
     ],
     ids=["eb", "stc-tank", "stc-preheat", "gas", "solar-gas", "pv"],
@@ -577,13 +577,13 @@ def test_valid_switching_counts_still_run(n, energy):
     "make, field",
     [
         (
-            lambda: GasBoilerTank(**solar_clock(NOON), stc=SolarThermalCollector(), stc_schedule=[(np.nan, 1.0)]),
+            lambda: GasBoilerTank(**noon_sun_clock(), stc=SolarThermalCollector(), stc_schedule=[(np.nan, 1.0)]),
             "stc_schedule",
         ),
         (lambda: GasBoilerTank(on_schedule=[(np.nan, 1.0)]), "on_schedule"),
         (
             lambda: SolarAssistedGasBoiler(
-                **solar_clock(NOON), stc=SolarThermalCollector(), preheat_schedule=[(1.0, np.inf)]
+                **noon_sun_clock(), stc=SolarThermalCollector(), preheat_schedule=[(1.0, np.inf)]
             ),
             "stc_schedule",
         ),
@@ -599,7 +599,7 @@ def test_invalid_operating_windows_fail_at_construction(make, field):
 @pytest.mark.parametrize("attr", ["stc_schedule", "on_schedule"])
 def test_invalid_operating_windows_fail_in_steady_and_dynamic_calls(attr):
     """A NaN start hour passed analyze_steady (15,000 W) and only failed dynamically."""
-    m = GasBoilerTank(**solar_clock(NOON), stc=SolarThermalCollector())
+    m = GasBoilerTank(**noon_sun_clock(), stc=SolarThermalCollector())
     setattr(m, attr, [(np.nan, 1.0)])
     with pytest.raises(ValueError, match=attr):
         m.analyze_steady(55.0, 20.0, 1000.0)
@@ -612,7 +612,7 @@ def test_collector_own_window_is_checked():
     collector = SolarThermalCollector()
     collector.preheat_start_hour = np.nan
     with pytest.raises(ValueError, match="preheat_start_hour"):
-        GasBoilerTank(**solar_clock(NOON), stc=collector, stc_mode="mains_preheat")
+        GasBoilerTank(**noon_sun_clock(), stc=collector, stc_mode="mains_preheat")
 
 
 # ------------------------------------------------- V9 mutation witnesses
@@ -646,11 +646,15 @@ def test_solar_gas_boiler_uses_the_constructor_irradiance():
     The absorbed heat is TMHP's ``A · η0 · (K_b·G_b + K_d·G_d)`` for the
     collector's plane at the model's site and start time.
     """
-    clock = solar_clock(NOON)
+    clock = noon_sun_clock()
     collector = SolarThermalCollector()
     m = SolarAssistedGasBoiler(**clock, stc=collector, preheat_schedule=[(0.0, 1.0)], I_DN_schedule=[800.0])
     here = dataclasses.replace(
-        collector, latitude=37.57, longitude=126.98, utc_offset_h=9.0, start_time=clock["start_time"]
+        collector,
+        latitude=clock["site"].latitude,
+        longitude=clock["site"].longitude,
+        utc_offset_h=clock["site"].utc_offset_h,
+        start_time=clock["start_time"],
     )
     plane = here.plane_irradiance(800.0, 0.0, 0.0, 60.0)
     expected = collector.A_stc * here.absorbed_irradiance(plane)

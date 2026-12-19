@@ -15,7 +15,9 @@ two required inputs:
 ``start_time``
     the local standard time of simulation second 0, anything
     :class:`pandas.Timestamp` accepts (``"2026-06-01"``, a ``datetime``; a
-    timezone-aware timestamp is converted to ``utc_offset_h``).
+    timezone-aware timestamp is converted to ``utc_offset_h``, as TMHP reads
+    it for the day of year).  It must be local standard midnight: 00:00:00
+    exactly at ``utc_offset_h`` (``ValueError`` otherwise).
 
 There is no default: a model built with a collector or PV array but without
 one of them raises :class:`MissingSolarClockError` at construction.  The step
@@ -28,8 +30,14 @@ from TMHP's defaults must agree with them (``ValueError`` otherwise), so a
 site is never given twice with two values.
 
 Schedules that count the hour of day (service-water draws, heat-source and
-collector operating windows) count it from simulation second 0, so a run that
-starts at local midnight keeps them and the sun in step.
+collector operating windows) count it from simulation second 0, as TMHP does
+(``t % 86400``), while the sun is placed from ``start_time``.  Second 0 is
+therefore local midnight: a ``start_time`` at another time of day would put
+every schedule out of step with the sun, so it is rejected
+(:func:`local_midnight`).  A run meant to begin at another hour starts at
+midnight and shifts its schedules.  The same rule holds wherever enex takes
+a ``start_time`` (the models and
+:func:`~enex_analysis.enex_functions.calc_stc_performance`).
 
 A direct-normal irradiance above 1 W/m² in a step in which the sun is below
 the horizon at the site contradicts the site or the clock.  TMHP drops that
@@ -52,7 +60,7 @@ import pandas as pd
 
 from .tmhp.weather import start_day_of_year
 
-__all__ = ["BeamBelowHorizonWarning", "MissingSolarClockError", "Site", "SolarClock"]
+__all__ = ["BeamBelowHorizonWarning", "MissingSolarClockError", "Site", "SolarClock", "local_midnight"]
 
 #: Device fields the model's site and clock replace.
 SITE_FIELDS: tuple[str, ...] = ("latitude", "longitude", "utc_offset_h")
@@ -114,16 +122,60 @@ class Site:
         object.__setattr__(self, "utc_offset_h", _site_number("utc_offset_h", self.utc_offset_h, -14.0, 14.0))
 
 
-def _day_of_year(name: str, start_time: Any, utc_offset_h: float) -> float:
-    """Fractional day of year of ``start_time`` at ``utc_offset_h`` (TMHP's clock), checked.
+def local_midnight(start_time: Any, utc_offset_h: float, name: str = "start_time") -> pd.Timestamp:
+    """``start_time`` as a naive local standard time at ``utc_offset_h``, checked to be midnight.
+
+    A naive ``start_time`` is local standard time already; a timezone-aware
+    one is converted to UTC and shifted by ``utc_offset_h``, as TMHP reads it
+    for the day of year (``tmhp.weather.start_day_of_year``), so the time
+    zone's daylight saving does not move it: 00:00 CEST is 23:00 local
+    standard time at ``utc_offset_h = 1``.
+
+    Why midnight: every schedule of a model counts the hour of day from
+    simulation second 0 (``t % 86400``) while the sun is placed from
+    ``start_time``; the two agree only when second 0 is local midnight.
 
     Raises
     ------
     ValueError
-        If ``start_time`` is not a time :class:`pandas.Timestamp` can read.
+        If ``start_time`` is not a calendar time :class:`pandas.Timestamp`
+        can read, or its local standard time of day is not exactly 00:00:00
+        (the message names ``name`` and shows the value and its local time).
     """
     if isinstance(start_time, (bool, int, float)):
         raise ValueError(f"{name} must be a calendar time (e.g. '2026-06-01 00:00'), got {start_time!r}")
+    try:
+        ts = pd.Timestamp(start_time)
+        if ts is pd.NaT:
+            raise ValueError("not a time")
+        if ts.tzinfo is not None:
+            ts = ts.tz_convert("UTC").tz_localize(None) + pd.Timedelta(hours=utc_offset_h)
+    except (TypeError, ValueError, OverflowError) as err:
+        raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {start_time!r}") from err
+    if ts != ts.normalize():
+        raise ValueError(
+            f"{name} must be local standard midnight (00:00:00 at utc_offset_h = {utc_offset_h:g} h), got "
+            f"{start_time!r}, which is {ts.time().isoformat()} local standard time: every schedule (service-water "
+            "draws, heat-source and collector operating windows) counts the hour of day from simulation second 0 "
+            "as local midnight, while the sun is placed from start_time; start the run at midnight and shift the "
+            "schedules instead"
+        )
+    return ts
+
+
+def _day_of_year(name: str, start_time: Any, utc_offset_h: float) -> float:
+    """Fractional day of year of ``start_time`` at ``utc_offset_h`` (TMHP's clock), checked.
+
+    ``start_time`` must be local standard midnight (:func:`local_midnight`),
+    so the day of year is a whole number.
+
+    Raises
+    ------
+    ValueError
+        If ``start_time`` is not a time :class:`pandas.Timestamp` can read, or
+        is not local standard midnight.
+    """
+    local_midnight(start_time, utc_offset_h, name)
     try:
         doy = start_day_of_year(start_time, utc_offset_h)
     except (TypeError, ValueError, OverflowError) as err:
@@ -157,7 +209,8 @@ class SolarClock:
         TypeError
             If ``site`` is not a :class:`Site`.
         ValueError
-            If ``start_time`` is not a calendar time.
+            If ``start_time`` is not a calendar time or not local standard
+            midnight at the site's ``utc_offset_h`` (:func:`local_midnight`).
         """
         missing = [name for name, value in (("site", site), ("start_time", start_time)) if value is None]
         if missing:

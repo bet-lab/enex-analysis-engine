@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import NOON, RHO_C, energy_residual, solar_clock
+from tank_checks import RHO_C, energy_residual, noon_sun_clock
 from test_tank_review_fixes import one_step, preheat
 from test_tank_review_r2 import SPLIT_RUN, _Column, _Exergy, _Rule, preheat_system_residual
 from test_tank_solar_pv import BASE, assert_closed, pv_model
@@ -191,7 +191,7 @@ MODELS = {
     "loop": lambda: EB_STC_tank(stc=SolarThermalCollector(**COLLECTOR), **BASE),
     "preheat": lambda: EB_STC_preheat(stc=SolarThermalCollector(**COLLECTOR), **BASE),
     "solar-gas": lambda: SolarAssistedGasBoiler(
-        **solar_clock(NOON), stc=SolarThermalCollector(**COLLECTOR), stc_mode="mains_preheat", dV_mix_w_out_max=1e-4
+        **noon_sun_clock(), stc=SolarThermalCollector(**COLLECTOR), stc_mode="mains_preheat", dV_mix_w_out_max=1e-4
     ),
 }
 
@@ -434,7 +434,7 @@ def test_cutoff_inside_a_step_switches_the_next_piece_off(monkeypatch):
     """Without the thermostat tolerance only the cutoff state keeps the burner off (12,578 W otherwise)."""
     monkeypatch.setattr(dc, "THERMOSTAT_TOL_K", 0.0)
     model = GasBoilerTank(
-        **solar_clock(NOON), stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=10.0, dV_mix_w_out_max=1e-4
+        **noon_sun_clock(), stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=10.0, dV_mix_w_out_max=1e-4
     )
     model.analyze_dynamic(7200, 7200, 45.0, [("01:00", "02:00", 1.0)], [20.0], I_DN_schedule=[400.0])
     p = model.pieces

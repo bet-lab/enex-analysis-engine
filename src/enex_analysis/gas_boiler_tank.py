@@ -98,8 +98,8 @@ class GasBoilerTank(StorageTankModel):
         Location and time zone (:class:`enex_analysis.solar_site.Site`);
         required with a collector.
     start_time : str or datetime, optional
-        Local standard time of simulation second 0; required with a collector
-        (see :mod:`enex_analysis.solar_site`).
+        Local standard time of simulation second 0; required with a collector,
+        and it must be local standard midnight (see :mod:`enex_analysis.solar_site`).
 
     ``stc``, ``uv``, ``stc_mode``, ``stc_schedule``, ``site`` and
     ``start_time`` stay public attributes; the devices, their placement,

@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import NOON, RHO_C, flow, solar_clock
+from tank_checks import MIDNIGHT, RHO_C, flow, noon_sun_clock, solar_clock
 from test_tank_solar_pv import BASE, DAY, assert_closed, collector_energy_residual, daylight
 
 from enex_analysis import dynamic_context as dc
@@ -74,7 +74,7 @@ def test_electric_solar_models_require_site_and_start_time(make, missing):
 )
 @pytest.mark.parametrize(
     "given, missing",
-    [({}, "site"), ({"site": Site(37.57, 126.98, 9.0)}, "start_time"), ({"start_time": NOON}, "site")],
+    [({}, "site"), ({"site": Site(37.57, 126.98, 9.0)}, "start_time"), ({"start_time": MIDNIGHT}, "site")],
     ids=["neither", "no-start", "no-site"],
 )
 def test_a_missing_site_or_start_time_is_a_named_error_at_construction(make, given, missing):
@@ -129,7 +129,7 @@ def test_a_device_placed_elsewhere_conflicts_with_the_model_site(field, value):
 
 
 def test_a_device_at_the_model_site_is_accepted_and_left_unchanged():
-    collector = SolarThermalCollector(latitude=37.57, longitude=126.98, utc_offset_h=9.0, start_time=NOON)
+    collector = SolarThermalCollector(latitude=37.57, longitude=126.98, utc_offset_h=-3.0, start_time=MIDNIGHT)
     steps(loop(collector), 2, T_init=40.0)
     default = SolarThermalCollector()
     model = loop(default)
@@ -137,14 +137,100 @@ def test_a_device_at_the_model_site_is_accepted_and_left_unchanged():
     assert default.start_time is None and default.latitude == SolarThermalCollector().latitude
 
 
-def test_the_start_time_moves_the_sun():
-    """The same schedule run from midnight puts the noon sun twelve hours later."""
-    noon = steps(loop(SolarThermalCollector()), 1, T_init=40.0)
+def test_the_noon_sun_clock_is_the_noon_sun_of_seoul():
+    """The short constant-irradiance runs start at midnight of a clock 12 h behind KST (``noon_sun_clock``).
+
+    That midnight is the instant of noon KST, so a run on it sees exactly the
+    sun a KST run sees twelve hours after its own midnight.
+    """
+    noon_sun = steps(loop(SolarThermalCollector()), 1, dt=HOUR, T_init=40.0).iloc[0]
     midnight = EB_STC_tank(stc=SolarThermalCollector(), **(DAY | {"heater_capacity": 0.0}))
     later = midnight.analyze_dynamic(13 * HOUR, HOUR, 40.0, [], [20.0] * 13, I_DN_schedule=[0.0] * 12 + [800.0]).iloc[
         -1
     ]
-    assert later["I_sol_stc [W/m2]"] == pytest.approx(noon["I_sol_stc [W/m2]"].iloc[0], rel=0.05)
+    assert noon_sun["I_sol_stc [W/m2]"] > 700.0
+    assert later["I_sol_stc [W/m2]"] == pytest.approx(noon_sun["I_sol_stc [W/m2]"], rel=1e-9)
+
+
+MODELS_WITH_A_CLOCK = {
+    "eb-loop": lambda kw: EB_STC_tank(stc=SolarThermalCollector(), **(NO_CLOCK | kw)),
+    "eb-preheat": lambda kw: EB_STC_preheat(stc=SolarThermalCollector(), **(NO_CLOCK | kw)),
+    "pv": lambda kw: EB_PV_ESS(pv=PhotovoltaicSystem(), **(NO_CLOCK | kw)),
+    "gas-preheat": lambda kw: GasBoilerTank(stc=SolarThermalCollector(), stc_mode="mains_preheat", **kw),
+    "solar-gas": lambda kw: SolarAssistedGasBoiler(stc=SolarThermalCollector(), dV_mix_w_out_max=1e-4, **kw),
+}
+
+
+@pytest.mark.parametrize("make", list(MODELS_WITH_A_CLOCK.values()), ids=list(MODELS_WITH_A_CLOCK))
+@pytest.mark.parametrize(
+    "start_time, local",
+    [
+        ("2026-06-21 12:00", "12:00:00"),
+        ("2026-06-21 00:00:01", "00:00:01"),
+        ("2026-06-21 00:00:00.5", "00:00:00.500000"),
+        (pd.Timestamp("2026-06-21 00:00", tz="UTC"), "09:00:00"),
+        ("2026-06-21 00:00+02:00", "07:00:00"),
+    ],
+    ids=["noon", "one-second", "half-second", "aware-utc", "aware-offset"],
+)
+def test_a_start_time_that_is_not_local_midnight_is_rejected(make, start_time, local):
+    """Every schedule counts the hour of day from second 0 as local midnight, so start_time must be midnight.
+
+    An aware start time is read in the site's standard time (UTC+9 here),
+    as its day of year is: midnight UTC is 09:00 there.
+    """
+    with pytest.raises(ValueError, match="start_time must be local standard midnight") as raised:
+        make(solar_clock() | {"start_time": start_time})
+    assert f"{start_time!r}" in str(raised.value) and f"which is {local} local standard time" in str(raised.value)
+
+
+def morning(model) -> pd.DataFrame:
+    """Ten hourly steps from midnight, the beam given from 06:00 (after sunrise in June at both test sites)."""
+    return model.analyze_dynamic(10 * HOUR, HOUR, 40.0, [], [20.0] * 10, I_DN_schedule=[0.0] * 6 + [800.0] * 4)
+
+
+@pytest.mark.parametrize(
+    "start_time",
+    [
+        MIDNIGHT,
+        pd.Timestamp("2026-06-20 15:00", tz="UTC"),
+        pd.Timestamp("2026-06-21 00:00", tz="Asia/Seoul"),
+        "2026-06-21T00:00:00+09:00",
+    ],
+    ids=["naive", "aware-utc", "aware-seoul", "aware-text"],
+)
+def test_an_aware_start_time_at_local_midnight_is_the_naive_midnight(start_time):
+    """A timezone-aware start time is converted to the site's standard time; at midnight it runs as the naive one."""
+    ref = morning(EB_STC_tank(stc=SolarThermalCollector(), **(DAY | {"heater_capacity": 0.0})))
+    model = EB_STC_tank(stc=SolarThermalCollector(), **(DAY | {"heater_capacity": 0.0, "start_time": start_time}))
+    pd.testing.assert_frame_equal(morning(model), ref, check_exact=True)
+    assert ref["I_sol_stc [W/m2]"].iloc[6:].gt(0.0).all() and ref["stc_active [-]"].iloc[8:].all()
+
+
+def test_daylight_saving_time_does_not_move_local_standard_midnight():
+    """00:00 summer time (UTC+2) is 23:00 standard time at UTC+1: rejected; 01:00 summer time is midnight."""
+    berlin = Site(52.52, 13.40, 1.0)
+    kw = NO_CLOCK | {"site": berlin, "heater_capacity": 0.0}
+    with pytest.raises(ValueError, match="which is 23:00:00 local standard time"):
+        EB_STC_tank(stc=SolarThermalCollector(), **kw, start_time=pd.Timestamp("2026-06-21 00:00", tz="Europe/Berlin"))
+    aware = EB_STC_tank(
+        stc=SolarThermalCollector(), **kw, start_time=pd.Timestamp("2026-06-21 01:00", tz="Europe/Berlin")
+    )
+    naive = EB_STC_tank(stc=SolarThermalCollector(), **kw, start_time="2026-06-21 00:00")
+    pd.testing.assert_frame_equal(morning(aware), morning(naive), check_exact=True)
+
+
+def test_a_start_time_changed_after_construction_is_checked_at_the_next_run():
+    model = loop(SolarThermalCollector())
+    steps(model, 1, T_init=40.0)
+    model.start_time = "2026-06-21 06:00"
+    with pytest.raises(ValueError, match="start_time must be local standard midnight"):
+        steps(model, 1, T_init=40.0)
+
+
+def test_a_device_start_time_that_is_not_midnight_is_rejected():
+    with pytest.raises(ValueError, match="collector start_time must be local standard midnight"):
+        loop(SolarThermalCollector(start_time="2026-06-21 12:00"))
 
 
 def test_beam_below_the_horizon_is_dropped_with_one_warning():
@@ -352,7 +438,7 @@ def test_mains_preheat_rejects_controller_settings_it_has_no_use_for(field, valu
     with pytest.raises(ValueError, match=rf"collector {field} = .* has no effect in the mains-preheat placement"):
         EB_STC_preheat(stc=SolarThermalCollector(**{field: value}), **BASE)
     with pytest.raises(ValueError, match=field):
-        GasBoilerTank(stc=SolarThermalCollector(**{field: value}), stc_mode="mains_preheat", **solar_clock(NOON))
+        GasBoilerTank(stc=SolarThermalCollector(**{field: value}), stc_mode="mains_preheat", **noon_sun_clock())
 
 
 # ------------------------------------------------------------ several days

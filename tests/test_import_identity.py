@@ -218,7 +218,7 @@ def test_collector_from_top_level_passes_the_wrapper_isinstance_checks(tmp_path)
             assert PhotovoltaicSystem is pv_ess.PhotovoltaicSystem
             kw = dict(heater_capacity=3000.0, V_tank_full=0.2, T_sup_w_C=15.0, T_tank_w_lower_bound_C=50.0,
                       T_tank_w_upper_bound_C=60.0, T_tank_w_in_C=15.0, T_mix_w_out_C=40.0, dV_mix_w_out_max=1e-4,
-                      site=Site(37.57, 126.98, 9.0), start_time='2026-06-21 12:00')
+                      site=Site(37.57, 126.98, 9.0), start_time='2026-06-21 00:00')
             assert isinstance(tank.EB_STC_tank(stc=SolarThermalCollector(), **kw).stc, SolarThermalCollector)
             assert isinstance(preheat.EB_STC_preheat(stc=SolarThermalCollector(), **kw).stc, SolarThermalCollector)
             assert isinstance(pv_ess.EB_PV_ESS(pv=PhotovoltaicSystem(), **kw).pv, PhotovoltaicSystem)

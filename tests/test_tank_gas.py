@@ -11,12 +11,12 @@ import numpy as np
 import pandas as pd
 import pytest
 from tank_checks import (
-    NOON,
     RHO_C,
     Array,
     energy_residual,
     flow,
     mass_residual,
+    noon_sun_clock,
     solar_clock,
     stored_exergy_rate,
     valve_residuals,
@@ -167,6 +167,6 @@ def test_gas_solar_runs_day_and_night(cls, mode):
 def test_unsupported_stc_mode_raises():
     """An unknown collector placement is rejected instead of ignored."""
     with pytest.raises(ValueError, match="stc_mode"):
-        SolarAssistedGasBoiler(**solar_clock(NOON), stc=SolarThermalCollector(), stc_mode="roof_loop")
+        SolarAssistedGasBoiler(**noon_sun_clock(), stc=SolarThermalCollector(), stc_mode="roof_loop")
     with pytest.raises(ValueError, match="stc_mode"):
-        GasBoilerTank(**solar_clock(NOON), stc=SolarThermalCollector(), stc_mode="")
+        GasBoilerTank(**noon_sun_clock(), stc=SolarThermalCollector(), stc_mode="")

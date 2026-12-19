@@ -174,7 +174,8 @@ class EB_PV_ESS(ElectricBoiler):
     site : Site
         Location and time zone (:class:`enex_analysis.solar_site.Site`).
     start_time : str or datetime
-        Local standard time of simulation second 0.
+        Local standard time of simulation second 0; it must be local standard
+        midnight (see :mod:`enex_analysis.solar_site`).
     ess : EnergyStorageSystem, optional
         Battery; by default a TMHP battery starting at its minimum state of
         charge.  Its ``SOC_init`` must lie in ``[SOC_min, SOC_max]``; the state

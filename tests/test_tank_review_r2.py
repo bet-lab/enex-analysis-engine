@@ -12,7 +12,7 @@ import importlib
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import NOON, RHO_C, flow, solar_clock
+from tank_checks import RHO_C, flow, noon_sun_clock
 from test_tank_review_fixes import _Heater, one_step, preheat
 from test_tank_solar_pv import BASE, assert_closed, collector_energy_residual, pv_model
 
@@ -380,7 +380,7 @@ def test_two_subsystems_reporting_one_column_in_different_steps_are_rejected():
 @pytest.mark.parametrize(
     "make",
     [
-        pytest.param(lambda: GasBoilerTank(**solar_clock(NOON), stc=SolarThermalCollector()), id="gas-collector"),
+        pytest.param(lambda: GasBoilerTank(**noon_sun_clock(), stc=SolarThermalCollector()), id="gas-collector"),
         pytest.param(lambda: GasBoilerTank(uv=UVLamp(lamp_watts=100.0, exposure_sec=60.0)), id="gas-uv"),
         pytest.param(lambda: EB_STC_preheat(stc=SolarThermalCollector(), **BASE), id="eb-preheat"),
         pytest.param(lambda: EB_STC_tank(stc=SolarThermalCollector(), **BASE), id="eb-loop"),

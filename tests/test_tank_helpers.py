@@ -43,8 +43,8 @@ def test_collector_helper_follows_the_iso_9806_mean_temperature_equation(T_in):
         T0,
         collector=_flat_collector(E_stc_pump=E_pump),
         site=SEOUL,
-        start_time="2026-06-21 12:00",
-        time_s=0.0,
+        start_time="2026-06-21 00:00",
+        time_s=12 * 3600.0,
         dV_stc=1e-4,
     )
     A, eta0, a1, a2, S = 2.0, 0.8, 3.5, 0.015, 0.8 * 400.0
@@ -65,16 +65,24 @@ def test_collector_helper_follows_the_iso_9806_mean_temperature_equation(T_in):
 def test_collector_helper_places_the_sun_from_site_and_start_time():
     """The same beam is absorbed at noon and dropped, with a warning, at midnight; time_s moves the clock."""
     collector = SolarThermalCollector()
-    kw = dict(collector=collector, site=SEOUL, time_s=0.0)
-    noon = calc_stc_performance(800.0, 0.0, 313.15, 293.15, start_time="2026-06-21 12:00", **kw)
-    later = calc_stc_performance(
-        800.0, 0.0, 313.15, 293.15, start_time="2026-06-21 00:00", **(kw | {"time_s": 12 * 3600.0})
-    )
+    kw = dict(collector=collector, site=SEOUL, start_time="2026-06-21 00:00")
+    noon = calc_stc_performance(800.0, 0.0, 313.15, 293.15, time_s=12 * 3600.0, **kw)
     assert noon["I_sol_stc"] > 700.0
-    assert later["I_sol_stc"] == pytest.approx(noon["I_sol_stc"], rel=1e-12)
     with pytest.warns(BeamBelowHorizonWarning, match="below the horizon"):
-        night = calc_stc_performance(800.0, 0.0, 313.15, 293.15, start_time="2026-06-21 00:00", **kw)
+        night = calc_stc_performance(800.0, 0.0, 313.15, 293.15, time_s=0.0, **kw)
     assert night["I_sol_stc"] == 0.0
+
+
+@pytest.mark.parametrize("start_time", ["2026-06-21 12:00", "2026-06-21 00:00:01"])
+def test_collector_helper_takes_a_start_time_only_at_local_midnight(start_time):
+    """start_time has one meaning everywhere: the local standard midnight of second 0, as for the models."""
+    kw = dict(collector=SolarThermalCollector(), site=SEOUL, time_s=12 * 3600.0)
+    with pytest.raises(ValueError, match="start_time must be local standard midnight"):
+        calc_stc_performance(800.0, 0.0, 313.15, 293.15, start_time=start_time, **kw)
+    # 15:00 UTC of the day before is midnight at the site's UTC+9.
+    aware = calc_stc_performance(800.0, 0.0, 313.15, 293.15, start_time="2026-06-20 15:00+00:00", **kw)
+    naive = calc_stc_performance(800.0, 0.0, 313.15, 293.15, start_time="2026-06-21 00:00", **kw)
+    assert aware["I_sol_stc"] == naive["I_sol_stc"] > 700.0
 
 
 def test_collector_helper_needs_site_and_start_time():
@@ -87,7 +95,7 @@ def test_collector_helper_needs_site_and_start_time():
             293.15,
             collector=SolarThermalCollector(),
             site=None,
-            start_time="2026-06-21 12:00",
+            start_time="2026-06-21 00:00",
             time_s=0.0,
         )
     with pytest.raises(MissingSolarClockError, match="start_time"):

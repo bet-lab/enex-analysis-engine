@@ -14,7 +14,7 @@ from decimal import Decimal, getcontext
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import NOON, RHO_C, flow, solar_clock
+from tank_checks import RHO_C, flow, noon_sun_clock
 from test_tank_electric import boiler
 from test_tank_solar_pv import BASE, assert_closed, collector_energy_residual, pv_model
 
@@ -73,7 +73,7 @@ def preheat(**kw) -> EB_STC_preheat:
 def gas_cutoff_run(T_sup: float, irr: float) -> pd.DataFrame:
     """Reviewer case: the burner reaches 65 °C within the first hour, a full draw follows."""
     model = GasBoilerTank(
-        **solar_clock(NOON), stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=T_sup, dV_mix_w_out_max=1e-4
+        **noon_sun_clock(), stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=T_sup, dV_mix_w_out_max=1e-4
     )
     return model.analyze_dynamic(7200, 3600, 45.0, [("01:00", "02:00", 1.0)], [20.0, 20.0], I_DN_schedule=[irr, 0.0])
 
@@ -85,7 +85,7 @@ def test_step_after_cutoff_matches_start_at_bound(T_sup, irr):
     df = gas_cutoff_run(T_sup, irr)
     assert df["T_tank_w [°C]"].iloc[0] == pytest.approx(65.0, abs=1e-9)
     control_model = GasBoilerTank(
-        **solar_clock(NOON), stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=T_sup, dV_mix_w_out_max=1e-4
+        **noon_sun_clock(), stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=T_sup, dV_mix_w_out_max=1e-4
     )
     control = control_model.analyze_dynamic(
         3600, 3600, 65.0, [("00:00", "01:00", 1.0)], [20.0], I_DN_schedule=[0.0]
@@ -156,7 +156,7 @@ def test_preheat_outlet_independent_of_makeup_size():
 def test_preheat_partial_band_refill_stays_physical():
     """Reviewer case: a level-band top-up of 1.7e-8 m³/s no longer reaches 919 °C."""
     model = GasBoilerTank(
-        **solar_clock(NOON),
+        **noon_sun_clock(),
         stc=SolarThermalCollector(preheat_start_hour=0.0),
         stc_mode="mains_preheat",
         tank_always_full=False,

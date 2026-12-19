@@ -15,7 +15,7 @@ import re
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import NOON, solar_clock
+from tank_checks import noon_sun_clock
 from test_tank_review_fixes import one_step, preheat
 from test_tank_review_r2 import SPLIT_RUN, _Column, _Exergy, _Rule
 from test_tank_solar_pv import BASE, assert_closed, pv_model
@@ -174,7 +174,7 @@ def test_failed_run_leaves_the_last_results(make, t_fail):
     "make",
     [
         lambda: pv_model(ess=EnergyStorageSystem(SOC_init=0.55)),
-        lambda: GasBoilerTank(**solar_clock(NOON), stc=_collector(), dV_mix_w_out_max=1e-4),
+        lambda: GasBoilerTank(**noon_sun_clock(), stc=_collector(), dV_mix_w_out_max=1e-4),
     ],
     ids=["pv", "gas"],
 )
@@ -233,7 +233,7 @@ def test_pieces_are_a_copy_of_the_run_state():
 STEADY = {
     "electric": lambda: ElectricBoiler(**BASE),
     "gas": lambda: GasBoilerTank(),
-    "solar-gas without collector": lambda: SolarAssistedGasBoiler(**solar_clock(NOON)),
+    "solar-gas without collector": lambda: SolarAssistedGasBoiler(**noon_sun_clock()),
 }
 
 
@@ -250,7 +250,7 @@ def test_steady_snapshot_carries_its_exergy(name):
 
 
 SNAPSHOT_ONLY = {
-    "gas-collector": lambda: GasBoilerTank(**solar_clock(NOON), stc=SolarThermalCollector()),
+    "gas-collector": lambda: GasBoilerTank(**noon_sun_clock(), stc=SolarThermalCollector()),
     "gas-uv": lambda: GasBoilerTank(uv=UVLamp(lamp_watts=100.0, exposure_sec=60.0)),
     "eb-preheat": lambda: EB_STC_preheat(stc=SolarThermalCollector(), **BASE),
     "eb-loop": lambda: EB_STC_tank(stc=SolarThermalCollector(), **BASE),
@@ -368,10 +368,10 @@ def test_subsystem_added_after_construction_is_used():
 COLLECTOR_HOSTS = {
     "loop": lambda c: EB_STC_tank(stc=c, **BASE),
     "preheat": lambda c: EB_STC_preheat(stc=c, **BASE),
-    "gas-loop": lambda c: GasBoilerTank(**solar_clock(NOON), stc=c, dV_mix_w_out_max=1e-4),
-    "gas-preheat": lambda c: GasBoilerTank(**solar_clock(NOON), stc=c, stc_mode="mains_preheat", dV_mix_w_out_max=1e-4),
+    "gas-loop": lambda c: GasBoilerTank(**noon_sun_clock(), stc=c, dV_mix_w_out_max=1e-4),
+    "gas-preheat": lambda c: GasBoilerTank(**noon_sun_clock(), stc=c, stc_mode="mains_preheat", dV_mix_w_out_max=1e-4),
     "solar-gas": lambda c: SolarAssistedGasBoiler(
-        **solar_clock(NOON), stc=c, preheat_schedule=[(0.0, 24.0)], dV_mix_w_out_max=1e-4
+        **noon_sun_clock(), stc=c, preheat_schedule=[(0.0, 24.0)], dV_mix_w_out_max=1e-4
     ),
     "electric-subsystem": lambda c: ElectricBoiler(**BASE, subsystems={"sun": c}),
 }
@@ -386,21 +386,21 @@ def test_reassigned_collector_is_used_by_the_next_run(host):
 
 
 def test_collector_placement_and_window_are_read_at_every_run():
-    model = GasBoilerTank(**solar_clock(NOON), stc=_collector(), dV_mix_w_out_max=1e-4)
+    model = GasBoilerTank(**noon_sun_clock(), stc=_collector(), dV_mix_w_out_max=1e-4)
     model.stc_mode = "mains_preheat"
     model.stc_schedule = [(0.1, 0.5)]
     fresh = GasBoilerTank(
-        **solar_clock(NOON),
+        **noon_sun_clock(),
         stc=_collector(),
         stc_mode="mains_preheat",
         stc_schedule=[(0.1, 0.5)],
         dV_mix_w_out_max=1e-4,
     )
     pd.testing.assert_frame_equal(_run(model), _run(fresh), check_exact=True)
-    solar = SolarAssistedGasBoiler(**solar_clock(NOON), stc=_collector(), dV_mix_w_out_max=1e-4)
+    solar = SolarAssistedGasBoiler(**noon_sun_clock(), stc=_collector(), dV_mix_w_out_max=1e-4)
     solar.preheat_schedule = [(0.1, 0.5)]
     other = SolarAssistedGasBoiler(
-        **solar_clock(NOON), stc=_collector(), preheat_schedule=[(0.1, 0.5)], dV_mix_w_out_max=1e-4
+        **noon_sun_clock(), stc=_collector(), preheat_schedule=[(0.1, 0.5)], dV_mix_w_out_max=1e-4
     )
     pd.testing.assert_frame_equal(_run(solar), _run(other), check_exact=True)
     model.stc_mode = "roof"

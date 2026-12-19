@@ -117,19 +117,33 @@ def stored_exergy_rate(df: pd.DataFrame, model) -> Array:
 #: Site of the solar tests: Seoul, Korea Standard Time.  Imported lazily by the tests that need it.
 SITE_ARGS: tuple[float, float, float] = (37.57, 126.98, 9.0)
 
+#: Seoul's coordinates on a clock 12 h behind Korea Standard Time (UTC−3).  A run on this clock
+#: starts at local midnight (the rule for ``start_time``) at the instant of noon KST, so the sun
+#: stands where it stands at noon in Seoul: short runs of constant irradiance use it.
+NOON_SUN_SITE_ARGS: tuple[float, float, float] = (37.57, 126.98, -3.0)
 
-def solar_clock(start_time: str = "2026-06-21 00:00") -> dict:
+#: Start date of the solar tests: local midnight of the June solstice.
+MIDNIGHT = "2026-06-21 00:00"
+
+
+def solar_clock(start_time: str = MIDNIGHT, site_args: tuple[float, float, float] = SITE_ARGS) -> dict:
     """``site`` and ``start_time`` keyword arguments of a model that evaluates a collector or PV array.
 
-    The default starts the run at local midnight of the June solstice, so an
-    irradiance profile that counts its hour of day from second 0 matches the
-    sun; a short run of constant irradiance starts at noon
-    (``solar_clock(NOON)``).
+    The default starts the run at local midnight (KST) of the June solstice,
+    so an irradiance profile that counts its hour of day from second 0
+    matches the sun.  ``start_time`` must be local standard midnight.
     """
     from enex_analysis.solar_site import Site
 
-    return {"site": Site(*SITE_ARGS), "start_time": start_time}
+    return {"site": Site(*site_args), "start_time": start_time}
 
 
-#: Start time of short runs with constant irradiance: the sun is up for hours.
-NOON = "2026-06-21 12:00"
+def noon_sun_clock() -> dict:
+    """``site`` and ``start_time`` of a short run of constant irradiance: midnight on the noon-sun clock.
+
+    The run starts at local midnight of :data:`NOON_SUN_SITE_ARGS`, the
+    instant of noon KST in Seoul, so the sun is up for hours from second 0
+    and every hour-of-day schedule counts from that midnight
+    (``test_solar_controls.py::test_the_noon_sun_clock_is_the_noon_sun_of_seoul``).
+    """
+    return solar_clock(MIDNIGHT, NOON_SUN_SITE_ARGS)

@@ -573,7 +573,8 @@ def calc_stc_performance(
     site : Site
         Location and time zone (:class:`enex_analysis.solar_site.Site`).
     start_time : str or datetime
-        Local standard time of simulation second 0.
+        Local standard time of simulation second 0; it must be local standard
+        midnight, as for the models (see :mod:`enex_analysis.solar_site`).
     time_s : float
         Start of the step, seconds after ``start_time``.
     dt_s : float, optional

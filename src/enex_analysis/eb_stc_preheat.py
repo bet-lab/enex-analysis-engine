@@ -48,7 +48,8 @@ class EB_STC_preheat(ElectricBoiler):
     site : Site
         Location and time zone (:class:`enex_analysis.solar_site.Site`).
     start_time : str or datetime
-        Local standard time of simulation second 0.
+        Local standard time of simulation second 0; it must be local standard
+        midnight (see :mod:`enex_analysis.solar_site`).
     **kwargs
         :class:`ElectricBoiler` parameters.
 
