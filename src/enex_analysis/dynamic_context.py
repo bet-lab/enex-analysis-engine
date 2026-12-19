@@ -319,8 +319,11 @@ class Subsystem(Protocol):
       check (``RuntimeError``) only if the residual at the accepted end
       temperature exceeds the energy tolerance, so a small jump is accepted
       (see :func:`check_makeup_against_bypass`).  The UV lamp (constant
-      power) and the tank-loop collector (``G (T_out − T_tank)``, continuous
-      and falling as the tank warms) satisfy both.  The value (or the
+      power) satisfies both.  The tank-loop collector's heat falls as the
+      tank warms and is continuous while its gain ``G (T_out − T_tank)`` is
+      positive (its storage-limit and boiling ramps included), but drops by
+      its pump heat where the gain reaches zero; a step that ends on that
+      drop is closed by its ``"slide"`` (below).  The value (or the
       callable's result) must be a finite real number; the solver checks
       every value it evaluates and stops with a ``ValueError`` naming the
       subsystem and the term.
@@ -354,12 +357,15 @@ class Subsystem(Protocol):
       check decides).
 
     - ``"slide"`` (optional): a callable ``f(T_tank_K, dV_tank_w_in) ->
-      (heat, electricity)`` for a device whose heat switches off at a tank
-      temperature: its running side there.  When the step balance jumps over
-      zero at that temperature (no root), the host holds the tank on it and
-      runs the device for the share ``d`` in (0, 1) that closes the balance
+      (heat, electricity)`` for a device whose heat and electricity switch
+      from running to exactly zero at a tank temperature: its running side
+      there.  When the step balance, refined to adjacent float64
+      temperatures, still jumps over zero there and the jump is this
+      device's own, the host holds the tank on it and runs the device for
+      the share ``d`` in (0, 1) that closes the balance
       (:func:`_solve_sliding`); the step dict then carries ``"slide_share"
-      = d`` (``None`` otherwise) before :meth:`assemble_results`.
+      = d`` (``None`` otherwise) before :meth:`assemble_results`, which
+      must report every column of the device from that same share.
 
     Before :meth:`assemble_results` the host stores the solved state under the
     key ``"solved"`` of the step dict (keys ``T_tank_K``, ``dV_tank_w_in``,
@@ -1501,11 +1507,11 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
         raise RuntimeError(f"tank solver did not converge: {info}")
     tank = inputs.tank
     tol_e = 1e-9 * tank.heat_capacity(inputs.level_start) * inputs.T_start_K + 1e-6
-    state = _tank_residual(float(T_end), inputs, Q_source)
+    state, bracket = _refine_temperature(inputs, Q_source, float(T_end), lo, hi, tol_e)
     if not abs(state.r_energy) <= tol_e:
         state = _solve_on_valve_fraction(inputs, Q_source, hi, lo) or state
-    if not abs(state.r_energy) <= tol_e:
-        state = _solve_sliding(inputs, Q_source, float(T_end), tol_e) or state
+    if not abs(state.r_energy) <= tol_e and bracket is not None:
+        state = _solve_sliding(inputs, Q_source, bracket, tol_e) or state
     if not abs(state.r_energy) <= tol_e:
         raise RuntimeError(
             f"tank energy residual {state.r_energy:.3e} J exceeds {tol_e:.3e} J at T = {state.T_end_K:.6f} K"
@@ -1517,45 +1523,103 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     return state
 
 
-SLIDE_PROBE_K: float = 1e-8
-"""Half-width [K] of the bracket around Brent's end point in which :func:`_solve_sliding` looks for a jump
-of the step balance (ten times the temperature solve's 1e-9 K stopping distance)."""
+REFINE_REACH_K: float = 1e-7
+"""Farthest distance [K] from Brent's end point at which :func:`_refine_temperature` looks for the sign change
+(a hundred times the temperature solve's 1e-9 K stopping distance)."""
 
 
-def _solve_sliding(inputs: TankStepInputs, Q_source: float, T_K: float, tol_e: float) -> TankStepState | None:
-    """Close a step balance that jumps over zero where a device switches off (Filippov's sliding solution).
+def _refine_temperature(
+    inputs: TankStepInputs, Q_source: float, T_K: float, T_lo_K: float, T_hi_K: float, tol_e: float
+) -> tuple[TankStepState, tuple[TankStepState, TankStepState] | None]:
+    """Refine a step root in temperature to the resolution of float64.
 
-    Why: a device whose heat switches off at a tank temperature ``T*``
-    (TMHP's collector loop stops when its gain is no longer positive, and
-    its pump heat goes with it) makes the step balance jump at ``T*``.  If
-    the jump crosses zero the balance has no root: run on, the tank would
-    end below ``T*``, where the device runs and warms it past ``T*``;
-    stopped, it would end above ``T*``, where the device is off and it
-    cools back.  The physical state is the tank held at ``T*`` with the
-    device running a share ``d`` of the step, the ``d`` that closes the
-    balance there (the device "chatters" on the switching surface).
+    Why: Brent's method stops within 1e-9 K of the root, and where a device's
+    heat changes steeply with the end temperature (the 0.05 K storage-limit
+    ramp of a large collector on a small tank over a long step) that
+    distance leaves more energy residual than the tolerance although the
+    balance is continuous and has a root.
 
-    Detection, from the bracket only: Brent's end point ``T_K`` failed the
-    energy tolerance and the residual is beyond the tolerance below it and
-    above it at ``T_K ∓`` :data:`SLIDE_PROBE_K` (a continuous balance
-    cannot change by twice the tolerance over 2e-8 K: its slope is about the
-    heat capacity).  A subsystem whose step dict offers ``"slide"``, a
-    callable ``slide(T_tank_K, dV_in) -> (heat, electricity)`` returning its
-    running side at the switching point, is used only when the jump is its
-    own: its heat falls from just below ``T_K`` to just above it, and with
-    its heat held at the value just above (``Q_off``) the balance no longer
-    jumps over zero across ``T_K``.  A jump of another device (a thermostat,
-    a lamp) at a temperature where this one does not switch is left to the
-    caller's failure.  The device is then run at
-    ``Q = Q_off + d (Q_on − Q_off)`` (and so its electricity).  The balance is linear in ``d``, so
-    ``d = r_off / (dt (Q_on − Q_off))`` with ``r_off`` the residual with the
-    device off; it is accepted only for ``0 < d < 1`` and when the state at
-    ``T_K`` with that share meets the energy tolerance.
+    The bracket around ``T_K`` (Brent's end point) is widened from 1e-9 K
+    by doubling, within ``[T_lo_K, T_hi_K]`` and up to
+    :data:`REFINE_REACH_K`, until the residual is negative at its lower and
+    positive at its upper end, and then bisected until a state meets the
+    energy tolerance ``tol_e`` or the two ends are adjacent float64 values.
+    The reach is a hundred times Brent's stopping distance: an end point
+    farther from the sign change is not Brent's converged root, and the
+    caller reports its residual instead of searching the whole bracket.
 
-    Result: the accepted state with ``sliding = {name: d}``, its ``Q_sub``
-    and ``E_sub`` at the share, or ``None`` (no jump, no device offering
-    ``"slide"``, or no share in ``(0, 1)`` closes the balance: the caller
-    reports its failure).  No side effects.
+    Result: ``(state, None)`` for a state within the tolerance, else
+    ``(best, (lower, upper))``: the end state with the smaller residual and
+    the two states of the closed bracket, whose residuals both exceed the
+    tolerance with opposite signs (the balance jumps over zero between two
+    adjacent temperatures).  ``(state at T_K, None)`` when no sign change is
+    found within the reach (the caller reports the residual).  No side
+    effects.
+    """
+    at = _tank_residual(T_K, inputs, Q_source)
+    if abs(at.r_energy) <= tol_e:
+        return at, None
+    width = 1e-9
+    while True:
+        a, b = max(T_lo_K, T_K - width), min(T_hi_K, T_K + width)
+        lower, upper = _tank_residual(a, inputs, Q_source), _tank_residual(b, inputs, Q_source)
+        for end in (lower, upper):
+            if abs(end.r_energy) <= tol_e:
+                return end, None
+        if lower.r_energy < 0.0 < upper.r_energy:
+            break
+        if width >= REFINE_REACH_K or (a <= T_lo_K and b >= T_hi_K):
+            return at, None
+        width *= 2.0
+    while True:
+        m = 0.5 * (a + b)
+        if not a < m < b:
+            break
+        mid = _tank_residual(m, inputs, Q_source)
+        if abs(mid.r_energy) <= tol_e:
+            return mid, None
+        if mid.r_energy < 0.0:
+            a, lower = m, mid
+        else:
+            b, upper = m, mid
+    best = lower if abs(lower.r_energy) <= abs(upper.r_energy) else upper
+    return best, (lower, upper)
+
+
+def _solve_sliding(
+    inputs: TankStepInputs, Q_source: float, bracket: tuple[TankStepState, TankStepState], tol_e: float
+) -> TankStepState | None:
+    """Close a step balance that jumps over zero where the collector loop stops (Filippov's sliding solution).
+
+    Why: TMHP's collector loop runs while its gain is positive and stops at
+    the tank temperature ``T*`` where the gain reaches zero; its pump heat
+    stops with it, so the heat into the tank jumps from the pump heat to
+    zero at ``T*`` (the storage-limit and boiling ramps are continuous).  If
+    that jump crosses zero the step balance has no root: run throughout the
+    step, the loop would carry the tank past ``T*``, where it is stopped;
+    stopped throughout, the tank would end below ``T*``, where it runs.  The
+    physical state is the tank held at ``T*`` with the loop running the
+    share ``d`` of the step that closes the balance there (the loop
+    "chatters" on the switching surface).  TMHP's implicit solve accepts
+    ``T*`` with the jump's residual left; this closes it.
+
+    Detection: ``bracket`` is the pair of states :func:`_refine_temperature`
+    left at two adjacent temperatures ``T_a < T_b``, both beyond the
+    tolerance with opposite signs, so the balance itself jumps.  A
+    subsystem whose step dict offers ``"slide"``, a callable
+    ``slide(T_tank_K, dV_in) -> (heat, electricity)`` returning its running
+    side, is used only when the jump is its own zero-gain stop: at ``T_b``
+    its heat and electricity are exactly zero, at ``T_a`` its heat is
+    positive, its running side at ``T_b`` is positive, and with it held off
+    the balance no longer jumps over zero.  A continuous ramp never
+    qualifies (its heat above the switch is not zero), and neither does a
+    jump of another device (a thermostat, a lamp).
+
+    Result: the state at ``T_b`` with the device at ``d`` times its running
+    heat and electricity, ``d = r_off / (dt Q_on)`` with ``r_off`` the
+    residual with the device off, accepted for ``0 < d < 1`` when that state
+    meets the energy tolerance; its ``sliding = {name: d}``.  ``None``
+    otherwise (the caller reports its failure).  No side effects.
 
     Raises
     ------
@@ -1563,37 +1627,34 @@ def _solve_sliding(inputs: TankStepInputs, Q_source: float, T_K: float, tol_e: f
         As :func:`_evaluate`, for a ``slide`` result that is not two finite
         real numbers.
     """
-    slides = {name: s for name, s in inputs.sub_states.items() if s.get("slide") is not None}
-    if not slides:
+    lower, upper = bracket
+    if not (lower.r_energy < -tol_e and upper.r_energy > tol_e):
         return None
-    below = _tank_residual(T_K - SLIDE_PROBE_K, inputs, Q_source).r_energy
-    above = _tank_residual(T_K + SLIDE_PROBE_K, inputs, Q_source).r_energy
-    if not (below < -tol_e and above > tol_e):
-        return None
-    dV_in = _tank_residual(T_K, inputs, Q_source).dV_tank_in
-    for name, sub in slides.items():
-        on = sub["slide"](T_K, dV_in)
-        Q_on = _evaluate(on[0], T_K, dV_in, name, "slide heat")
-        E_on = _evaluate(on[1], T_K, dV_in, name, "slide electricity")
-        Q_below = _evaluate(sub.get("Q_contribution", 0.0), T_K - SLIDE_PROBE_K, dV_in, name, "Q_contribution")
-        Q_off = _evaluate(sub.get("Q_contribution", 0.0), T_K + SLIDE_PROBE_K, dV_in, name, "Q_contribution")
-        E_off = _evaluate(sub.get("E_subsystem", 0.0), T_K + SLIDE_PROBE_K, dV_in, name, "E_subsystem")
-        if not (Q_on > Q_off and Q_below > Q_off):
-            continue  # this device does not switch off at T_K
+    T_a, T_b = lower.T_end_K, upper.T_end_K
+    dV_a, dV_b = lower.dV_tank_in, upper.dV_tank_in
+    for name, sub in inputs.sub_states.items():
+        if sub.get("slide") is None:
+            continue
+        Q_above = _evaluate(sub.get("Q_contribution", 0.0), T_b, dV_b, name, "Q_contribution")
+        E_above = _evaluate(sub.get("E_subsystem", 0.0), T_b, dV_b, name, "E_subsystem")
+        Q_below = _evaluate(sub.get("Q_contribution", 0.0), T_a, dV_a, name, "Q_contribution")
+        on = sub["slide"](T_b, dV_b)
+        Q_on = _evaluate(on[0], T_b, dV_b, name, "slide heat")
+        E_on = _evaluate(on[1], T_b, dV_b, name, "slide electricity")
+        if not (Q_above == 0.0 and E_above == 0.0 and Q_below > 0.0 and Q_on > 0.0):
+            continue  # not this device's stop: it does not switch from running to zero here
 
-        off = {**sub, "Q_contribution": Q_off, "E_subsystem": E_off}
-        held = replace(inputs, sub_states={**inputs.sub_states, name: off})
-        if (
-            _tank_residual(T_K - SLIDE_PROBE_K, held, Q_source).r_energy < -tol_e
-            and _tank_residual(T_K + SLIDE_PROBE_K, held, Q_source).r_energy > tol_e
-        ):
+        held = replace(
+            inputs, sub_states={**inputs.sub_states, name: {**sub, "Q_contribution": 0.0, "E_subsystem": 0.0}}
+        )
+        r_off = _tank_residual(T_b, held, Q_source).r_energy
+        if _tank_residual(T_a, held, Q_source).r_energy < -tol_e and r_off > tol_e:
             continue  # the jump stays with this device held off: it is another device's
-        r_off = _tank_residual(T_K, held, Q_source).r_energy
-        d = r_off / (inputs.dt * (Q_on - Q_off))
+        d = r_off / (inputs.dt * Q_on)
         if not 0.0 < d < 1.0:
             continue
-        shared = {**sub, "Q_contribution": Q_off + d * (Q_on - Q_off), "E_subsystem": E_off + d * (E_on - E_off)}
-        state = _tank_residual(T_K, replace(inputs, sub_states={**inputs.sub_states, name: shared}), Q_source)
+        shared = {**sub, "Q_contribution": d * Q_on, "E_subsystem": d * E_on}
+        state = _tank_residual(T_b, replace(inputs, sub_states={**inputs.sub_states, name: shared}), Q_source)
         if abs(state.r_energy) <= tol_e:
             return replace(state, sliding={name: d})
     return None
@@ -2624,17 +2685,22 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
     ``G (T_out − T_tank)`` is not positive, otherwise the smaller of the
     storage-limit and boiling shares, each falling from 1 to 0 over 0.05 K as
     the tank passes ``T_stc_tank_max`` or the outlet passes ``T_stc_boil``
-    (TMHP's ramps).  When the gain reaches zero the heat drops by
+    (TMHP's ramps; the boiling share applies to the post-pump outlet
+    ``T_stc_pump_w_out = T_out + E_pump / G``, as in TMHP).  Both ramps
+    are continuous; when the gain reaches zero the heat drops by
     ``f E_pump`` at once, because the pump's heat and electricity stop with
-    the collector; a tank whose backward-Euler end temperature would fall on
-    that drop has no root.  Only then (detected from the solver's bracket:
-    the balance changes sign across a point where it cannot be closed, and
-    the jump is the loop's own, see :func:`_solve_sliding`) the
-    piece runs the share ``d`` in (0, 1) of its running side that closes
-    the balance, holding the tank at the switch point (the Filippov sliding
-    solution): heat and pump electricity scale with ``d`` and the next piece
-    starts with the pump stopped.  This is the one place enex departs from
-    TMHP, whose explicit step has no such equation to close.
+    the collector.  TMHP and enex both solve the backward-Euler tank balance
+    with this heat evaluated at every trial end temperature; where the end
+    temperature would fall on the drop the balance has no root, and TMHP's
+    Brent solve accepts the switch temperature with the jump's residual
+    left.  enex closes it instead (the one place it departs from TMHP):
+    only when the refined bracket has closed to adjacent temperatures and
+    the jump is the loop's own zero-gain stop (see :func:`_solve_sliding`),
+    the piece runs the share ``d`` in (0, 1) of its running side that
+    closes the balance, holding the tank at the switch point (the Filippov
+    sliding solution).  Heat, pump electricity, duty and the flow, heat and
+    exergy columns all take that share, and the next piece starts with the
+    pump stopped.
     ``stc_limit_hold [-]`` /
     ``stc_boil_protected [-]`` are set in a piece whose storage-limit /
     boiling ramp stopped the loop within it, as well as in one the
@@ -2707,14 +2773,15 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
         return duty * (gain + self.placed.E_stc_pump), duty, perf
 
     def _running(self, ctx: StepContext, plane: dict, T_tank_K: float) -> tuple[float, float, dict]:
-        """:meth:`_loop` on its running side at ``T_tank_K``: the gain taken as at least 0.
+        """:meth:`_loop` on its running side at ``T_tank_K``, without the stop at a gain that is not positive.
 
-        At the switching point the gain is zero to the solver's resolution
-        (its sign there is round-off); the running side is the limit from
-        below, where the loop still gains.
+        Used at the zero-gain switch, where the gain is zero to the
+        resolution of float64: the running loop delivers ``duty (gain +
+        E_stc_pump)``, the same heat the result columns report as
+        ``Q_stc_pump_w_out − Q_stc_w_in`` from this performance.
         """
         perf = self._performance(ctx, plane, T_tank_K, self.placed.loop_flow)
-        gain = max(0.0, perf["Q_stc_w_out"] - perf["Q_stc_w_in"])
+        gain = perf["Q_stc_w_out"] - perf["Q_stc_w_in"]
         duty = self._limit_share(perf, T_tank_K)
         return duty * (gain + self.placed.E_stc_pump), duty, perf
 
@@ -2991,11 +3058,14 @@ class UVLampAdapter:
 
     The lamp is on ``num_switching`` times per ``period_sec`` for
     ``exposure_sec`` each, at the instants of
-    :func:`tmhp.uv_treatment.calc_uv_lamp_power`.  The TMHP lamp reports its
-    power at the start of a step; this adapter reports its switching instants
-    through :meth:`breakpoints`, so the host splits a step there and each
-    piece sees a constant power, and the lamp energy does not depend on the
-    step width.  As in TMHP, the lamp's electricity ``E_uv`` enters
+    :func:`tmhp.uv_treatment.calc_uv_lamp_power`.  TMHP's ``UVLamp.step``
+    integrates the lamp's on-time over the step and reports the step-average
+    power (a 100 W lamp on for 60 s per hour gives 1.666667 W over that
+    hour), so the lamp energy does not depend on the step width.  This
+    adapter gives the same energy but reports the switching instants
+    through :meth:`breakpoints`: the host splits a step there, so each
+    piece couples a constant lamp load (on or off) to the tank balance
+    instead of spreading it over the step.  As in TMHP, the lamp's electricity ``E_uv`` enters
     ``E_tot``/``X_tot``, the share ``heat_to_water_fraction`` (TMHP default
     0.9: the ballast sits outside the tank) heats the tank water
     (``Q_uv_tank``), and the rest leaves the tank boundary; its exergy is

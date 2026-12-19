@@ -105,6 +105,29 @@ def test_a_protection_that_stops_the_tank_loop_within_the_piece_is_flagged(limit
     assert row[flag]
 
 
+def test_the_boiling_share_applies_to_the_outlet_after_the_pump():
+    """65 °C storage limit, 66 °C boiling: the tank stays below 65 °C, the outlet after the pump passes 66 °C.
+
+    The outlet before the pump (ISO 9806 closed form at the reported tank
+    temperature) stays below 66 °C and would give full duty; the duty is the
+    boiling ramp of the post-pump outlet ``T_out + E_pump / (ρ c V̇)``, as in
+    TMHP's ``_boil_share``.
+    """
+    from tank_checks import RHO_C, iso9806_outlet_K
+
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+
+    stc = SolarThermalCollector(A_stc=8.0, T_stc_boil=66.0, T_stc_tank_max=65.0)
+    model = EB_STC_tank(stc=stc, **(BASE | {"heater_capacity": 0.0, "UA_tank": 0.0}))
+    row = model.analyze_dynamic(1800, 1800, 60.0, [], [20.0], I_DN_schedule=[800.0]).iloc[0]
+    dV = stc.loop_flow
+    T_out_K = iso9806_outlet_K(stc, absorbed_noon_irradiance(stc, 1800.0), row["T_tank_w [°C]"] + 273.15, 293.15, dV)
+    T_pump_C = T_out_K - 273.15 + stc.E_stc_pump / (RHO_C * dV)
+    assert row["T_tank_w [°C]"] < 65.0 and T_out_K - 273.15 < 66.0 < T_pump_C
+    assert row["stc_duty [-]"] == pytest.approx(1.0 - (T_pump_C - 66.0) / 0.05, abs=1e-9)
+    assert 0.0 < row["stc_duty [-]"] < 1.0 and row["stc_boil_protected [-]"]
+
+
 # ------------------------------------------------------- tank loop at its switching point
 
 #: Horizontal collector in diffuse light, linear losses and a 1 W pump: with
@@ -195,6 +218,115 @@ def test_a_tank_whose_end_temperature_lies_on_the_pump_heat_drop_slides_on_it():
     supplied = dt * (row["Q_sub_stc [W]"] - row["Q_tank_loss [W]"])
     assert abs(stored - supplied) <= 1e-9 * C * (T_start + 273.15) + 1e-6
     assert not model._subsystems["stc"]._controller["pump_on"]
+
+
+# ------------------------------------------------------- tank loop on its storage-limit ramp
+
+#: Horizontal 8 m² collector in 800 W/m² diffuse light with a 39 °C storage
+#: limit, on an insulated tank at 38 °C without draw or heater: the loop
+#: ends the step on the 0.05 K storage-limit ramp, whose heat falls by
+#: about 87 kW/K, much faster than the tank's heat capacity rises.
+RAMP_CAP_C = 39.0
+RAMP_I_DH = 800.0
+
+
+def ramp_tank(V: float, area: float = 8.0, target: float = 40.0):
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+
+    stc = SolarThermalCollector(A_stc=area, stc_tilt=0, sky_model="isotropic", K_d_stc=1.0, T_stc_tank_max=RAMP_CAP_C)
+    return EB_STC_tank(
+        stc=stc, **(BASE | {"heater_capacity": 0.0, "UA_tank": 0.0, "V_tank_full": V, "T_mix_w_out_C": target})
+    )
+
+
+def ramp_heat(T_K: float, area: float = 8.0) -> float:
+    """Loop heat [W] into a tank at ``T_K``: storage-ramp share × (ISO 9806 gain + pump power), written apart."""
+    from tank_checks import RHO_C, iso9806_outlet_K
+
+    from enex_analysis.tmhp.constants import rho_w
+
+    stc = SolarThermalCollector(A_stc=area)
+    dV = 0.02 * area / rho_w  # ISO test flow 0.02 kg/(s·m²)
+    gain = RHO_C * dV * (iso9806_outlet_K(stc, stc.eta0_stc * RAMP_I_DH, T_K, 293.15, dV) - T_K)
+    share = min(1.0, max(0.0, 1.0 - (T_K - 273.15 - RAMP_CAP_C) / 0.05))
+    heat: float = share * (gain + float(stc.E_stc_pump))
+    return heat
+
+
+def ramp_end_K(V: float, dt: float, area: float = 8.0, T_start_C: float = 38.0) -> float:
+    """End temperature [K] of ``ρcV (T − T_start) = dt Q(T)`` solved to 1e-14 K."""
+    from scipy.optimize import brentq
+    from tank_checks import RHO_C
+
+    def balance(T_K: float) -> float:
+        residual: float = RHO_C * V * (T_K - T_start_C - 273.15) - dt * ramp_heat(T_K, area)
+        return residual
+
+    lo = RAMP_CAP_C + 273.15
+    return float(brentq(balance, lo, lo + 0.05, xtol=1e-14, rtol=4 * np.finfo(float).eps))
+
+
+@pytest.mark.parametrize(
+    "V, dt, target, T_end_C",
+    [(0.02, 3600.0, 40.0, 39.049718866), (0.05, 7200.0, 40.0, 39.049648607), (0.05, 7200.0, 35.0, 39.049648607)],
+    ids=["20L-1h", "50L-2h-target40", "50L-2h-target35"],
+)
+def test_a_tank_on_the_storage_ramp_ends_at_the_root_of_its_continuous_balance(V, dt, target, T_end_C):
+    """The steep ramp is continuous: the step ends at its root, on the ramp share, with one heat ledger.
+
+    The end temperature is the root of a separately written balance solved
+    to 1e-14 K; the duty is the ramp share at the reported temperature (no
+    sliding share), the tank heat is that balance's heat there, and it is
+    the loop's return minus draw, as on every other piece.  The service
+    target, unused without a draw, does not matter.
+    """
+    row = ramp_tank(V, target=target).analyze_dynamic(dt, dt, 38.0, [], [20.0], I_dH_schedule=[RAMP_I_DH]).iloc[0]
+    end_K = row["T_tank_w [°C]"] + 273.15
+    T_ref_K = ramp_end_K(V, dt)
+    assert T_ref_K - 273.15 == pytest.approx(T_end_C, abs=1e-9)
+    assert end_K == pytest.approx(T_ref_K, abs=1e-9)
+    assert row["stc_duty [-]"] == pytest.approx(1.0 - (end_K - 273.15 - RAMP_CAP_C) / 0.05, abs=1e-12)
+    assert row["Q_sub_stc [W]"] == pytest.approx(ramp_heat(end_K), rel=1e-9)
+    assert row["Q_sub_stc [W]"] == pytest.approx(row["Q_stc_pump_w_out [W]"] - row["Q_stc_w_in [W]"], rel=1e-12)
+    assert row["E_stc_pump [W]"] == pytest.approx(row["stc_duty [-]"] * 50.0, rel=1e-12)
+
+
+@pytest.mark.parametrize("V", [0.01, 0.02, 0.05, 0.1])
+def test_storage_ramps_of_small_tanks_solve_on_the_ramp_share(V):
+    """2–32 m² collectors over 0.5–6 h steps: every run solves, and the duty is the ramp share at its end."""
+    for area in (2.0, 8.0, 16.0, 32.0):
+        for dt in (1800.0, 3600.0, 7200.0, 10800.0, 21600.0):
+            row = ramp_tank(V, area).analyze_dynamic(dt, dt, 38.0, [], [20.0], I_dH_schedule=[RAMP_I_DH]).iloc[0]
+            share = min(1.0, max(0.0, 1.0 - (row["T_tank_w [°C]"] - RAMP_CAP_C) / 0.05))
+            assert row["stc_duty [-]"] == pytest.approx(share, abs=1e-9), (area, dt)
+            assert row["Q_sub_stc [W]"] == pytest.approx(
+                row["Q_stc_pump_w_out [W]"] - row["Q_stc_w_in [W]"], rel=1e-12, abs=1e-12
+            ), (area, dt)
+
+
+def test_refinement_alone_closes_a_brent_end_point_beyond_the_tolerance(monkeypatch):
+    """50 L, 2 h: Brent's end point leaves more than the energy tolerance; refining in temperature closes it.
+
+    The valve rescue and the sliding share are disabled, so the run can
+    succeed only through the refinement.
+    """
+    from enex_analysis import dynamic_context as dc
+
+    seen = []
+    refine = dc._refine_temperature
+
+    def recording(inputs, Q_source, T_K, lo, hi, tol_e):
+        state, bracket = refine(inputs, Q_source, T_K, lo, hi, tol_e)
+        seen.append((abs(dc._tank_residual(T_K, inputs, Q_source).r_energy), abs(state.r_energy), tol_e, bracket))
+        return state, bracket
+
+    monkeypatch.setattr(dc, "_refine_temperature", recording)
+    monkeypatch.setattr(dc, "_solve_on_valve_fraction", lambda *a, **k: None)
+    monkeypatch.setattr(dc, "_solve_sliding", lambda *a, **k: pytest.fail("no jump to slide on"))
+    row = ramp_tank(0.05).analyze_dynamic(7200, 7200, 38.0, [], [20.0], I_dH_schedule=[RAMP_I_DH]).iloc[0]
+    brent, refined, tol, bracket = seen[-1]
+    assert brent > tol >= refined and bracket is None
+    assert row["T_tank_w [°C]"] + 273.15 == pytest.approx(ramp_end_K(0.05, 7200.0), abs=1e-9)
 
 
 # ------------------------------------------------------- mains preheat at the makeup flow
@@ -559,7 +691,10 @@ def test_another_devices_jump_is_not_closed_by_a_stopped_collectors_sliding_shar
     )
     C = inputs.tank.heat_capacity(1.0)
     tol = 1e-9 * C * inputs.T_start_K + 1e-6
-    for T in (switch_K - 1e-10, switch_K + 1e-10):
-        assert dc._solve_sliding(inputs, 0.0, T, tol) is None
+    _, bracket = dc._refine_temperature(inputs, 0.0, switch_K, 280.0, 400.0, tol)
+    assert bracket is not None
+    lower, upper = bracket
+    assert lower.T_end_K < switch_K <= upper.T_end_K == np.nextafter(lower.T_end_K, np.inf)
+    assert dc._solve_sliding(inputs, 0.0, bracket, tol) is None
     with pytest.raises(RuntimeError, match="tank energy residual"):
         dc.solve_tank_step(inputs, 0.0, None)

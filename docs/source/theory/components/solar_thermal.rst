@@ -26,8 +26,10 @@ inputs of the models, with no default:
   timezone-aware value is converted to the site's standard time first, so
   daylight saving time does not move it.
 
-At each step the collector places the sun at sub-samples of at most 10 minutes
-across the step, transposes the beam, sky-diffuse and ground-reflected
+At each step the collector places the sun at the midpoints of equal sub-samples
+across the step, :math:`n = \min(12, \lceil \Delta t / 600\,\text{s} \rceil)` of
+them (TMHP's cap): at most 10 minutes apart for steps up to 2 hours, and 12
+positions for longer steps (120 minutes apart for a 24-hour step). It transposes the beam, sky-diffuse and ground-reflected
 irradiance onto its tilt (``stc_tilt``) and azimuth (``stc_azimuth``, 180° =
 south) with the Perez sky model, and averages over the sunlit sub-samples. The
 irradiance of a step is a measured interval mean, so this is done once over the
@@ -121,42 +123,58 @@ destroys exergy, which ``Xc_stc`` carries.
 
 The tank loop follows TMHP's ``_tank_loop_heat``. The pump draws tank water at
 the end-of-piece tank temperature :math:`T` and returns it after the collector
-and the pump, so with the loop gain :math:`g(T) = G\,(T_\text{out} - T)` the
-heat into the tank is
+and the pump, so with the loop gain :math:`g(T) = G\,(T_\text{out} - T)` on the
+collector outlet :math:`T_\text{out}` (before the pump) the heat into the tank is
 
 .. math::
 
    Q(T) = \begin{cases} 0, & g(T) \le 0,\\
    f\,\bigl(g(T) + E_\text{pump}\bigr), & g(T) > 0,\end{cases}
-   \qquad f = \min\bigl(r(T, T_\text{tank,max}),\; r(T_\text{out}, T_\text{boil})\bigr),
+   \qquad f = \min\bigl(r(T, T_\text{tank,max}),\; r(T_\text{pump,out}, T_\text{boil})\bigr),
+
+where the boiling ramp, as in TMHP, applies to the warmer post-pump outlet
+:math:`T_\text{pump,out} = T_\text{out} + E_\text{pump} / G` (``T_stc_pump_w_out``)
+and :math:`G = \rho c\,\dot V_\text{loop}`,
 
 and the pump electricity is :math:`f\,E_\text{pump}` (0 when the gain is not
 positive). The pump is still running at the end of the piece only when
 :math:`f = 1`.
 
-**The one departure from TMHP.** At :math:`g = 0` the heat drops by
-:math:`f\,E_\text{pump}` at once, because the pump's heat stops together with
-the collector's. TMHP's explicit step evaluates :math:`Q` once and steps over
-the drop. enex solves the tank balance implicitly (backward Euler) for the
-end-of-piece temperature, and when that temperature would fall on the drop the
-balance has no root: it is negative just below the switch point :math:`T^*` and
-positive just above it. Only in that case, detected from the solver's bracket
-(the balance changes sign across a point where it cannot be closed within the
-energy tolerance, and the jump goes away with the loop's heat held at its
-stopped value, so it is the loop's own and not another device's), the piece is held at :math:`T^*` and runs the share
+**The one departure from TMHP.** Both TMHP and enex solve the tank balance
+implicitly (backward Euler) for the end-of-piece temperature and evaluate
+:math:`Q` at every trial temperature (TMHP's ``STCTankLoop._build_residual_fn``).
+The storage-limit and boiling ramps are continuous in :math:`T`, so a step that
+ends on them has a root, which enex refines to the resolution of float64 when
+Brent's 1e-9 K stopping distance leaves more energy residual than the
+tolerance (a steep ramp on a small tank over a long step). The pump heat is
+not continuous: at the zero-gain temperature :math:`T^*` (where the collector
+outlet equals the tank) the heat drops from :math:`f\,E_\text{pump}` to zero,
+because the pump's heat stops together with the collector's. When the step
+would end on that drop the balance has no root: run throughout, the loop
+would carry the tank past :math:`T^*`, where it is stopped; stopped
+throughout, the tank would end below :math:`T^*`, where it runs. TMHP's
+``root_scalar`` (Brent) converges to :math:`T^*` and accepts it with the jump's
+residual left (for a 2 L tank with a 1 W pump over 2 hours, 40.5 °C with
+−1,538 J). enex closes it instead: only when the refined bracket has closed to
+two adjacent temperatures with the balance beyond the energy tolerance on both
+sides, the loop's own heat and pump power are exactly zero above and its heat
+positive below, and the jump goes away with the loop held off (so it is the
+loop's and not another device's), the piece is held at :math:`T^*` and runs
+the share
 
 .. math::
 
-   d = \frac{R_\text{off}(T^*)}{\Delta t\,\bigl(Q_\text{on}(T^*) - Q_\text{off}(T^*)\bigr)} \in (0, 1)
+   d = \frac{R_\text{off}(T^*)}{\Delta t\,Q_\text{on}(T^*)} \in (0, 1)
 
 of its running side, where :math:`R_\text{off}` is the balance with the loop
-off and :math:`Q_\text{on} = f\,E_\text{pump}` is the running heat at the
-switch point. This is the Filippov sliding solution: heat and pump
-electricity are :math:`d` times their running values, the balance closes
-within the same tolerance as every other piece, ``stc_duty`` reports
-:math:`d\,f`, and the next piece starts with the pump stopped (:math:`d < 1`).
-Away from the drop enex and TMHP give the same heat at the same tank
-temperature.
+off and :math:`Q_\text{on} = f\,\bigl(g(T^*) + E_\text{pump}\bigr)` (with
+:math:`g(T^*) = 0` to float64 resolution) is the running heat there. This is
+the Filippov sliding solution: heat, pump electricity, ``stc_duty`` (:math:`d\,f`)
+and the loop's flow, heat and exergy columns all take the same share, so
+``Q_sub_stc`` equals ``Q_stc_pump_w_out − Q_stc_w_in`` as on every other piece;
+the balance closes within the same tolerance, and the next piece starts with
+the pump stopped (:math:`d < 1`). Away from the drop enex and TMHP give the
+same heat at the same tank temperature.
 
 The collector's control and protection fields act in both:
 
