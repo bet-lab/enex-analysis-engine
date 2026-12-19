@@ -24,7 +24,9 @@ inputs of the models, with no default:
   midnight (``t % 86400``, as in TMHP) while the sun is placed from
   ``start_time``; any other time of day raises a ``ValueError``. A
   timezone-aware value is converted to the site's standard time first, so
-  daylight saving time does not move it.
+  daylight saving time does not move it. A ``numpy.datetime64`` of any unit
+  is read exactly, a string gives a time zone only as ``Z``, ``UTC`` or a
+  numeric offset, and the resolution is 1 ns.
 
 At each step the collector places the sun at the midpoints of equal sub-samples
 across the step, :math:`n = \min(12, \lceil \Delta t / 600\,\text{s} \rceil)` of

@@ -94,10 +94,11 @@ class ElectricBoiler(StorageTankModel):
         Location and time zone (:class:`enex_analysis.solar_site.Site`);
         required when a device needs the sun (a solar collector among
         ``subsystems``, or the PV array of :class:`~enex_analysis.eb_pv_ess.EB_PV_ESS`).
-    start_time : str or datetime, optional
-        Local standard time of simulation second 0; required with ``site``,
-        and it must be local standard midnight.  Both are public attributes read at every run (see
-        :mod:`enex_analysis.solar_site`).
+    start_time : str, datetime, pandas.Timestamp or numpy.datetime64, optional
+        Local standard time of simulation second 0, read as
+        :mod:`enex_analysis.solar_site` states; required with ``site``, and it
+        must be local standard midnight.  Both are public attributes read at
+        every run.
 
     Attributes
     ----------

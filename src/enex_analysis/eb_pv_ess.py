@@ -173,9 +173,10 @@ class EB_PV_ESS(ElectricBoiler):
         (incidence-angle coefficient ``b0_pv``).
     site : Site
         Location and time zone (:class:`enex_analysis.solar_site.Site`).
-    start_time : str or datetime
-        Local standard time of simulation second 0; it must be local standard
-        midnight (see :mod:`enex_analysis.solar_site`).
+    start_time : str, datetime, pandas.Timestamp or numpy.datetime64
+        Local standard time of simulation second 0, read as
+        :mod:`enex_analysis.solar_site` states; it must be local standard
+        midnight.
     ess : EnergyStorageSystem, optional
         Battery; by default a TMHP battery starting at its minimum state of
         charge.  Its ``SOC_init`` must lie in ``[SOC_min, SOC_max]``; the state

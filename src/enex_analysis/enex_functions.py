@@ -601,9 +601,10 @@ def calc_stc_performance(
         TMHP collector (area, orientation, ISO 9806 coefficients, pump power).
     site : Site
         Location and time zone (:class:`enex_analysis.solar_site.Site`).
-    start_time : str or datetime
-        Local standard time of simulation second 0; it must be local standard
-        midnight, as for the models (see :mod:`enex_analysis.solar_site`).
+    start_time : str, datetime, pandas.Timestamp or numpy.datetime64
+        Local standard time of simulation second 0, read as
+        :mod:`enex_analysis.solar_site` states; it must be local standard
+        midnight, as for the models.
     time_s : float
         Start of the step, seconds after ``start_time``.
     dt_s : float, optional
