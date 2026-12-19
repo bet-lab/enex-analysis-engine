@@ -213,12 +213,22 @@ def test_the_pieces_of_an_unsplit_step_are_not_read(rule, extra):
 
 
 @pytest.mark.parametrize(
-    "values, expected", [([1.0, 2.0, 1e306], 1.5), ([1e306, 1e306, 1e306], 1e306)], ids=["unsplit", "equal-pieces"]
+    "device",
+    [_HalfSplit("count [-]", [1.0, 2.0, 1e306], "mean"), _Column("count [-]", [1.0, 2.0, 1e306, 1e306], "mean")],
+    ids=["unsplit", "equal-pieces"],
 )
-def test_no_product_is_formed_that_the_row_does_not_use(values, expected):
-    """With overflow raising, a large value of an unsplit step, or the equal pieces of a split one
-    (published as they are), never enter a ``value · dt`` product."""
-    model = _boiler(subsystems={"meter": _HalfSplit("count [-]", values, "mean")})
+def test_no_product_is_formed_that_the_row_does_not_use(device):
+    """With overflow raising, a large value of an unsplit step, or the equal pieces of a split step next to one
+    that is averaged (the common value is published as it is), never enter a ``value · dt`` product."""
     with np.errstate(over="raise"):
-        df = model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
-    assert df["count [-]"].iloc[0] == expected
+        df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert df["count [-]"].tolist() == [1.5, 1e306]
+
+
+def test_a_flow_weighted_temperature_leaves_out_the_pieces_without_flow():
+    """An idle piece's undefined temperature (NaN, no flow) does not enter the flow-weighted mean, and a step
+    with no flow at all reports its last piece's temperature."""
+    weights = {"q [m3/s]": [0.0, 1e-4, 0.0, 0.0]}
+    device = _Column("T_dev [°C]", [math.nan, 30.0, 25.0, math.nan], ("flow", "q [m3/s]"), weights)
+    df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert df["T_dev [°C]"].astype(float).tolist() == pytest.approx([30.0, math.nan], nan_ok=True, abs=0)
