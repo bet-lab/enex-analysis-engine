@@ -17,6 +17,7 @@ import pytest
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.figure import Figure  # noqa: E402
 
 from enex_analysis import visualization as viz  # noqa: E402
 from enex_analysis.api.routers import ashpb_router as router_mod  # noqa: E402
@@ -56,7 +57,7 @@ def test_each_cycle_plot_labels_the_four_states_of_an_operating_point(plot, oper
 
 
 def test_cycle_diagram_route_draws_an_operating_point(monkeypatch, tmp_path, operating_point):
-    """``/cycle-diagram`` returns an SVG for a row that carries refrigerant states."""
+    """``/cycle-diagram`` draws the row's states on both panels and returns the figure as an SVG."""
     frame = pd.DataFrame(
         {
             "time_h": [0.0, 1.0],
@@ -69,5 +70,14 @@ def test_cycle_diagram_route_draws_an_operating_point(monkeypatch, tmp_path, ope
     path = tmp_path / "annual_results.csv"
     frame.to_csv(path, index=False)
     monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
+    saved: list[list[list[str]]] = []
+    savefig = Figure.savefig
+
+    def recording_savefig(fig, *args, **kwargs):
+        saved.append([sorted(t.get_text() for t in ax.texts) for ax in fig.axes])
+        return savefig(fig, *args, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", recording_savefig)
     out = router_mod.generate_cycle_diagram(router_mod.CycleDiagramRequest(index=0))
+    assert saved == [[STATE_LABELS, STATE_LABELS]]
     assert out["svg"].lstrip().startswith("<?xml") and "<svg" in out["svg"]

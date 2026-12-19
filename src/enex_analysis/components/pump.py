@@ -149,41 +149,43 @@ class Pump:
         """
         if dm is None:
             raise ImportError("dartwork_mpl is required for show_graph(). Install it with: pip install dartwork-mpl")
-        fig, ax = plt.subplots(figsize=(10 / 2.54, 5 / 2.54))  # 10 cm x 5 cm
+        # Drawn in the dartwork-mpl "scientific" style without changing the caller's rcParams.
+        with dm.style.context("scientific"):
+            fig, ax = plt.subplots(figsize=(10 / 2.54, 5 / 2.54))  # 10 cm x 5 cm
 
-        # 그래프 색상 설정
-        scatter_colors = ["oc.red3", "oc.blue3", "oc.green3", "oc.orange3"]
-        plot_colors = ["oc.red6", "oc.blue6", "oc.green6", "oc.orange6"]
+            # 그래프 색상 설정
+            scatter_colors = ["oc.red3", "oc.blue3", "oc.green3", "oc.orange3"]
+            plot_colors = ["oc.red6", "oc.blue6", "oc.green6", "oc.orange6"]
 
-        for i, pump in enumerate(self.pump_list):
-            # 원본 데이터 (dot 형태)
-            ax.scatter(
-                pump["flow rate"] * cu.h2s,
-                pump["efficiency"],
-                label=f"Pump {i + 1} Data",
-                color=scatter_colors[i],
-                s=2,
-            )
+            for i, pump in enumerate(self.pump_list):
+                # 원본 데이터 (dot 형태)
+                ax.scatter(
+                    pump["flow rate"] * cu.h2s,
+                    pump["efficiency"],
+                    label=f"Pump {i + 1} Data",
+                    color=scatter_colors[i],
+                    s=2,
+                )
 
-            # 곡선 피팅 수행
-            coeffs, _ = curve_fit(cubic_function, pump["flow rate"] * cu.h2s, pump["efficiency"])
-            flow_range = np.linspace(min(pump["flow rate"]), max(pump["flow rate"]), 100) * cu.h2s
-            fitted_values = cubic_function(flow_range, *coeffs)
+                # 곡선 피팅 수행
+                coeffs, _ = curve_fit(cubic_function, pump["flow rate"] * cu.h2s, pump["efficiency"])
+                flow_range = np.linspace(min(pump["flow rate"]), max(pump["flow rate"]), 100) * cu.h2s
+                fitted_values = cubic_function(flow_range, *coeffs)
 
-            # 피팅된 곡선 (line 형태)
-            a, b, c, d = coeffs
-            ax.plot(
-                flow_range,
-                fitted_values,
-                label=f"Pump {i + 1} Fit",
-                color=plot_colors[i],
-                linestyle="-",
-            )
-            print(f"fan {i + 1}: {a:.4f}x³ + {b:.4f}x² + {c:.4f}x + {d:.4f}")
+                # 피팅된 곡선 (line 형태)
+                a, b, c, d = coeffs
+                ax.plot(
+                    flow_range,
+                    fitted_values,
+                    label=f"Pump {i + 1} Fit",
+                    color=plot_colors[i],
+                    linestyle="-",
+                )
+                print(f"pump {i + 1}: {a:.4f}x³ + {b:.4f}x² + {c:.4f}x + {d:.4f}")
 
-        ax.set_xlabel("Flow Rate [m$^3$/h]", fontsize=dm.fs(0.5))
-        ax.set_ylabel("Efficiency [-]", fontsize=dm.fs(0.5))
-        ax.legend()
+            ax.set_xlabel("Flow Rate [m$^3$/h]", fontsize=dm.fs(0.5))
+            ax.set_ylabel("Efficiency [-]", fontsize=dm.fs(0.5))
+            ax.legend()
 
-        dm.simple_layout(fig, margin=0.05)  # 5 % of the figure on every side
-        plt.show()
+            dm.simple_layout(fig, margin=0.05)  # 5 % of the figure on every side
+            plt.show()
