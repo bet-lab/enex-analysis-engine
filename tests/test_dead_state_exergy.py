@@ -108,6 +108,23 @@ def test_a_float32_temperature_just_above_absolute_zero_has_a_positive_kelvin_va
     assert math.isfinite(X) and X < 0
 
 
+@pytest.mark.parametrize(
+    "Q",
+    [np.float16(100), np.float32(100), np.array([100.0], dtype=np.float16), pd.Series([100.0], dtype="float16")],
+    ids=["float16", "float32", "float16-array", "float16-series"],
+)
+@pytest.mark.parametrize("T", [20.000001, 10.0], ids=["1e-6 K above", "10 K below"])
+def test_a_narrow_float_heat_keeps_the_float64_value(Q, T):
+    """100 W in float16, 1e-6 K above the dead state of 20 °C: the product of the heat and the Carnot factor
+    (3.4e-9) was rounded to float16 and gave 0 W instead of 3.4e-7 W."""
+    exergy = dc.heat_exergy(Q, T, 20.0)
+    expected = dc.heat_exergy(100.0, T, 20.0)
+    if np.ndim(Q) == 0:
+        assert type(exergy) is float and exergy == expected
+    else:
+        assert np.asarray(exergy).dtype == np.float64 and np.asarray(exergy).tolist() == [expected]
+
+
 @pytest.mark.parametrize("Q, T", [(-45.6, 10.0), (45.6, 10.0), (-45.6, 30.0), (45.6, 30.0)], ids=repr)
 def test_the_sign_is_that_of_the_heat_times_the_offset(Q, T):
     """A tank colder than its surroundings at 20 °C gains heat (a negative loss) and its loss exergy is positive."""

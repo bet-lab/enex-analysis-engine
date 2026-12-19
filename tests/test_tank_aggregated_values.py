@@ -218,16 +218,16 @@ def test_the_pieces_of_an_unsplit_step_are_not_read(rule, extra, name):
 
 
 class _ReadOnce:
-    """A value that ``float()`` reads as 1e306 the first time and cannot read again."""
+    """A value that ``float()`` reads as ``value`` the first time and cannot read again."""
 
-    def __init__(self) -> None:
-        self.read = False
+    def __init__(self, value: float = 1e306) -> None:
+        self.value, self.read = value, False
 
     def __float__(self) -> float:
         if self.read:
             raise ValueError("read twice")
         self.read = True
-        return 1e306
+        return self.value
 
 
 @pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
@@ -262,6 +262,93 @@ def test_a_flow_that_is_zero_negative_or_missing_carries_no_weight(weight):
     device = _Column("T_dev [°C]", [10.0, 20.0, 25.0, 25.0], ("flow", "q [m3/s]"), weights)
     df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
     assert df["T_dev [°C]"].astype(float).tolist() == [10.0, 25.0]
+
+
+def test_a_flow_that_weights_several_columns_is_read_once():
+    """A flow that weights two temperatures and is averaged itself was read once for each of the three."""
+    weights = {"q [m3/s]": [_ReadOnce(1e-4), 1e-4, 1e-4, 1e-4], "T_b [°C]": [10.0, 20.0, 25.0, 25.0]}
+    device = _Column("T_a [°C]", [10.0, 20.0, 25.0, 25.0], ("flow", "q [m3/s]"), weights)
+    device.aggregation |= {"T_b [°C]": ("flow", "q [m3/s]"), "q [m3/s]": "mean"}
+    df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert df["T_a [°C]"].tolist() == df["T_b [°C]"].tolist() == pytest.approx([15.0, 25.0], rel=1e-12)
+    assert df["q [m3/s]"].tolist() == [1e-4, 1e-4]
+
+
+@pytest.mark.parametrize("idle", [0.0, -1.0, math.nan], ids=["zero", "negative", "nan"])
+@pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
+def test_a_piece_without_flow_does_not_hide_an_overflow(idle):
+    """1e306 W at a flow of 2 m³/s over 300 s overflows; the NaN of the second piece, which does not flow and
+    does not enter the average, made the check pass and the row and the CSV hold inf."""
+    device = _Column("meter [W]", [1e306, math.nan, 3.0, 3.0], ("flow", "q [m3/s]"), {"q [m3/s]": [2.0, idle, 1, 1]})
+    model = _boiler(subsystems={"meter": device})
+    with pytest.raises(ValueError, match=re.escape("'meter [W]' is inf in step 0: the flow-weighted average")):
+        model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+
+
+@pytest.mark.parametrize(
+    "values, flows, expected",
+    [
+        ([math.nan, 2.0], [0.0, 0.0], 2.0),
+        ([2.0, math.nan], [0.0, 0.0], math.nan),
+        ([10.0, 20.0], [math.inf, 1.0], math.nan),
+    ],
+    ids=["no-flow-keeps-the-last-piece", "no-flow-keeps-a-missing-last-piece", "infinite-flow"],
+)
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, flows, expected):
+    """A step without flow keeps its last piece, also a missing one; an infinite flow is a piece that is not
+    finite, not an overflow."""
+    weights = {"q [m3/s]": [*flows, 1.0, 1.0]}
+    device = _Column("meter [W]", [*values, 3.0, 3.0], ("flow", "q [m3/s]"), weights)
+    df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert float(df["meter [W]"].iloc[0]) == pytest.approx(expected, nan_ok=True)
+
+
+class _Lamp:
+    """A device reporting its electricity ``E_uv [W]`` (one value per 300 s piece, the first 600 s step split)."""
+
+    def __init__(self, values: list, aggregation: dict) -> None:
+        self.values, self.aggregation = values, aggregation
+
+    def breakpoints(self, t0, t1):
+        return [300.0] if t0 < 300.0 < t1 else []
+
+    def step(self, *args):
+        return {}
+
+    def assemble_results(self, ctx, *args):
+        return {"E_uv [W]": self.values[int(ctx.current_time_s // 300)]}
+
+
+def test_the_exergy_copied_from_a_device_electricity_is_that_electricity():
+    """``X_uv`` copies ``E_uv`` in every row: it is not read again, by the average or by the check of the host's
+    rows.  The check read it, so a value read once stopped the run, and an unsplit value that cannot be read
+    raised the device's ``RuntimeError``."""
+    lamp = _Lamp([_ReadOnce(1.0), 2.0, _FloatFails()], {"E_uv [W]": "mean"})
+    df = _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert df["E_uv [W]"].iloc[0] == df["X_uv [W]"].iloc[0] == 1.5
+    assert df["E_uv [W]"].iloc[1] is df["X_uv [W]"].iloc[1]
+
+
+def test_the_copied_exergy_follows_the_rule_of_the_electricity():
+    """``E_uv`` taken at the end of the step: ``X_uv`` is that value, not an average of its own (1e306 W and
+    5e305 W over 300 s each, which overflowed)."""
+    lamp = _Lamp([1e306, 5e305, 3.0], {"E_uv [W]": "last"})
+    df = _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert df["E_uv [W]"].tolist() == df["X_uv [W]"].tolist() == [5e305, 3.0]
+
+
+def test_a_value_the_copied_exergy_holds_is_named_in_the_electricity_column():
+    lamp = _Lamp([1.0, "bad", 3.0], {"E_uv [W]": "mean"})
+    with pytest.raises(ValueError, match=r"column 'E_uv \[W\]' cannot .* starting at 300\.0 s holds 'bad'"):
+        _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+
+
+def test_the_copied_exergy_takes_no_rule_of_its_own():
+    """A rule for ``X_uv`` would only make it differ from ``E_uv``."""
+    lamp = _Lamp([1.0, 2.0, 3.0], {"E_uv [W]": "mean", "X_uv [W]": "sum"})
+    with pytest.raises(ValueError, match=re.escape("which the host copies from 'E_uv [W]' in every row")):
+        _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
 
 
 def test_a_flow_weighted_column_reads_its_values_before_its_weights():

@@ -1577,13 +1577,15 @@ def flow_exergy(G: Any, T_K: Any, T0_K: Any) -> Any:
 def heat_exergy(Q: Any, T_C: Any, T0_C: Any) -> Any:
     """Exergy of the heat ``Q`` [W] at ``T_C`` for the dead state ``T0_C`` [°C]: ``Q (T - T0)/T_K`` [W].
 
-    Both temperatures are read as float64 first, as ``float()`` reads each
-    value: an unsigned integer array does not wrap, an ``object`` Series of
-    numbers or a ``Fraction`` works as before, a ``float16`` or ``float32``
-    temperature keeps its value (``np.float32(-273.15)`` lies 6.1e-6 K above
-    absolute zero, so its kelvin value is not 0), and an integer is the
-    float ``float()`` gives (two integers beyond ``2**53`` that round to the
-    same float have no offset).  The offset from the dead state is then the
+    ``Q`` and both temperatures are read as float64 first, as ``float()``
+    reads each value: an unsigned integer array does not wrap, an ``object``
+    Series of numbers or a ``Fraction`` works as before, a ``float16`` or
+    ``float32`` value keeps its value and the product is not rounded to its
+    type (``np.float32(-273.15)`` lies 6.1e-6 K above absolute zero, so its
+    kelvin value is not 0; ``np.float16(100)`` W 1e-6 K above the dead state
+    gives 3.4e-7 W, not 0), and an integer is the float ``float()`` gives
+    (two integers beyond ``2**53`` that round to the same float have no
+    offset).  The offset from the dead state is then the
     difference of the two Celsius values (one rounding), divided by the
     kelvin value of ``T_C``.  The equal form ``Q (1 - T0_K/T_K)`` from the
     two rounded kelvin values cancels the leading digits where ``T`` is near
@@ -1597,8 +1599,8 @@ def heat_exergy(Q: Any, T_C: Any, T0_C: Any) -> Any:
     keeps its index; scalar arguments give a Python float, as the other
     snapshot terms are.
     """
-    T, T0 = _to_float(T_C), _to_float(T0_C)
-    exergy = Q * ((T - T0) / cu.C2K(T))
+    heat, T, T0 = _to_float(Q), _to_float(T_C), _to_float(T0_C)
+    exergy = heat * ((T - T0) / cu.C2K(T))
     return float(exergy) if np.ndim(exergy) == 0 else exergy
 
 
@@ -1884,6 +1886,16 @@ def _electricity_to_exergy(df: pd.DataFrame) -> pd.DataFrame:
         if col in df.columns:
             df["X_" + col[2:]] = df[col]
     return df
+
+
+def _copied_exergy(columns: _RunColumns) -> dict[str, str]:
+    """The run's exergy columns that are copies of an electricity column, mapped to that column.
+
+    These are the columns :func:`_electricity_to_exergy` derived that no
+    subsystem replaced with an exergy column of its own (the collector's
+    ``X_stc_pump`` replaces the copy of its pump electricity).
+    """
+    return {x: "E_" + x[2:] for x in columns.converted if x not in columns.exergy}
 
 
 # ------------------------------------------------------------------
@@ -2937,8 +2949,9 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     Only the pieces of split steps are read and computed; a step of one
     piece keeps its row as it is, whatever it holds.  The ``"sum"``,
     ``("flow", flow_col)`` and ``"mean"`` rules read each of those pieces'
-    values, and the flow weights of ``("flow", flow_col)``, once, by
-    ``float()`` on the value itself; ``None``, ``pd.NA`` and NaN are missing
+    values, and the flow weights of ``("flow", flow_col)``, by ``float()``
+    on the value itself, once per column in this call (a flow that weights
+    several columns, or is averaged too, is read once); ``None``, ``pd.NA`` and NaN are missing
     (NaN, as a nullable ``Float64`` or ``Int64`` column already holds them).
     Columns are read in their order, a flow-weighted column's values before
     its weights, and in each the first piece in time order whose value
@@ -2959,7 +2972,11 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     (:func:`_is_power_column`), a split step whose pieces it read are all
     finite must give a finite value; otherwise ``ValueError`` names the
     column, its value and the step, judged on the values read, not read
-    again.
+    again.  For ``("flow", flow_col)`` only the pieces that flow count: the
+    value and the flow of each must be finite, and something must flow (a
+    step that takes its last piece is not judged).  The NaN of a piece
+    that does not flow does not enter the average and so does not excuse
+    an overflow; an infinite flow is a piece that is not finite.
     """
     step = pieces["step [-]"].to_numpy()
     n = len(step)
@@ -2981,7 +2998,14 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     dt_sum = np.bincount(group, dt)
     time = pieces["time [s]"].to_numpy()
 
+    cache: dict = {}  # each column is read once, also when it weights several columns
+
     def floats(name: Any, how: str) -> np.ndarray:
+        if name not in cache:
+            cache[name] = _read_floats(name, how)
+        return cache[name]
+
+    def _read_floats(name: Any, how: str) -> np.ndarray:
         values = pieces[name].to_numpy()[read]
         if values.dtype.kind in "fiub":
             return values.astype(float)
@@ -3018,15 +3042,19 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
             vals = func.reduceat(x[read].astype(bool), first)
         else:
             xf = floats(col, f"by its rule {rule!r}")
+            finite = np.logical_and.reduceat(np.isfinite(xf), first)
             if rule == "sum":
                 vals, how = np.bincount(group, xf), "sum"
             elif isinstance(rule, tuple) and rule[0] == "flow":
-                w = floats(rule[1], f"as the flow weight of {col!r}") * dt
+                q = floats(rule[1], f"as the flow weight of {col!r}")
+                w = q * dt
                 flows = w > 0
                 w = np.where(flows, w, 0.0)  # a zero, negative or missing flow carries no weight
                 num = np.bincount(group, np.multiply(xf, w, out=np.zeros(len(read)), where=flows))
                 den = np.bincount(group, w)
                 vals, how = np.divide(num, den, out=xf[last], where=den > 0), "flow-weighted average"
+                # only the pieces that flow enter the average; a step without flow keeps its last piece
+                finite = np.logical_and.reduceat(~flows | (np.isfinite(xf) & np.isfinite(q)), first) & (den > 0)
             elif rule == "mean":
                 vals, how = xf[first], "time average"
                 differ = np.maximum.reduceat(xf, first) != np.minimum.reduceat(xf, first)
@@ -3036,7 +3064,7 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
             else:
                 raise ValueError(f"unknown aggregation rule {rule!r} for column {col!r}")
             if _is_power_column(col):
-                overflow = np.flatnonzero(np.logical_and.reduceat(np.isfinite(xf), first) & ~np.isfinite(vals))
+                overflow = np.flatnonzero(finite & ~np.isfinite(vals))
                 if len(overflow):
                     i = overflow[0]
                     raise ValueError(
@@ -3084,7 +3112,8 @@ def _check_finite_ledger(frame: pd.DataFrame, columns: _RunColumns, where: Calla
 
     Checked: the host's columns whose name ends in ``[W]`` (with or without
     a space before it), those no subsystem reports (:class:`_RunColumns`
-    ``result`` and ``exergy``), in every row of ``frame``: the run's piece
+    ``result`` and ``exergy``, and the exergy the host copies from a
+    subsystem's electricity, ``converted``), in every row of ``frame``: the run's piece
     rows, and its step rows, whose split rows hold totals recomputed from
     the aggregates (:meth:`StorageTankModel._finalize_steps`).  The host
     computes these columns as floats.  A subsystem's own result and exergy
@@ -3105,7 +3134,7 @@ def _check_finite_ledger(frame: pd.DataFrame, columns: _RunColumns, where: Calla
         Naming the first offending column, its value and ``where(row)``
         (the step, and for a piece row the piece's start time).
     """
-    device = {*columns.result, *columns.exergy}
+    device = {*columns.result, *columns.exergy, *(c for c, owner in columns.converted.items() if owner is not None)}
     host = [c for c in frame.columns if _is_power_column(c) and c not in device]
     values = frame[host].to_numpy(dtype=float)
     for j, col in enumerate(host):
@@ -3381,7 +3410,10 @@ class StorageTankModel:
             subsystem reports (result or exergy column, or an exergy column the
             host converted from another owner's electricity, as far as known
             in the run), or of a column another subsystem also sets; or if
-            it weights one of its reported columns by a column nobody reported.
+            it weights one of its reported columns by a column nobody reported,
+            or (``reported`` given) sets the rule of an exergy column the host
+            copies from its electricity (:func:`_copied_exergy`; the copy
+            follows the electricity column in every row).
         """
         rules = dict(CORE_AGGREGATION)
         rules.update(self._AGGREGATION)
@@ -3393,6 +3425,7 @@ class StorageTankModel:
             **{c: owner for c, owner in converted.items() if owner is not None},
             **columns.exergy,
         }
+        copies = _copied_exergy(columns) if reported is not None else {}
         setter: dict[str, str] = {}
         for name, sub in self._subsystems.items():
             sub_rules = getattr(sub, "aggregation", None) or {}
@@ -3408,6 +3441,11 @@ class StorageTankModel:
                         f"subsystem {name!r} sets the aggregation of column {col!r}, which belongs to "
                         f"subsystem {other!r}; a subsystem may only set rules for its own columns"
                     )
+                if col in copies:
+                    raise ValueError(
+                        f"subsystem {name!r} sets the aggregation of {col!r}, which the host copies from "
+                        f"{copies[col]!r} in every row; set the rule of {copies[col]!r}"
+                    )
                 setter[col] = name
                 weight = rule[1] if isinstance(rule, tuple) and rule[:1] == ("flow",) else None
                 if reported is not None and col in reported and weight is not None and weight not in reported:
@@ -3416,6 +3454,7 @@ class StorageTankModel:
                         "which no device reported in this run"
                     )
             rules.update(sub_rules)
+        rules.update(dict.fromkeys(copies, "last"))  # not read: _steps copies the aggregated electricity
         return rules
 
     def _electricity_exergy(self, df: pd.DataFrame, columns: _RunColumns) -> pd.DataFrame:
@@ -3572,8 +3611,15 @@ class StorageTankModel:
     # -- run ----------------------------------------------------------------
 
     def _steps(self, pieces: pd.DataFrame, dt_s: float, columns: _RunColumns) -> pd.DataFrame:
-        """Aggregate the run's post-processed pieces and finalize the split rows."""
+        """Aggregate the run's post-processed pieces and finalize the split rows.
+
+        An exergy column copied from an electricity column (:func:`_copied_exergy`)
+        is not aggregated on its own: it is the aggregated electricity column, as
+        in every piece row.
+        """
         df = _aggregate_pieces(pieces, self._aggregation_rules(columns, set(pieces.columns)), dt_s)
+        for exergy, electricity in _copied_exergy(columns).items():
+            df[exergy] = df[electricity]
         split = df["n_pieces [-]"].to_numpy() > 1
         if split.any():
             fixed = self._finalize_steps(df.loc[split].copy())
