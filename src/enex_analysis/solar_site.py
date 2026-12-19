@@ -22,8 +22,8 @@ two required inputs:
     computer (not as a name such as ``KST``, nor as a name with an offset
     such as ``UTC+03:00``), a string gives its year in four digits and
     the rest of its date (pandas would fill a missing part in from today;
-    an ISO 8601 date left at its month or year, ``2026-06`` or ``2026``,
-    is the first),
+    only ``YYYY-MM`` and ``YYYY`` may leave a part out, read as the
+    first: ``2026-06`` is 2026-06-01),
     and the resolution is one nanosecond (:func:`calendar_time`).  It must be local
     standard midnight: 00:00:00 exactly at ``utc_offset_h`` (``ValueError``
     otherwise).
@@ -270,9 +270,10 @@ def _missing_date(text: str, ts: pd.Timestamp) -> str | None:
     (``'00:00 2026'``) with today's month and day, so the run would start
     on the day the code runs, in the host's time zone; dateutil takes the
     century of a two-digit year from today's date too.  A date left at its
-    month or year is fine only where pandas' ISO 8601 reader reads it as
-    the same time (``'2026'`` is 2026-01-01, ``'2026-06'`` 2026-06-01, as
-    ISO 8601 has them): the text decides, not the date pandas returns,
+    month or year is fine only as ISO 8601 writes it, ``YYYY`` or
+    ``YYYY-MM`` and nothing else, read as the first (``'2026'`` is
+    2026-01-01, ``'2026-06'`` 2026-06-01): the text decides, not the date
+    pandas returns,
     which on the first of a month is the first for ``'00:00 June 2026'``
     too.
     dateutil is asked to read ``text`` with two defaults that differ in
@@ -290,17 +291,21 @@ def _missing_date(text: str, ts: pd.Timestamp) -> str | None:
         return "no date that can be checked to be whole"
     if first.year != second.year:
         return "no year"
-    if (first.month, first.day) != (second.month, second.day) and _iso_8601(text) != ts:
+    if (first.month, first.day) != (second.month, second.day) and _reduced_iso_date(text) != ts:
         return "no month or day"
     return None
 
 
-def _iso_8601(text: str) -> pd.Timestamp | None:
-    """``text`` as pandas' ISO 8601 reader has it, ``None`` where that reader cannot read it."""
-    try:
-        return pd.to_datetime(text, format="ISO8601")
-    except (ValueError, TypeError, OverflowError):
+#: An ISO 8601 calendar date left at its year or month: ``YYYY`` or ``YYYY-MM``, nothing before or after it.
+_REDUCED_ISO_DATE = re.compile(r"(\d{4})(?:-(\d{2}))?")
+
+
+def _reduced_iso_date(text: str) -> pd.Timestamp | None:
+    """The first day ``text`` names if it is ``YYYY`` or ``YYYY-MM`` (with a month of 01 to 12), else ``None``."""
+    match = _REDUCED_ISO_DATE.fullmatch(text)
+    if match is None or not 1 <= int(match[2] or 1) <= 12:
         return None
+    return pd.Timestamp(int(match[1]), int(match[2] or 1), 1)
 
 
 #: A zone name followed by an offset after the time of day (``03:00 UTC+03:00``, wherever the date stands), read

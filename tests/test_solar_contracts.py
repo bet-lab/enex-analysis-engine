@@ -2114,6 +2114,11 @@ def test_a_start_time_pandas_reads_as_not_a_time_is_a_named_value_error(value):
         ("00:00 June 2026", "gives no month or day"),
         ("2026 00:00", "gives no month or day"),
         ("Feb2028", "gives no month or day"),
+        ("2026/06", "gives no month or day"),
+        ("2026 06", "gives no month or day"),
+        ("2026-6", "gives no month or day"),
+        (" 2026", "gives no month or day"),
+        ("2026-06 ", "gives no month or day"),
         ("06/21/26", "gives a two-digit year"),
     ],
 )
@@ -2126,7 +2131,9 @@ def test_a_start_time_string_without_its_whole_date_is_a_named_value_error(text,
     the current month, as the check could not read it under a February
     default and let it through.  A date without its day was let through
     whenever pandas returned the first, which ``'00:00 June 2026'`` does on
-    the first of a month only.
+    the first of a month only; only ``YYYY`` and ``YYYY-MM`` may leave a
+    part out (``'2026/06'`` and ``'2026-6'`` are June to pandas, but no
+    ISO 8601 date).
     """
     from enex_analysis.solar_site import local_midnight
 
