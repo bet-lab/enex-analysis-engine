@@ -3036,13 +3036,14 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
     * its operating window is open and the plane irradiance is positive:
       ``schedule`` (daily windows, ``start > end`` runs over midnight), else
-      TMHP's ``is_preheat_on`` on the collector's
+      TMHP's ``is_preheat_on`` predicate on the collector's
       ``preheat_start_hour``/``preheat_end_hour`` (``start <= hour < end``,
       never open when ``start >= end``; at the resolution of every window:
       each edge rounded to the nearest microsecond
       (:func:`hour_window_schedule`), the step split by the float
       comparisons of :data:`BREAKPOINT_TOL_S`, each piece read at its
-      midpoint);
+      midpoint, which differs from the unrounded ``is_preheat_on`` only
+      where the rounding moves an edge across a midpoint);
     * the idle collector is not below ``T_stc_freeze`` (drain-back freeze
       protection, ``stc_freeze_protected [-]``);
     * the makeup flow the start-of-piece tank temperature implies
@@ -3082,15 +3083,19 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
         An explicit ``schedule`` keeps the daily windows of every enex
         schedule (``start > end`` runs over midnight).  Without one the
-        window is TMHP's ``SolarThermalCollector.is_preheat_on``: the ordered
+        window follows TMHP's ``SolarThermalCollector.is_preheat_on``: the ordered
         half-open interval ``start <= hour < end``, so a pair with
         ``start >= end`` (18–06 h) is never open, and its breakpoints are
         those of ``(start, end)`` only when ``start < end``.  Like every
         window each edge is rounded to the nearest microsecond
         (:func:`hour_window_schedule`), a step is split only by the float
         comparisons of :data:`BREAKPOINT_TOL_S`, and each piece is read at its
-        midpoint, so it equals ``is_preheat_on`` at the piece midpoints of
-        that rule.
+        midpoint: TMHP's predicate on the rounded edges.  That agrees with the
+        unrounded ``is_preheat_on`` at every piece midpoint unless the
+        rounding moves an edge across it, so always when both edges fall on
+        whole microseconds (a 0.4 µs opening rounds to midnight and puts a
+        0.6 µs step in line, although ``is_preheat_on`` at its 0.3 µs
+        midpoint is off).
         """
         if self.schedule is not None:
             return self.schedule

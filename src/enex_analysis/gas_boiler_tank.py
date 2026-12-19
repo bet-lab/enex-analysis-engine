@@ -101,7 +101,8 @@ class GasBoilerTank(StorageTankModel):
         only when it lies more than 1 µs (``BREAKPOINT_TOL_S``, a float
         comparison) after the step start, before the step end and after the
         previous kept breakpoint, and each piece takes the window's value
-        at its midpoint).
+        at its midpoint; it differs from the unrounded ``is_preheat_on`` only
+        where the rounding moves an edge across a midpoint).
     site : Site, optional
         Location and time zone (:class:`enex_analysis.solar_site.Site`);
         required with a collector.

@@ -109,7 +109,7 @@ put in line for a piece when its window is open, the plane irradiance is
 positive, it is not freeze-protected, and at the makeup flow that the
 start-of-piece tank temperature implies its outlet is warmer than the mains
 and below ``T_stc_tank_max``. Without an explicit operating window the window
-is TMHP's ``SolarThermalCollector.is_preheat_on``: the collector's own hours as
+follows TMHP's ``SolarThermalCollector.is_preheat_on``: the collector's own hours as
 the ordered half-open interval ``preheat_start_hour <= hour < preheat_end_hour``,
 which does not run over midnight (an 18–06 h pair is never open, as in TMHP's
 ``STCPreheat``). As in every enex schedule, each window edge is rounded
@@ -118,10 +118,14 @@ times such as 7.0833… h fall on their second); a rounded edge :math:`t`
 splits the step :math:`[t_0, t_1)` only when, compared in float arithmetic,
 :math:`t_0 + 10^{-6} < t < t_1 - 10^{-6}` s (``BREAKPOINT_TOL_S``) and
 :math:`t` exceeds the previous kept edge by more than :math:`10^{-6}` s; each
-piece then takes the window's value at its midpoint. The implicit window
-equals ``is_preheat_on`` at those midpoints. The rounding and the float
-comparisons decide windows near a microsecond: an opening at 0.4 µs rounds to
-midnight and turns a 0.6 µs step on, while one at 0.8 µs rounds to 1 µs and
+piece then takes the window's value at its midpoint. For the implicit window
+enex thus evaluates TMHP's half-open predicate ``start <= hour < end`` with the
+rounded edges at each piece midpoint. That agrees with the unmodified
+``is_preheat_on`` wherever the rounding does not move an edge across a
+midpoint, so always when both edges fall on whole microseconds. The rounding
+and the float comparisons decide windows near a microsecond: an opening at
+0.4 µs rounds to midnight and turns a 0.6 µs step on, although
+``is_preheat_on`` at its 0.3 µs midpoint is off, while one at 0.8 µs rounds to 1 µs and
 leaves that step off; in a 60 s step a window from 0 to 1 µs is not seen (its
 closing edge lies exactly 1 µs from the step start), while 0 to 2 µs is on for
 2 µs; a window from 2.0000001 to 2.0000009 s rounds to 2.0–2.000001 s, whose

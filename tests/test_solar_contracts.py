@@ -1119,6 +1119,41 @@ def test_an_implicit_window_on_whole_seconds_is_tmhps_predicate_at_every_piece_m
     assert [bool(active) for active in pieces["stc_active [-]"]] == expected
 
 
+def test_a_rounded_opening_can_put_a_piece_in_line_where_tmhps_predicate_is_off():
+    """0.4 µs opening, one 0.6 µs step: the edge rounds to midnight, so the piece is in line.
+
+    TMHP's ``is_preheat_on`` with the unrounded 0.4 µs edge is off at the
+    piece midpoint 0.3 µs, because 0.3 µs < 0.4 µs: enex reads the predicate
+    on the rounded edges, and here the rounding moves the edge across the
+    midpoint.
+    """
+    stc, pieces = preheat_run(4e-7 / HOUR, 3600.0 / HOUR, 6e-7, 6e-7)
+    assert list(pieces["dt [s]"]) == [6e-7]
+    assert bool(pieces["stc_active [-]"].iloc[0])
+    assert not stc.is_preheat_on(3e-7 / HOUR)
+
+
+@pytest.mark.parametrize(
+    ("start_s", "end_s", "period", "dt"),
+    [(1e-6, 3e-6, 4.8e-6, 6e-7), (0.0, 2e-6, 60.0, 60.0), (2.000001, 2.000003, 60.0, 60.0)],
+    ids=["1-3us-in-0.6us-steps", "0-2us-in-a-60s-step", "2.000001-2.000003s-in-a-60s-step"],
+)
+def test_an_implicit_window_on_whole_microseconds_is_tmhps_predicate_at_every_piece_midpoint(
+    start_s, end_s, period, dt
+):
+    """With both edges on whole microseconds the rounding moves no edge, so each piece is TMHP's predicate at its midpoint.
+
+    In 0.6 µs steps the 1 µs opening lies within 1 µs of its step's edges
+    and does not split it: that step (0.6–1.2 µs, midpoint 0.9 µs) stays off
+    and the next (midpoint 1.5 µs) is on, as ``is_preheat_on`` says.
+    """
+    stc, pieces = preheat_run(start_s / HOUR, end_s / HOUR, period, dt)
+    midpoints_h = (pieces["time [s]"] + pieces["dt [s]"] / 2) / HOUR
+    expected = [stc.is_preheat_on(h) for h in midpoints_h]
+    assert any(expected) and not all(expected)
+    assert [bool(active) for active in pieces["stc_active [-]"]] == expected
+
+
 @pytest.mark.parametrize(
     ("start_s", "end_s", "dt", "cuts", "on"),
     [
