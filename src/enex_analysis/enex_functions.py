@@ -25,6 +25,7 @@ The tri-diagonal solvers are not here: import ``TDMA`` and
 ``solve_tridiagonal_with_entry`` from ``enex_analysis.tdma``.
 """
 
+import contextlib
 import math
 
 import numpy as np
@@ -627,36 +628,36 @@ def calc_stc_performance(
         If ``I_DN_stc`` is above 1 W/m² while the sun is below the horizon;
         the beam is dropped (TMHP's rule).
     ValueError
-        For an invalid start time or a collector value the models reject
+        If ``T0_K`` is not a finite real number above 0 K (``"T0_K must be
+        ..."``), checked before either branch; for an invalid start time or a
+        collector value the models reject
         (:func:`enex_analysis.dynamic_context.check_live_collector`: a
         parameter of the former lumped model set after construction, a value
         that is not a real number, a lossless collector, or a value TMHP
-        rejects), checked before the collector is placed; or if TMHP returns
-        a non-finite stagnation temperature under absorbed irradiance.
+        rejects), checked before the collector is placed; or if the
+        stagnation temperature is not finite.
     """
-    from .dynamic_context import check_live_collector
+    from .dynamic_context import absolute_temperature, check_live_collector
     from .solar_site import BeamLog, SolarClock
     from .tmhp.subsystems import SolarThermalCollector
 
     if not isinstance(collector, SolarThermalCollector):
         raise TypeError(f"collector must be a SolarThermalCollector, got {type(collector)!r}")
+    T0 = absolute_temperature("T0_K", T0_K)  # both branches below rely on a valid ambient temperature
     check_live_collector(collector)  # the models' check of the live values, before placement
     placed = SolarClock.require(site, start_time, "calc_stc_performance").place(collector, "collector")
     beam = BeamLog("collector")
     plane = beam.plane(placed, I_DN_stc, I_dH_stc, time_s, dt_s)
     beam.warn(stacklevel=2)
-    if not placed.absorbed_irradiance(plane) > 0.0:
-        # No absorbed irradiance: the idle absorber is at T0 (the loss law's only root), where TMHP's
-        # stagnation formula divides 0/0 for a1_stc = 0; answer it as the models' adapters do.
-        with np.errstate(invalid="ignore", divide="ignore"):
-            result = placed.calc_performance(
-                I_DN_stc, I_dH_stc, T_stc_w_in_K, T0_K, dV_stc=dV_stc, is_active=is_active, plane=plane
-            )
-        result["T_stc_stag_K"] = float(T0_K)
-        return result
-    result = placed.calc_performance(
-        I_DN_stc, I_dH_stc, T_stc_w_in_K, T0_K, dV_stc=dV_stc, is_active=is_active, plane=plane
-    )
+    dark = not placed.absorbed_irradiance(plane) > 0.0
+    # No absorbed irradiance: the idle absorber is at T0 (the loss law's only root), where TMHP's
+    # stagnation formula divides 0/0 for a1_stc = 0; answer it as the models' adapters do.
+    with np.errstate(invalid="ignore", divide="ignore") if dark else contextlib.nullcontext():
+        result = placed.calc_performance(
+            I_DN_stc, I_dH_stc, T_stc_w_in_K, T0, dV_stc=dV_stc, is_active=is_active, plane=plane
+        )
+    if dark:
+        result["T_stc_stag_K"] = T0
     if not math.isfinite(result["T_stc_stag_K"]):
         raise ValueError("collector stagnation temperature is not finite; check a1_stc and a2_stc")
     return result

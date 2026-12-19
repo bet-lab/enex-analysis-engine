@@ -731,6 +731,38 @@ def test_the_collector_helper_reports_the_outdoor_temperature_as_stagnation_in_t
     assert result["T_stc_stag_K"] == 263.15
 
 
+@pytest.mark.parametrize("active", [True, False], ids=["active", "idle"])
+@pytest.mark.parametrize("diffuse", [0.0, 800.0], ids=["dark", "lit"])
+@pytest.mark.parametrize("ambient", [float("nan"), float("inf"), -float("inf"), 0.0], ids=["nan", "inf", "-inf", "0K"])
+def test_the_collector_helper_rejects_an_ambient_temperature_that_is_not_a_finite_absolute_one(
+    active, diffuse, ambient
+):
+    """In the dark and in sunshine alike: an ambient temperature that is no finite value above 0 K is named.
+
+    The dark branch would otherwise copy it into the stagnation temperature
+    (NaN or infinite) and the lit branch fail on the stagnation result.
+    """
+    from enex_analysis.enex_functions import calc_stc_performance
+
+    def call(T0_K: float) -> dict:
+        result: dict = calc_stc_performance(
+            0.0,
+            diffuse,
+            313.15,
+            T0_K,
+            collector=SolarThermalCollector(),
+            **noon_sun_clock(),
+            time_s=0.0,
+            dt_s=60.0,
+            is_active=active,
+        )
+        return result
+
+    assert (call(293.15)["I_sol_stc"] > 0.0) == (diffuse > 0.0)  # the branch the case names
+    with pytest.raises(ValueError, match="T0_K must be finite and above 0 K"):
+        call(ambient)
+
+
 @pytest.mark.parametrize(
     "start_time",
     [0, 1.5, True, np.int64(12345678), np.float64(0.0), np.bool_(False), np.uint8(3)],
