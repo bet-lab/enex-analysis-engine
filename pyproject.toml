@@ -29,6 +29,20 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/enex_analysis"]
+# The vendored TMHP submodule is a whole development checkout (tests, docs,
+# validation archives, scripts, CI files). The package imports and reads only
+# its src/tmhp tree (data/*.json included), so the wheel ships that tree with
+# TMHP's license and third-party notices and nothing else of the checkout
+# (an allowlist, so a new development folder upstream stays out too). The
+# notices' other files (the EnergyPlus test fixture, the Keymark validation
+# data) cover content that is not shipped.
+exclude = [
+    "src/enex_analysis/tmhp/*",
+    "src/enex_analysis/tmhp/.*",
+    "!src/enex_analysis/tmhp/src/",
+    "!src/enex_analysis/tmhp/LICENSE",
+    "!src/enex_analysis/tmhp/THIRD_PARTY_NOTICES.md",
+]
 
 [tool.uv]
 # Rebuild this package whenever its source changes. uv's default cache keys only
@@ -116,6 +130,9 @@ known-first-party = ["enex_analysis"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+# A beam dropped below the horizon means a test's site and start time do not
+# match its irradiance schedule.
+filterwarnings = ["error::enex_analysis.solar_site.BeamBelowHorizonWarning"]
 
 [tool.mypy]
 python_version = "3.11"

@@ -1,0 +1,2213 @@
+"""Solar collector, PV and UV lamp contracts: operating windows, step irradiance, clocks and edge cases.
+
+Each expected value comes from an independent source: a closed form of the
+device equations, TMHP's own function at the same state, or the
+unrestricted run the case must equal.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime
+import math
+import os
+import re
+import time
+import warnings
+from collections.abc import Callable
+from functools import partial
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pandas as pd
+import pytest
+from tank_checks import noon_sun_clock
+from test_tank_solar_pv import BASE
+
+from enex_analysis.gas_boiler_tank import GasBoilerTank
+from enex_analysis.tmhp.subsystems import SolarThermalCollector
+
+HOUR = 3600
+
+
+def one_minute(model) -> pd.Series:
+    """One 60 s step with a draw, 800 W/m² direct-normal and 20 °C outdoors; the result row."""
+    return model.analyze_dynamic(60, 60, 45.0, [("00:00", "24:00", 0.5)], [20.0], I_DN_schedule=[800.0]).iloc[0]
+
+
+# ----------------------------------------------------------- operating windows
+
+
+def gas_collector(mode: str, schedule, **stc) -> GasBoilerTank:
+    return GasBoilerTank(
+        stc=SolarThermalCollector(**stc),
+        stc_mode=mode,
+        stc_schedule=schedule,
+        dV_mix_w_out_max=1e-4,
+        **noon_sun_clock(),
+    )
+
+
+@pytest.mark.parametrize("mode", ["tank_circuit", "mains_preheat"])
+def test_an_empty_operating_schedule_never_runs_the_collector(mode):
+    """``[]`` permits no hour: the collector stays off, as an all-day window would let it run."""
+    off = one_minute(gas_collector(mode, []))
+    on = one_minute(gas_collector(mode, [(0.0, 24.0)], preheat_start_hour=0.0))
+    assert not off["stc_active [-]"] and off["stc_duty [-]"] == 0.0
+    assert off["Q_sol_stc [W]"] == 0.0 and off["E_stc_pump [W]"] == 0.0 and off["Q_sub_tank [W]"] == 0.0
+    assert on["stc_active [-]"] and on["Q_sol_stc [W]"] > 0.0
+
+
+def test_an_omitted_tank_loop_schedule_leaves_the_loop_to_its_controller():
+    """``None`` is unrestricted in the tank loop: the same row as an all-day window."""
+    pd.testing.assert_series_equal(
+        one_minute(gas_collector("tank_circuit", None)), one_minute(gas_collector("tank_circuit", [(0.0, 24.0)]))
+    )
+
+
+def test_an_omitted_preheat_schedule_uses_the_collectors_preheat_window():
+    """``None`` in the preheat is the collector's own window: 06–18 h is closed at hour 0, 0–24 h is all day."""
+    default = one_minute(gas_collector("mains_preheat", None))
+    whole_day = one_minute(gas_collector("mains_preheat", None, preheat_start_hour=0.0, preheat_end_hour=24.0))
+    assert not default["stc_active [-]"]
+    pd.testing.assert_series_equal(
+        whole_day, one_minute(gas_collector("mains_preheat", [(0.0, 24.0)], preheat_start_hour=0.0))
+    )
+    assert whole_day["stc_active [-]"]
+
+
+@pytest.mark.parametrize(
+    "hours", [(18.0, 6.0), (6.0, 18.0), (0.0, 24.0), (6.0, 6.0)], ids=lambda h: f"{h[0]:g}-{h[1]:g}"
+)
+def test_an_omitted_preheat_schedule_opens_where_tmhps_preheat_controller_does(hours):
+    """Without a schedule the preheat window is TMHP's ``STCPreheat`` flag at the hour: 18–06 h is closed at 0 h.
+
+    TMHP tests ``start <= hour < end`` (no wrap over midnight); the
+    midnight draw runs in line exactly when that flag is set.
+    """
+    from types import SimpleNamespace
+
+    from enex_analysis.tmhp._stc_scenarios import STCPreheat
+
+    start, end = hours
+    stc_kw = dict(preheat_start_hour=start, preheat_end_hour=end)
+    tmhp_flag = STCPreheat._get_activation_flags(SimpleNamespace(_stc=SolarThermalCollector(**stc_kw)), 0.0)["stc"]
+    row = one_minute(gas_collector("mains_preheat", None, **stc_kw))
+    assert bool(row["stc_active [-]"]) is tmhp_flag
+    assert bool(row["Q_sol_stc [W]"] > 0.0) is tmhp_flag
+    if hours == (18.0, 6.0):
+        assert not tmhp_flag and row["T_tank_w_in [°C]"] == 10.0  # the mains, bypassing the collector
+
+
+def test_an_explicit_overnight_preheat_schedule_still_runs_over_midnight():
+    """``stc_schedule=[(18, 6)]`` is an enex daily window: open at 0 h, whatever the collector's own hours say."""
+    row = one_minute(gas_collector("mains_preheat", [(18.0, 6.0)], preheat_start_hour=18.0, preheat_end_hour=6.0))
+    assert row["stc_active [-]"] and row["Q_sol_stc [W]"] > 0.0
+
+
+@pytest.mark.parametrize(
+    ("schedule", "hours", "expected_h"),
+    [
+        (None, (18.0, 6.0), []),
+        (None, (6.0, 18.0), [6.0, 18.0]),
+        (None, (0.0, 24.0), []),
+        ([(18.0, 6.0)], (18.0, 6.0), [6.0, 18.0]),
+    ],
+    ids=["implicit-18-06", "implicit-06-18", "implicit-00-24", "explicit-18-06"],
+)
+def test_the_preheat_window_breakpoints_follow_the_window_in_force(schedule, hours, expected_h):
+    """Over one day the implicit 18–06 h window never opens (no breakpoint); an explicit one opens at 18 h."""
+    from enex_analysis.dynamic_context import SolarCollectorMainsPreheat
+
+    stc = SolarThermalCollector(preheat_start_hour=hours[0], preheat_end_hour=hours[1])
+    adapter = SolarCollectorMainsPreheat(stc, schedule)
+    assert adapter.breakpoints(0.0, 24 * HOUR) == [h * HOUR for h in expected_h]
+
+
+def collector_fields(stc: SolarThermalCollector) -> dict:
+    """Every instance field of a collector with its exact type and value."""
+    return {name: (type(value), repr(value)) for name, value in vars(stc).items()}
+
+
+@pytest.mark.parametrize("mode", ["tank_circuit", "mains_preheat"])
+def test_the_users_collector_is_left_as_given_after_construction_and_a_run(mode):
+    """NumPy float32 hours and coefficients stay float32 on the user's collector; the model computes with a copy.
+
+    The run equals the one with the same values given as Python floats, so
+    the copy holds their floats.
+    """
+    numbers = dict(preheat_start_hour=0.0, preheat_end_hour=24.0, A_stc=2.5, a1_stc=3.5, T_stc_tank_max=80.0)
+    stc = SolarThermalCollector(**{k: np.float32(v) for k, v in numbers.items()})
+    before = collector_fields(stc)
+    model = GasBoilerTank(stc=stc, stc_mode=mode, dV_mix_w_out_max=1e-4, **noon_sun_clock())
+    assert collector_fields(stc) == before
+    row = one_minute(model)
+    assert collector_fields(stc) == before
+    assert type(stc.preheat_start_hour) is np.float32 and stc.preheat_end_hour == np.float32(24.0)
+    reference = SolarThermalCollector(**{k: float(np.float32(v)) for k, v in numbers.items()})
+    expected = one_minute(GasBoilerTank(stc=reference, stc_mode=mode, dV_mix_w_out_max=1e-4, **noon_sun_clock()))
+    pd.testing.assert_series_equal(row, expected, check_exact=True)
+    assert row["stc_active [-]"]
+
+
+def test_an_empty_electric_preheat_window_never_runs():
+    """The explicit adapter's ``schedule=[]`` closes an electric preheat too."""
+    from enex_analysis import dynamic_context as dc
+    from enex_analysis.electric_boiler import ElectricBoiler
+
+    stc = SolarThermalCollector(preheat_start_hour=0.0)
+    row = one_minute(ElectricBoiler(subsystems={"stc": dc.SolarCollectorMainsPreheat(stc, schedule=[])}, **BASE))
+    assert not row["stc_active [-]"] and row["dV_stc [m3/s]"] == 0.0
+
+
+# ------------------------------------------------------- in-step protection flags
+
+
+@pytest.mark.parametrize(
+    "limits, flag, value",
+    [
+        ({"T_stc_tank_max": 61.0}, "stc_limit_hold [-]", "T_tank_w [°C]"),
+        ({"T_stc_boil": 66.0, "T_stc_tank_max": 65.0}, "stc_boil_protected [-]", "T_stc_pump_w_out [°C]"),
+    ],
+    ids=["storage-limit", "boiling"],
+)
+def test_a_protection_that_stops_the_tank_loop_within_the_piece_is_flagged(limits, flag, value):
+    """Started below the limit, the loop runs until the tank (outlet) passes it within the 30-minute piece.
+
+    TMHP's ramp gives the share ``1 − (T − T_limit)/0.05 K`` from the reported
+    temperature; it is below 1, so the protection acted and its flag is set.
+    """
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+
+    model = EB_STC_tank(
+        stc=SolarThermalCollector(A_stc=8.0, **limits), **(BASE | {"heater_capacity": 0.0, "UA_tank": 0.0})
+    )
+    row = model.analyze_dynamic(1800, 1800, 60.0, [], [20.0], I_DN_schedule=[800.0]).iloc[0]
+    limit = limits["T_stc_tank_max"] if flag == "stc_limit_hold [-]" else limits["T_stc_boil"]
+    share = 1.0 - (row[value] - limit) / 0.05
+    assert 0.0 < share < 1.0
+    assert row["stc_duty [-]"] == pytest.approx(share, abs=1e-9)
+    assert row[flag]
+
+
+def test_the_boiling_share_applies_to_the_outlet_after_the_pump():
+    """65 °C storage limit, 66 °C boiling: the tank stays below 65 °C, the outlet after the pump passes 66 °C.
+
+    The outlet before the pump (ISO 9806 closed form at the reported tank
+    temperature) stays below 66 °C and would give full duty; the duty is the
+    boiling ramp of the post-pump outlet ``T_out + E_pump / (ρ c V̇)``, as in
+    TMHP's ``_boil_share``.
+    """
+    from tank_checks import RHO_C, iso9806_outlet_K
+
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+
+    stc = SolarThermalCollector(A_stc=8.0, T_stc_boil=66.0, T_stc_tank_max=65.0)
+    model = EB_STC_tank(stc=stc, **(BASE | {"heater_capacity": 0.0, "UA_tank": 0.0}))
+    row = model.analyze_dynamic(1800, 1800, 60.0, [], [20.0], I_DN_schedule=[800.0]).iloc[0]
+    dV = stc.loop_flow
+    T_out_K = iso9806_outlet_K(stc, absorbed_noon_irradiance(stc, 1800.0), row["T_tank_w [°C]"] + 273.15, 293.15, dV)
+    T_pump_C = T_out_K - 273.15 + stc.E_stc_pump / (RHO_C * dV)
+    assert row["T_tank_w [°C]"] < 65.0 and T_out_K - 273.15 < 66.0 < T_pump_C
+    assert row["stc_duty [-]"] == pytest.approx(1.0 - (T_pump_C - 66.0) / 0.05, abs=1e-9)
+    assert 0.0 < row["stc_duty [-]"] < 1.0 and row["stc_boil_protected [-]"]
+
+
+# ------------------------------------------------------- tank loop at its switching point
+
+#: Horizontal collector in diffuse light, linear losses and a 1 W pump: with
+#: ``K_d = 1`` it absorbs ``η0 I_dH`` = 82 W/m², so its gain is zero where the
+#: water enters at ``T0 + η0 I_dH / a1`` = 40.5 °C (outdoor 20 °C).
+SWITCH_COLLECTOR = dict(
+    stc_tilt=0,
+    sky_model="isotropic",
+    K_d_stc=1.0,
+    eta0_stc=0.8,
+    a1_stc=4.0,
+    a2_stc=0.0,
+    dT_stc_on=0.4,
+    dT_stc_off=0.01,
+    E_stc_pump=1.0,
+)
+SWITCH_I_DH = 102.5
+SWITCH_T_C = 20.0 + 0.8 * SWITCH_I_DH / 4.0
+
+
+def switch_tank(**tank):
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+
+    return EB_STC_tank(stc=SolarThermalCollector(**SWITCH_COLLECTOR), **(BASE | {"heater_capacity": 0.0} | tank))
+
+
+def test_the_tank_loop_heat_is_tmhps_at_the_solved_tank_temperature():
+    """A tank 0.5 K below the switching point warms for a minute: TMHP's ``_tank_loop_heat`` at the same end temperature.
+
+    TMHP's own function gives the heat and the share at the temperature enex
+    solved; the share is 1, so the pump is still running for the next piece.
+    """
+    from types import SimpleNamespace
+
+    from tank_checks import MIDNIGHT, NOON_SUN_SITE_ARGS
+
+    from enex_analysis.solar_site import Site, SolarClock
+    from enex_analysis.tmhp._stc_scenarios import STCScenario
+
+    model = switch_tank(UA_tank=0.0)
+    row = model.analyze_dynamic(60, 60, 40.0, [], [20.0], I_dH_schedule=[SWITCH_I_DH]).iloc[0]
+
+    tmhp = STCScenario()
+    tmhp._stc = SolarClock.require(Site(*NOON_SUN_SITE_ARGS), MIDNIGHT, "test").place(
+        SolarThermalCollector(**SWITCH_COLLECTOR), "collector"
+    )
+    ctx = SimpleNamespace(I_DN=0.0, I_dH=SWITCH_I_DH, T0_K=293.15, T_tank_w_K=313.15, current_time_s=0.0)
+    state = tmhp._tank_loop_state(ctx, 60.0)
+    heat, share, _ = tmhp._tank_loop_heat(ctx, state, row["T_tank_w [°C]"] + 273.15)
+
+    assert state["stc_active"] and row["stc_active [-]"]
+    assert share == 1.0 and row["stc_duty [-]"] == 1.0
+    assert row["Q_sub_stc [W]"] == pytest.approx(heat, rel=1e-9)
+    assert row["Q_sub_stc [W]"] == pytest.approx(4.9039, abs=1e-4)
+    assert row["E_stc_pump [W]"] == 1.0
+    assert model._subsystems["stc"]._controller["pump_on"]
+
+
+def test_a_tank_whose_end_temperature_lies_on_the_pump_heat_drop_slides_on_it():
+    """Running, the 1 W pump heat alone overshoots the switching point; stopped, the tank cools below it.
+
+    Under TMHP's rule the heat drops by the pump power where the gain reaches
+    zero, so the backward-Euler balance has no root.  The piece stays at the
+    switching point ``T*`` and runs the share ``d`` of the loop that closes
+    the balance:
+
+        ρ c V (T* − T_start) = dt [d E_pump − UA (T* − T_out)].
+
+    Each term is checked on its own; with ``d < 1`` the pump is stopped for
+    the next piece.
+    """
+    from tank_checks import RHO_C
+
+    V, UA, dt, T_start = 0.002, 0.01, 7200.0, 40.0
+    model = switch_tank(UA_tank=UA, V_tank_full=V)
+    row = model.analyze_dynamic(dt, dt, T_start, [], [20.0], I_dH_schedule=[SWITCH_I_DH]).iloc[0]
+
+    C = RHO_C * V
+    loss = UA * (SWITCH_T_C - 20.0)
+    d = (C * (SWITCH_T_C - T_start) + dt * loss) / (dt * SWITCH_COLLECTOR["E_stc_pump"])
+    assert 0.0 < d < 1.0
+    assert row["T_tank_w [°C]"] == pytest.approx(SWITCH_T_C, abs=1e-6)
+    assert row["stc_duty [-]"] == pytest.approx(d, rel=1e-6)
+    assert row["E_stc_pump [W]"] == pytest.approx(d * SWITCH_COLLECTOR["E_stc_pump"], rel=1e-6)
+    assert row["Q_sub_stc [W]"] == pytest.approx(d * SWITCH_COLLECTOR["E_stc_pump"], rel=1e-6)
+    assert row["Q_tank_loss [W]"] == pytest.approx(UA * (row["T_tank_w [°C]"] - 20.0), rel=1e-12)
+    stored = C * (row["T_tank_w [°C]"] - T_start)
+    supplied = dt * (row["Q_sub_stc [W]"] - row["Q_tank_loss [W]"])
+    assert abs(stored - supplied) <= 1e-9 * C * (T_start + 273.15) + 1e-6
+    assert not model._subsystems["stc"]._controller["pump_on"]
+
+
+# ------------------------------------------------------- tank loop on its storage-limit ramp
+
+#: Horizontal 8 m² collector in 800 W/m² diffuse light with a 39 °C storage
+#: limit, on an insulated tank at 38 °C without draw or heater: the loop
+#: ends the step on the 0.05 K storage-limit ramp, whose heat falls by
+#: about 87 kW/K, much faster than the tank's heat capacity rises.
+RAMP_CAP_C = 39.0
+RAMP_I_DH = 800.0
+
+
+def ramp_tank(V: float, area: float = 8.0, target: float = 40.0):
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+
+    stc = SolarThermalCollector(A_stc=area, stc_tilt=0, sky_model="isotropic", K_d_stc=1.0, T_stc_tank_max=RAMP_CAP_C)
+    return EB_STC_tank(
+        stc=stc, **(BASE | {"heater_capacity": 0.0, "UA_tank": 0.0, "V_tank_full": V, "T_mix_w_out_C": target})
+    )
+
+
+def ramp_heat(T_K: float, area: float = 8.0) -> float:
+    """Loop heat [W] into a tank at ``T_K``: storage-ramp share × (ISO 9806 gain + pump power), written apart."""
+    from tank_checks import RHO_C, iso9806_outlet_K
+
+    from enex_analysis.tmhp.constants import rho_w
+
+    stc = SolarThermalCollector(A_stc=area)
+    dV = 0.02 * area / rho_w  # ISO test flow 0.02 kg/(s·m²)
+    gain = RHO_C * dV * (iso9806_outlet_K(stc, stc.eta0_stc * RAMP_I_DH, T_K, 293.15, dV) - T_K)
+    share = min(1.0, max(0.0, 1.0 - (T_K - 273.15 - RAMP_CAP_C) / 0.05))
+    heat: float = share * (gain + float(stc.E_stc_pump))
+    return heat
+
+
+def ramp_end_K(V: float, dt: float, area: float = 8.0, T_start_C: float = 38.0) -> float:
+    """End temperature [K] of ``ρcV (T − T_start) = dt Q(T)`` solved to 1e-14 K."""
+    from scipy.optimize import brentq
+    from tank_checks import RHO_C
+
+    def balance(T_K: float) -> float:
+        residual: float = RHO_C * V * (T_K - T_start_C - 273.15) - dt * ramp_heat(T_K, area)
+        return residual
+
+    lo = RAMP_CAP_C + 273.15
+    return float(brentq(balance, lo, lo + 0.05, xtol=1e-14, rtol=4 * np.finfo(float).eps))
+
+
+@pytest.mark.parametrize(
+    "V, dt, target, T_end_C",
+    [(0.02, 3600.0, 40.0, 39.049718866), (0.05, 7200.0, 40.0, 39.049648607), (0.05, 7200.0, 35.0, 39.049648607)],
+    ids=["20L-1h", "50L-2h-target40", "50L-2h-target35"],
+)
+def test_a_tank_on_the_storage_ramp_ends_at_the_root_of_its_continuous_balance(V, dt, target, T_end_C):
+    """The steep ramp is continuous: the step ends at its root, on the ramp share, with one heat ledger.
+
+    The end temperature is the root of a separately written balance solved
+    to 1e-14 K; the duty is the ramp share at the reported temperature (no
+    sliding share), the tank heat is that balance's heat there, and it is
+    the loop's return minus draw, as on every other piece.  The service
+    target, unused without a draw, does not matter.
+    """
+    row = ramp_tank(V, target=target).analyze_dynamic(dt, dt, 38.0, [], [20.0], I_dH_schedule=[RAMP_I_DH]).iloc[0]
+    end_K = row["T_tank_w [°C]"] + 273.15
+    T_ref_K = ramp_end_K(V, dt)
+    assert T_ref_K - 273.15 == pytest.approx(T_end_C, abs=1e-9)
+    assert end_K == pytest.approx(T_ref_K, abs=1e-9)
+    assert row["stc_duty [-]"] == pytest.approx(1.0 - (end_K - 273.15 - RAMP_CAP_C) / 0.05, abs=1e-12)
+    assert row["Q_sub_stc [W]"] == pytest.approx(ramp_heat(end_K), rel=1e-9)
+    assert row["Q_sub_stc [W]"] == pytest.approx(row["Q_stc_pump_w_out [W]"] - row["Q_stc_w_in [W]"], rel=1e-12)
+    assert row["E_stc_pump [W]"] == pytest.approx(row["stc_duty [-]"] * 50.0, rel=1e-12)
+
+
+@pytest.mark.parametrize("V", [0.01, 0.02, 0.05, 0.1])
+def test_storage_ramps_of_small_tanks_solve_on_the_ramp_share(V):
+    """2–32 m² collectors over 0.5–6 h steps: every run solves, and the duty is the ramp share at its end."""
+    for area in (2.0, 8.0, 16.0, 32.0):
+        for dt in (1800.0, 3600.0, 7200.0, 10800.0, 21600.0):
+            row = ramp_tank(V, area).analyze_dynamic(dt, dt, 38.0, [], [20.0], I_dH_schedule=[RAMP_I_DH]).iloc[0]
+            share = min(1.0, max(0.0, 1.0 - (row["T_tank_w [°C]"] - RAMP_CAP_C) / 0.05))
+            assert row["stc_duty [-]"] == pytest.approx(share, abs=1e-9), (area, dt)
+            assert row["Q_sub_stc [W]"] == pytest.approx(
+                row["Q_stc_pump_w_out [W]"] - row["Q_stc_w_in [W]"], rel=1e-12, abs=1e-12
+            ), (area, dt)
+
+
+def test_refinement_alone_closes_a_brent_end_point_beyond_the_tolerance(monkeypatch):
+    """50 L, 2 h: Brent's end point leaves more than the energy tolerance; refining in temperature closes it.
+
+    The valve rescue and the sliding share are disabled, so the run can
+    succeed only through the refinement.
+    """
+    from enex_analysis import dynamic_context as dc
+
+    seen = []
+    refine = dc._refine_temperature
+
+    def recording(inputs, Q_source, T_K, lo, hi, tol_e):
+        state, bracket = refine(inputs, Q_source, T_K, lo, hi, tol_e)
+        seen.append((abs(dc._tank_residual(T_K, inputs, Q_source).r_energy), abs(state.r_energy), tol_e, bracket))
+        return state, bracket
+
+    monkeypatch.setattr(dc, "_refine_temperature", recording)
+    monkeypatch.setattr(dc, "_solve_on_valve_fraction", lambda *a, **k: None)
+    monkeypatch.setattr(dc, "_solve_sliding", lambda *a, **k: pytest.fail("no jump to slide on"))
+    row = ramp_tank(0.05).analyze_dynamic(7200, 7200, 38.0, [], [20.0], I_dH_schedule=[RAMP_I_DH]).iloc[0]
+    brent, refined, tol, bracket = seen[-1]
+    assert brent > tol >= refined and bracket is None
+    assert row["T_tank_w [°C]"] + 273.15 == pytest.approx(ramp_end_K(0.05, 7200.0), abs=1e-9)
+
+
+def ramp_balance_J(V: float, dt: float, T_K: float, area: float, T_start_C: float = 38.0) -> float:
+    """Energy residual [J] ``ρcV (T − T_start) − dt Q(T)`` of the separately written ramp balance."""
+    from tank_checks import RHO_C
+
+    residual: float = RHO_C * V * (T_K - T_start_C - 273.15) - dt * ramp_heat(T_K, area)
+    return residual
+
+
+def test_a_ramp_too_steep_for_float64_names_the_adjacent_temperatures():
+    """128 m² on 2 L over one day: the balance changes by more than the tolerance across one float64 step.
+
+    The separately written ramp balance gives ``dt·|dQ/dT|·ulp(T)`` above
+    twice the tolerance ``1e-9 C T_start + 1e-6`` there, so no float64
+    temperature closes it.  The run stops with the two adjacent
+    temperatures and their residuals, which are that balance's residuals
+    at those temperatures (opposite signs, both beyond the tolerance).
+    """
+    import math
+    import re
+
+    from tank_checks import RHO_C
+
+    V, area, dt = 0.002, 128.0, 86400.0
+    tol = 1e-9 * RHO_C * V * (38.0 + 273.15) + 1e-6
+    root_K = ramp_end_K(V, dt, area)
+    slope = (ramp_heat(root_K + 1e-10, area) - ramp_heat(root_K - 1e-10, area)) / 2e-10
+    assert dt * abs(slope) * math.ulp(root_K) > 2.0 * tol
+    with pytest.raises(RuntimeError, match="cannot be resolved finer than one float64 temperature step") as err:
+        ramp_tank(V, area).analyze_dynamic(dt, dt, 38.0, [], [20.0], I_dH_schedule=[RAMP_I_DH])
+    found = re.search(
+        r"changes from (\S+) J at T = (\S+) K to (\S+) J at the adjacent float64 temperature (\S+) K", str(err.value)
+    )
+    assert found is not None and "tank energy residual" in str(err.value)
+    r_lo, T_lo, r_hi, T_hi = (float(x) for x in found.groups())
+    assert T_hi == np.nextafter(T_lo, np.inf)
+    assert r_lo < -tol and r_hi > tol
+    assert r_lo == pytest.approx(ramp_balance_J(V, dt, T_lo, area), rel=2e-3)
+    assert r_hi == pytest.approx(ramp_balance_J(V, dt, T_hi, area), rel=2e-3)
+    assert "no float64 temperature within 16 steps outward from either end meets the tolerance" in str(err.value)
+    below, above = T_lo, T_hi
+    for _ in range(16):  # the separately written balance grows outward: no scanned neighbour closes it
+        below, above = np.nextafter(below, -np.inf), np.nextafter(above, np.inf)
+        assert ramp_balance_J(V, dt, below, area) < -tol and ramp_balance_J(V, dt, above, area) > tol
+
+
+def boiling_tank():
+    """2 L insulated tank under 132 m² at 800 W/m² diffuse, 98 °C storage and 100 °C boiling limits."""
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+
+    stc = SolarThermalCollector(
+        A_stc=132.0, stc_tilt=0, sky_model="isotropic", K_d_stc=1.0, T_stc_tank_max=98.0, T_stc_boil=100.0
+    )
+    return EB_STC_tank(stc=stc, **(BASE | {"heater_capacity": 0.0, "UA_tank": 0.0, "V_tank_full": 0.002}))
+
+
+def boiling_balance_J(model, T_K: float, dt: float = 86400.0, T_start_C: float = 96.0) -> float:
+    """``ρcV (T − T_start) − dt f (gain + E_pump)`` with TMHP's collector and the boiling share on its post-pump outlet."""
+    from tank_checks import RHO_C
+
+    from enex_analysis.solar_site import SolarClock
+
+    placed = SolarClock.require(model.site, model.start_time, "test").place(model.stc, "collector")
+    plane = placed.plane_irradiance(0.0, RAMP_I_DH, 0.0, dt)
+    perf = placed.calc_performance(0.0, RAMP_I_DH, T_K, 293.15, plane=plane)
+    out_C = perf["T_stc_pump_w_out_K"] - 273.15
+    share = min(1.0, max(0.0, 1.0 - (out_C - 100.0) / 0.05), max(0.0, 1.0 - (T_K - 273.15 - 98.0) / 0.05))
+    heat = share * (perf["Q_stc_w_out"] - perf["Q_stc_w_in"] + float(placed.E_stc_pump))
+    residual: float = RHO_C * 0.002 * (T_K - T_start_C - 273.15) - dt * heat
+    return residual
+
+
+def test_a_ramp_whose_closed_bracket_misses_the_tolerance_ends_at_an_in_tolerance_neighbour(monkeypatch):
+    """132 m² on 2 L, one day on the boiling ramp: bisection closes on two temperatures that both miss the tolerance.
+
+    Rounding of the post-pump outlet makes the computed balance step by
+    more than the tolerance across one ulp although its derivative ratio
+    is below 1.  A float64 neighbour just outside the bracket meets it; the
+    run ends there.  The separately written balance (TMHP's collector, the
+    boiling share on its post-pump outlet) misses the tolerance at both
+    bracket ends and meets it at the returned temperature.
+    """
+    from tank_checks import RHO_C
+
+    from enex_analysis import dynamic_context as dc
+
+    tol = 1e-9 * RHO_C * 0.002 * (96.0 + 273.15) + 1e-6
+    seen = []
+    scan = dc._in_tolerance_neighbour
+
+    def recording(inputs, Q_source, bracket_K, *args):
+        state = scan(inputs, Q_source, bracket_K, *args)
+        seen.append((bracket_K, state))
+        return state
+
+    monkeypatch.setattr(dc, "_in_tolerance_neighbour", recording)
+    model = boiling_tank()
+    row = model.analyze_dynamic(86400, 86400, 96.0, [], [20.0], I_dH_schedule=[RAMP_I_DH]).iloc[0]
+    assert len(seen) == 1
+    (lo_K, hi_K), state = seen[0]
+    assert state is not None and hi_K == np.nextafter(lo_K, np.inf)
+    end_K = state.T_end_K
+    steps = [np.nextafter(lo_K, -np.inf), np.nextafter(hi_K, np.inf)]
+    for _ in range(15):
+        steps += [np.nextafter(steps[-2], -np.inf), np.nextafter(steps[-1], np.inf)]
+    assert end_K in steps
+    assert abs(boiling_balance_J(model, lo_K)) > tol and abs(boiling_balance_J(model, hi_K)) > tol
+    assert abs(boiling_balance_J(model, end_K)) <= tol
+    assert row["r_energy_tank [J]"] == state.r_energy
+    assert row["r_energy_tank [J]"] == pytest.approx(boiling_balance_J(model, end_K), abs=1e-6)
+
+
+def test_a_steep_ramp_within_float64_resolution_solves():
+    """32 m² on 2 L over 6 h: ``dt·|dQ/dT|·ulp(T)`` is below the tolerance, and the step ends at the root."""
+    V, area, dt = 0.002, 32.0, 21600.0
+    row = ramp_tank(V, area).analyze_dynamic(dt, dt, 38.0, [], [20.0], I_dH_schedule=[RAMP_I_DH]).iloc[0]
+    end_K = row["T_tank_w [°C]"] + 273.15
+    assert end_K == pytest.approx(ramp_end_K(V, dt, area), abs=1e-9)
+    assert row["stc_duty [-]"] == pytest.approx(1.0 - (end_K - 273.15 - RAMP_CAP_C) / 0.05, abs=1e-12)
+
+
+@pytest.mark.parametrize("offset_K", [9e-8, 1.1e-7, 1.27e-7], ids=["90nK", "110nK", "127nK"])
+def test_refinement_looks_for_the_sign_change_no_farther_than_its_reach(monkeypatch, offset_K):
+    """A converged Brent end point ``offset_K`` above the root: refined within 100 nK, reported beyond it.
+
+    The root is the separately written ramp balance's (20 L, 8 m², 1 h).
+    Doubling from 1 nK would probe 128 nK after 64 nK; the search stops at
+    :data:`REFINE_REACH_K`, so a sign change 110 or 127 nK away is not
+    reached and the run reports the end point's residual.
+    """
+    from types import SimpleNamespace
+
+    from enex_analysis import dynamic_context as dc
+
+    root_K = ramp_end_K(0.02, 3600.0)
+    monkeypatch.setattr(dc, "brentq", lambda *a, **k: (root_K + offset_K, SimpleNamespace(converged=True)))
+    model = ramp_tank(0.02)
+    run = lambda: model.analyze_dynamic(3600, 3600, 38.0, [], [20.0], I_dH_schedule=[RAMP_I_DH]).iloc[0]  # noqa: E731
+    assert dc.REFINE_REACH_K == 1e-7
+    if offset_K < dc.REFINE_REACH_K:
+        assert run()["T_tank_w [°C]"] + 273.15 == pytest.approx(root_K, abs=1e-9)
+    else:
+        with pytest.raises(RuntimeError, match="tank energy residual") as err:
+            run()
+        assert "float64" not in str(err.value)
+
+
+# ------------------------------------------------------- mains preheat at the makeup flow
+
+
+def absorbed_noon_irradiance(stc: SolarThermalCollector, dt: float) -> float:
+    """Absorbed irradiance S [W/m²] of 800 W/m² beam over ``[0, dt)`` on the noon-sun clock (TMHP's own functions)."""
+    from tank_checks import MIDNIGHT, NOON_SUN_SITE_ARGS
+
+    from enex_analysis.solar_site import Site, SolarClock
+
+    placed = SolarClock.require(Site(*NOON_SUN_SITE_ARGS), MIDNIGHT, "test").place(stc, "collector")
+    return float(placed.absorbed_irradiance(placed.plane_irradiance(800.0, 0.0, 0.0, dt)))
+
+
+def flow_exergy_W(dV: float, T_C: float, T0_C: float) -> float:
+    """Exergy flow of water [W]: ``ρ c V̇ [(T − T0) − T0 ln(T/T0)]``."""
+    from tank_checks import RHO_C
+
+    T, T0 = T_C + 273.15, T0_C + 273.15
+    return float(RHO_C * dV * ((T - T0) - T0 * np.log(T / T0)))
+
+
+def test_a_draw_above_the_former_rated_flow_runs_in_line_below_a_low_storage_limit():
+    """A 1e-4 m³/s makeup (2.5 × the ISO test flow of the 2 m² collector) leaves at the closed-form outlet,
+    below a 20 °C storage limit: in line for the whole minute, the feed is that outlet."""
+    from tank_checks import iso9806_outlet_K
+
+    from enex_analysis.eb_stc_preheat import EB_STC_preheat
+
+    stc = SolarThermalCollector(preheat_start_hour=0.0, T_stc_tank_max=20.0)
+    model = EB_STC_preheat(stc=stc, **(BASE | {"heater_capacity": 0.0}))
+    r = model.analyze_dynamic(60, 60, 40.0, [("00:00", "24:00", 1.0)], [20.0], I_DN_schedule=[800.0]).iloc[0]
+    dV = r["dV_tank_w_in [m3/s]"]
+    assert dV == pytest.approx(1e-4, rel=1e-12) and dV > 0.02 * stc.A_stc / 1000.0
+    T_out = iso9806_outlet_K(stc, absorbed_noon_irradiance(stc, 60.0), 288.15, 293.15, dV) - 273.15
+    assert 15.0 < T_out < 20.0
+    assert r["stc_active [-]"] and r["stc_duty [-]"] == 1.0 and not r["stc_limit_hold [-]"]
+    assert r["T_stc_w_out [°C]"] == pytest.approx(T_out, abs=1e-9)
+    assert r["T_tank_w_in [°C]"] == pytest.approx(T_out, abs=1e-9)
+
+
+def test_the_mixing_of_a_partial_bypass_is_the_exergy_the_collector_ledger_adds():
+    """Bypassed for part of the step (the makeup falls within it), the collector outlet mixes with mains water.
+
+    The mixing destruction ``X(G_stc, T_out) + X(G_in − G_stc, T_mains) − X(G_in, T_in)`` from the reported
+    flows and temperatures is the part of ``Xc_stc`` beyond the collector's own ledger, and ``Xc_stc`` closes
+    the boundary of collector and bypass: ``X_sol − X_l + X(G_in, T_mains) − X(G_in, T_in)``.
+    """
+    from enex_analysis.eb_stc_preheat import EB_STC_preheat
+
+    model = EB_STC_preheat(stc=SolarThermalCollector(preheat_start_hour=0.0), **(BASE | {"heater_capacity": 6000.0}))
+    r = model.analyze_dynamic(
+        HOUR, HOUR, 45.0, [("00:00", "24:00", 0.05695)], [20.0], I_DN_schedule=[800.0], T_sup_w_schedule=[15.0]
+    ).iloc[0]
+    s = r["stc_duty [-]"]
+    assert 0.0 < s < 1.0
+    dV_in, dV_stc, T0 = r["dV_tank_w_in [m3/s]"], r["dV_stc [m3/s]"], r["T0 [°C]"]
+    mixing = (
+        flow_exergy_W(dV_stc, r["T_stc_w_out [°C]"], T0)
+        + flow_exergy_W(dV_in - dV_stc, 15.0, T0)
+        - flow_exergy_W(dV_in, r["T_tank_w_in [°C]"], T0)
+    )
+    assert mixing > 0.0
+    own = r["X_sol_stc [W]"] + r["X_stc_w_in [W]"] - r["X_stc_pump_w_out [W]"] - r["X_l_stc [W]"]
+    assert r["X_stc_w_in [W]"] == pytest.approx(flow_exergy_W(dV_stc, 15.0, T0), rel=1e-12)
+    assert r["Xc_stc [W]"] - own == pytest.approx(mixing, rel=1e-9)
+    boundary = (
+        r["X_sol_stc [W]"]
+        - r["X_l_stc [W]"]
+        + flow_exergy_W(dV_in, 15.0, T0)
+        - flow_exergy_W(dV_in, r["T_tank_w_in [°C]"], T0)
+    )
+    assert r["Xc_stc [W]"] == pytest.approx(boundary, rel=1e-9)
+
+
+# ------------------------------------------------------------ stagnation temperature
+
+
+def placed_models():
+    from enex_analysis.eb_stc_preheat import EB_STC_preheat
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+
+    return {"tank-loop": EB_STC_tank, "preheat": EB_STC_preheat}
+
+
+@pytest.mark.parametrize("name", ["tank-loop", "preheat"])
+def test_a_quadratic_loss_law_without_radiation_stagnates_at_the_outdoor_temperature(name):
+    """``a1 = 0``, ``a2 > 0`` and no radiation: the loss law ``a2 y|y| = 0`` has the root ``y = 0``, so the idle
+    collector is at −10 °C outdoors and the 4 °C freeze protection drains it."""
+    model = placed_models()[name](stc=SolarThermalCollector(a1_stc=0.0, a2_stc=0.015), **BASE)
+    r = model.analyze_dynamic(60, 60, 40.0, [], [-10.0], I_DN_schedule=[0.0]).iloc[0]
+    assert r["T_stc_stag [°C]"] == pytest.approx(-10.0, abs=1e-12)
+    assert r["stc_freeze_protected [-]"] and not r["stc_active [-]"]
+
+
+@pytest.mark.parametrize("name", ["tank-loop", "preheat"])
+def test_a_quadratic_loss_law_in_sunshine_stagnates_at_its_closed_form(name):
+    """``a1 = 0``: ``S = a2 y²`` gives ``T_stag = T0 + √(S/a2)`` with TMHP's absorbed irradiance ``S``."""
+    stc = SolarThermalCollector(a1_stc=0.0, a2_stc=0.015)
+    model = placed_models()[name](stc=stc, **BASE)
+    r = model.analyze_dynamic(60, 60, 40.0, [], [-10.0], I_DN_schedule=[800.0]).iloc[0]
+    S = absorbed_noon_irradiance(stc, 60.0)
+    assert r["T_stc_stag [°C]"] == pytest.approx(-10.0 + np.sqrt(S / 0.015), rel=1e-12)
+
+
+@pytest.mark.parametrize("name", ["tank-loop", "preheat"])
+def test_a_lossless_collector_is_rejected(name):
+    """``a1 = a2 = 0`` has no finite stagnation temperature: rejected by name instead of an infinite reading."""
+    with pytest.raises(ValueError, match="a1_stc = a2_stc = 0 describes a lossless collector"):
+        placed_models()[name](stc=SolarThermalCollector(a1_stc=0.0, a2_stc=0.0), **BASE)
+
+
+# ------------------------------------------------------------------- clocks
+
+
+def pv_minute(pv_start_time, start_time="2026-06-21 00:00") -> pd.Series:
+    from enex_analysis.eb_pv_ess import EB_PV_ESS
+    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
+    model = EB_PV_ESS(pv=PhotovoltaicSystem(start_time=pv_start_time), **(BASE | {"start_time": start_time}))
+    return model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0]).iloc[0]
+
+
+@pytest.mark.parametrize(
+    "pv_start_time",
+    ["2026-06-21 00:00", "2026-06-21 03:00Z", "2026-06-21 00:00-03:00", pd.Timestamp("2026-06-21 03:00", tz="UTC")],
+    ids=["naive", "utc-text", "offset-text", "utc-timestamp"],
+)
+def test_a_device_clock_at_the_same_instant_matches_the_model_clock(pv_start_time):
+    """Midnight at UTC−3 (the noon-sun clock) is 03:00 UTC: every spelling of that instant is the model's clock."""
+    pd.testing.assert_series_equal(pv_minute(pv_start_time), pv_minute(None))
+
+
+def test_a_device_clock_a_year_apart_is_a_conflict():
+    with pytest.raises(ValueError, match="pv start_time = '2025-06-21 00:00' differs from the model's start_time"):
+        pv_minute("2025-06-21 00:00")
+
+
+def test_a_reused_tank_loop_runs_on_the_clock_set_for_its_next_run():
+    """Host and collector moved to the next day between runs: the second run is the fresh pair on that day."""
+    from enex_analysis import dynamic_context as dc
+    from enex_analysis.electric_boiler import ElectricBoiler
+
+    def run(model) -> pd.Series:
+        return model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0]).iloc[0]
+
+    collector = SolarThermalCollector(start_time="2026-06-21 00:00")
+    model = ElectricBoiler(subsystems={"stc": dc.SolarCollectorTankLoop(collector)}, **BASE)
+    first = run(model)
+    model.start_time = collector.start_time = "2026-06-22 00:00"
+    second = run(model)
+    fresh = run(
+        ElectricBoiler(
+            subsystems={"stc": dc.SolarCollectorTankLoop(SolarThermalCollector(start_time="2026-06-22 00:00"))},
+            **(BASE | {"start_time": "2026-06-22 00:00"}),
+        )
+    )
+    pd.testing.assert_series_equal(second, fresh)
+    assert second["I_sol_stc [W/m2]"] != first["I_sol_stc [W/m2]"]
+
+
+# ------------------------------------------------------------ step irradiance
+
+SUNRISE_SITE_ARGS = (37.57, 126.98, 4.0)
+"""Seoul's position on a UTC+4 clock: local midnight is 05:00 KST, so the first hour is the sunrise hour."""
+
+
+def east_wall_pv():
+    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
+    return PhotovoltaicSystem(pv_tilt=90, pv_azimuth=90, sky_model="isotropic")
+
+
+def sunrise_hour(model, draw=(), dni: float = 300.0) -> tuple[pd.Series, list]:
+    """One 3600 s step of the sunrise hour; its row and the beam warnings."""
+    import warnings
+
+    from enex_analysis.solar_site import BeamBelowHorizonWarning
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        row = model.analyze_dynamic(3600, 3600, 50.0, list(draw), [20.0], I_DN_schedule=[dni]).iloc[0]
+    return row, [w for w in caught if issubclass(w.category, BeamBelowHorizonWarning)]
+
+
+def whole_step_plane(device, start_time: str = "2026-06-21 00:00") -> dict:
+    """TMHP ``plane_irradiance`` of the whole sunrise hour at the device placed on the sunrise clock."""
+    from enex_analysis.solar_site import Site, SolarClock
+
+    placed = SolarClock.require(Site(*SUNRISE_SITE_ARGS), start_time, "test").place(device, "test")
+    plane: dict = placed.plane_irradiance(300.0, 0.0, 0.0, 3600.0)
+    return plane
+
+
+def sunrise_pv(**options):
+    from enex_analysis.eb_pv_ess import EB_PV_ESS
+    from enex_analysis.solar_site import Site
+
+    clock = {"site": Site(*SUNRISE_SITE_ARGS), "start_time": "2026-06-21 00:00"}
+    return EB_PV_ESS(pv=east_wall_pv(), **(BASE | clock | {"heater_capacity": 0.0} | options))
+
+
+@pytest.mark.parametrize(
+    ("options", "draw"),
+    [({}, ()), ({"on_schedule": {"winter": [(1 / 3, 2 / 3)]}}, ()), ({}, [("00:20", "00:40", 0.5)])],
+    ids=["one-piece", "heater-window", "draw-boundary"],
+)
+def test_pieces_of_a_sunrise_step_keep_the_step_irradiance(options, draw):
+    """A zero-capacity heater window or a draw boundary splits the step but not its solar input.
+
+    The expected plane irradiance is TMHP's ``plane_irradiance`` over the
+    whole hour (the review measured 269.708 W/m² there and 179.806 W/m² when
+    the pieces each sampled their own part of the sunrise).
+    """
+    expected = whole_step_plane(east_wall_pv())
+    model = sunrise_pv(**options)
+    row, warned = sunrise_hour(model, draw)
+    assert len(model.pieces) == (1 if not options and not draw else 3)
+    assert row["I_sol_pv [W/m2]"] == pytest.approx(expected["total"], rel=1e-12)
+    assert row["I_sol_pv [W/m2]"] == pytest.approx(269.708453, rel=1e-8)
+    assert row["E_pv_out [W]"] == pytest.approx(sunrise_hour(sunrise_pv())[0]["E_pv_out [W]"], rel=1e-12)
+    assert not warned
+
+
+@pytest.mark.parametrize("mode", ["tank_circuit", "mains_preheat"])
+def test_pieces_of_a_sunrise_step_keep_the_collector_plane_irradiance(mode):
+    """The collector's plane irradiance and absorbed irradiance of a split sunrise hour are the whole hour's."""
+    from enex_analysis.solar_site import Site
+
+    stc = SolarThermalCollector(stc_tilt=90, stc_azimuth=90, preheat_start_hour=0.0)
+    expected = whole_step_plane(stc)
+    clock = {"site": Site(*SUNRISE_SITE_ARGS), "start_time": "2026-06-21 00:00"}
+    for draw in ((), [("00:20", "00:40", 0.5)]):
+        model = GasBoilerTank(stc=stc, stc_mode=mode, dV_mix_w_out_max=1e-4, **clock)
+        row, warned = sunrise_hour(model, draw)
+        assert row["I_sol_stc [W/m2]"] == pytest.approx(expected["total"], rel=1e-12)
+        assert not warned
+
+
+def test_a_dark_step_with_beam_warns_once_at_its_start():
+    """Beam at local midnight in Seoul: one dark step, reported once at its start, however many pieces."""
+    from enex_analysis.solar_site import Site
+
+    clock = {"site": Site(37.57, 126.98, 9.0)}
+    for options in ({}, {"on_schedule": {"winter": [(1 / 3, 2 / 3)]}}):
+        model = sunrise_pv(**(clock | options))
+        row, warned = sunrise_hour(model)
+        assert row["I_sol_pv [W/m2]"] == 0.0
+        assert len(warned) == 1
+        assert "in 1 step(s), the first starting at 0 s" in str(warned[0].message)
+
+
+def test_a_beam_warning_raised_as_an_error_keeps_the_previous_run(tmp_path):
+    """The warning is part of the run: promoted to an error, it leaves the battery, results and CSV of the last run."""
+    import warnings
+
+    from enex_analysis.solar_site import BeamBelowHorizonWarning, Site
+
+    model = sunrise_pv()
+    csv = tmp_path / "steps.csv"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", BeamBelowHorizonWarning)
+        first = model.analyze_dynamic(3600, 3600, 50.0, [], [20.0], I_DN_schedule=[300.0], result_save_csv_path=csv)
+    soc, pieces, written = model.ess.SOC_ess, model.pieces.copy(), csv.read_text()
+    assert soc != model.ess.SOC_init
+
+    model.site = Site(37.57, 126.98, 9.0)  # midnight in Seoul: the beam arrives in the dark
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", BeamBelowHorizonWarning)
+        with pytest.raises(BeamBelowHorizonWarning):
+            model.analyze_dynamic(3600, 3600, 50.0, [], [20.0], I_DN_schedule=[300.0], result_save_csv_path=csv)
+    assert model.ess.SOC_ess == soc
+    pd.testing.assert_frame_equal(model.pieces, pieces)
+    assert csv.read_text() == written
+    assert len(first) == 1
+
+
+# ------------------------------------------------------- live collector values
+
+
+@pytest.mark.parametrize(("name", "value"), [("alpha_stc", 0.1), ("a1_stc", "3.5"), ("a2_stc", float("nan"))])
+def test_the_collector_helper_checks_live_values_like_the_models(name, value):
+    """A value set after construction that a model rejects is rejected by ``calc_stc_performance`` too."""
+    from tank_checks import MIDNIGHT, SITE_ARGS
+
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.solar_site import Site
+
+    collector = SolarThermalCollector()
+    setattr(collector, name, value)
+    with pytest.raises(ValueError, match=name) as helper:
+        calc_stc_performance(
+            800.0, 0.0, 313.15, 293.15, collector=collector, site=Site(*SITE_ARGS), start_time=MIDNIGHT, time_s=0.0
+        )
+    with pytest.raises(ValueError, match=name) as model:
+        one_minute(GasBoilerTank(stc=collector, dV_mix_w_out_max=1e-4, **noon_sun_clock()))
+    assert str(helper.value) == str(model.value)
+
+
+@pytest.mark.parametrize("active", [True, False], ids=["active", "idle"])
+def test_the_collector_helper_reports_the_outdoor_temperature_as_stagnation_in_the_dark(active):
+    """No irradiance, a quadratic-only loss law: the idle absorber is at T0 (the loss law's only root).
+
+    TMHP's stagnation formula divides 0/0 there; the helper answers T0 like
+    the models' adapters, finite and without a numerical warning.
+    """
+    import warnings
+
+    from tank_checks import solar_clock
+
+    from enex_analysis.enex_functions import calc_stc_performance
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = calc_stc_performance(
+            0.0,
+            0.0,
+            313.15,
+            263.15,
+            collector=SolarThermalCollector(a1_stc=0.0, a2_stc=0.015),
+            **solar_clock(),
+            time_s=0.0,
+            dt_s=3600.0,
+            is_active=active,
+        )
+    assert result["T_stc_stag_K"] == 263.15
+
+
+@pytest.mark.parametrize("active", [True, False], ids=["active", "idle"])
+@pytest.mark.parametrize("diffuse", [0.0, 800.0], ids=["dark", "lit"])
+@pytest.mark.parametrize("ambient", [float("nan"), float("inf"), -float("inf"), 0.0], ids=["nan", "inf", "-inf", "0K"])
+def test_the_collector_helper_rejects_an_ambient_temperature_that_is_not_a_finite_absolute_one(
+    active, diffuse, ambient
+):
+    """In the dark and in sunshine alike: an ambient temperature that is no finite value above 0 K is named.
+
+    The dark branch would otherwise copy it into the stagnation temperature
+    (NaN or infinite) and the lit branch fail on the stagnation result.
+    """
+    from enex_analysis.enex_functions import calc_stc_performance
+
+    def call(T0_K: float) -> dict:
+        result: dict = calc_stc_performance(
+            0.0,
+            diffuse,
+            313.15,
+            T0_K,
+            collector=SolarThermalCollector(),
+            **noon_sun_clock(),
+            time_s=0.0,
+            dt_s=60.0,
+            is_active=active,
+        )
+        return result
+        return result
+
+    assert (call(293.15)["I_sol_stc"] > 0.0) == (diffuse > 0.0)  # the branch the case names
+    with pytest.raises(ValueError, match="T0_K must be finite and above 0 K"):
+        call(ambient)
+
+
+@pytest.mark.parametrize(
+    "start_time",
+    [0, 1.5, True, np.int64(12345678), np.float64(0.0), np.bool_(False), np.uint8(3)],
+    ids=lambda v: type(v).__name__,
+)
+def test_a_number_is_no_start_time(start_time):
+    """pandas reads a number as nanoseconds after 1970; Python and NumPy numbers are rejected alike."""
+    from enex_analysis.solar_site import local_midnight
+
+    with pytest.raises(ValueError, match="start_time must be a calendar time"):
+        local_midnight(start_time, 9.0)
+
+
+@pytest.mark.parametrize(
+    "start_time",
+    ["2026-06-21", np.datetime64("2026-06-21T00:00"), pd.Timestamp("2026-06-21")],
+    ids=["text", "datetime64", "timestamp"],
+)
+def test_date_time_types_are_start_times(start_time):
+    from enex_analysis.solar_site import local_midnight
+
+    expected = pd.Timestamp("2026-06-21")
+    assert local_midnight(start_time, 9.0) == expected
+    assert local_midnight(datetime.date(2026, 6, 21), 9.0) == expected
+    assert local_midnight(datetime.datetime(2026, 6, 21), 9.0) == expected
+
+
+def test_another_devices_jump_is_not_closed_by_a_stopped_collectors_sliding_share():
+    """A thermostat-like device drops 0.05 W at 40 °C while a sliding device is off there: no sliding share.
+
+    The 2 L tank 0.01 K below 40 °C has no root (−96 J below, +84 J above
+    the jump of the other device, whose 180 J drop over the hour exceeds the
+    tolerance).  The device that offers ``"slide"`` gives no heat on either
+    side, so the jump is not its own: closing the balance with its running
+    side (1 kW) would put heat into the tank that nothing delivers.  The
+    solve reports the missing root instead.
+    """
+    from enex_analysis import dynamic_context as dc
+
+    switch_K = 313.15
+
+    def jumper(tank_K: float, _dV: float) -> float:
+        return 0.05 if tank_K < switch_K else 0.0
+
+    inputs = dc.TankStepInputs(
+        tank=dc.TankProperties(0.002, 0.0, 0.0, 0.05),
+        T_start_K=switch_K - 0.01,
+        level_start=1.0,
+        dt=3600.0,
+        plan=dc.MakeupPlan("match_outflow"),
+        dV_mix_req=0.0,
+        T_sup_K=283.15,
+        T_makeup_K=283.15,
+        T_mix_target_K=313.15,
+        T_amb_K=293.15,
+        sub_states={
+            "thermostat": {"Q_contribution": jumper, "E_subsystem": 0.0},
+            "loop": {"Q_contribution": 0.0, "E_subsystem": 0.0, "slide": lambda T, dV: (1000.0, 10.0)},
+        },
+    )
+    C = inputs.tank.heat_capacity(1.0)
+    tol = 1e-9 * C * inputs.T_start_K + 1e-6
+    _, bracket = dc._refine_temperature(inputs, 0.0, switch_K, 280.0, 400.0, tol)
+    assert bracket is not None
+    lower, upper = bracket
+    assert lower.T_end_K < switch_K <= upper.T_end_K == np.nextafter(lower.T_end_K, np.inf)
+    assert dc._solve_sliding(inputs, 0.0, bracket, tol) is None
+    with pytest.raises(RuntimeError, match="tank energy residual"):
+        dc.solve_tank_step(inputs, 0.0, None)
+
+
+# ------------------------------------------------------- device site fields and Site numbers
+
+LONDON = (51.5, 0.0, 0.0)
+
+
+def london_clock() -> dict:
+    from enex_analysis.solar_site import Site
+
+    return {"site": Site(*LONDON), "start_time": "2026-06-21"}
+
+
+def place_device(kind: str, device) -> None:
+    """Place ``device`` the way ``kind`` does: a model run (collectors), a model build (PV) or the helper."""
+    from enex_analysis.eb_pv_ess import EB_PV_ESS
+    from enex_analysis.enex_functions import calc_stc_performance
+
+    if kind == "pv":
+        EB_PV_ESS(pv=device, **(BASE | london_clock()))
+    elif kind == "helper":
+        calc_stc_performance(0.0, 0.0, 313.15, 293.15, collector=device, **london_clock(), time_s=0.0)
+    else:
+        model = GasBoilerTank(stc=device, stc_mode=kind, dV_mix_w_out_max=1e-4, **london_clock())
+        model.analyze_dynamic(60, 60, 45.0, [], [20.0])
+
+
+# (field, value, conflicts): a value other than TMHP's default and the site; the site's own value;
+# TMHP's default (utc_offset_h 9 h, which every float type holds exactly).
+DEVICE_SITE_CASES = [("longitude", 127.0, True), ("longitude", 0.0, False), ("utc_offset_h", 9.0, False)]
+
+
+@pytest.mark.parametrize("cast", [float, np.float16, np.float32], ids=lambda t: t.__name__)
+@pytest.mark.parametrize(("field", "value", "conflicts"), DEVICE_SITE_CASES, ids=["127E", "site", "default"])
+@pytest.mark.parametrize("kind", ["tank_circuit", "mains_preheat", "pv", "helper"])
+def test_a_device_site_field_is_compared_as_its_python_float(kind, field, value, conflicts, cast):
+    """A NumPy device coordinate gives the outcome of its Python float, and the device keeps the value given.
+
+    ``np.float16(127.0)`` equals TMHP's default longitude 126.98 at float16
+    precision; compared as 127.0 it conflicts with a model site at 0° E,
+    as the Python value does.
+    """
+    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
+    make = PhotovoltaicSystem if kind == "pv" else SolarThermalCollector
+    device = make(**{field: cast(value)})
+    before = {
+        name: (type(v), repr(v))
+        for name, v in vars(device).items()
+        if name in ("latitude", "longitude", "utc_offset_h")
+    }
+    if conflicts:
+        with pytest.raises(ValueError, match=rf"{field} = .* differs from the model's site\.{field}"):
+            place_device(kind, device)
+    else:
+        place_device(kind, device)
+    after = {
+        name: (type(v), repr(v))
+        for name, v in vars(device).items()
+        if name in ("latitude", "longitude", "utc_offset_h")
+    }
+    assert after == before
+
+
+@pytest.mark.parametrize("field", ["latitude", "longitude", "utc_offset_h"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        np.timedelta64(9, "ns"),
+        np.timedelta64(9, "h"),
+        np.datetime64("2026-06-21"),
+        datetime.timedelta(hours=9),
+        datetime.datetime(2026, 6, 21),
+        10**400,
+    ],
+    ids=["ns", "hours", "datetime64", "timedelta", "datetime", "10**400"],
+)
+def test_a_site_number_is_no_duration_date_or_out_of_range_integer(field, value):
+    """Each site field rejects temporal values and integers beyond float64 with a ValueError naming it."""
+    from enex_analysis.solar_site import Site
+
+    numbers = dict(zip(("latitude", "longitude", "utc_offset_h"), LONDON, strict=True)) | {field: value}
+    with pytest.raises(ValueError, match=rf"site {field} must be a real number"):
+        Site(**numbers)
+
+
+@pytest.mark.parametrize("field", ["latitude", "longitude", "utc_offset_h"])
+@pytest.mark.parametrize("kind", ["tank_circuit", "mains_preheat", "pv", "helper"])
+def test_a_device_site_field_set_beyond_float64_after_construction_is_a_named_value_error(kind, field):
+    """A coordinate set to ``10**400`` on a valid device after the model is built is rejected by name.
+
+    TMHP's own constructor checks convert the coordinates with ``float()``,
+    whose ``OverflowError`` names no field; the shared real-number check runs
+    first on every placement, and the user's device keeps the value set.
+    """
+    from enex_analysis.eb_pv_ess import EB_PV_ESS
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
+    device = PhotovoltaicSystem() if kind == "pv" else SolarThermalCollector()
+    run: Callable[[], object]
+    if kind == "pv":
+        run = partial(EB_PV_ESS(pv=device, **(BASE | london_clock())).analyze_dynamic, 3600, 600, 55.0, [], [20.0] * 6)
+    elif kind == "helper":
+        run = partial(calc_stc_performance, 0.0, 0.0, 313.15, 293.15, collector=device, **london_clock(), time_s=0.0)
+    else:
+        model = GasBoilerTank(stc=device, stc_mode=kind, dV_mix_w_out_max=1e-4, **london_clock())
+        run = partial(model.analyze_dynamic, 60, 60, 45.0, [], [20.0])
+    setattr(device, field, 10**400)
+    prefix = "pv" if kind == "pv" else "collector"
+    with pytest.raises(ValueError, match=rf"{prefix} {field} must be a real number within the float range"):
+        run()
+    assert getattr(device, field) == 10**400 and type(getattr(device, field)) is int
+
+
+# ------------------------------------------------- implicit preheat window resolution
+
+
+def preheat_run(start_h: float, end_h: float, period: float, dt: float) -> tuple[SolarThermalCollector, pd.DataFrame]:
+    """An implicit-window mains preheat with a constant draw and beam; the collector and the run's pieces."""
+    stc = SolarThermalCollector(preheat_start_hour=start_h, preheat_end_hour=end_h)
+    model = GasBoilerTank(stc=stc, stc_mode="mains_preheat", dV_mix_w_out_max=1e-4, **noon_sun_clock())
+    n = round(period / dt)
+    model.analyze_dynamic(period, dt, 45.0, [("00:00", "24:00", 0.5)], [20.0] * n, I_DN_schedule=[800.0] * n)
+    return stc, model.pieces
+
+
+def test_an_implicit_window_on_whole_seconds_is_tmhps_predicate_at_every_piece_midpoint():
+    """0.5–1.25 h with 700 s steps: the pieces split at 1,800 s and 4,500 s and each is in line as TMHP says."""
+    stc, pieces = preheat_run(0.5, 1.25, 7000.0, 700.0)
+    assert {1800.0, 4500.0} <= set(pieces["time [s]"])
+    midpoints_h = (pieces["time [s]"] + pieces["dt [s]"] / 2) / HOUR
+    expected = [stc.is_preheat_on(h) for h in midpoints_h]
+    assert any(expected) and not all(expected)
+    assert [bool(active) for active in pieces["stc_active [-]"]] == expected
+
+
+def test_a_rounded_opening_can_put_a_piece_in_line_where_tmhps_predicate_is_off():
+    """0.4 µs opening, one 0.6 µs step: the edge rounds to midnight, so the piece is in line.
+
+    TMHP's ``is_preheat_on`` with the unrounded 0.4 µs edge is off at the
+    piece midpoint 0.3 µs, because 0.3 µs < 0.4 µs: enex reads the predicate
+    on the rounded edges, and here the rounding moves the edge across the
+    midpoint.
+    """
+    stc, pieces = preheat_run(4e-7 / HOUR, 3600.0 / HOUR, 6e-7, 6e-7)
+    assert list(pieces["dt [s]"]) == [6e-7]
+    assert bool(pieces["stc_active [-]"].iloc[0])
+    assert not stc.is_preheat_on(3e-7 / HOUR)
+
+
+def seconds_oracle(start_h: float, end_h: float, pieces: pd.DataFrame) -> list[bool]:
+    """The documented rule: each piece midpoint in seconds against the edges rounded to the microsecond."""
+    start_s, end_s = round(3600 * start_h, 6), round(3600 * end_h, 6)
+    midpoints_s = pieces["time [s]"] + 0.5 * pieces["dt [s]"]
+    return [bool(start_s <= mid < end_s) for mid in midpoints_s]
+
+
+@pytest.mark.parametrize(
+    ("start_s", "end_s", "period", "dt"),
+    [(1e-6, 3e-6, 4.8e-6, 6e-7), (0.0, 2e-6, 60.0, 60.0), (2.000001, 2.000003, 60.0, 60.0)],
+    ids=["1-3us-in-0.6us-steps", "0-2us-in-a-60s-step", "2.000001-2.000003s-in-a-60s-step"],
+)
+def test_an_implicit_window_compares_each_piece_midpoint_in_seconds_with_the_rounded_edges(start_s, end_s, period, dt):
+    """Each piece is in line exactly where its midpoint in seconds lies in the rounded window.
+
+    In these examples ``is_preheat_on`` at the midpoint hour agrees as well.
+    In 0.6 µs steps the 1 µs opening lies within 1 µs of its step's edges
+    and does not split it: that step (0.6–1.2 µs, midpoint 0.9 µs) stays off
+    and the next (midpoint 1.5 µs) is on.
+    """
+    stc, pieces = preheat_run(start_s / HOUR, end_s / HOUR, period, dt)
+    expected = seconds_oracle(start_s / HOUR, end_s / HOUR, pieces)
+    assert any(expected) and not all(expected)
+    assert [bool(active) for active in pieces["stc_active [-]"]] == expected
+    midpoints_h = (pieces["time [s]"] + 0.5 * pieces["dt [s]"]) / HOUR
+    assert [stc.is_preheat_on(h) for h in midpoints_h] == expected
+
+
+def test_a_midpoint_converted_to_hours_can_land_on_an_edge_the_seconds_comparison_leaves_closed():
+    """55 µs opening, 2 µs steps: the 54–56 µs piece is off, as in seconds, while ``is_preheat_on`` is on.
+
+    Both edges are whole microseconds, so the rounding moves no edge.  The
+    piece midpoint 54e-6 + 0.5 * 2e-6 is 5.4999999999999995e-05 s, below
+    55 µs; divided by 3600 it equals the opening hour 55e-6 / 3600.
+    """
+    start_h = 55e-6 / HOUR
+    assert round(3600 * start_h, 6) == 55e-6
+    stc, pieces = preheat_run(start_h, 1.0, 32 * 2e-6, 2e-6)
+    piece = pieces[pieces["time [s]"] == 54e-6].iloc[0]
+    mid_s = piece["time [s]"] + 0.5 * piece["dt [s]"]
+    assert mid_s == 5.4999999999999995e-05 < 55e-6 and mid_s / HOUR == start_h
+    assert not bool(piece["stc_active [-]"])
+    assert stc.is_preheat_on(mid_s / HOUR)
+    assert [bool(active) for active in pieces["stc_active [-]"]] == seconds_oracle(start_h, 1.0, pieces)
+
+
+@pytest.mark.parametrize(
+    ("start_s", "end_s", "dt", "cuts", "on"),
+    [
+        (4e-7, 3600.0, 6e-7, [], [True]),
+        (8e-7, 3600.0, 6e-7, [], [False]),
+        (0.0, 1e-6, 60.0, [], [False]),
+        (0.0, 2e-6, 60.0, [2e-6], [True, False]),
+        (2.0000001, 2.0000009, 60.0, [2.0, 2.000001], [False, True, False]),
+        (1.0000001, 1.0000009, 60.0, [1.0], [False, False]),
+    ],
+    ids=["0.4us-opening", "0.8us-opening", "0-1us", "0-2us", "2.0000001-2.0000009s", "1.0000001-1.0000009s"],
+)
+def test_an_implicit_window_near_a_microsecond_follows_the_documented_rule(start_s, end_s, dt, cuts, on):
+    """Each edge rounds to the nearest microsecond; a cut needs more than 1 µs (float) from the step edges and the last cut.
+
+    The documented examples: 0.4 µs rounds to midnight and turns a 0.6 µs
+    step on, 0.8 µs rounds to 1 µs and leaves it off; in a 60 s step a cut
+    exactly 1 µs after the start is dropped (0–1 µs unseen, 0–2 µs on for
+    2 µs); 2.0000001–2.0000009 s rounds to 2.0–2.000001 s, a float difference
+    above 1 µs, and is on for that difference, while 1.0000001–1.0000009 s
+    rounds to 1.0–1.000001 s, whose float difference 1.000001 − 1.0 is not
+    above 1 µs, so the closing cut is dropped and every piece is off.
+    """
+    assert (2.000001 - 2.0 > 1e-6, 1.000001 - 1.0 > 1e-6) == (True, False)
+    _, pieces = preheat_run(start_s / HOUR, end_s / HOUR, dt, dt)
+    edges = [0.0, *cuts, dt]
+    assert list(pieces["time [s]"]) == edges[:-1]
+    assert list(pieces["dt [s]"]) == [b - a for a, b in zip(edges[:-1], edges[1:], strict=True)]
+    assert [bool(active) for active in pieces["stc_active [-]"]] == on
+
+
+# ------------------------------------------------- direct collector adapter calls
+
+#: A piece at noon in Seoul on the June solstice (seconds after local standard midnight).
+NOON_CTX = dict(current_time_s=43210.0, dt_s=600.0, T_tank_w_K=313.3, T0_K=293.15, I_DN=800.0, I_dH=100.0)
+
+
+def adapter_call(kind: str, ctx_over: dict, T_mains: float = 288.3, flow: float = 4e-5) -> tuple:
+    """``(plane irradiance, in line, heat)`` of a direct ``step`` call on a fresh adapter of ``kind``.
+
+    The heat is the tank loop's heat into a 313.3 K tank, or the preheat
+    inlet at a 5e-5 m³/s makeup flow; ``None`` when the collector is idle.
+    """
+    from enex_analysis.dynamic_context import (
+        ControlState,
+        SolarCollectorMainsPreheat,
+        SolarCollectorTankLoop,
+        StepContext,
+    )
+    from enex_analysis.solar_site import Site, SolarClock
+
+    cls = SolarCollectorTankLoop if kind == "tank_circuit" else SolarCollectorMainsPreheat
+    adapter = cls(SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0))
+    adapter.bind_clock(SolarClock.require(Site(37.57, 126.98, 9.0), "2026-06-21", "test"))
+    fields = NOON_CTX | ctx_over
+    ctx = StepContext(
+        0,
+        fields.pop("current_time_s"),
+        12.0,
+        12.0,
+        20.0,
+        fields.pop("T0_K"),
+        {},
+        fields.pop("T_tank_w_K"),
+        1.0,
+        4e-5,
+        **fields,
+    )
+    ctrl = ControlState(False, 0.0, None, dV_tank_w_in_start=flow)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        state = adapter.step(ctx, ctrl, 600.0, T_mains)
+        heat = None
+        if state["stc_active"]:
+            heat = (
+                state["Q_contribution"](313.3, 0.0)
+                if kind == "tank_circuit"
+                else state["T_tank_w_in_override_K"](313.3, 5e-5)
+            )
+    return float(state["plane"]["total"]), bool(state["stc_active"]), heat
+
+
+ADAPTER_INPUTS = [
+    ("dt_s", 600.0),
+    ("dt_s", 7200.0),
+    ("step_dt_s", 600.0),
+    ("step_dt_s", 7200.0),
+    ("current_time_s", 43210.0),
+    ("step_time_s", 43210.0),
+    ("T_tank_w_K", 313.3),
+    ("T_mains", 288.3),
+    ("flow", 4e-5),
+]
+
+
+@pytest.mark.parametrize("cast", [np.float16, np.float32], ids=lambda t: t.__name__)
+@pytest.mark.parametrize(("name", "value"), ADAPTER_INPUTS, ids=[f"{n}={v:g}" for n, v in ADAPTER_INPUTS])
+@pytest.mark.parametrize("kind", ["tank_circuit", "mains_preheat"])
+def test_a_numpy_scalar_on_a_direct_adapter_call_gives_the_result_of_its_python_float(kind, name, value, cast):
+    """Context, mains and start-of-piece flow values are used as their exact ``float(x)`` by both adapters.
+
+    Before the adapters read these through checked Python floats, a float16
+    interval width dropped the noon plane irradiance to 92.766 W/m² (858.209
+    with a Python float) and a 7,200 s one raised a NaN conversion; a float16
+    tank temperature switched the loop off and a float16 makeup flow gave the
+    preheat balance an infinite heat flow.  ``step_dt_s`` is set with its
+    ``step_time_s``, the interval the irradiance describes.  Independent of
+    the conversion, the noon plane under an 800 W/m² beam exceeds 700 W/m²
+    and both placements are in line there.
+    """
+
+    def call(x: float) -> tuple:
+        if name in ("T_mains", "flow"):
+            return adapter_call(kind, {}, **{name: x})
+        over = {name: x}
+        if name.startswith("step_"):
+            over = {"step_time_s": NOON_CTX["current_time_s"], "step_dt_s": NOON_CTX["dt_s"]} | over
+        return adapter_call(kind, over)
+
+    x = cast(value)
+    given, exact = call(x), call(float(x))
+    assert given == exact
+    plane, active, heat = given
+    assert plane > 700.0 and active and heat is not None
+
+
+@pytest.mark.parametrize(
+    ("over", "match"),
+    [
+        ({"dt_s": 0.0}, "StepContext.dt_s must be finite and positive"),
+        ({"dt_s": float("nan")}, "StepContext.dt_s must be finite and positive"),
+        ({"step_time_s": 43200.0, "step_dt_s": -600.0}, "StepContext.step_dt_s must be finite and positive"),
+        ({"current_time_s": float("inf")}, "StepContext.current_time_s must be finite"),
+        ({"T_tank_w_K": float("nan")}, "StepContext.T_tank_w_K must be"),
+        ({"T0_K": np.timedelta64(293, "s")}, "StepContext.T0_K must be a real number"),
+        ({"I_DN": -1.0}, r"StepContext.I_DN must be >= 0 W/m2"),
+    ],
+    ids=["dt-zero", "dt-nan", "step-dt-negative", "time-inf", "tank-nan", "ambient-timedelta", "beam-negative"],
+)
+@pytest.mark.parametrize("kind", ["tank_circuit", "mains_preheat"])
+def test_an_invalid_context_number_on_a_direct_adapter_call_is_a_named_value_error(kind, over, match):
+    """Each context number a collector adapter reads is checked, and the message names it."""
+    with pytest.raises(ValueError, match=match):
+        adapter_call(kind, over)
+
+
+@pytest.mark.parametrize(
+    ("T_mains", "flow", "match"),
+    [
+        (float("nan"), 4e-5, "T_tank_w_in_K must be"),
+        (288.3, float("inf"), "ControlState.dV_tank_w_in_start must be finite"),
+        (288.3, -4e-5, r"ControlState.dV_tank_w_in_start must be >= 0 m3/s"),
+    ],
+    ids=["mains-nan", "flow-inf", "flow-negative"],
+)
+def test_an_invalid_mains_temperature_or_start_flow_on_a_direct_preheat_call_is_a_named_value_error(
+    T_mains, flow, match
+):
+    """The preheat adapter checks the mains temperature and the start-of-piece makeup flow it reads."""
+    with pytest.raises(ValueError, match=match):
+        adapter_call("mains_preheat", {}, T_mains=T_mains, flow=flow)
+
+
+# ------------------------------------------------- values the solver passes to the collector adapters
+
+
+def noon_step(kind: str) -> tuple:
+    """``(adapter, ctx, ctrl, step state)`` of a fresh adapter of ``kind`` in line at noon (Python-float context)."""
+    from enex_analysis.dynamic_context import (
+        ControlState,
+        SolarCollectorMainsPreheat,
+        SolarCollectorTankLoop,
+        StepContext,
+    )
+    from enex_analysis.solar_site import Site, SolarClock
+
+    cls = SolarCollectorTankLoop if kind == "tank_circuit" else SolarCollectorMainsPreheat
+    adapter = cls(SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0))
+    adapter.bind_clock(SolarClock.require(Site(37.57, 126.98, 9.0), "2026-06-21", "test"))
+    ctx = StepContext(0, 43200.0, 12.0, 12.0, 20.0, 293.15, {}, 313.0, 1.0, 4e-5, I_DN=800.0, I_dH=100.0, dt_s=600.0)
+    ctrl = ControlState(False, 0.0, None, dV_tank_w_in_start=4e-5)
+    state = adapter.step(ctx, ctrl, 600.0, 288.3)
+    assert state["stc_active"]
+    return adapter, ctx, ctrl, state
+
+
+def same_row(a: dict, b: dict) -> bool:
+    """Equal keys and values, a NaN equal to a NaN."""
+    return a.keys() == b.keys() and all(
+        x == y or (isinstance(x, float) and isinstance(y, float) and math.isnan(x) and math.isnan(y))
+        for x, y in ((a[k], b[k]) for k in a)
+    )
+
+
+CASTS = [np.float16, np.float32]
+
+
+@pytest.mark.parametrize("cast", CASTS, ids=lambda t: t.__name__)
+@pytest.mark.parametrize("term", ["Q_contribution", "E_subsystem", "slide"])
+def test_a_numpy_trial_temperature_in_a_tank_loop_callable_gives_the_result_of_its_python_float(term, cast):
+    """The solver's trial tank temperature is used as its exact ``float(x)``.
+
+    A float16 313 K stopped the loop's heat and pump (0 W instead of about
+    1,178 W and the 50 W pump) and made ``slide`` report a negative heat.
+    Independent of the conversion, the loop at noon delivers more than 500 W
+    into a 313.25 K tank.
+    """
+    x = cast(313.3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        given = noon_step("tank_circuit")[3][term](x, 0.0)
+        exact = noon_step("tank_circuit")[3][term](float(x), 0.0)
+    assert given == exact
+    heat = exact[0] if term == "slide" else exact
+    assert heat > (500.0 if term != "E_subsystem" else 0.0)
+
+
+def tank_loop_row(T_solved_K: Any, share: Any = None) -> tuple[dict, dict]:
+    """``(columns, committed controller state)`` of tank-loop ``assemble_results`` on a fresh adapter."""
+    adapter, ctx, ctrl, state = noon_step("tank_circuit")
+    if share is not None:
+        state = {**state, "slide_share": share}
+    row = adapter.assemble_results(ctx, ctrl, state, T_solved_K)
+    return row, dict(adapter._controller)
+
+
+@pytest.mark.parametrize("cast", CASTS, ids=lambda t: t.__name__)
+@pytest.mark.parametrize(("T_solved_K", "share"), [(313.3, None), (313.0, 0.7866)], ids=["solved-T", "slide-share"])
+def test_numpy_solved_temperature_and_slide_share_in_tank_loop_results_give_those_of_their_python_floats(
+    T_solved_K, share, cast
+):
+    """``assemble_results`` gives the columns and the pump latch of the exact ``float(x)``.
+
+    A float16 313 K solved temperature gave duty 0, a NaN outlet and a
+    cleared pump latch; a float16 share was multiplied in float16.  The
+    reference runs the whole piece (duty 1, pump latched) or the share.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        if share is None:
+            x = cast(T_solved_K)
+            (row, latch), (ref, ref_latch) = tank_loop_row(x), tank_loop_row(float(x))
+        else:
+            x = cast(share)
+            (row, latch), (ref, ref_latch) = tank_loop_row(T_solved_K, x), tank_loop_row(T_solved_K, float(x))
+    assert same_row(row, ref) and latch == ref_latch
+    if share is None:
+        assert ref["stc_duty [-]"] == 1.0 and ref_latch["pump_on"]
+    else:
+        assert 0.0 < ref["stc_duty [-]"] == pytest.approx(float(x), rel=1e-12) and not ref_latch["pump_on"]
+
+
+@pytest.mark.parametrize("cast", CASTS, ids=lambda t: t.__name__)
+@pytest.mark.parametrize("flow", [4e-5, 0.0], ids=["4e-5", "zero"])
+def test_a_numpy_makeup_flow_in_the_preheat_inlet_gives_the_result_of_its_python_float(flow, cast):
+    """The preheat inlet uses the makeup flow as its exact ``float(x)``; a zero flow returns the mains.
+
+    A float16 4e-5 m³/s overflowed the balance and raised on an infinite
+    inlet heat flow.  Independent of the conversion, a positive flow at noon
+    returns water warmer than the 288.3 K mains.
+    """
+    x = cast(flow)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        given = noon_step("mains_preheat")[3]["T_tank_w_in_override_K"](313.0, x)
+        exact = noon_step("mains_preheat")[3]["T_tank_w_in_override_K"](313.0, float(x))
+    assert given == exact
+    assert exact > 288.3 if flow else exact == 288.3
+
+
+@pytest.mark.parametrize("cast", CASTS, ids=lambda t: t.__name__)
+def test_a_numpy_solved_makeup_flow_in_preheat_results_gives_the_columns_of_its_python_float(cast):
+    """Preheat ``assemble_results`` reads the solved makeup flow as its exact ``float(x)``."""
+
+    def row(flow: Any) -> dict:
+        adapter, ctx, ctrl, state = noon_step("mains_preheat")
+        columns: dict = adapter.assemble_results(ctx, ctrl, {**state, "solved": {"dV_tank_w_in": flow}}, 313.0)
+        return columns
+
+    x = cast(4e-5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        given, exact = row(x), row(float(x))
+    assert same_row(given, exact) and exact["stc_duty [-]"] > 0.0
+
+
+BAD_TEMPERATURES = [float("nan"), float("inf"), 0.0, -1.0]
+
+
+@pytest.mark.parametrize("T", BAD_TEMPERATURES, ids=["nan", "inf", "zero", "negative"])
+@pytest.mark.parametrize("term", ["Q_contribution", "E_subsystem", "slide"])
+def test_an_invalid_trial_temperature_in_a_tank_loop_callable_is_a_named_value_error(term, T):
+    """A trial tank temperature that is not finite and above 0 K names ``T_tank_K``."""
+    callable_ = noon_step("tank_circuit")[3][term]
+    with pytest.raises(ValueError, match="T_tank_K must be finite and above 0 K"):
+        callable_(T, 0.0)
+
+
+@pytest.mark.parametrize("T", BAD_TEMPERATURES, ids=["nan", "inf", "zero", "negative"])
+def test_an_invalid_solved_temperature_in_tank_loop_results_is_a_named_value_error(T):
+    """A solved tank temperature that is not finite and above 0 K names ``T_solved_K``."""
+    with pytest.raises(ValueError, match="T_solved_K must be finite and above 0 K"):
+        tank_loop_row(T)
+
+
+@pytest.mark.parametrize(
+    ("share", "match"),
+    [
+        (float("nan"), "must be finite"),
+        (float("inf"), "must be finite"),
+        (-0.1, r"must be within \[0, 1\]"),
+        (1.5, r"must be within \[0, 1\]"),
+    ],
+    ids=["nan", "inf", "negative", "above-one"],
+)
+def test_an_invalid_slide_share_in_tank_loop_results_is_a_named_value_error(share, match):
+    """A slide share outside the finite closed interval [0, 1] names ``step_state['slide_share']``."""
+    with pytest.raises(ValueError, match=r"step_state\['slide_share'\] " + match):
+        tank_loop_row(313.0, share)
+
+
+BAD_FLOWS = [(float("nan"), "must be finite"), (float("inf"), "must be finite"), (-1e-5, "must be >= 0 m3/s")]
+
+
+@pytest.mark.parametrize(("flow", "match"), BAD_FLOWS, ids=["nan", "inf", "negative"])
+def test_an_invalid_makeup_flow_in_the_preheat_inlet_is_a_named_value_error(flow, match):
+    """A makeup flow that is not finite and non-negative names ``dV_in``."""
+    inlet = noon_step("mains_preheat")[3]["T_tank_w_in_override_K"]
+    with pytest.raises(ValueError, match="dV_in " + match):
+        inlet(313.0, flow)
+
+
+@pytest.mark.parametrize(("flow", "match"), BAD_FLOWS, ids=["nan", "inf", "negative"])
+def test_an_invalid_solved_makeup_flow_in_preheat_results_is_a_named_value_error(flow, match):
+    """A solved makeup flow that is not finite and non-negative names its ``step_state`` entry."""
+    adapter, ctx, ctrl, state = noon_step("mains_preheat")
+    with pytest.raises(ValueError, match=r"step_state\['solved'\]\['dV_tank_w_in'\] " + match):
+        adapter.assemble_results(ctx, ctrl, {**state, "solved": {"dV_tank_w_in": flow}}, 313.0)
+
+
+# ------------------------------------------------- a collector clock changed after construction
+
+
+def collector_runs(stc: SolarThermalCollector) -> dict[str, Callable[[], object]]:
+    """A run of each collector placement and a ``calc_stc_performance`` call that read ``stc`` live."""
+    from enex_analysis.eb_stc_preheat import EB_STC_preheat
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+    from enex_analysis.enex_functions import calc_stc_performance
+
+    tank, preheat = EB_STC_tank(stc=stc, **BASE), EB_STC_preheat(stc=stc, **BASE)
+    clock = {"site": BASE["site"], "start_time": BASE["start_time"]}
+    return {
+        "tank_circuit": partial(tank.analyze_dynamic, 60, 60, 45.0, [], [20.0]),
+        "mains_preheat": partial(preheat.analyze_dynamic, 60, 60, 45.0, [], [20.0]),
+        "calc_stc_performance": partial(
+            calc_stc_performance, 800.0, 100.0, 313.0, 293.15, collector=stc, time_s=0.0, **clock
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    "start_time",
+    [0.0, np.float16(313), np.float32(313), np.True_, np.timedelta64(1, "D")],
+    ids=["float", "float16", "float32", "numpy-bool", "timedelta64"],
+)
+@pytest.mark.parametrize("path", ["tank_circuit", "mains_preheat", "calc_stc_performance"])
+def test_a_collector_start_time_set_to_a_count_after_construction_is_a_named_value_error(path, start_time):
+    """A number or time span set on the live collector is rejected by name before TMHP's checks read it.
+
+    pandas reads a number as nanoseconds after 1970, so it is not a calendar
+    time; before this check a float16 overflowed inside pandas and a NumPy
+    Boolean or ``timedelta64`` escaped as pandas' ``TypeError``.  The device
+    keeps every attribute it had.
+    """
+    stc = SolarThermalCollector()
+    run = collector_runs(stc)[path]
+    stc.start_time = start_time
+    before = dict(vars(stc))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=r"collector start_time must be a calendar time \(e\.g\."):
+            run()
+    after = vars(stc)
+    assert after.keys() == before.keys() and all(after[k] is before[k] for k in before)
+
+
+@pytest.mark.parametrize("path", ["tank_circuit", "mains_preheat", "calc_stc_performance"])
+def test_a_collector_start_time_changed_to_a_calendar_time_is_still_compared_with_the_models_clock(path):
+    """Another local midnight is rejected as a different clock; the model's instant written in UTC is accepted.
+
+    The model starts at 2026-06-21 00:00 at UTC−3, which is 03:00 UTC.
+    """
+    stc = SolarThermalCollector()
+    run = collector_runs(stc)[path]
+    stc.start_time = "2026-06-22 00:00"
+    with pytest.raises(
+        ValueError, match="collector start_time = '2026-06-22 00:00' differs from the model's start_time"
+    ):
+        run()
+    stc.start_time = "2026-06-21 03:00+00:00"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        run()
+
+
+# ------------------------------------------------- flows of a split preheat step
+
+
+def test_a_split_preheat_step_lacks_collector_flow_by_the_time_average_of_the_bypassed_makeup():
+    """The step's makeup minus collector flow is the piece time average of ``(1 − stc_duty) × dV_tank_w_in``.
+
+    Window and draw end at 00:45 in a one-hour step: the first 2,700 s run at
+    a partial duty (the storage ramp bypasses part of the makeup) and the
+    last 900 s carry no makeup at all, yet the step's collector flow is below
+    its makeup flow.
+    """
+    from enex_analysis.eb_stc_preheat import EB_STC_preheat
+
+    model = EB_STC_preheat(
+        stc=SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=0.75), **(BASE | {"heater_capacity": 6000.0})
+    )
+    step = model.analyze_dynamic(
+        3600, 3600, 45.0, [("00:00", "00:45", 0.05695)], [20.0], I_DN_schedule=[800.0], T_sup_w_schedule=[15.0]
+    ).iloc[0]
+    pieces = model.pieces
+    dt, duty = pieces["dt [s]"], pieces["stc_duty [-]"]
+    makeup = pieces["dV_tank_w_in [m3/s]"]
+    assert list(dt) == [2700.0, 900.0]
+    assert 0.0 < duty.iloc[0] < 1.0 and duty.iloc[1] == 0.0 and makeup.iloc[1] == 0.0
+    bypassed = float(((1.0 - duty) * makeup * dt).sum() / 3600.0)
+    assert bypassed > 0.0
+    assert step["dV_tank_w_in [m3/s]"] - step["dV_stc [m3/s]"] == pytest.approx(bypassed, rel=1e-12)
+    assert step["dV_stc [m3/s]"] == pytest.approx(float((duty * makeup * dt).sum() / 3600.0), rel=1e-12)
+    assert step["dV_tank_w_in [m3/s]"] == pytest.approx(float((makeup * dt).sum() / 3600.0), rel=1e-12)
+
+
+# ------------------------------------------------- the two midpoint comparisons
+
+
+def test_a_midpoint_on_an_edge_in_seconds_can_divide_to_just_below_it_in_hours():
+    """21 µs opening (the hour just above 21e-6 / 3600), 2 µs steps: the 20–22 µs piece is on, ``is_preheat_on`` off.
+
+    The midpoint 21e-6 s equals both ``3600 * start_h`` and the rounded
+    edge, so the seconds comparison opens the piece; divided by 3600 it lies
+    just below ``start_h``.
+    """
+    start_h = math.nextafter(21e-6 / HOUR, math.inf)
+    assert 3600 * start_h == round(3600 * start_h, 6) == 21e-6
+    stc, pieces = preheat_run(start_h, 1.0, 32 * 2e-6, 2e-6)
+    midpoints = pieces["time [s]"] + 0.5 * pieces["dt [s]"]
+    piece = pieces[midpoints == 21e-6].iloc[0]
+    assert start_h > 21e-6 / HOUR
+    assert bool(piece["stc_active [-]"])
+    assert not stc.is_preheat_on(21e-6 / HOUR)
+    assert [bool(active) for active in pieces["stc_active [-]"]] == seconds_oracle(start_h, 1.0, pieces)
+
+
+@pytest.mark.parametrize(("cast", "bits"), [(np.float16, 13), (np.float32, 26)], ids=["float16", "float32"])
+def test_a_numpy_hour_field_is_compared_at_its_own_precision_by_tmhp_but_as_a_python_float_by_enex(cast, bits):
+    """Opening at a NumPy 1 h: the piece just before 3,600 s is off in enex, on in the device's ``is_preheat_on``.
+
+    Two steps of ``3600 − 7200 · 2**−bits`` s put the middle piece's midpoint
+    an exact number of hours just below 1 h.  Compared with the NumPy field,
+    that Python-float hour rounds to 1 h at the field's precision; the
+    checked copy's Python-float hours leave it below.
+    """
+    from enex_analysis.dynamic_context import SolarCollectorMainsPreheat
+
+    start = cast(1.0)
+    dt = 3600.0 - 7200 * 2.0**-bits
+    stc, pieces = preheat_run(start, 2.0, 2 * dt, dt)
+    piece = pieces.iloc[1]
+    mid_h = (float(piece["time [s]"]) + 0.5 * float(piece["dt [s]"])) / HOUR
+    assert mid_h < 1.0 and (mid_h * HOUR) / HOUR == mid_h
+    checked = SolarCollectorMainsPreheat(stc).checked
+    assert type(checked.preheat_start_hour) is float and type(stc.preheat_start_hour) is cast
+    assert not bool(piece["stc_active [-]"])
+    assert not checked.is_preheat_on(mid_h)
+    assert stc.is_preheat_on(mid_h)
+    assert [bool(active) for active in pieces["stc_active [-]"]] == seconds_oracle(float(start), 2.0, pieces)
+
+
+# ------------------------------------------------- how a start_time is read
+
+#: ``2026-06-21`` in NumPy units with and without a multiplier; ``2D`` counts
+#: even days from 1970, so it holds the day before (2026-06-21 is an odd count).
+DATETIME64_UNITS = ["5m", "15m", "30m", "60m", "2D", "12h", "24h", "3600s", "1000ms", "1000000us", "1000000ns"]
+
+
+def iso_of(value: np.datetime64) -> str:
+    """The instant a ``datetime64`` holds, written by NumPy itself in whole seconds."""
+    return str(np.datetime_as_string(value, unit="s"))
+
+
+def solar_model(kind: str, start_time: Any, device_start_time: Any = None) -> Any:
+    """A collector or PV model on the noon-sun site starting at ``start_time``; the device carries its own clock."""
+    from enex_analysis.eb_pv_ess import EB_PV_ESS
+    from enex_analysis.eb_stc_preheat import EB_STC_preheat
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
+    clock = BASE | {"start_time": start_time}
+    if kind == "EB_PV_ESS":
+        return EB_PV_ESS(pv=PhotovoltaicSystem(start_time=device_start_time), **clock)
+    stc = SolarThermalCollector(start_time=device_start_time)
+    return (EB_STC_tank if kind == "EB_STC_tank" else EB_STC_preheat)(stc=stc, **clock)
+
+
+def one_sunny_minute(model: Any) -> pd.DataFrame:
+    """One 60 s step with a draw, 800 W/m² direct-normal and 100 W/m² diffuse; the whole frame."""
+    return model.analyze_dynamic(
+        60, 60, 45.0, [("00:00", "24:00", 0.5)], [20.0], I_DN_schedule=[800.0], I_dH_schedule=[100.0]
+    )
+
+
+@pytest.mark.parametrize("unit", DATETIME64_UNITS)
+def test_a_datetime64_start_time_of_any_unit_is_read_as_the_instant_numpy_writes_for_it(unit):
+    """``calendar_time``, the day of year and the clock's Timestamp are those of NumPy's ISO string.
+
+    pandas 2.2 reads a unit with a multiplier as a count of the bare unit:
+    ``Timestamp(datetime64('2026-06-21', '15m'))`` is in 1973, a day of year
+    TMHP would place the sun on.
+    """
+    from enex_analysis.solar_site import SolarClock, calendar_time
+
+    value = np.datetime64("2026-06-21", unit)
+    iso = iso_of(value)
+    assert iso[:10] == ("2026-06-20" if unit == "2D" else "2026-06-21")
+    expected = pd.Timestamp(iso)
+    read = calendar_time(value, "start_time")
+    assert type(read) is pd.Timestamp and read == expected
+    clock = SolarClock.require(BASE["site"], value, "test")
+    assert clock.timestamp == expected and clock.start_time is value
+    assert clock.day_of_year == datetime.date.fromisoformat(iso[:10]).timetuple().tm_yday
+    assert clock.day_of_year == (171 if unit == "2D" else 172)
+
+
+@pytest.mark.parametrize("unit", DATETIME64_UNITS)
+@pytest.mark.parametrize("kind", ["EB_STC_tank", "EB_STC_preheat", "EB_PV_ESS"])
+def test_a_model_started_at_a_datetime64_gives_the_frame_of_its_iso_string(kind, unit):
+    """The model clock given as ``datetime64`` and as NumPy's ISO string of it run the same frame, bit for bit."""
+    value = np.datetime64("2026-06-21", unit)
+    pd.testing.assert_frame_equal(
+        one_sunny_minute(solar_model(kind, value)), one_sunny_minute(solar_model(kind, iso_of(value))), check_exact=True
+    )
+
+
+@pytest.mark.parametrize("unit", DATETIME64_UNITS)
+def test_calc_stc_performance_at_a_datetime64_gives_the_result_of_its_iso_string(unit):
+    """The helper reads its ``start_time`` exactly as the models do."""
+    from enex_analysis.enex_functions import calc_stc_performance
+
+    value = np.datetime64("2026-06-21", unit)
+
+    def run(start_time: Any) -> dict:
+        result: dict = calc_stc_performance(
+            800.0,
+            100.0,
+            313.0,
+            293.15,
+            collector=SolarThermalCollector(),
+            time_s=0.0,
+            site=BASE["site"],
+            start_time=start_time,
+        )
+        return result
+
+    assert same_row(run(value), run(iso_of(value)))
+
+
+@pytest.mark.parametrize("unit", DATETIME64_UNITS)
+@pytest.mark.parametrize("kind", ["EB_STC_tank", "EB_STC_preheat", "EB_PV_ESS"])
+def test_a_device_whose_own_start_time_is_a_datetime64_agrees_with_the_iso_model_clock(kind, unit):
+    """A device clock in any NumPy unit is the model's ISO clock: the run equals the one with the ISO string on both."""
+    value = np.datetime64("2026-06-21", unit)
+    iso = iso_of(value)
+    model = solar_model(kind, iso, value)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        frame = one_sunny_minute(model)
+    pd.testing.assert_frame_equal(frame, one_sunny_minute(solar_model(kind, iso, iso)), check_exact=True)
+    device = model.pv if kind == "EB_PV_ESS" else model.stc
+    assert device.start_time is value
+
+
+@pytest.mark.parametrize("unit", DATETIME64_UNITS)
+@pytest.mark.parametrize("kind", ["collector", "pv"])
+def test_a_placed_device_carries_the_checked_timestamp_of_the_model_clock(kind, unit):
+    """The copies a model checks and places hold a ``pandas.Timestamp``, never the ``datetime64`` TMHP would misread.
+
+    TMHP converts ``start_time`` with ``pandas.Timestamp`` at every plane
+    irradiance, so a ``datetime64`` with a multiplier left on a copy would
+    move the sun to 1973.
+    """
+    from enex_analysis.dynamic_context import adapt_subsystem
+    from enex_analysis.solar_site import SolarClock
+    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
+    value = np.datetime64("2026-06-21", unit)
+    expected = pd.Timestamp(iso_of(value))
+    clock = SolarClock.require(BASE["site"], value, "test")
+    if kind == "pv":
+        device = PhotovoltaicSystem(start_time=value)
+        placed = clock.place(device, "pv")
+    else:
+        device = SolarThermalCollector(start_time=value)
+        adapter = adapt_subsystem(device)
+        adapter.check_ratings()
+        assert type(adapter.checked.start_time) is pd.Timestamp and adapter.checked.start_time == expected
+        adapter.bind_clock(clock)
+        placed = adapter.placed
+    assert type(placed.start_time) is pd.Timestamp and placed.start_time == expected
+    assert device.start_time is value
+
+
+def test_a_picosecond_datetime64_at_midnight_is_accepted_and_one_picosecond_after_is_finer_than_the_clock():
+    """Picoseconds hold about ±106 days around 1970, so the cases sit on 1970-01-02."""
+    from enex_analysis.solar_site import local_midnight
+
+    midnight = np.datetime64("1970-01-02T00:00:00.000000000000")
+    assert np.datetime_data(midnight.dtype)[0] == "ps"
+    assert local_midnight(midnight, 9.0) == pd.Timestamp("1970-01-02")
+    with pytest.raises(ValueError, match=r"is finer than one nanosecond, the clock's resolution"):
+        local_midnight(midnight + np.timedelta64(1, "ps"), 9.0)
+
+
+@pytest.mark.parametrize(
+    ("value", "match"),
+    [
+        (
+            np.datetime64("NaT", "s"),
+            r"start_time must be a calendar time, got np\.datetime64\('NaT'\) \(NaT, not a time\)",
+        ),
+        (
+            np.datetime64(10**12, "Y"),
+            r"start_time = np\.datetime64\('1000000001970'\) lies outside the range numpy\.datetime64 can hold in seconds",
+        ),
+    ],
+    ids=["NaT", "far-future-year"],
+)
+def test_a_datetime64_that_is_no_time_or_beyond_the_seconds_range_is_a_named_value_error(value, match):
+    """``NaT`` and a year count whose seconds overflow int64 are rejected by name, by the helper and by a model."""
+    from enex_analysis.solar_site import local_midnight
+
+    with pytest.raises(ValueError, match=match):
+        local_midnight(value, 9.0)
+    with pytest.raises(ValueError, match=match):
+        solar_model("EB_STC_tank", value)
+
+
+ZONE_ADVICE = r"; write the time zone as an ISO 8601 offset such as '\+09:00', or as 'Z' or 'UTC'"
+
+
+@contextlib.contextmanager
+def host_time_zone(name: str):
+    """The process runs with ``TZ = name`` (``time.tzset``) and is restored afterwards."""
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = name
+    time.tzset()
+    try:
+        yield
+    finally:
+        if old is None:
+            del os.environ["TZ"]
+        else:
+            os.environ["TZ"] = old
+        time.tzset()
+
+
+def zone_errors(text: str, mode: Literal["always", "error"]) -> list[str]:
+    """The messages for ``text`` as a model clock, as a live collector clock and without a site; no warning escapes."""
+    from enex_analysis.solar_site import local_midnight
+
+    stc = SolarThermalCollector()
+    run = collector_runs(stc)["tank_circuit"]
+    stc.start_time = text
+    calls: list[Callable[[], object]] = [
+        partial(solar_model, "EB_STC_tank", text),
+        run,
+        partial(local_midnight, text, None),
+    ]
+    messages = []
+    for call in calls:
+        with warnings.catch_warnings(record=True) as records:
+            warnings.simplefilter(mode)
+            with pytest.raises(ValueError) as err:
+                call()
+        assert records == []
+        messages.append(str(err.value))
+    return messages
+
+
+@pytest.mark.parametrize("mode", ["always", "error"])
+@pytest.mark.parametrize("text", ["2026-06-21 00:00 KST", "2026-06-21 00:00 XYZ"])
+def test_a_zone_name_in_a_start_time_string_is_a_named_value_error_whatever_the_host_zone(text, mode):
+    """A zone name pandas drops (``XYZ``) or reads as the host zone (``KST`` on a KST host) is rejected by name.
+
+    Before, ``KST`` meant UTC+9 on a host set to Asia/Seoul and was silently
+    dropped elsewhere, so the same input placed the sun 9 h apart.  The
+    message is the same on both hosts except for the reason pandas gives.
+    """
+    by_host = {}
+    for zone in ["UTC", "Asia/Seoul"]:
+        with host_time_zone(zone):
+            assert time.tzname[0] == ("UTC" if zone == "UTC" else "KST")
+            messages = zone_errors(text, mode)
+        for message in messages:
+            assert re.search(re.escape(f"= {text!r} does not give its time zone as a fixed offset (pandas: "), message)
+            assert re.search(ZONE_ADVICE, message)
+        by_host[zone] = [re.sub(r"\(pandas: .*\);", "(pandas: …);", m) for m in messages]
+    assert by_host["UTC"] == by_host["Asia/Seoul"]
+
+
+#: Hosts whose zone shares a name with a UTC designator (UTC; GMT, which is GMT+1 in a London summer) and one that does not.
+HOST_ZONES = ["UTC", "Europe/London", "Asia/Seoul"]
+
+
+@pytest.mark.parametrize("host", HOST_ZONES)
+@pytest.mark.parametrize(
+    "start_time",
+    [
+        "2026-06-21 03:00Z",
+        "2026-06-21T03:00:00,0Z",
+        "2026-06-21 03:00 UTC",
+        "2026-06-21 03:00 GMT",
+        "2026-06-21T00:00:00-03:00",
+        "2026-06-21 12:00 AM -03:00",
+        datetime.datetime(2026, 6, 21, 3, tzinfo=ZoneInfo("UTC")),
+        datetime.datetime(2026, 6, 21, tzinfo=ZoneInfo("America/Sao_Paulo")),
+        pd.Timestamp("2026-06-21 12:00", tz="Asia/Seoul"),
+    ],
+    ids=["Z", "Z-comma", "UTC", "GMT", "offset", "AM-offset", "ZoneInfo-UTC", "ZoneInfo-Sao-Paulo", "Timestamp-Seoul"],
+)
+def test_a_start_time_with_a_fixed_offset_or_an_aware_zone_still_gives_the_naive_local_run(start_time, host):
+    """``Z``, ``UTC``, a numeric offset and an aware value at the instant of 00:00 UTC−3 run the naive frame.
+
+    On every host: dateutil gives the host's zone to a name the host's zone
+    has, so ``UTC`` and a ``Z`` it parses were the host's zone on a UTC host
+    and ``GMT`` was BST (GMT+1) in a London summer.
+    """
+    with host_time_zone(host), warnings.catch_warnings():
+        warnings.simplefilter("error")
+        aware = one_sunny_minute(solar_model("EB_STC_tank", start_time))
+    pd.testing.assert_frame_equal(
+        aware, one_sunny_minute(solar_model("EB_STC_tank", "2026-06-21 00:00")), check_exact=True
+    )
+
+
+def test_one_nanosecond_after_midnight_is_shown_to_the_nanosecond():
+    """The midnight message prints the fraction of the second: ``00:00:00.000000001`` at UTC+9 and at UTC−3."""
+    from enex_analysis.solar_site import local_midnight
+
+    with pytest.raises(ValueError, match=r"which is 00:00:00\.000000001 local standard time"):
+        local_midnight("2026-06-20T15:00:00.000000001Z", 9.0)
+    with pytest.raises(ValueError, match=r"which is 00:00:00\.000000001 local standard time"):
+        solar_model("EB_STC_tank", "2026-06-21T03:00:00.000000001Z")
+
+
+@pytest.mark.parametrize("separator", [".", ","])
+def test_a_start_time_string_is_read_to_the_nanosecond_and_finer_digits_must_be_zero(separator):
+    """A nonzero digit past the ninth fraction digit is rejected; trailing zeros are the same midnight."""
+    from enex_analysis.solar_site import local_midnight
+
+    finer = f"2026-06-21T00:00:00{separator}000000000001"
+    with pytest.raises(ValueError, match=re.escape(f"start_time = {finer!r} gives seconds finer than one nanosecond")):
+        local_midnight(finer, 9.0)
+    assert local_midnight(f"2026-06-21T00:00:00{separator}000000000000", 9.0) == pd.Timestamp("2026-06-21")
+    for host in HOST_ZONES:
+        with host_time_zone(host):
+            assert local_midnight(f"2026-06-20T15:00:00{separator}000000000000Z", 9.0) == pd.Timestamp("2026-06-21")
+
+
+@pytest.mark.parametrize("host", HOST_ZONES)
+@pytest.mark.parametrize("text", ["2026-06-21 03:00 UTC+03:00", "2026-06-21 00:00 GMT-3", "2026-06-21 00:00 KST+9"])
+def test_a_zone_name_followed_by_an_offset_is_a_named_value_error(text, host):
+    """pandas reads the offset after a name with the POSIX sign (``UTC+03:00`` is UTC−3), so the form is rejected."""
+    from enex_analysis.solar_site import local_midnight
+
+    assert pd.Timestamp("2026-06-21 03:00 UTC+03:00").utcoffset() == datetime.timedelta(hours=-3)
+    with host_time_zone(host):
+        with pytest.raises(
+            ValueError, match=re.escape(f"start_time = {text!r} gives its time zone as a name with an offset")
+        ):
+            local_midnight(text, -3.0)
+        with pytest.raises(
+            ValueError, match=re.escape(f"start_time = {text!r} gives its time zone as a name with an offset")
+        ):
+            solar_model("EB_STC_tank", text)
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        ("20260621T000000.0000000001", r"gives seconds finer than one nanosecond"),
+        (
+            "2026-06-21 00:00:00,000000001Z",
+            r"gives the seconds fraction '000000001', which pandas does not hold exactly",
+        ),
+        (
+            "2026-06-21T00:00:00,000000001",
+            r"gives the seconds fraction '000000001', which pandas does not hold exactly",
+        ),
+        ("2026-06-21 00:00:00,5Z", r"gives the seconds fraction '5', which pandas does not hold exactly"),
+        ("20260621T000000.000000001", r"which is 00:00:00\.000000001 local standard time"),
+        ("2026-06-21 00:00:00,000001Z", r"which is 00:00:00\.000001 local standard time"),
+        ("21 Jun 2026 000000.000000001", r"gives the seconds fraction '000000001', which pandas does not hold exactly"),
+        ("21 Jun 2026 000000.0000000001", r"gives seconds finer than one nanosecond"),
+    ],
+    ids=[
+        "basic-10-digits",
+        "comma-ns-Z",
+        "comma-ns",
+        "comma-half-Z",
+        "basic-1ns",
+        "comma-1us-Z",
+        "month-name-basic-1ns",
+        "month-name-basic-10-digits",
+    ],
+)
+def test_a_basic_format_or_comma_fraction_is_held_exactly_or_rejected(text, match):
+    """The fraction check covers ``Thhmmss`` and the strings pandas reads with dateutil, on every host.
+
+    dateutil keeps microseconds at most, and pandas 2.2 builds some of its
+    results in whole seconds while displaying the fraction, so these strings
+    passed as midnight: ``,5Z`` was half a second after it.
+    """
+    from enex_analysis.solar_site import local_midnight
+
+    for host in HOST_ZONES:
+        with host_time_zone(host), pytest.raises(ValueError, match=match):
+            local_midnight(text, 0.0)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "20260621T000000.000000000",
+        "2026-06-21 00:00:00,000Z",
+        "21.06.2026",
+        "2026.06.21",
+        " 2026.06.21",
+        "21 Jun 2026 00:00 +0000",
+        "00:00 Jun-21-2026",
+        "21 Jun 2026 000000.000000000",
+        "21.06.2026 00:00:00.000000000",
+    ],
+)
+def test_a_zero_fraction_or_a_dotted_date_is_still_midnight(text):
+    """Zeros after a basic-format or comma time and the dots of a date are no seconds fraction to reject.
+
+    Nor is a month name before a hyphen a zone name with an offset, or a
+    zero offset (which dateutil names ``UTC``, the host's zone on a UTC
+    host) a zone the host decides.
+    """
+    from enex_analysis.solar_site import local_midnight
+
+    for host in HOST_ZONES:
+        with host_time_zone(host), warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert local_midnight(text, 0.0) == pd.Timestamp("2026-06-21")
+
+
+def test_a_timestamp_that_displays_a_fraction_it_does_not_hold_is_a_named_value_error():
+    """A Timestamp half a second after midnight on display is never accepted as midnight, by the helper or a model."""
+    from enex_analysis.solar_site import local_midnight
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        shown = pd.Timestamp("2026-06-21 03:00:00,5Z")
+    assert shown.microsecond == 500000
+    match = r"displays a seconds fraction its '\w+' resolution does not hold|must be local standard midnight"
+    with pytest.raises(ValueError, match=match):
+        local_midnight(shown, -3.0)
+    with pytest.raises(ValueError, match=match):
+        solar_model("EB_STC_tank", shown)
+
+
+@pytest.mark.parametrize(
+    ("text", "offset"),
+    [("2026-06-21 12:00 AM +09:00", 9.0), ("2026-06-21 12:00 am -03:00", -3.0), ("2026-06-21 12:00 AM +00:00", 0.0)],
+)
+def test_a_meridiem_before_an_offset_is_no_zone_name(text, offset):
+    """``AM`` before ``+09:00`` is the 12-hour clock, which pandas reads with that offset: midnight at the site."""
+    from enex_analysis.solar_site import local_midnight
+
+    for host in HOST_ZONES:
+        with host_time_zone(host), warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert local_midnight(text, offset) == pd.Timestamp("2026-06-21")
+    for named in ["2026-06-21 12:00 AM UTC+03:00", "00:00 UTC+03:00 2026-06-21"]:
+        with pytest.raises(ValueError, match="gives its time zone as a name with an offset"):
+            local_midnight(named, -3.0)
+
+
+@pytest.mark.parametrize(
+    "value", ["", "NaT", "nat", "  ", pd.NaT, None], ids=["empty", "NaT", "nat", "blank", "pd.NaT", "None"]
+)
+def test_a_start_time_pandas_reads_as_not_a_time_is_a_named_value_error(value):
+    """An empty or ``NaT`` string, ``pandas.NaT`` and ``None`` are no calendar time, for the helper and a model."""
+    from enex_analysis.solar_site import calendar_time, local_midnight
+
+    match = re.escape(f"start_time must be a calendar time pandas.Timestamp can read, got {value!r}")
+    with pytest.raises(ValueError, match=match):
+        calendar_time(value)
+    with pytest.raises(ValueError, match=match):
+        local_midnight(value, 9.0)
+    if value is not None:  # a model without start_time reports it missing instead
+        with pytest.raises(ValueError, match=match):
+            solar_model("EB_STC_tank", value)
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        ("00:00", "gives no year"),
+        ("00:00Z", "gives no year"),
+        ("12:00 AM", "gives no year"),
+        ("00:00 June", "gives no year"),
+        ("21 Jun", "gives no year"),
+        ("00:00 29", "gives no year"),
+        ("00:00 30", "gives no year"),
+        ("00:00 31", "gives no year"),
+        ("00:00 2026", "gives no month or day"),
+        ("June 2026", "gives no month or day"),
+        ("00:00 June 2026", "gives no month or day"),
+        ("2026 00:00", "gives no month or day"),
+        ("Feb2028", "gives no month or day"),
+        ("2026/06", "gives no month or day"),
+        ("2026 06", "gives no month or day"),
+        ("2026-6", "gives no month or day"),
+        (" 2026", "gives no month or day"),
+        ("2026-06 ", "gives no month or day"),
+        ("06/21/26", "gives a two-digit year"),
+    ],
+)
+def test_a_start_time_string_without_its_whole_date_is_a_named_value_error(text, match):
+    """pandas fills a missing year, month or day in from today's date (or as year 1), on every host.
+
+    ``'00:00'`` was midnight of the day the code ran, in the host's zone;
+    dateutil takes the century of a two-digit year from today's date.  A
+    bare day of the month past the 28th (``'00:00 31'``) was the 31st of
+    the current month, as the check could not read it under a February
+    default and let it through.  A date without its day was let through
+    whenever pandas returned the first, which ``'00:00 June 2026'`` does on
+    the first of a month only; only ``YYYY`` and ``YYYY-MM`` may leave a
+    part out (``'2026/06'`` and ``'2026-6'`` are June to pandas, but no
+    ISO 8601 date).
+    """
+    from enex_analysis.solar_site import local_midnight
+
+    for host in HOST_ZONES:
+        with host_time_zone(host), pytest.raises(ValueError, match=re.escape(f"start_time = {text!r} {match}")):
+            local_midnight(text, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("text", "filled_in"),
+    [("00:00 June 2026", "2026-06-01"), ("00:00 2026", "2026-01-01"), ("00:00 Feb 2028", "2028-02-01")],
+)
+def test_a_date_pandas_completes_on_the_first_of_a_month_is_still_missing_its_day(text, filled_in):
+    """The check reads the text, not the date pandas returns from today's.
+
+    ``filled_in`` is what pandas returns for ``text`` when it runs on the
+    first of a month (of January for the year alone): the day it fills in
+    happens to be the first, as an ISO 8601 date left at its month would be,
+    but the next day it is the second.
+    """
+    from enex_analysis.solar_site import _missing_date
+
+    assert _missing_date(text, pd.Timestamp(filled_in)) == "no month or day"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("2026", "2026-01-01"), ("2026-06", "2026-06-01")],
+)
+def test_a_year_with_its_month_or_day_left_out_is_the_first_as_iso_8601_has_it(text, expected):
+    """An ISO 8601 date left at its year or month is read as the first, which does not depend on today."""
+    from enex_analysis.solar_site import local_midnight
+
+    for host in HOST_ZONES:
+        with host_time_zone(host), warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert local_midnight(text, 0.0) == pd.Timestamp(expected)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("29 Feb 2028 00:00", "2028-02-29"), ("00:00 31 Dec 2026", "2026-12-31"), ("2026-03-31", "2026-03-31")],
+)
+def test_a_whole_date_on_a_late_day_of_the_month_is_that_day(text, expected):
+    """A whole date on 29 February or the 31st is read as written, on every host."""
+    from enex_analysis.solar_site import local_midnight
+
+    for host in HOST_ZONES:
+        with host_time_zone(host), warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert local_midnight(text, 0.0) == pd.Timestamp(expected)
+
+
+@pytest.mark.parametrize(
+    "text", ["00:00 KST 20260621 -00:00", "00:00KST20260621-00:00", "15:00BST12:00 AM21.06.2026+00:00"]
+)
+def test_a_zone_name_beside_an_offset_is_a_named_value_error_on_every_host(text):
+    """pandas drops a zone name it finds beside an offset without a warning, unless the host's zone has the name.
+
+    Each of these was midnight at UTC on every host but the one whose zone
+    has the name (KST on Asia/Seoul, BST on Europe/London).
+    """
+    from enex_analysis.solar_site import local_midnight
+
+    for host in ["UTC", "Europe/London", "Asia/Seoul", "America/New_York"]:
+        with host_time_zone(host), pytest.raises(ValueError, match="does not give its time zone as a fixed offset"):
+            local_midnight(text, 0.0)
+
+
+def test_a_utc_designator_anywhere_in_the_string_is_utc_on_every_host():
+    """``UTC`` before the date is UTC on a host set to UTC as on any other."""
+    from enex_analysis.solar_site import local_midnight
+
+    for host in HOST_ZONES:
+        with host_time_zone(host), warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert local_midnight("15:00 UTC 2026-06-20", 9.0) == pd.Timestamp("2026-06-21")

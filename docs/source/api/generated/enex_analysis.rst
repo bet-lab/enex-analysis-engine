@@ -102,6 +102,14 @@ enex\_analysis.solar\_assisted\_gas\_boiler module
    :show-inheritance:
    :undoc-members:
 
+enex\_analysis.solar\_site module
+---------------------------------
+
+.. automodule:: enex_analysis.solar_site
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 enex\_analysis.tank\_stratification\_model module
 -------------------------------------------------
 

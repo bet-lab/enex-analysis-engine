@@ -1,16 +1,21 @@
 """Electric boiler with a solar thermal collector on a tank loop (``tank_circuit``).
 
 The collector pump draws tank water, heats it in the TMHP
-``SolarThermalCollector`` and returns it to the tank.  The coupling is the
-shared :class:`enex_analysis.dynamic_context.SolarCollectorTankLoop` adapter,
-so the collector heat enters the tank balance at the solved tank temperature
+``SolarThermalCollector`` (ISO 9806 efficiency, irradiance on the collector
+plane from the sun position) and returns it to the tank.  The coupling is the
+shared :class:`enex_analysis.dynamic_context.SolarCollectorTankLoop` adapter:
+the collector heat enters the tank balance at the solved tank temperature,
+TMHP's collector-loop controller and protections decide when the pump runs,
 and the pump electricity enters ``E_tot``/``X_tot`` once.
 """
 
 from __future__ import annotations
 
-from .dynamic_context import STC_T_W_MAX_C, SolarCollectorTankLoop, is_solar_collector
+from typing import Any
+
+from .dynamic_context import SolarCollectorTankLoop, is_solar_collector
 from .electric_boiler import ElectricBoiler
+from .solar_site import Site
 
 
 class EB_STC_tank(ElectricBoiler):
@@ -19,38 +24,44 @@ class EB_STC_tank(ElectricBoiler):
     Parameters
     ----------
     stc : SolarThermalCollector
-        TMHP collector; its ``preheat_start_hour``/``preheat_end_hour`` window,
-        loop flow ``dV_stc_w`` and pump power ``E_stc_pump`` are used.
+        TMHP collector: area and orientation, ISO 9806 coefficients, loop
+        flow (``dV_stc_w``, ``None`` for the ISO test flow), pump power,
+        controller (``dT_stc_on``/``dT_stc_off``) and protections
+        (``T_stc_tank_max``, ``T_stc_boil``, ``T_stc_freeze``,
+        ``T_stc_lockout``); see
+        :class:`~enex_analysis.dynamic_context.SolarCollectorTankLoop`.
+    site : Site
+        Location and time zone (:class:`enex_analysis.solar_site.Site`).
+    start_time : str, datetime, pandas.Timestamp or numpy.datetime64
+        Local standard time of simulation second 0, read as
+        :mod:`enex_analysis.solar_site` states; it must be local standard
+        midnight.
     **kwargs
         :class:`ElectricBoiler` parameters (``subsystems`` may add more devices).
-    T_stc_w_max_C : float
-        Maximum collector water temperature [°C]; an outlet above it stops
-        the run with ``RuntimeError``.
 
-    ``stc`` and ``T_stc_w_max_C`` stay public attributes: the collector, its
-    window and its ratings are read and checked at the start of every run,
-    so a reassigned collector or a changed rating applies from the next run.
+    ``site`` and ``start_time`` are required: the collector's plane
+    irradiance follows the sun at ``start_time + t``.  ``stc``, ``site`` and
+    ``start_time`` stay public attributes: the collector, its values and the
+    clock are read and checked at the start of every run, so a reassigned
+    collector or a changed value applies from the next run.
 
     Raises
     ------
     TypeError
-        If ``stc`` is not a solar collector.
+        If ``stc`` is not a TMHP ``SolarThermalCollector``.
+    MissingSolarClockError
+        If ``site`` or ``start_time`` is ``None``.
     ValueError
-        If ``subsystems`` already contains ``"stc"``, or for any
-        :class:`ElectricBoiler` error.
+        If ``subsystems`` already contains ``"stc"``, for an invalid collector
+        value or start time, or for any :class:`ElectricBoiler` error.
     """
 
-    def __init__(self, *, stc, T_stc_w_max_C: float = STC_T_W_MAX_C, **kwargs) -> None:
+    def __init__(self, *, stc: Any, site: Site | None, start_time: Any, **kwargs: Any) -> None:
         """Register the collector loop and build the electric boiler."""
         if not is_solar_collector(stc):
             raise TypeError(f"stc must be a SolarThermalCollector instance, got {type(stc)!r}")
         self.stc = stc
-        self.T_stc_w_max_C: float = T_stc_w_max_C
-        super().__init__(**kwargs)
-
-    def _number_fields(self) -> dict[str, str]:
-        """Electric-boiler numbers plus the collector temperature limit ``T_stc_w_max_C``."""
-        return {**super()._number_fields(), "T_stc_w_max_C": "T_stc_w_max_C"}
+        super().__init__(site=site, start_time=start_time, **kwargs)
 
     def _configured_subsystems(self) -> dict:
         """``subsystems`` plus the collector ``stc`` as subsystem ``"stc"`` (read at every run).
@@ -58,13 +69,12 @@ class EB_STC_tank(ElectricBoiler):
         Raises
         ------
         TypeError
-            If ``stc`` is no longer a solar collector.
+            If ``stc`` is no longer a TMHP ``SolarThermalCollector``.
         ValueError
-            If ``subsystems`` contains ``"stc"``, or for invalid collector
-            ratings (``dV_stc_w``, ``E_stc_pump``) or ``T_stc_w_max_C``.
+            If ``subsystems`` contains ``"stc"``, or for invalid collector values.
         """
         subsystems = super()._configured_subsystems()
         if "stc" in subsystems:
             raise ValueError('subsystems must not contain "stc"; pass the collector as stc=')
-        subsystems["stc"] = SolarCollectorTankLoop(self.stc, T_max_C=self.T_stc_w_max_C)
+        subsystems["stc"] = SolarCollectorTankLoop(self.stc)
         return subsystems

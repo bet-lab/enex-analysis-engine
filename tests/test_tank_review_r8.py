@@ -378,53 +378,65 @@ def test_the_public_makeup_check_compares_floats(make):
 
 
 @pytest.mark.parametrize("value", [True, "90", None, math.nan], ids=repr)
-def test_a_live_collector_limit_is_checked_at_every_validation(value):
-    """P2: an adapter's T_max_C changed after construction accepted True and leaked TypeError for '90'."""
-    loop = dc.SolarCollectorTankLoop(SolarThermalCollector(preheat_start_hour=0.0))
+def test_a_live_collector_protection_is_checked_at_every_validation(value):
+    """A collector protection changed after construction is checked again, by name, at the next validation."""
+    loop = dc.SolarCollectorTankLoop(SolarThermalCollector())
     m = _boiler(subsystems={"stc": loop})
-    loop.T_max_C = value
-    with pytest.raises(ValueError, match=r"T_stc_w_max_C must be"):
+    loop.collector.T_stc_boil = value
+    with pytest.raises(ValueError, match=r"T_stc_boil must be"):
         m.validate_configuration()
 
 
 @pytest.mark.parametrize("dtype", NUMPY_FLOATS, ids=lambda t: t.__name__)
-def test_a_live_numpy_collector_limit_is_stored_as_its_float(dtype):
-    loop = dc.SolarCollectorTankLoop(SolarThermalCollector(preheat_start_hour=0.0))
+def test_a_live_numpy_collector_protection_is_used_as_its_float(dtype):
+    """A NumPy value set after construction is run as its float, on the placed copy; the collector keeps it."""
+    loop = dc.SolarCollectorTankLoop(SolarThermalCollector())
     m = _boiler(subsystems={"stc": loop})
-    loop.T_max_C = dtype(90.0)
+    loop.collector.T_stc_boil = dtype(90.0)
     one_step(m, T_init=45.0)
-    assert type(loop.T_max_C) is float and loop.T_max_C == 90.0
+    assert type(loop.placed.T_stc_boil) is float and loop.placed.T_stc_boil == 90.0
+    assert type(loop.collector.T_stc_boil) is dtype
 
 
 # ------------------------------------------- C3 gating coefficients and thresholds
 
-COEFFICIENTS = ["A_stc_pipe", "alpha_stc", "h_o_stc", "h_r_stc", "k_ins_stc", "x_air_stc", "x_ins_stc"]
+COEFFICIENTS = ["A_stc", "eta0_stc", "a1_stc", "a2_stc", "b0_stc"]
 
 
-@pytest.mark.parametrize("value", [math.nan, math.inf, 0.0, -1.0], ids=repr)
+@pytest.mark.parametrize("value", [math.nan, math.inf, -1.0], ids=repr)
 @pytest.mark.parametrize("coefficient", COEFFICIENTS)
 @pytest.mark.parametrize("when", ["construction", "run"])
 def test_collector_coefficients_are_finite_and_in_range(coefficient, value, when):
-    """P1: at 800 W/m² alpha_stc or A_stc_pipe NaN gave a converged row with 0 W heat and 0 W pump (NaN read
-    as no sun) instead of 1,356.836 W and 50 W; h_o_stc = 0 leaked ZeroDivisionError."""
+    """P1: a NaN collector coefficient gave a converged row with 0 W heat and 0 W pump (NaN read as no sun).
+    TMHP checks the values when the collector is built; the model checks them again when they are changed."""
     collector = SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=1e-4)
     if when == "construction":
         setattr(collector, coefficient, value)
-        with pytest.raises(ValueError, match=rf"collector {coefficient} must be"):
+        with pytest.raises(ValueError, match=rf"{coefficient} must be"):
             EB_STC_tank(stc=collector, **BASE)
         return
     m = EB_STC_tank(stc=collector, **BASE)
     one_step(m, T_init=45.0)
     pieces = m.pieces
     setattr(collector, coefficient, value)
-    with pytest.raises(ValueError, match=rf"collector {coefficient} must be"):
+    with pytest.raises(ValueError, match=rf"{coefficient} must be"):
         one_step(m, T_init=45.0)
     assert m.pieces is pieces
 
 
-def test_an_absorptance_above_one_is_rejected():
-    collector = SolarThermalCollector(alpha_stc=1.5)
-    with pytest.raises(ValueError, match=r"collector alpha_stc must be"):
+def test_a_zero_loss_efficiency_above_one_is_rejected():
+    collector = SolarThermalCollector()
+    collector.eta0_stc = 1.5
+    with pytest.raises(ValueError, match=r"eta0_stc must be"):
+        EB_STC_tank(stc=collector, **BASE)
+
+
+@pytest.mark.parametrize("name, value", [("A_stc_pipe", 2.0), ("alpha_stc", 0.9), ("h_o_stc", 15.0)])
+def test_a_former_lumped_parameter_on_the_collector_is_rejected(name, value):
+    """The lumped collector parameters are gone: one set on the collector is named, not ignored."""
+    collector = SolarThermalCollector()
+    setattr(collector, name, value)
+    with pytest.raises(ValueError, match=rf"collector {name} is a parameter of the former lumped collector model"):
         EB_STC_tank(stc=collector, **BASE)
 
 
@@ -592,46 +604,38 @@ def test_a_small_jump_within_the_tolerance_is_accepted():
 
 
 class _PlainCollector:
-    """A duck-typed collector whose ratings are plain-number class defaults (``vars`` starts empty)."""
+    """A duck-typed collector: it has the fields but is no TMHP collector."""
 
     dV_stc_w = 1e-4
     E_stc_pump = 50.0
     preheat_start_hour = 0.0
     preheat_end_hour = 24.0
     calc_performance = SolarThermalCollector.calc_performance
-    calc_overall_heat_transfer_coeff = SolarThermalCollector.calc_overall_heat_transfer_coeff
-    _calc_solar_absorption = SolarThermalCollector._calc_solar_absorption
-    _calc_outlet_temperature = SolarThermalCollector._calc_outlet_temperature
-    A_stc_pipe, alpha_stc, h_o_stc, h_r_stc = 2.0, 0.95, 15.0, 2.0
-    k_ins_stc, x_air_stc, x_ins_stc = 0.03, 0.01, 0.05
-
-    def is_preheat_on(self, hour: float) -> bool:
-        return True
 
 
-def test_a_plain_class_default_is_not_shadowed_on_a_user_device():
-    """P2: a later invalid lamp left the collector with both fields in its instance dictionary, so a later
-    change of the class pump from 50 to 100 W no longer reached it."""
-    collector = _PlainCollector()
-    lamp = UVLamp(lamp_watts=-1.0, period_sec=HOUR, exposure_sec=600.0)
-    with pytest.raises(ValueError, match=r"lamp_watts"):
-        EB_STC_tank(stc=collector, subsystems={"uv": lamp}, **BASE)
-    EB_STC_tank(stc=collector, **BASE).validate_configuration()
-    assert vars(collector) == {}
+def test_a_duck_typed_collector_is_rejected():
+    """The collector must be TMHP's SolarThermalCollector (or a subclass): its sky model and controller fields
+    are read from it."""
+    with pytest.raises(TypeError, match=r"SolarThermalCollector"):
+        EB_STC_tank(stc=_PlainCollector(), **BASE)
 
 
-def test_a_numpy_device_number_is_written_back_as_its_float():
+def test_a_numpy_collector_number_is_converted_on_the_checked_copy_only():
+    """The adapter computes with the float of a NumPy number (an ``int`` is kept); the collector is unchanged."""
     collector = SolarThermalCollector(dV_stc_w=np.float32(1e-4), E_stc_pump=50)
-    EB_STC_tank(stc=collector, **BASE)
-    assert type(collector.dV_stc_w) is float and collector.dV_stc_w == float(np.float32(1e-4))
-    assert type(collector.E_stc_pump) is int
+    one_step(EB_STC_tank(stc=collector, **BASE), T_init=45.0)
+    checked = dc.SolarCollectorTankLoop(collector).checked
+    assert type(checked.dV_stc_w) is float and checked.dV_stc_w == float(np.float32(1e-4))
+    assert type(checked.E_stc_pump) is int
+    assert type(collector.dV_stc_w) is np.float32 and type(collector.E_stc_pump) is int
 
 
 def test_a_rejected_configuration_keeps_every_value():
     """A rejected configuration may leave a number it had accepted converted to the Python float of the
     same value; no value changes."""
     collector = SolarThermalCollector(dV_stc_w=np.float32(1e-4), E_stc_pump=np.float32(50.0))
-    lamp = UVLamp(lamp_watts=np.float32(-100.0), period_sec=HOUR, exposure_sec=600.0, num_switching=1)
+    lamp = UVLamp(lamp_watts=np.float32(100.0), period_sec=HOUR, exposure_sec=600.0, num_switching=1)
+    lamp.lamp_watts = np.float32(-100.0)
     with pytest.raises(ValueError, match=r"lamp_watts"):
         EB_STC_tank(stc=collector, subsystems={"uv": lamp}, **BASE)
     assert collector.dV_stc_w == float(np.float32(1e-4)) and collector.E_stc_pump == 50.0

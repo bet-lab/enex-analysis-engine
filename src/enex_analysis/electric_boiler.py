@@ -13,6 +13,7 @@ makeup modes and exergy conventions.
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -25,6 +26,7 @@ from .dynamic_context import (
     celsius_K,
     real_number,
 )
+from .solar_site import Site
 from .tmhp import calc_util as cu
 
 
@@ -88,6 +90,15 @@ class ElectricBoiler(StorageTankModel):
         columns the model reports itself are reserved.  Kept as the public
         attribute ``subsystems``; the devices and their current ratings are
         read and checked at the start of every run.
+    site : Site, optional
+        Location and time zone (:class:`enex_analysis.solar_site.Site`);
+        required when a device needs the sun (a solar collector among
+        ``subsystems``, or the PV array of :class:`~enex_analysis.eb_pv_ess.EB_PV_ESS`).
+    start_time : str, datetime, pandas.Timestamp or numpy.datetime64, optional
+        Local standard time of simulation second 0, read as
+        :mod:`enex_analysis.solar_site` states; required with ``site``, and it
+        must be local standard midnight.  Both are public attributes read at
+        every run.
 
     Attributes
     ----------
@@ -104,6 +115,8 @@ class ElectricBoiler(StorageTankModel):
         the valve can mix, two subsystems of the same kind or a reserved
         subsystem name.  The same checks run again at every
         ``analyze_dynamic`` and ``analyze_steady`` call.
+    MissingSolarClockError
+        If a device needs the sun and ``site`` or ``start_time`` is missing.
     """
 
     _progress_desc = "ElectricBoiler Simulating"
@@ -134,8 +147,12 @@ class ElectricBoiler(StorageTankModel):
         prevent_simultaneous_flow: bool = False,
         tank_level_min: float = 0.05,
         subsystems: dict | None = None,
+        site: Site | None = None,
+        start_time: Any = None,
     ) -> None:
         """Store and validate the configuration (see class docstring)."""
+        self.site = site
+        self.start_time = start_time
         self.heater_capacity: float = heater_capacity
         self.V_tank_full: float = V_tank_full
         self.T_sup_w: float = T_sup_w_C

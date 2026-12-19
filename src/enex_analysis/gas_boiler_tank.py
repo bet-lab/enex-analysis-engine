@@ -25,13 +25,13 @@ Exergy topology
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from .dynamic_context import (
     STC_MODES,
-    STC_T_W_MAX_C,
     StepContext,
     StorageTankModel,
     _RunColumns,
@@ -42,6 +42,7 @@ from .dynamic_context import (
     make_solar_subsystem,
     real_number,
 )
+from .solar_site import Site
 from .tmhp import calc_util as cu
 from .tmhp.constants import ex_eff_NG
 from .tmhp.heat_transfer import calc_simple_tank_UA
@@ -83,20 +84,39 @@ class GasBoilerTank(StorageTankModel):
     stc : SolarThermalCollector, optional
         TMHP collector, placed according to ``stc_mode``.
     uv : UVLamp, optional
-        TMHP UV lamp dissipating its electricity in the tank.
+        TMHP UV lamp; its ``heat_to_water_fraction`` of the electricity heats the tank water.
     stc_mode : str
-        ``"tank_circuit"`` (default) or ``"mains_preheat"``.
+        ``"tank_circuit"`` (default; a pumped loop on the tank) or
+        ``"mains_preheat"`` (the collector in the mains makeup line, driven
+        by the mains pressure at the makeup flow, without a pump; see
+        :class:`enex_analysis.dynamic_context.SolarCollectorMainsPreheat`).
     stc_schedule : list of (start_h, end_h), optional
-        Pump windows overriding the collector's own preheat window.
-    T_stc_w_max_C : float
-        Maximum collector water temperature [°C]; a collector outlet above it
-        stops the run with ``RuntimeError`` (default
-        :data:`~enex_analysis.dynamic_context.STC_T_W_MAX_C`).
+        Hour windows in which the collector may run (a window whose start is
+        after its end runs over midnight).  Default ``None``: a tank-circuit
+        collector is governed by its controller alone, a mains-preheat
+        collector by its own ``preheat_start_hour`` / ``preheat_end_hour``
+        window, read as TMHP's ``is_preheat_on`` (``start <= hour < end``,
+        not over midnight; at the resolution of every enex window: each edge is rounded
+        separately to the nearest microsecond, a breakpoint splits a step
+        only when it lies more than 1 µs (``BREAKPOINT_TOL_S``, a float
+        comparison) after the step start, before the step end and after the
+        previous kept breakpoint, and each piece takes the window's value
+        at its midpoint, compared in seconds with the hours as Python floats;
+        ``is_preheat_on`` compares the midpoint hour with the hours as stored,
+        so the two can differ near an edge or with NumPy hours of lower
+        precision).
+    site : Site, optional
+        Location and time zone (:class:`enex_analysis.solar_site.Site`);
+        required with a collector.
+    start_time : str, datetime, pandas.Timestamp or numpy.datetime64, optional
+        Local standard time of simulation second 0, read as
+        :mod:`enex_analysis.solar_site` states; required with a collector, and
+        it must be local standard midnight.
 
-    ``stc``, ``uv``, ``stc_mode``, ``stc_schedule`` and ``T_stc_w_max_C`` stay
-    public attributes; the devices, their placement, windows and ratings are
-    read and checked at the start of every run, so a change applies from the
-    next run.
+    ``stc``, ``uv``, ``stc_mode``, ``stc_schedule``, ``site`` and
+    ``start_time`` stay public attributes; the devices, their placement,
+    windows, ratings and protections are read and checked at the start of
+    every run, so a change applies from the next run.
 
     Attributes
     ----------
@@ -112,6 +132,8 @@ class GasBoilerTank(StorageTankModel):
         thermostat bounds) that is not finite and above 0 K, or an explicit
         makeup ``T_tank_w_in_K`` colder than the mains while the valve can mix
         (checked again at every run and snapshot).
+    MissingSolarClockError
+        If a collector is configured and ``site`` or ``start_time`` is missing.
     """
 
     _progress_desc = "GasBoilerTank Simulating"
@@ -171,7 +193,8 @@ class GasBoilerTank(StorageTankModel):
         # 7. Tank details ----------------------------------
         tank_level_min: float = 0.05,
         C_tank_wall: float = 0.0,
-        T_stc_w_max_C: float = STC_T_W_MAX_C,
+        site: Site | None = None,
+        start_time: Any = None,
     ):
         """Store and validate the configuration (see class docstring)."""
         self.eta_comb: float = eta_comb
@@ -212,7 +235,8 @@ class GasBoilerTank(StorageTankModel):
         self.uv = uv
         self.stc_mode: str = stc_mode
         self.stc_schedule: list[tuple[float, float]] | None = stc_schedule
-        self.T_stc_w_max_C: float = T_stc_w_max_C
+        self.site = site
+        self.start_time = start_time
 
         self.validate_configuration()
 
@@ -231,7 +255,7 @@ class GasBoilerTank(StorageTankModel):
         subsystems: dict = {}
         if self.stc is not None:
             if is_solar_collector(self.stc):
-                subsystems["stc"] = make_solar_subsystem(self.stc, self.stc_mode, self.stc_schedule, self.T_stc_w_max_C)
+                subsystems["stc"] = make_solar_subsystem(self.stc, self.stc_mode, self.stc_schedule)
             else:
                 subsystems["stc"] = self.stc
         if self.uv is not None:
@@ -281,10 +305,10 @@ class GasBoilerTank(StorageTankModel):
         self.T_mix_w_out = cu.K2C(real_number("T_mix_w_out_K", value))
 
     def _number_fields(self) -> dict[str, str]:
-        """Tank numbers plus burner, exhaust, mains, service target, thermostat bounds and collector limit."""
+        """Tank numbers plus burner, exhaust, mains, service target and thermostat bounds."""
         names = (
             *("eta_comb", "burner_capacity", "T_exh", "T_sup_w", "T_mix_w_out"),
-            *("T_tank_w_lower_bound", "T_tank_w_upper_bound", "T_stc_w_max_C"),
+            *("T_tank_w_lower_bound", "T_tank_w_upper_bound"),
         )
         return {**super()._number_fields(), **{name: name for name in names}}
 
