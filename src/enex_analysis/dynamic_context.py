@@ -2976,7 +2976,11 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     value and the flow of each must be finite, and something must flow (a
     step that takes its last piece is not judged).  The NaN of a piece
     that does not flow does not enter the average and so does not excuse
-    an overflow; an infinite flow is a piece that is not finite.
+    an overflow; an infinite flow is a piece that is not finite.  In any
+    ``("flow", flow_col)`` column, whatever its unit, finite flowing pieces
+    whose weights ``flow_col · dt`` sum beyond the float range raise
+    ``ValueError`` naming the column, the rule and the step (the quotient
+    would be a wrong finite value, 0 for a finite numerator).
     """
     step = pieces["step [-]"].to_numpy()
     n = len(step)
@@ -3055,6 +3059,13 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
                 vals, how = np.divide(num, den, out=xf[last], where=den > 0), "flow-weighted average"
                 # only the pieces that flow enter the average; a step without flow keeps its last piece
                 finite = np.logical_and.reduceat(~flows | (np.isfinite(xf) & np.isfinite(q)), first) & (den > 0)
+                spread = np.flatnonzero(finite & ~np.isfinite(den))
+                if len(spread):  # a finite numerator over an infinite total weight would give 0
+                    i = spread[0]
+                    raise ValueError(
+                        f"column {col!r} cannot be aggregated by its rule {rule!r} in step {step[starts[rows[i]]]}: "
+                        f"the weights {rule[1]!r} · dt of its finite pieces sum beyond the float range"
+                    )
             elif rule == "mean":
                 vals, how = xf[first], "time average"
                 differ = np.maximum.reduceat(xf, first) != np.minimum.reduceat(xf, first)
@@ -3414,6 +3425,10 @@ class StorageTankModel:
             or (``reported`` given) sets the rule of an exergy column the host
             copies from its electricity (:func:`_copied_exergy`; the copy
             follows the electricity column in every row).
+
+        With ``reported`` given, a ``("flow", weight)`` rule whose weight is
+        such a copy weights by the electricity column instead: the two hold
+        the same values, and the electricity column is read once.
         """
         rules = dict(CORE_AGGREGATION)
         rules.update(self._AGGREGATION)
@@ -3455,7 +3470,12 @@ class StorageTankModel:
                     )
             rules.update(sub_rules)
         rules.update(dict.fromkeys(copies, "last"))  # not read: _steps copies the aggregated electricity
-        return rules
+        # a copy holds its electricity's values: a weight naming the copy reads the electricity column, once
+        return {
+            col: ("flow", copies[rule[1]]) if isinstance(rule, tuple) and rule[:1] == ("flow",) and rule[1] in copies
+            else rule
+            for col, rule in rules.items()
+        }
 
     def _electricity_exergy(self, df: pd.DataFrame, columns: _RunColumns) -> pd.DataFrame:
         """:func:`_electricity_to_exergy` with ownership of the columns it creates.

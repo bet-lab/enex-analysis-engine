@@ -285,6 +285,17 @@ def test_a_piece_without_flow_does_not_hide_an_overflow(idle):
         model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
 
 
+@pytest.mark.parametrize("name", ["meter [W]", "T_a [°C]"])
+def test_flow_weights_that_sum_beyond_the_float_range_are_refused(name):
+    """0.5 at 4e305 m³/s in both 300 s pieces: each weight (1.2e308) is finite, their sum is not, and the
+    average was 0 instead of 0.5, in the row and the CSV."""
+    device = _Column(name, [0.5, 0.5, 3.0, 3.0], ("flow", "q [m3/s]"), {"q [m3/s]": [4e305, 4e305, 1.0, 1.0]})
+    model = _boiler(subsystems={"meter": device})
+    message = f"column '{name}' cannot be aggregated by its rule ('flow', 'q [m3/s]') in step 0: the weights"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+
+
 @pytest.mark.parametrize(
     "values, flows, expected",
     [
@@ -307,8 +318,8 @@ def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, f
 class _Lamp:
     """A device reporting its electricity ``E_uv [W]`` (one value per 300 s piece, the first 600 s step split)."""
 
-    def __init__(self, values: list, aggregation: dict) -> None:
-        self.values, self.aggregation = values, aggregation
+    def __init__(self, values: list, aggregation: dict, readings: list | None = None) -> None:
+        self.values, self.aggregation, self.readings = values, aggregation, readings
 
     def breakpoints(self, t0, t1):
         return [300.0] if t0 < 300.0 < t1 else []
@@ -317,7 +328,8 @@ class _Lamp:
         return {}
 
     def assemble_results(self, ctx, *args):
-        return {"E_uv [W]": self.values[int(ctx.current_time_s // 300)]}
+        k = int(ctx.current_time_s // 300)
+        return {"E_uv [W]": self.values[k]} | ({"reading [-]": self.readings[k]} if self.readings else {})
 
 
 def test_the_exergy_copied_from_a_device_electricity_is_that_electricity():
@@ -336,6 +348,17 @@ def test_the_copied_exergy_follows_the_rule_of_the_electricity():
     lamp = _Lamp([1e306, 5e305, 3.0], {"E_uv [W]": "last"})
     df = _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
     assert df["E_uv [W]"].tolist() == df["X_uv [W]"].tolist() == [5e305, 3.0]
+
+
+@pytest.mark.parametrize("weight", ["E_uv [W]", "X_uv [W]"])
+def test_a_weight_naming_the_copied_exergy_reads_the_electricity_once(weight):
+    """Readings of 10 and 20 weighted by the lamp's power (1 W in both pieces) average to 15 whichever of the
+    two equal columns names the weight.  By ``X_uv`` the first power was read a second time (a value read
+    once stopped the run; one that reads 1, then 3, gave 12.5)."""
+    lamp = _Lamp([_ReadOnce(1.0), 1.0, 2.0], {"E_uv [W]": "mean", "reading [-]": ("flow", weight)}, [10, 20, 30])
+    df = _boiler(subsystems={"lamp": lamp}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert df["reading [-]"].tolist() == [15.0, 30]
+    assert df["E_uv [W]"].tolist() == df["X_uv [W]"].tolist() == [1.0, 2.0]
 
 
 def test_a_value_the_copied_exergy_holds_is_named_in_the_electricity_column():
