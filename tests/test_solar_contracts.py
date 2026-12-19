@@ -8,6 +8,7 @@ unrestricted run the case must equal.
 from __future__ import annotations
 
 import datetime
+import warnings
 from collections.abc import Callable
 from functools import partial
 
@@ -1147,3 +1148,135 @@ def test_an_implicit_window_near_a_microsecond_follows_the_documented_rule(start
     assert list(pieces["time [s]"]) == edges[:-1]
     assert list(pieces["dt [s]"]) == [b - a for a, b in zip(edges[:-1], edges[1:], strict=True)]
     assert [bool(active) for active in pieces["stc_active [-]"]] == on
+
+
+# ------------------------------------------------- direct collector adapter calls
+
+#: A piece at noon in Seoul on the June solstice (seconds after local standard midnight).
+NOON_CTX = dict(current_time_s=43210.0, dt_s=600.0, T_tank_w_K=313.3, T0_K=293.15, I_DN=800.0, I_dH=100.0)
+
+
+def adapter_call(kind: str, ctx_over: dict, T_mains: float = 288.3, flow: float = 4e-5) -> tuple:
+    """``(plane irradiance, in line, heat)`` of a direct ``step`` call on a fresh adapter of ``kind``.
+
+    The heat is the tank loop's heat into a 313.3 K tank, or the preheat
+    inlet at a 5e-5 m³/s makeup flow; ``None`` when the collector is idle.
+    """
+    from enex_analysis.dynamic_context import (
+        ControlState,
+        SolarCollectorMainsPreheat,
+        SolarCollectorTankLoop,
+        StepContext,
+    )
+    from enex_analysis.solar_site import Site, SolarClock
+
+    cls = SolarCollectorTankLoop if kind == "tank_circuit" else SolarCollectorMainsPreheat
+    adapter = cls(SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0))
+    adapter.bind_clock(SolarClock.require(Site(37.57, 126.98, 9.0), "2026-06-21", "test"))
+    fields = NOON_CTX | ctx_over
+    ctx = StepContext(
+        0,
+        fields.pop("current_time_s"),
+        12.0,
+        12.0,
+        20.0,
+        fields.pop("T0_K"),
+        {},
+        fields.pop("T_tank_w_K"),
+        1.0,
+        4e-5,
+        **fields,
+    )
+    ctrl = ControlState(False, 0.0, None, dV_tank_w_in_start=flow)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        state = adapter.step(ctx, ctrl, 600.0, T_mains)
+        heat = None
+        if state["stc_active"]:
+            heat = (
+                state["Q_contribution"](313.3, 0.0)
+                if kind == "tank_circuit"
+                else state["T_tank_w_in_override_K"](313.3, 5e-5)
+            )
+    return float(state["plane"]["total"]), bool(state["stc_active"]), heat
+
+
+ADAPTER_INPUTS = [
+    ("dt_s", 600.0),
+    ("dt_s", 7200.0),
+    ("step_dt_s", 600.0),
+    ("step_dt_s", 7200.0),
+    ("current_time_s", 43210.0),
+    ("step_time_s", 43210.0),
+    ("T_tank_w_K", 313.3),
+    ("T_mains", 288.3),
+    ("flow", 4e-5),
+]
+
+
+@pytest.mark.parametrize("cast", [np.float16, np.float32], ids=lambda t: t.__name__)
+@pytest.mark.parametrize(("name", "value"), ADAPTER_INPUTS, ids=[f"{n}={v:g}" for n, v in ADAPTER_INPUTS])
+@pytest.mark.parametrize("kind", ["tank_circuit", "mains_preheat"])
+def test_a_numpy_scalar_on_a_direct_adapter_call_gives_the_result_of_its_python_float(kind, name, value, cast):
+    """Context, mains and start-of-piece flow values are used as their exact ``float(x)`` by both adapters.
+
+    Before the adapters read these through checked Python floats, a float16
+    interval width dropped the noon plane irradiance to 92.766 W/m² (858.209
+    with a Python float) and a 7,200 s one raised a NaN conversion; a float16
+    tank temperature switched the loop off and a float16 makeup flow gave the
+    preheat balance an infinite heat flow.  ``step_dt_s`` is set with its
+    ``step_time_s``, the interval the irradiance describes.  Independent of
+    the conversion, the noon plane under an 800 W/m² beam exceeds 700 W/m²
+    and both placements are in line there.
+    """
+
+    def call(x: float) -> tuple:
+        if name in ("T_mains", "flow"):
+            return adapter_call(kind, {}, **{name: x})
+        over = {name: x}
+        if name.startswith("step_"):
+            over = {"step_time_s": NOON_CTX["current_time_s"], "step_dt_s": NOON_CTX["dt_s"]} | over
+        return adapter_call(kind, over)
+
+    x = cast(value)
+    given, exact = call(x), call(float(x))
+    assert given == exact
+    plane, active, heat = given
+    assert plane > 700.0 and active and heat is not None
+
+
+@pytest.mark.parametrize(
+    ("over", "match"),
+    [
+        ({"dt_s": 0.0}, "StepContext.dt_s must be finite and positive"),
+        ({"dt_s": float("nan")}, "StepContext.dt_s must be finite and positive"),
+        ({"step_time_s": 43200.0, "step_dt_s": -600.0}, "StepContext.step_dt_s must be finite and positive"),
+        ({"current_time_s": float("inf")}, "StepContext.current_time_s must be finite"),
+        ({"T_tank_w_K": float("nan")}, "StepContext.T_tank_w_K must be"),
+        ({"T0_K": np.timedelta64(293, "s")}, "StepContext.T0_K must be a real number"),
+        ({"I_DN": -1.0}, r"StepContext.I_DN must be >= 0 W/m2"),
+    ],
+    ids=["dt-zero", "dt-nan", "step-dt-negative", "time-inf", "tank-nan", "ambient-timedelta", "beam-negative"],
+)
+@pytest.mark.parametrize("kind", ["tank_circuit", "mains_preheat"])
+def test_an_invalid_context_number_on_a_direct_adapter_call_is_a_named_value_error(kind, over, match):
+    """Each context number a collector adapter reads is checked, and the message names it."""
+    with pytest.raises(ValueError, match=match):
+        adapter_call(kind, over)
+
+
+@pytest.mark.parametrize(
+    ("T_mains", "flow", "match"),
+    [
+        (float("nan"), 4e-5, "T_tank_w_in_K must be"),
+        (288.3, float("inf"), "ControlState.dV_tank_w_in_start must be finite"),
+        (288.3, -4e-5, r"ControlState.dV_tank_w_in_start must be >= 0 m3/s"),
+    ],
+    ids=["mains-nan", "flow-inf", "flow-negative"],
+)
+def test_an_invalid_mains_temperature_or_start_flow_on_a_direct_preheat_call_is_a_named_value_error(
+    T_mains, flow, match
+):
+    """The preheat adapter checks the mains temperature and the start-of-piece makeup flow it reads."""
+    with pytest.raises(ValueError, match=match):
+        adapter_call("mains_preheat", {}, T_mains=T_mains, flow=flow)

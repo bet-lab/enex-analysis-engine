@@ -2376,6 +2376,51 @@ def is_solar_collector(obj: object) -> bool:
     return isinstance(obj, SolarThermalCollector)
 
 
+def collector_context(ctx: StepContext) -> StepContext:
+    """A copy of ``ctx`` whose numbers a collector adapter reads are checked Python floats.
+
+    The piece start and width (``current_time_s``, ``dt_s``), the step
+    interval (``step_time_s``, ``step_dt_s``, each ``None`` or a number), the
+    start-of-piece tank temperature ``T_tank_w_K``, the ambient ``T0_K`` and
+    the irradiances ``I_DN``, ``I_dH``.  The host builds its context from
+    Python floats; a caller of an adapter may not, and a NumPy ``float16``
+    or ``float32`` value would keep TMHP's arithmetic (the day of year of the
+    sun's position, the collector balance) and the controller comparisons in
+    its own precision.  A Python float or NumPy float64 gives the same value
+    and so the same arithmetic.
+
+    Raises
+    ------
+    ValueError
+        If a time is not a finite real number, a width is not a finite
+        positive real number, a temperature is not a finite real number
+        above 0 K, or an irradiance is not a finite non-negative real number
+        (the message names the field, ``StepContext.dt_s``).
+    """
+
+    def width(name: str, value: Any) -> float:
+        return positive_step(f"StepContext.{name}", real_number(f"StepContext.{name}", value))
+
+    def irradiance(name: str, value: Any) -> float:
+        number = finite_number(f"StepContext.{name}", value)
+        if not number >= 0.0:
+            raise ValueError(f"StepContext.{name} must be >= 0 W/m2, got {number}")
+        return number
+
+    step_time, step_dt = ctx.step_time_s, ctx.step_dt_s
+    return replace(
+        ctx,
+        current_time_s=finite_number("StepContext.current_time_s", ctx.current_time_s),
+        dt_s=width("dt_s", ctx.dt_s),
+        step_time_s=None if step_time is None else finite_number("StepContext.step_time_s", step_time),
+        step_dt_s=None if step_dt is None else width("step_dt_s", step_dt),
+        T_tank_w_K=absolute_temperature("StepContext.T_tank_w_K", ctx.T_tank_w_K),
+        T0_K=absolute_temperature("StepContext.T0_K", ctx.T0_K),
+        I_DN=irradiance("I_DN", ctx.I_DN),
+        I_dH=irradiance("I_dH", ctx.I_dH),
+    )
+
+
 def _run_share(value_C: float, limit_C: float) -> float:
     """Share of a piece the collector runs as ``value_C`` passes ``limit_C`` (TMHP's ramp).
 
@@ -2898,7 +2943,18 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
         return duty * (gain + self.placed.E_stc_pump), duty, perf
 
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
-        """Take the controller decision and return the coupling terms (see :class:`Subsystem`)."""
+        """Take the controller decision and return the coupling terms (see :class:`Subsystem`).
+
+        The context's numbers are read as checked Python floats first
+        (:func:`collector_context`); the makeup inlet ``T_tank_w_in_K`` and the
+        control state are not used by the tank loop.
+
+        Raises
+        ------
+        ValueError
+            As :func:`collector_context`.
+        """
+        ctx = collector_context(ctx)
         plane = self._plane(ctx, dt)
         decision = self._decision(ctx, plane, self._window_open(ctx))
         state = {**decision, "plane": plane, "stc_active": decision["runs"], "T_tank_w_in_override_K": None}
@@ -2926,8 +2982,9 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
         from its start, or stopping it within the piece (its share below 1).
         The controller state carried to the next piece keeps TMHP's
         start-of-piece hold (an in-step stop is caught by the next piece's
-        decision).
+        decision).  The context is read as in :meth:`step`.
         """
+        ctx = collector_context(ctx)
         dV = self.placed.loop_flow
         duty, perf = 0.0, None
         state = step_state
@@ -3080,25 +3137,35 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
         """Decide whether the collector is in line and return the flow-dependent makeup inlet (see :class:`Subsystem`).
 
+        The context's numbers, the mains temperature ``T_tank_w_in_K`` and
+        :attr:`ControlState.dV_tank_w_in_start` are read as checked Python
+        floats first (:func:`collector_context`).
+
         Raises
         ------
         ValueError
-            If the host did not set :attr:`ControlState.dV_tank_w_in_start`.
+            If the host did not set :attr:`ControlState.dV_tank_w_in_start`,
+            as :func:`collector_context`, if ``T_tank_w_in_K`` is not a finite
+            real number above 0 K, or if ``dV_tank_w_in_start`` is not a
+            finite non-negative real number (each message names the value).
         """
+        ctx = collector_context(ctx)
+        T_mains = absolute_temperature("T_tank_w_in_K", T_tank_w_in_K)
         placed = self.placed
         plane = self._plane(ctx, dt)
-        T_mains = T_tank_w_in_K
         T_stag_K = self._stagnation_K(plane, ctx.T0_K)
         freeze = self._freeze(T_stag_K)
         limit_hold = boiling = False
         in_line = self._window_open(ctx) and plane["total"] > 0.0 and not freeze
         if in_line:
-            flow = ctrl.dV_tank_w_in_start
-            if flow is None:
+            if ctrl.dV_tank_w_in_start is None:
                 raise ValueError(
                     "the mains-preheat collector needs ControlState.dV_tank_w_in_start, the makeup flow at the "
                     "start-of-step tank temperature; the host model sets it in every piece"
                 )
+            flow = finite_number("ControlState.dV_tank_w_in_start", ctrl.dV_tank_w_in_start)
+            if not flow >= 0.0:
+                raise ValueError(f"ControlState.dV_tank_w_in_start must be >= 0 m3/s, got {flow}")
             in_line = flow > 0.0
             if in_line:
                 probe = self._performance(ctx, plane, T_mains, flow)
@@ -3134,8 +3201,9 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
         ``stc_limit_hold [-]`` / ``stc_boil_protected [-]`` are also set when
         the storage limit / boiling protection bypassed the collector for part
-        or all of an in-line piece.
+        or all of an in-line piece.  The context is read as in :meth:`step`.
         """
+        ctx = collector_context(ctx)
         dV_in = float(step_state["solved"]["dV_tank_w_in"])
         if not (step_state.get("stc_active", False) and dV_in > 0):
             return self._columns(ctx, step_state, 0.0, None, 0.0, math.nan)
