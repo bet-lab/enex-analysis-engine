@@ -215,3 +215,26 @@ def test_lists_and_tuples_of_real_scalars_still_work(shape):
 def test_a_ragged_list_is_a_type_error():
     with pytest.raises(TypeError, match="dV_fan must be a rectangular nesting"):
         FAN.get_pressure(FAN.fan1, [[0.001, 0.002], [0.003]])
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"UA_design": 0.0},
+        {"UA_design": float("nan")},
+        {"UA_design": float("inf")},
+        {"exponent": -0.1},
+        {"A_cross": 0.0},
+        {"A_cross": None},
+        {"dV_fan_design": 0.0},
+    ],
+    ids=lambda over: "-".join(f"{k}={v}" for k, v in over.items()),
+)
+def test_hx_target_heat_reports_an_invalid_ua_scaling_input_as_not_converged(over):
+    """Inputs TMHP's UA scaling rejects give the failure result (converged False, NaN), like ``UA_design = 0``."""
+    from enex_analysis.enex_functions import calc_HX_perf_for_target_heat
+
+    base = dict(Q_ref_target=3000.0, T_a_in_C=7.0, T_ref_sat_K=273.15, A_cross=0.5, UA_design=1000.0, dV_fan_design=1.0)
+    out = calc_HX_perf_for_target_heat(**(base | over))
+    assert out["converged"] is False
+    assert all(np.isnan(out[key]) for key in ("dV_fan", "UA", "Q_air", "epsilon"))
