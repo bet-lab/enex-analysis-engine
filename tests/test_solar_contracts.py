@@ -2106,7 +2106,14 @@ def test_a_start_time_pandas_reads_as_not_a_time_is_a_named_value_error(value):
         ("12:00 AM", "gives no year"),
         ("00:00 June", "gives no year"),
         ("21 Jun", "gives no year"),
+        ("00:00 29", "gives no year"),
+        ("00:00 30", "gives no year"),
+        ("00:00 31", "gives no year"),
         ("00:00 2026", "gives no month or day"),
+        ("June 2026", "gives no month or day"),
+        ("00:00 June 2026", "gives no month or day"),
+        ("2026 00:00", "gives no month or day"),
+        ("Feb2028", "gives no month or day"),
         ("06/21/26", "gives a two-digit year"),
     ],
 )
@@ -2114,7 +2121,12 @@ def test_a_start_time_string_without_its_whole_date_is_a_named_value_error(text,
     """pandas fills a missing year, month or day in from today's date (or as year 1), on every host.
 
     ``'00:00'`` was midnight of the day the code ran, in the host's zone;
-    dateutil takes the century of a two-digit year from today's date.
+    dateutil takes the century of a two-digit year from today's date.  A
+    bare day of the month past the 28th (``'00:00 31'``) was the 31st of
+    the current month, as the check could not read it under a February
+    default and let it through.  A date without its day was let through
+    whenever pandas returned the first, which ``'00:00 June 2026'`` does on
+    the first of a month only.
     """
     from enex_analysis.solar_site import local_midnight
 
@@ -2124,11 +2136,42 @@ def test_a_start_time_string_without_its_whole_date_is_a_named_value_error(text,
 
 
 @pytest.mark.parametrize(
+    ("text", "filled_in"),
+    [("00:00 June 2026", "2026-06-01"), ("00:00 2026", "2026-01-01"), ("00:00 Feb 2028", "2028-02-01")],
+)
+def test_a_date_pandas_completes_on_the_first_of_a_month_is_still_missing_its_day(text, filled_in):
+    """The check reads the text, not the date pandas returns from today's.
+
+    ``filled_in`` is what pandas returns for ``text`` when it runs on the
+    first of a month (of January for the year alone): the day it fills in
+    happens to be the first, as an ISO 8601 date left at its month would be,
+    but the next day it is the second.
+    """
+    from enex_analysis.solar_site import _missing_date
+
+    assert _missing_date(text, pd.Timestamp(filled_in)) == "no month or day"
+
+
+@pytest.mark.parametrize(
     ("text", "expected"),
-    [("2026", "2026-01-01"), ("June 2026", "2026-06-01"), ("2026-06", "2026-06-01"), ("2026 00:00", "2026-01-01")],
+    [("2026", "2026-01-01"), ("2026-06", "2026-06-01")],
 )
 def test_a_year_with_its_month_or_day_left_out_is_the_first_as_iso_8601_has_it(text, expected):
-    """A four-digit year without a month or day is read as the first, which does not depend on today."""
+    """An ISO 8601 date left at its year or month is read as the first, which does not depend on today."""
+    from enex_analysis.solar_site import local_midnight
+
+    for host in HOST_ZONES:
+        with host_time_zone(host), warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert local_midnight(text, 0.0) == pd.Timestamp(expected)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("29 Feb 2028 00:00", "2028-02-29"), ("00:00 31 Dec 2026", "2026-12-31"), ("2026-03-31", "2026-03-31")],
+)
+def test_a_whole_date_on_a_late_day_of_the_month_is_that_day(text, expected):
+    """A whole date on 29 February or the 31st is read as written, on every host."""
     from enex_analysis.solar_site import local_midnight
 
     for host in HOST_ZONES:

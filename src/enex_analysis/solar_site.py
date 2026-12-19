@@ -21,7 +21,9 @@ two required inputs:
     ``UTC`` (or ``GMT``) or a numeric offset, read the same on every
     computer (not as a name such as ``KST``, nor as a name with an offset
     such as ``UTC+03:00``), a string gives its year in four digits and
-    the rest of its date (pandas would fill a missing part in from today),
+    the rest of its date (pandas would fill a missing part in from today;
+    an ISO 8601 date left at its month or year, ``2026-06`` or ``2026``,
+    is the first),
     and the resolution is one nanosecond (:func:`calendar_time`).  It must be local
     standard midnight: 00:00:00 exactly at ``utc_offset_h`` (``ValueError``
     otherwise).
@@ -255,8 +257,9 @@ class _FourDigitYears(dateutil_parser.parserinfo):
         return int(super().convertyear(year, century_specified))
 
 
-#: Two defaults that differ in year, month and day: a string read alike with both gives its whole date.
-_DATE_DEFAULTS = (datetime(2001, 2, 3), datetime(2004, 5, 6))
+#: Two defaults that differ in year, month and day: a string read alike with both gives its whole date.  Both
+#: are in leap years and in 31-day months, so any day a text gives (29 February, the 31st) fits either.
+_DATE_DEFAULTS = (datetime(2000, 1, 3), datetime(2004, 3, 6))
 
 
 def _missing_date(text: str, ts: pd.Timestamp) -> str | None:
@@ -266,27 +269,38 @@ def _missing_date(text: str, ts: pd.Timestamp) -> str | None:
     with today's date filled in, and some with a year but no month or day
     (``'00:00 2026'``) with today's month and day, so the run would start
     on the day the code runs, in the host's time zone; dateutil takes the
-    century of a two-digit year from today's date too.  A year with its
-    month or day left out is fine where pandas reads the first (``'2026'``
-    is 2026-01-01, ``'June 2026'`` 2026-06-01, as ISO 8601 has it).
+    century of a two-digit year from today's date too.  A date left at its
+    month or year is fine only where pandas' ISO 8601 reader reads it as
+    the same time (``'2026'`` is 2026-01-01, ``'2026-06'`` 2026-06-01, as
+    ISO 8601 has them): the text decides, not the date pandas returns,
+    which on the first of a month is the first for ``'00:00 June 2026'``
+    too.
     dateutil is asked to read ``text`` with two defaults that differ in
     year, month and day, which shows the parts the text leaves out.  A
-    string dateutil cannot read is left to pandas' own ISO 8601 reader,
-    which needs a year.
+    string dateutil cannot read is rejected as well, since whether its date
+    is whole cannot be told.
     """
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             first, second = (dateutil_parser.parse(text, _FourDigitYears(), default=d) for d in _DATE_DEFAULTS)
     except ValueError as err:
-        return "a two-digit year" if "a two-digit year" in str(err) else None
+        return "a two-digit year" if "a two-digit year" in str(err) else "no date that can be checked to be whole"
     except (OverflowError, TypeError):
-        return None
+        return "no date that can be checked to be whole"
     if first.year != second.year:
         return "no year"
-    if (first.month != second.month and ts.month != 1) or (first.day != second.day and ts.day != 1):
+    if (first.month, first.day) != (second.month, second.day) and _iso_8601(text) != ts:
         return "no month or day"
     return None
+
+
+def _iso_8601(text: str) -> pd.Timestamp | None:
+    """``text`` as pandas' ISO 8601 reader has it, ``None`` where that reader cannot read it."""
+    try:
+        return pd.to_datetime(text, format="ISO8601")
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 
 #: A zone name followed by an offset after the time of day (``03:00 UTC+03:00``, wherever the date stands), read
