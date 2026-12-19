@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -116,3 +117,81 @@ def test_tank_update_is_exact_and_monotone_for_large_steps(dt):
     assert T_new == pytest.approx(expected, rel=1e-12)
     assert 293.15 <= T_new <= 333.15
     assert update_tank_temperature(300.0, 100.0, 0.0, 293.15, C, dt) == pytest.approx(300.0 + 100.0 * dt / C)
+
+
+# The default collector at noon in Seoul on the June solstice: inlet 313 K, ambient 293.15 K, a 600 s step.
+NOON = dict(I_DN_stc=800.0, I_dH_stc=100.0, T_stc_w_in_K=313.0, time_s=43200.0, dt_s=600.0, dV_stc=4e-5)
+
+
+def _noon(**over) -> dict:
+    """The helper's result for :data:`NOON` with ``over`` replacing arguments; any warning is an error."""
+    args = NOON | over
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result: dict = calc_stc_performance(
+            args.pop("I_DN_stc"),
+            args.pop("I_dH_stc"),
+            args.pop("T_stc_w_in_K"),
+            293.15,
+            collector=SolarThermalCollector(),
+            site=SEOUL,
+            start_time="2026-06-21 00:00",
+            **args,
+        )
+    return result
+
+
+@pytest.mark.parametrize("cast", [np.float16, np.float32], ids=lambda t: t.__name__)
+@pytest.mark.parametrize("name", list(NOON))
+def test_a_numpy_scalar_argument_gives_the_result_of_its_python_float(name, cast):
+    """A NumPy scalar argument is used as its exact ``float(x)``, not in its own precision.
+
+    In float16, TMHP's day-of-year conversion of ``dt_s = 600`` overflowed
+    (a noon beam dropped as below the horizon) and its balance on a float16
+    inlet or flow returned a reversed or NaN heat.  The expectation is
+    independent of TMHP's own balance: the absorbed heat minus the ISO 9806
+    loss ``A (a1 y + a2 y|y|)``, ``y = (T_in + T_out)/2 − T0``, equals the
+    heat the flow carries ``ρ c V̇ (T_out − T_in)``, and the noon plane of a
+    tilted collector under an 800 W/m² beam exceeds 700 W/m².
+    """
+    x = cast(NOON[name])
+    given = _noon(**{name: x})
+    exact = _noon(**{name: float(x)})
+    assert given == exact
+    collector = SolarThermalCollector()
+    T_in, T_out, dV = float(given["T_stc_w_in_K"]), given["T_stc_w_out_K"], float(NOON["dV_stc"])
+    if name == "dV_stc":
+        dV = float(x)
+    y = 0.5 * (T_in + T_out) - 293.15
+    loss = collector.A_stc * (collector.a1_stc * y + collector.a2_stc * y * abs(y))
+    assert given["Q_sol_stc"] - loss == pytest.approx(RHO_C * dV * (T_out - T_in), rel=1e-9)
+    assert given["I_sol_stc"] > 700.0
+
+
+@pytest.mark.parametrize(
+    ("over", "match"),
+    [
+        ({"T_stc_w_in_K": 0.0}, "T_stc_w_in_K must"),
+        ({"T_stc_w_in_K": np.timedelta64(313, "s")}, "T_stc_w_in_K must be a real number"),
+        ({"I_DN_stc": -1.0}, r"I_DN_stc must be >= 0 W/m2"),
+        ({"I_dH_stc": float("nan")}, "I_dH_stc must be finite"),
+        ({"I_dH_stc": "100"}, "I_dH_stc must be a real number"),
+        ({"time_s": float("inf")}, "time_s must be finite"),
+        ({"dt_s": 0.0}, "dt_s must be finite and positive"),
+        ({"dt_s": np.float16(-600)}, "dt_s must be finite and positive"),
+        ({"dt_s": 10**400}, "dt_s must be a real number within the float range"),
+        ({"dV_stc": 0.0}, "dV_stc must be positive and finite"),
+        ({"dV_stc": float("nan")}, "dV_stc must be finite"),
+    ],
+    ids=lambda v: str(v) if isinstance(v, dict) else None,
+)
+def test_an_invalid_scalar_argument_is_a_named_value_error(over, match):
+    """Each scalar argument is checked as the models check the same quantity, and the message names it."""
+    with pytest.raises(ValueError, match=match):
+        _noon(**over)
+
+
+def test_the_optional_step_width_and_flow_may_be_none():
+    """``dt_s = None`` takes the sun at ``time_s``; ``dV_stc = None`` the collector's loop flow."""
+    instant = _noon(dt_s=None, dV_stc=None)
+    assert instant["T_stc_w_out_K"] > 313.0

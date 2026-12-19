@@ -27,6 +27,7 @@ The tri-diagonal solvers are not here: import ``TDMA`` and
 
 import contextlib
 import math
+from typing import Any
 
 import numpy as np
 from scipy.optimize import root_scalar
@@ -609,7 +610,7 @@ def calc_stc_performance(
         Step width [s] over which the plane irradiance is averaged; ``None``
         takes the sun at ``time_s``.
     dV_stc : float, optional
-        Collector flow [m³/s]; default the collector's ``loop_flow``.
+        Collector flow [m³/s], positive; default the collector's ``loop_flow``.
     is_active : bool
         When false, the flow terms are NaN and the outlet equals the inlet.
 
@@ -632,43 +633,76 @@ def calc_stc_performance(
         If ``site`` or ``start_time`` is ``None``.
     TypeError
         If ``collector`` is not a TMHP ``SolarThermalCollector``.
+    ValueError
+        Checked before either branch, each message naming the argument:
+        if ``T0_K`` or ``T_stc_w_in_K`` is not a finite real number above
+        0 K; if ``I_DN_stc`` or ``I_dH_stc`` is not a finite real number or
+        is negative (the models' rule for their irradiance schedules); if
+        ``time_s`` is not a finite real number; if ``dt_s`` (when given) is
+        not a finite positive real number (the models' step-width rule); or
+        if ``dV_stc`` (when given) is not a finite positive real number (the
+        models' rule for the collector loop flow).  Every number is then
+        used as its Python float, so a NumPy ``float16`` or ``float32``
+        scalar gives exactly the result of its ``float(x)``; TMHP's
+        arithmetic would otherwise stay in the scalar's own precision.
+        Also, before the collector is placed, for an invalid start time or
+        a collector value the models reject
+        (:func:`enex_analysis.dynamic_context.check_live_collector`: a
+        parameter of the former lumped model set after construction, a value
+        that is not a real number, including its site fields, a lossless
+        collector, or a value TMHP rejects); or if the stagnation
+        temperature is not finite.
 
     Warns
     -----
     BeamBelowHorizonWarning
         If ``I_DN_stc`` is above 1 W/m² while the sun is below the horizon;
         the beam is dropped (TMHP's rule).
-    ValueError
-        If ``T0_K`` is not a finite real number above 0 K (``"T0_K must be
-        ..."``), checked before either branch; for an invalid start time or a
-        collector value the models reject
-        (:func:`enex_analysis.dynamic_context.check_live_collector`: a
-        parameter of the former lumped model set after construction, a value
-        that is not a real number, a lossless collector, or a value TMHP
-        rejects), checked before the collector is placed; or if the
-        stagnation temperature is not finite.
     """
-    from .dynamic_context import absolute_temperature, check_live_collector
+    from .dynamic_context import absolute_temperature, check_live_collector, finite_number, positive_step
     from .solar_site import BeamLog, SolarClock
     from .tmhp.subsystems import SolarThermalCollector
 
     if not isinstance(collector, SolarThermalCollector):
         raise TypeError(f"collector must be a SolarThermalCollector, got {type(collector)!r}")
     T0 = absolute_temperature("T0_K", T0_K)  # both branches below rely on a valid ambient temperature
+    # Every number reaches TMHP as its checked Python float: a NumPy float16 scalar would keep TMHP's
+    # arithmetic (day of year, energy balance) in half precision.
+    I_DN, I_dH = (_irradiance(name, value) for name, value in (("I_DN_stc", I_DN_stc), ("I_dH_stc", I_dH_stc)))
+    T_in = absolute_temperature("T_stc_w_in_K", T_stc_w_in_K)
+    time = finite_number("time_s", time_s)
+    width = None if dt_s is None else positive_step("dt_s", finite_number("dt_s", dt_s))
+    flow = None if dV_stc is None else finite_number("dV_stc", dV_stc)
+    if flow is not None and not flow > 0:
+        raise ValueError(f"dV_stc must be positive and finite, got {flow}")
     checked = check_live_collector(collector)  # the models' check of the live values, on a copy
     placed = SolarClock.require(site, start_time, "calc_stc_performance").place(checked, "collector")
     beam = BeamLog("collector")
-    plane = beam.plane(placed, I_DN_stc, I_dH_stc, time_s, dt_s)
+    plane = beam.plane(placed, I_DN, I_dH, time, width)
     beam.warn(stacklevel=2)
     dark = not placed.absorbed_irradiance(plane) > 0.0
     # No absorbed irradiance: the idle absorber is at T0 (the loss law's only root), where TMHP's
     # stagnation formula divides 0/0 for a1_stc = 0; answer it as the models' adapters do.
     with np.errstate(invalid="ignore", divide="ignore") if dark else contextlib.nullcontext():
-        result = placed.calc_performance(
-            I_DN_stc, I_dH_stc, T_stc_w_in_K, T0, dV_stc=dV_stc, is_active=is_active, plane=plane
-        )
+        result = placed.calc_performance(I_DN, I_dH, T_in, T0, dV_stc=flow, is_active=is_active, plane=plane)
     if dark:
         result["T_stc_stag_K"] = T0
     if not math.isfinite(result["T_stc_stag_K"]):
         raise ValueError("collector stagnation temperature is not finite; check a1_stc and a2_stc")
     return result
+
+
+def _irradiance(name: str, value: Any) -> float:
+    """``value`` [W/m²] as a finite non-negative Python float, as the models require of their irradiance schedules.
+
+    Raises
+    ------
+    ValueError
+        If ``value`` is not a finite real number or is negative (the message names ``name``).
+    """
+    from .dynamic_context import finite_number
+
+    number = finite_number(name, value)
+    if not number >= 0:
+        raise ValueError(f"{name} must be >= 0 W/m2, got {number}")
+    return number
