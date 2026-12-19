@@ -177,7 +177,7 @@ Main result columns: `E_NG`, `Q_w_comb_out`, `Q_exh`, `Q_w_serv` [W]; `X_NG = 0.
 
 ### StratifiedTankTDMA
 
-`enex_analysis.tank_stratification_model.StratifiedTankTDMA`: a one-dimensional stratified tank of `N` nodes (index 0 at the top) advanced by backward Euler; buoyant mixing enters through an effective conductivity. It is a standalone model: no other model of the package uses it, and the package root does not export it, so import it from its module.
+`enex_analysis.tank_stratification_model.StratifiedTankTDMA`: a one-dimensional stratified tank of `N` nodes (node 1, array index 0, at the top) advanced by backward Euler; buoyant mixing enters through an effective conductivity. It is a standalone model: no other model of the package uses it, and the package root does not export it, so import it from its module.
 
 - Constructor: `StratifiedTankTDMA(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o, C_d_mix)` (height, node count, inner radius [m], shell and insulation thickness [m] and conductivity [W/(m·K)], inner and outer film coefficients [W/(m²·K)], mixing coefficient [-]).
 - `update_tank_temp(T, dt, T_in, dV_use, T_amb, T0, heater_node=None, heater_capacity=None, loop_outlet_node=None, loop_inlet_node=None, dV_loop=0.0, Q_loop=0.0)` returns the node temperatures [K] after one step `dt` [s]. Node numbers are 1-based. Draw water leaves the top node and mains water enters the bottom node; an external loop leaves at `loop_outlet_node` and returns `Q_loop` [W] warmer at `loop_inlet_node`.

@@ -751,7 +751,7 @@ X_c_tank: 555.56 [W]
 
 ### `StratifiedTankTDMA`
 
-`enex_analysis.tank_stratification_model.StratifiedTankTDMA` — 노드 `N` 개(번호 0 이 맨 위)의 1차원 성층 온수 탱크를 후진 오일러로 한 스텝씩 진행하는 독립 모델입니다. 부력에 의한 혼합은 유효 열전도율로 넣습니다. 이 패키지의 다른 모델은 이 클래스를 쓰지 않고, 패키지 루트(`enex_analysis`)에서 내보내지도 않습니다. `from enex_analysis.tank_stratification_model import StratifiedTankTDMA` 로 가져옵니다. 패키지 루트에서 가져오면 `ImportError` 입니다.
+`enex_analysis.tank_stratification_model.StratifiedTankTDMA` — 노드 `N` 개(맨 위가 노드 1, 배열 첨자 0)의 1차원 성층 온수 탱크를 후진 오일러로 한 스텝씩 진행하는 독립 모델입니다. 부력에 의한 혼합은 유효 열전도율로 넣습니다. 이 패키지의 다른 모델은 이 클래스를 쓰지 않고, 패키지 루트(`enex_analysis`)에서 내보내지도 않습니다. `from enex_analysis.tank_stratification_model import StratifiedTankTDMA` 로 가져옵니다. 패키지 루트에서 가져오면 `ImportError` 입니다.
 
 #### 입력 파라미터
 - `H`, `N`, `r0`: 탱크 높이 [m], 노드 개수(1 이상의 정수), 내부 반경 [m]
