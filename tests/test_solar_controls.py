@@ -12,7 +12,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import MIDNIGHT, RHO_C, flow, noon_sun_clock, solar_clock
+from scipy.optimize import brentq
+from tank_checks import MIDNIGHT, NOON_SUN_SITE_ARGS, RHO_C, flow, iso9806_outlet_K, noon_sun_clock, solar_clock
 from test_tank_solar_pv import BASE, DAY, assert_closed, collector_energy_residual, daylight
 
 from enex_analysis import dynamic_context as dc
@@ -22,7 +23,7 @@ from enex_analysis.eb_stc_tank import EB_STC_tank
 from enex_analysis.electric_boiler import ElectricBoiler
 from enex_analysis.gas_boiler_tank import GasBoilerTank
 from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
-from enex_analysis.solar_site import BeamBelowHorizonWarning, MissingSolarClockError, Site
+from enex_analysis.solar_site import BeamBelowHorizonWarning, MissingSolarClockError, Site, SolarClock
 from enex_analysis.tmhp.subsystems import PhotovoltaicSystem, SolarThermalCollector
 
 HOUR = 3600
@@ -432,13 +433,114 @@ def test_without_or_above_the_lock_out_the_loop_runs_when_the_window_opens(limit
 # ---------------------------------------------- settings the placement rejects
 
 
-@pytest.mark.parametrize("field, value", [("dT_stc_on", 10.0), ("dT_stc_off", 1.0), ("T_stc_lockout", 140.0)])
-def test_mains_preheat_rejects_controller_settings_it_has_no_use_for(field, value):
-    """The mains-preheat collector has no loop controller: a changed differential or lock-out would be ignored."""
+@pytest.mark.parametrize(
+    "field, value",
+    [("dT_stc_on", 10.0), ("dT_stc_off", 1.0), ("T_stc_lockout", 140.0), ("E_stc_pump", 80.0), ("dV_stc_w", 1e-4)],
+)
+def test_mains_preheat_rejects_settings_it_has_no_use_for(field, value):
+    """The mains-preheat collector carries the makeup, driven by the mains, with no pump and no loop controller:
+    a changed differential, lock-out, pump power or loop flow would be ignored."""
     with pytest.raises(ValueError, match=rf"collector {field} = .* has no effect in the mains-preheat placement"):
         EB_STC_preheat(stc=SolarThermalCollector(**{field: value}), **BASE)
     with pytest.raises(ValueError, match=field):
         GasBoilerTank(stc=SolarThermalCollector(**{field: value}), stc_mode="mains_preheat", **noon_sun_clock())
+
+
+# ------------------------------------------------ mains preheat hydraulics
+
+
+def preheat_adapter(**kw) -> tuple[dc.SolarCollectorMainsPreheat, dc.StepContext, float]:
+    """A mains-preheat collector on the noon-sun clock, a one-minute piece of 800 W/m² beam, and its absorbed
+    irradiance S [W/m²] (TMHP's transposition; the outlet is then the closed form of the balance)."""
+    adapter = dc.SolarCollectorMainsPreheat(SolarThermalCollector(preheat_start_hour=0.0, **kw))
+    adapter.bind_clock(SolarClock.require(Site(*NOON_SUN_SITE_ARGS), MIDNIGHT, "test"))
+    ctx = dc.StepContext(
+        n=0,
+        current_time_s=0.0,
+        current_hour=0.0,
+        hour_of_day=0.0,
+        T0=20.0,
+        T0_K=293.15,
+        activation_flags={},
+        T_tank_w_K=318.15,
+        tank_level=1.0,
+        dV_mix_w_out=1e-4,
+        I_DN=800.0,
+        I_dH=0.0,
+        T_sup_w_K=288.15,
+        dt_s=60.0,
+    )
+    placed = adapter.placed
+    S = float(placed.absorbed_irradiance(placed.plane_irradiance(800.0, 0.0, 0.0, 60.0)))
+    return adapter, ctx, S
+
+
+def flow_for_outlet(stc: SolarThermalCollector, S: float, T_out_C: float) -> float:
+    """Makeup flow [m³/s] at which the closed-form outlet from 15 °C mains and 20 °C air is ``T_out_C``."""
+    root: float = brentq(
+        lambda dV: iso9806_outlet_K(stc, S, 288.15, 293.15, dV) - (T_out_C + 273.15), 1e-8, 1e-2, xtol=1e-18, rtol=1e-14
+    )
+    return root
+
+
+def start(dV_start: float | None) -> dc.ControlState:
+    return dc.ControlState(is_on=False, Q_heat_source=0.0, dV_tank_w_in_ctrl=None, dV_tank_w_in_start=dV_start)
+
+
+def test_the_preheat_collector_starts_from_the_makeup_flow_of_the_start_of_step_tank():
+    """The collector is put in line when, at the makeup flow the start-of-step tank implies, its outlet lies
+    below T_stc_tank_max (TMHP's ``_feed_flow`` probe); the service request itself does not decide."""
+    adapter, ctx, S = preheat_adapter()
+    f85 = flow_for_outlet(adapter.collector, S, 85.0)
+    on = adapter.step(ctx, start(1.01 * f85), 60.0, 288.15)
+    assert on["stc_active"] and not on["limit_hold"] and callable(on["T_tank_w_in_override_K"])
+    held = adapter.step(ctx, start(0.99 * f85), 60.0, 288.15)
+    assert not held["stc_active"] and held["limit_hold"] and held["T_tank_w_in_override_K"] is None
+    idle = adapter.step(ctx, start(0.0), 60.0, 288.15)
+    assert not idle["stc_active"] and not idle["limit_hold"] and idle["T_tank_w_in_override_K"] is None
+    for state in (on, held, idle):
+        assert state["E_subsystem"] == 0.0 and state["Q_contribution"] == 0.0
+    with pytest.raises(ValueError, match="dV_tank_w_in_start"):
+        adapter.step(ctx, start(None), 60.0, 288.15)
+
+
+@pytest.mark.parametrize(
+    "T_out, share", [(70.0, 1.0), (85.0, 1.0), (85.01, 0.8), (85.02, 0.6), (85.05, 0.0), (90.0, 0.0)]
+)
+def test_the_in_line_share_ramps_the_feed_to_the_mains_above_the_storage_limit(T_out, share):
+    """At every candidate makeup flow the feed is ``T_mains + s (T_out − T_mains)``, ``s`` falling from 1 to 0
+    over 0.05 K above T_stc_tank_max (TMHP's ``_preheat``); ``T_out`` is the closed form at that flow."""
+    adapter, ctx, S = preheat_adapter()
+    state = adapter.step(ctx, start(1e-4), 60.0, 288.15)
+    dV = flow_for_outlet(adapter.collector, S, T_out)
+    feed = state["T_tank_w_in_override_K"](330.0, dV)
+    assert feed - 273.15 == pytest.approx(15.0 + share * (T_out - 15.0), abs=1e-7)
+    assert state["T_tank_w_in_override_K"](330.0, 0.0) == 288.15
+
+
+def test_a_makeup_that_falls_within_the_step_bypasses_the_collector_for_part_of_it():
+    """A strong heater warms the tank within the hour, so the valve draws less makeup than at the start: the
+    collector, in line at the start-of-step flow, passes the storage limit at the solved flow and is bypassed
+    for the rest of the step.  ``stc_duty`` is that in-line share; the feed, flow and heat follow from it."""
+    stc = SolarThermalCollector(preheat_start_hour=0.0)
+    model = EB_STC_preheat(stc=stc, **(BASE | {"heater_capacity": 6000.0}))
+    r = model.analyze_dynamic(
+        HOUR, HOUR, 45.0, [("00:00", "24:00", 0.05695)], [20.0], I_DN_schedule=[800.0], T_sup_w_schedule=[15.0]
+    ).iloc[0]
+    s = r["stc_duty [-]"]
+    assert 0.0 < s < 1.0 and r["stc_active [-]"] and r["stc_limit_hold [-]"]
+    T_out = r["T_stc_w_out [°C]"]
+    assert s == pytest.approx(1.0 - (T_out - stc.T_stc_tank_max) / 0.05, abs=1e-9)
+    dV_in = r["dV_tank_w_in [m3/s]"]
+    assert T_out == pytest.approx(
+        iso9806_outlet_K(stc, r["Q_sol_stc [W]"] / (s * stc.A_stc), 288.15, 293.15, dV_in) - 273.15, abs=1e-9
+    )
+    assert r["T_tank_w_in [°C]"] == pytest.approx(15.0 + s * (T_out - 15.0), abs=1e-9)
+    assert r["dV_stc [m3/s]"] == pytest.approx(s * dV_in, rel=1e-12)
+    assert r["E_stc_pump [W]"] == 0.0
+    df = r.to_frame().T.infer_objects()
+    np.testing.assert_allclose(collector_energy_residual(df), 0.0, atol=1e-9)
+    assert_closed(df, model)
 
 
 # ------------------------------------------------------------ several days

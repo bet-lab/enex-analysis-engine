@@ -88,7 +88,10 @@ class GasBoilerTank(StorageTankModel):
     uv : UVLamp, optional
         TMHP UV lamp dissipating its electricity in the tank.
     stc_mode : str
-        ``"tank_circuit"`` (default) or ``"mains_preheat"``.
+        ``"tank_circuit"`` (default; a pumped loop on the tank) or
+        ``"mains_preheat"`` (the collector in the mains makeup line, driven
+        by the mains pressure at the makeup flow, without a pump; see
+        :class:`enex_analysis.dynamic_context.SolarCollectorMainsPreheat`).
     stc_schedule : list of (start_h, end_h), optional
         Hour windows in which the collector may run.  Default ``None``: a
         tank-circuit collector is governed by its controller alone, a

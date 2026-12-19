@@ -14,7 +14,7 @@ from decimal import Decimal, getcontext
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import RHO_C, flow, noon_sun_clock
+from tank_checks import RHO_C, flow, iso9806_outlet_K, noon_sun_clock
 from test_tank_electric import boiler
 from test_tank_solar_pv import BASE, assert_closed, collector_energy_residual, pv_model
 
@@ -49,17 +49,6 @@ def one_step(model, *, T_init=60.0, frac=1.0, dt=60, T_sup=15.0, I_DN=800.0, T0=
         T_sup_w_schedule=[T_sup],
         tank_level_init=level,
     ).iloc[0]
-
-
-def rated_rise_bound(stc: SolarThermalCollector, I_DN: float) -> float:
-    """Upper bound of the collector outlet rise at its rated loop flow [K].
-
-    The plane receives at most the beam plus its ground reflection,
-    ``(1 + albedo)·I_DN``, of which the absorber keeps ``η0``; the pump adds
-    its power.  Heat losses only lower the rise.
-    """
-    rise: float = (stc.eta0_stc * stc.A_stc * (1.0 + stc.albedo) * I_DN + stc.E_stc_pump) / (RHO_C * stc.loop_flow)
-    return rise
 
 
 def preheat(**kw) -> EB_STC_preheat:
@@ -123,38 +112,55 @@ def test_electric_cutoff_step_then_heater_off():
     assert not df["heater_is_on"].iloc[1]
 
 
-# ------------------------------------------------- R2 duty-cycled mains preheat
+# ------------------------------------------------- R2 mains preheat at the makeup flow
 
 
-@pytest.mark.parametrize("frac", [0.05, 0.01, 1e-3, 1e-5, 1e-6])
-def test_preheat_tiny_makeup_stays_physical(frac):
-    """A tiny makeup gets the rated-flow outlet and a pump power scaled by the duty."""
-    model = preheat(dV_stc_w=1e-3)
+@pytest.mark.parametrize("frac", [1.0, 0.5, 0.2, 0.05, 0.01, 1e-3, 1e-5])
+def test_preheat_makeup_of_any_size_stays_physical(frac):
+    """The collector carries the makeup at its own flow: a small makeup leaves it hot, never above the limits.
+
+    In line, the outlet is the ISO 9806 balance at the makeup flow (closed
+    form) and enters the tank; a makeup so small that the outlet would reach
+    ``T_stc_tank_max`` at the start of the step bypasses the collector and the
+    tank receives the mains.  No pump power is spent either way.
+    """
+    model = preheat()
+    stc = model.stc
     r = one_step(model, frac=frac)
-    rated = model.stc.loop_flow
-    duty = r["dV_tank_w_in [m3/s]"] / rated
-    assert 0 < duty < 1
-    assert r["stc_duty [-]"] == pytest.approx(duty, rel=1e-12)
-    assert r["E_stc_pump [W]"] == pytest.approx(50.0 * duty, rel=1e-12)
-    # Rated-flow outlet: at most η0·A·(1 + albedo)·800 W/m² absorbed plus the
-    # pump heat raise 1 L/s by well under 1 K.
-    assert 15.0 < r["T_tank_w_in [°C]"] < 15.0 + rated_rise_bound(model.stc, 800.0)
-    assert rated_rise_bound(model.stc, 800.0) < 1.0
-    assert r["T_tank_w_in [°C]"] == r["T_stc_pump_w_out [°C]"]
-    assert r["dV_stc [m3/s]"] == pytest.approx(r["dV_tank_w_in [m3/s]"], rel=1e-12)
+    dV_in = r["dV_tank_w_in [m3/s]"]
+    assert dV_in > 0
+    assert r["E_stc_pump [W]"] == 0.0
+    assert r["T_tank_w_in [°C]"] <= stc.T_stc_tank_max
+    if r["stc_active [-]"]:
+        assert r["stc_duty [-]"] == 1.0
+        assert r["dV_stc [m3/s]"] == pytest.approx(dV_in, rel=1e-12)
+        T_out = iso9806_outlet_K(stc, r["Q_sol_stc [W]"] / stc.A_stc, 288.15, 293.15, dV_in) - 273.15
+        assert r["T_stc_w_out [°C]"] == pytest.approx(T_out, abs=1e-9)
+        assert r["T_tank_w_in [°C]"] == r["T_stc_w_out [°C]"]
+    else:
+        assert r["stc_limit_hold [-]"]
+        assert r["T_tank_w_in [°C]"] == 15.0 and r["dV_stc [m3/s]"] == 0.0
     df = r.to_frame().T.infer_objects()
     np.testing.assert_allclose(collector_energy_residual(df), 0.0, atol=1e-9)
     assert_closed(df, model)
 
 
-def test_preheat_outlet_independent_of_makeup_size():
-    """Below the rated flow the outlet temperature does not depend on the makeup."""
-    temps = {frac: one_step(preheat(), frac=frac)["T_tank_w_in [°C]"] for frac in (0.5, 1e-3, 1e-6)}
-    assert len(set(temps.values())) == 1
+def test_preheat_outlet_rises_as_the_makeup_falls():
+    """At a smaller makeup the same collector heats the water further and delivers less heat in total."""
+    rows = [one_step(preheat(), frac=frac) for frac in (1.0, 0.5, 0.2)]
+    assert all(r["stc_active [-]"] for r in rows)
+    outlets = [r["T_stc_w_out [°C]"] for r in rows]
+    heat = [RHO_C * r["dV_tank_w_in [m3/s]"] * (r["T_tank_w_in [°C]"] - 15.0) for r in rows]
+    assert outlets[0] < outlets[1] < outlets[2]
+    assert heat[0] > heat[1] > heat[2] > 0
 
 
 def test_preheat_partial_band_refill_stays_physical():
-    """Reviewer case: a level-band top-up of 1.7e-8 m³/s no longer reaches 919 °C."""
+    """Reviewer case: a level-band top-up of 1.7e-8 m³/s no longer reaches 919 °C.
+
+    Passing the collector at that flow would leave it near its stagnation
+    temperature, so the storage limit bypasses it and the tank receives the mains.
+    """
     model = GasBoilerTank(
         **noon_sun_clock(),
         stc=SolarThermalCollector(preheat_start_hour=0.0),
@@ -166,18 +172,11 @@ def test_preheat_partial_band_refill_stays_physical():
     model.dV_tank_w_in_refill = (0.99999 - 0.5) * model.V_tank_full / 60
     df = model.analyze_dynamic(120, 60, 65.0, [], [20.0, 20.0], tank_level_init=0.5, I_DN_schedule=[800.0, 800.0])
     assert flow(df, "dV_tank_w_in [m3/s]")[1] < 1e-7
-    assert (df["T_tank_w_in [°C]"] < model.T_sup_w + rated_rise_bound(model.stc, 800.0)).all()
+    assert (df["T_tank_w_in [°C]"] <= model.stc.T_stc_tank_max).all()
+    last = df.iloc[1]
+    assert last["stc_limit_hold [-]"] and not last["stc_active [-]"]
+    assert last["T_tank_w_in [°C]"] == model.T_sup_w
     np.testing.assert_allclose(collector_energy_residual(df), 0.0, atol=1e-9)
-
-
-def test_preheat_runs_continuously_above_rated_flow():
-    """A makeup above the rated loop flow passes continuously at its own flow and full pump power."""
-    model = preheat(dV_stc_w=1e-5)
-    r = one_step(model, frac=1.0, T_init=45.0)
-    assert r["dV_tank_w_in [m3/s]"] > 1e-5
-    assert r["stc_duty [-]"] == 1.0
-    assert r["E_stc_pump [W]"] == 50.0
-    assert r["dV_stc [m3/s]"] == r["dV_tank_w_in [m3/s]"]
 
 
 def test_preheat_window_part_of_step_splits_the_step():

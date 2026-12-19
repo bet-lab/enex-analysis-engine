@@ -147,3 +147,31 @@ def noon_sun_clock() -> dict:
     (``test_solar_controls.py::test_the_noon_sun_clock_is_the_noon_sun_of_seoul``).
     """
     return solar_clock(MIDNIGHT, NOON_SUN_SITE_ARGS)
+
+
+def iso9806_outlet_K(stc: Any, S: float, T_in_K: float, T0_K: float, dV: float) -> float:
+    """Collector outlet [K] from the ISO 9806 balance at the flow ``dV`` [m³/s], solved in closed form.
+
+    The steady balance of the collector with absorbed irradiance ``S``
+    [W/m²] (``η0 (K_b G_b + K_d G_d)``) and mean fluid temperature
+    ``T_m = (T_in + T_out)/2`` is
+
+        ρ c V̇ (T_out − T_in) = A [S − a1 y − a2 y|y|],   y = T_m − T0.
+
+    With ``T_out = 2 (T0 + y) − T_in`` it becomes
+    ``a2 y|y| + b y − c = 0`` with ``b = 2 ρ c V̇ / A + a1`` and
+    ``c = S + 2 ρ c V̇ (T_in − T0) / A``, whose root has the sign of ``c``:
+    the positive root of ``a2 y² + b y − c`` for ``c ≥ 0``, the negative root
+    of ``a2 y² − b y + c`` otherwise (``y = c / b`` without ``a2``).
+    """
+    A, a1, a2 = float(stc.A_stc), float(stc.a1_stc), float(stc.a2_stc)
+    G = RHO_C * dV
+    b = 2.0 * G / A + a1
+    c = S + 2.0 * G * (T_in_K - T0_K) / A
+    if a2 == 0.0:
+        y = c / b
+    elif c >= 0.0:
+        y = (-b + float(np.sqrt(b * b + 4.0 * a2 * c))) / (2.0 * a2)
+    else:
+        y = (b - float(np.sqrt(b * b - 4.0 * a2 * c))) / (2.0 * a2)
+    return float(2.0 * (T0_K + y) - T_in_K)

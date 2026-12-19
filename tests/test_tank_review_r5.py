@@ -375,7 +375,7 @@ class _CollectorWithoutDestruction(dc.SolarCollectorMainsPreheat):
 
 
 def test_exergy_model_without_its_destruction_fails():
-    collector = SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=1e-4)
+    collector = SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0)
     m = pv_model(subsystems={"sun": _CollectorWithoutDestruction(collector)})
     with pytest.raises(TypeError, match="Xc"):
         one_step(m)

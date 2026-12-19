@@ -56,7 +56,7 @@ class SolarAssistedGasBoiler(GasBoilerTank):
 
     @property
     def stc_schedule(self) -> list[tuple[float, float]] | None:  # type: ignore[override]
-        """The collector pump windows: the same list as ``preheat_schedule`` (read at every run)."""
+        """The collector operating windows: the same list as ``preheat_schedule`` (read at every run)."""
         return self.preheat_schedule
 
     @stc_schedule.setter

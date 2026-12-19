@@ -249,17 +249,18 @@ def _grid(target_K: float) -> np.ndarray:
 
 
 @pytest.mark.parametrize(
-    "bypass, rated, flow, dt",
-    [(10.0, 1e-5, 3e-4, 3600), (15.0, 1e-4, 1e-4, 600), (35.0, 5e-5, 2e-4, 3600), (20.0, 2e-4, 3e-4, 21600)],
+    "bypass, flow, dt",
+    [(10.0, 3e-4, 3600), (15.0, 1e-4, 600), (35.0, 2e-4, 3600), (20.0, 3e-4, 21600), (15.0, 2e-5, 600)],
 )
-def test_preheat_collector_makeup_heat_does_not_rise_with_tank_temperature(monkeypatch, bypass, rated, flow, dt):
-    """The documented override contract holds for the mains preheat collector (below and above its rated flow):
+def test_preheat_collector_makeup_heat_does_not_rise_with_tank_temperature(monkeypatch, bypass, flow, dt):
+    """The documented override contract holds for the mains preheat collector, which carries the makeup flow:
     on every step the heat its outlet adds above the bypass, rho_c dV_in (T_in - T_sup), does not rise with the
-    tank temperature, and the balance increases."""
+    tank temperature (a warmer tank draws less makeup, which the collector warms less in total, down to the
+    bypass above the storage limit), and the balance increases."""
     from enex_analysis.eb_stc_preheat import EB_STC_preheat
 
     seen = _record_steps(monkeypatch)
-    stc = SolarThermalCollector(dV_stc_w=rated, preheat_start_hour=0.0, preheat_end_hour=24.0)
+    stc = SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0)
     m = EB_STC_preheat(**(BASE | dict(stc=stc, T_sup_w_C=bypass, T_tank_w_in_C=bypass, dV_mix_w_out_max=flow)))
     m.analyze_dynamic(3 * dt, dt, 30.0, FULL_DAY, [20.0] * 3, I_DN_schedule=[800.0] * 3, I_dH_schedule=[200.0] * 3)
     steps = [(i, q) for i, q in seen if any(s.get("T_tank_w_in_override_K") is not None for s in i.sub_states.values())]

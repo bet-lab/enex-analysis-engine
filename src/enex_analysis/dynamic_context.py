@@ -197,6 +197,14 @@ class ControlState:
         Free-form model-specific values (kept for subclasses).
     makeup_plan : MakeupPlan | None
         The full makeup decision for the step.
+    dV_tank_w_in_start : float | None
+        Makeup flow [m³/s] the start-of-step tank temperature implies: the
+        valve's hot share of the service request with the tank at
+        ``StepContext.T_tank_w_K``, limited and refilled as ``makeup_plan``
+        says (:func:`makeup_flow_at`).  A device in the makeup line decides
+        at the start of the step from this flow whether it runs (TMHP's
+        ``_feed_flow`` probe); the host model sets it in every piece.
+        ``None`` when it was not computed.
     """
 
     is_on: bool
@@ -204,6 +212,7 @@ class ControlState:
     dV_tank_w_in_ctrl: float | None
     result: dict = field(default_factory=dict)
     makeup_plan: MakeupPlan | None = None
+    dV_tank_w_in_start: float | None = None
 
 
 DESTRUCTION_TOL_W: float = 1e-6
@@ -1264,6 +1273,47 @@ def _evaluate(value: Any, T_K: float, dV_in: float, name: str, term: str) -> flo
     return number
 
 
+def _withdrawal_and_makeup(
+    alp: float, D: float, plan: MakeupPlan, level_start: float, tank: TankProperties, dt: float
+) -> tuple[float, bool, float]:
+    """``(withdrawal, limited, makeup)`` [m³/s] of a step with valve hot fraction ``alp`` and request ``D``.
+
+    The withdrawal ``alp·D`` is limited so that the end level stays at or
+    above ``tank.level_min`` (``limited`` says it was); the makeup follows
+    from the plan (:meth:`MakeupPlan.inflow`).  Python floats only (the
+    solvers' inner loop).
+    """
+    want_out = alp * D
+    cap = plan._outflow_capacity(level_start, tank.level_min, tank.V_full, dt)
+    limited = want_out > cap
+    dV_out = cap if limited else want_out
+    return dV_out, limited, plan._inflow(dV_out, level_start, tank.V_full, dt)
+
+
+def makeup_flow_at(
+    T_tank_K: float,
+    *,
+    plan: MakeupPlan,
+    tank: TankProperties,
+    level_start: float,
+    dt: float,
+    dV_mix_req: float,
+    T_sup_K: float,
+    T_mix_target_K: float,
+) -> float:
+    """Makeup flow [m³/s] of a step whose tank is at ``T_tank_K``, as the step balance computes it.
+
+    The valve's hot share of the request at ``T_tank_K``
+    (:func:`valve_hot_fraction`), limited at ``tank.level_min``, and the
+    makeup the plan delivers for that withdrawal: the flow
+    :func:`tank_mass_energy_residual` uses at that end temperature.  The
+    host evaluates it at the start-of-step tank temperature for
+    :attr:`ControlState.dV_tank_w_in_start`.  Python floats only.
+    """
+    alp = _valve_hot_fraction(T_tank_K, T_sup_K, T_mix_target_K)
+    return _withdrawal_and_makeup(alp, dV_mix_req, plan, level_start, tank, dt)[2]
+
+
 def tank_mass_energy_residual(
     T_end_K: float, inputs: TankStepInputs, Q_source: float, alp: float | None = None
 ) -> TankStepState:
@@ -1309,11 +1359,7 @@ def _tank_residual(T_end_K: float, inputs: TankStepInputs, Q_source: float, alp:
     D = inputs.dV_mix_req
     if alp is None:
         alp = _valve_hot_fraction(T_end_K, inputs.T_sup_K, inputs.T_mix_target_K)
-    want_out = alp * D
-    cap = inputs.plan._outflow_capacity(inputs.level_start, tank.level_min, tank.V_full, dt)
-    limited = want_out > cap
-    dV_out = cap if limited else want_out
-    dV_in = inputs.plan._inflow(dV_out, inputs.level_start, tank.V_full, dt)
+    dV_out, limited, dV_in = _withdrawal_and_makeup(alp, D, inputs.plan, inputs.level_start, tank, dt)
     level_end = inputs.level_start + (dV_in - dV_out) * dt / tank.V_full
 
     served = (dV_out / alp if alp > 0 else D) if limited else D
@@ -1961,8 +2007,8 @@ model's site and clock (:meth:`SolarClock.place`), which runs TMHP's
 constructor checks on the current values again."""
 
 COLLECTOR_OPTIONAL: tuple[str, ...] = ("dV_stc_w", "K_d_stc", "T_stc_freeze", "T_stc_lockout")
-"""Collector numbers that may be ``None``: the ISO test flow (``loop_flow``), the diffuse
-incidence modifier derived from ``b0_stc``, and the freeze and stagnation protections switched off."""
+"""Collector numbers that may be ``None``: the ISO test flow of the tank loop (``loop_flow``), the
+diffuse incidence modifier derived from ``b0_stc``, and the freeze and stagnation protections switched off."""
 
 COLLECTOR_REMOVED: tuple[str, ...] = (
     "A_stc_pipe",
@@ -1976,10 +2022,12 @@ COLLECTOR_REMOVED: tuple[str, ...] = (
 """Parameters of the former lumped collector model.  TMHP still converts them at construction;
 a collector that carries one at run time (set after construction) is rejected."""
 
-PREHEAT_UNUSED: tuple[str, ...] = ("dT_stc_on", "dT_stc_off", "T_stc_lockout")
-"""Collector-loop controller settings that the mains-preheat placement has no use for: it has no
-differential controller and no stagnation lock-out (TMHP's ``STCPreheat`` semantics).  A value
-other than TMHP's default is rejected there instead of being ignored."""
+PREHEAT_UNUSED: tuple[str, ...] = ("dT_stc_on", "dT_stc_off", "T_stc_lockout", "E_stc_pump", "dV_stc_w")
+"""Collector settings that have no effect in the mains-preheat placement (TMHP's ``STCPreheat``
+semantics): the collector carries the tank makeup flow, driven by the mains pressure, so it has no
+pump (``E_stc_pump``) and no loop flow of its own (``dV_stc_w``), and no differential controller
+(``dT_stc_on``, ``dT_stc_off``) and no stagnation lock-out (``T_stc_lockout``).  A value other than
+TMHP's default is rejected there instead of being ignored."""
 
 COLLECTOR_PERFORMANCE_KEYS: tuple[str, ...] = (
     "Q_sol_stc",
@@ -2039,17 +2087,16 @@ class _SolarCollectorAdapter:
 
     Operating model
     ---------------
-    The pump runs at the collector's loop flow ``loop_flow`` (``dV_stc_w``,
-    or the ISO 9806 test flow 0.02 kg/(s·m²) × ``A_stc`` when it is
-    ``None``) with its power ``E_stc_pump``.  Within a piece it may run only
-    part of the time: the *duty* ``f`` (0–1, ``stc_duty [-]``) is the
-    fraction of the piece the pump runs.  Every collector column is the
-    piece average: heat, loss, absorbed solar and pump power are the running
-    values times ``f``, the reported flow ``dV_stc`` is the average flow,
-    and the temperatures are those while the pump runs; an idle collector
-    reports no absorbed heat (the stagnating collector loses what it
-    absorbs).  ``I_sol_stc [W/m2]`` is the irradiance on the collector plane
-    and ``T_stc_stag [°C]`` the idle (stagnation) temperature of the
+    Within a piece the collector may carry water only part of the time:
+    ``stc_duty [-]`` (``f``, 0–1) is that share of the piece — the pump duty
+    of the tank loop, the in-line share of the mains preheat (see the
+    subclasses for the flow and what sets ``f``).  Every collector column is
+    the piece average: heat, loss, absorbed solar and pump power are the
+    running values times ``f``, the reported flow ``dV_stc`` is the average
+    flow, and the temperatures are those while water flows; an idle
+    collector reports no absorbed heat (the stagnating collector loses what
+    it absorbs).  ``I_sol_stc [W/m2]`` is the irradiance on the collector
+    plane and ``T_stc_stag [°C]`` the idle (stagnation) temperature of the
     collector in every piece.
 
     Protections (TMHP's collector fields, enforced in every piece)
@@ -2148,8 +2195,8 @@ class _SolarCollectorAdapter:
             lumped model (:data:`COLLECTOR_REMOVED`) set on the collector, a
             loop flow that is not positive and finite, a pump power that is
             negative or not finite, an operating window with a non-finite or
-            non-real hour, a controller setting of :data:`PREHEAT_UNUSED`
-            changed from TMHP's default on a mains-preheat collector, or a
+            non-real hour, a setting of :data:`PREHEAT_UNUSED` changed from
+            TMHP's default on a mains-preheat collector, or a
             value TMHP rejects (the message names it).
         """
         collector = self.collector
@@ -2178,10 +2225,14 @@ class _SolarCollectorAdapter:
         store_real_numbers(collector, fields, optional=COLLECTOR_OPTIONAL, check=check, device=True)
         self._check_placement_settings()
         if self._clock is not None:
-            self._placed = self._clock.place(collector, "collector")
+            self._placed = self._place(self._clock)
 
     def _check_placement_settings(self) -> None:
         """Reject a collector setting the placement does not use (subclass hook; default none)."""
+
+    def _place(self, clock: SolarClock) -> Any:
+        """The collector placed at ``clock`` (subclass hook; default :meth:`SolarClock.place`)."""
+        return clock.place(self.collector, "collector")
 
     def bind_clock(self, clock: SolarClock) -> None:
         """Place the collector at the model's site and clock (called by the host at every run).
@@ -2192,7 +2243,7 @@ class _SolarCollectorAdapter:
             As :meth:`SolarClock.place`.
         """
         self._clock = clock
-        self._placed = clock.place(self.collector, "collector")
+        self._placed = self._place(clock)
 
     @property
     def placed(self) -> Any:
@@ -2493,37 +2544,50 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
 
 
 class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
-    """Collector on the mains makeup line (``stc_mode="mains_preheat"``).
+    """Collector in the mains makeup line (``stc_mode="mains_preheat"``), as TMHP's ``STCPreheat``.
 
-    Operation within one piece (``dV_in`` = solved tank makeup flow,
-    ``V̇_r`` = the collector's loop flow ``loop_flow``):
+    Circuit: mains → collector → tank makeup inlet; the mixing valve's cold
+    side takes mains water directly.  The collector carries the tank makeup:
+    its flow is the makeup flow ``dV_in`` of every candidate end temperature
+    of the implicit tank solve, so it is solved inside the tank balance and
+    the makeup inlet ``T_tank_w_in`` is the preheated water.  The mains
+    pressure drives it: no pump power and no pump heat (the collector is
+    evaluated as a copy with ``E_stc_pump = 0``; ``E_stc_pump [W]`` is 0 and
+    nothing enters ``E_tot``/``X_tot`` from the collector).
 
-    * The collector may run inside its operating window (``schedule``, else
-      the collector's ``preheat_start_hour``/``preheat_end_hour``) while the
-      plane irradiance is positive, the idle collector is not below
-      ``T_stc_freeze`` (drain-back freeze protection,
-      ``stc_freeze_protected [-]``), and, at the loop flow, it would warm the
-      mains and return it below ``T_stc_tank_max`` (``stc_limit_hold [-]``
+    The collector is in line in a piece when, at the start of the piece,
+
+    * its operating window (``schedule``, else the collector's
+      ``preheat_start_hour``/``preheat_end_hour``) is open and the plane
+      irradiance is positive;
+    * the idle collector is not below ``T_stc_freeze`` (drain-back freeze
+      protection, ``stc_freeze_protected [-]``);
+    * the makeup flow the start-of-piece tank temperature implies
+      (:attr:`ControlState.dV_tank_w_in_start`, TMHP's ``_feed_flow``
+      probe) is positive, and at that flow the collector returns the mains
+      warmer and below ``T_stc_tank_max`` (``stc_limit_hold [-]``
       otherwise) and below ``T_stc_boil`` (``stc_boil_protected [-]``
-      otherwise); it then runs while makeup actually flows (``dV_in > 0``).
-      Otherwise it is idle, its pump draws nothing and the tank inlet is the
-      mains.
-    * If ``dV_in < V̇_r`` the pump runs at the loop flow for the duty
-      ``dV_in / V̇_r`` of the piece (on/off operation); the outlet is that of
-      the loop flow.  Otherwise the makeup flows continuously through the
-      collector (outlet at ``dV_in``).  The pump power and pump heat scale
-      with the duty.
-    * When the post-pump outlet passes ``T_stc_tank_max`` or ``T_stc_boil``
-      the collector is bypassed for the rest of the piece: its share of the
-      piece falls from 1 to 0 over 0.05 K above the limit (TMHP's ramp), so
-      ``stc_duty = share · min(1, dV_in / V̇_r)`` and the tank inlet is
-      ``T_mains + share (T_out − T_mains)``.  The mixing of the bypassed
-      mains with the collector outlet is part of ``Xc_stc``.
+      otherwise).
 
-    The average collector flow is ``share · dV_in``.  There is no
-    collector-loop controller in this placement, so the differential
-    thresholds and the stagnation lock-out (:data:`PREHEAT_UNUSED`) do not
-    apply; between draws the collector idles at ``T_stc_stag``.
+    Otherwise it is bypassed and the tank inlet is the mains.  Within the
+    piece the outlet rises as the makeup falls, so the limits are applied
+    again at the solved flow (TMHP's ``_preheat``): the collector is in line
+    for the share ``s = min(ramp(T_out, T_stc_tank_max), ramp(T_out,
+    T_stc_boil))`` of the piece, each ramp falling from 1 to 0 over 0.05 K
+    above its limit, and bypassed for the rest, so the tank inlet is
+    ``T_mains + s·max(0, T_out − T_mains)``.  ``stc_duty [-]`` reports this
+    in-line share ``s`` (the collector columns are its averages over the
+    piece: average flow ``s·dV_in``), and ``stc_limit_hold [-]`` /
+    ``stc_boil_protected [-]`` are set when the storage limit / boiling
+    protection bypassed the collector for part or all of the piece.  The
+    mixing of the bypassed mains with the collector outlet is part of
+    ``Xc_stc``.
+
+    There is no pump and no collector-loop controller in this placement, so
+    the settings of :data:`PREHEAT_UNUSED` have no effect and are rejected
+    when changed; the stagnation lock-out does not apply
+    (``stc_stagnation_lockout [-]`` stays false), and between draws the
+    collector idles at ``T_stc_stag``.
     """
 
     mode = "mains_preheat"
@@ -2535,7 +2599,7 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         return [(self.collector.preheat_start_hour, self.collector.preheat_end_hour)]
 
     def _check_placement_settings(self) -> None:
-        """Reject controller settings this placement has no use for (:data:`PREHEAT_UNUSED`).
+        """Reject collector settings that have no effect in this placement (:data:`PREHEAT_UNUSED`).
 
         Raises
         ------
@@ -2547,35 +2611,58 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
             value = getattr(self.collector, name)
             if value != defaults[name]:
                 raise ValueError(
-                    f"collector {name} = {value!r} has no effect in the mains-preheat placement, which has no "
+                    f"collector {name} = {value!r} has no effect in the mains-preheat placement: the collector "
+                    "carries the tank makeup flow, driven by the mains pressure, with no pump and no "
                     f"collector-loop controller; leave it at TMHP's default {defaults[name]!r} or place the "
                     "collector in the tank circuit"
                 )
 
-    def _operation(self, ctx: StepContext, plane: dict, T_mains_K: float, dV_in: float) -> tuple[float, float, dict]:
-        """``(pump duty, running flow, performance)`` for a makeup flow ``dV_in`` > 0."""
-        rated = self.placed.loop_flow
-        if dV_in < rated:
-            duty, dV_op = dV_in / rated, rated
-        else:
-            duty, dV_op = 1.0, dV_in
-        return duty, dV_op, self._performance(ctx, plane, T_mains_K, dV_op)
+    def _place(self, clock: SolarClock) -> Any:
+        """The collector placed at ``clock`` with no pump: the mains pressure drives it (TMHP's ``STCPreheat``)."""
+        placed = clock.place(self.collector, "collector")
+        placed.E_stc_pump = 0.0
+        return placed
+
+    def _in_line(self, ctx: StepContext, plane: dict, T_mains_K: float, dV_in: float) -> tuple[float, float, dict]:
+        """``(storage-limit share, boiling share, performance)`` at the makeup flow ``dV_in`` > 0.
+
+        The in-line share of the piece is the smaller of the two shares
+        (TMHP's ``_preheat``).
+        """
+        perf = self._performance(ctx, plane, T_mains_K, dV_in)
+        placed = self.placed
+        T_out_C = cu.K2C(perf["T_stc_w_out_K"])
+        return _run_share(T_out_C, placed.T_stc_tank_max), _run_share(T_out_C, placed.T_stc_boil), perf
 
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
-        """Decide whether the collector may run and return the flow-dependent coupling (see :class:`Subsystem`)."""
+        """Decide whether the collector is in line and return the flow-dependent makeup inlet (see :class:`Subsystem`).
+
+        Raises
+        ------
+        ValueError
+            If the host did not set :attr:`ControlState.dV_tank_w_in_start`.
+        """
         placed = self.placed
         plane = self._plane(ctx, dt)
         T_mains = T_tank_w_in_K
         T_stag_K = float(placed.stagnation_temperature_K(plane, ctx.T0_K))
         freeze = self._freeze(T_stag_K)
         limit_hold = boiling = False
-        may_run = self._window_open(ctx) and plane["total"] > 0.0 and not freeze
-        if may_run:
-            probe = self._performance(ctx, plane, T_mains, placed.loop_flow)
-            T_out_C = cu.K2C(probe["T_stc_pump_w_out_K"])
-            limit_hold = bool(T_out_C >= placed.T_stc_tank_max)
-            boiling = bool(T_out_C >= placed.T_stc_boil)
-            may_run = probe["Q_sol_stc"] > 0 and probe["T_stc_w_out_K"] > T_mains and not (limit_hold or boiling)
+        in_line = self._window_open(ctx) and plane["total"] > 0.0 and not freeze
+        if in_line:
+            flow = ctrl.dV_tank_w_in_start
+            if flow is None:
+                raise ValueError(
+                    "the mains-preheat collector needs ControlState.dV_tank_w_in_start, the makeup flow at the "
+                    "start-of-step tank temperature; the host model sets it in every piece"
+                )
+            in_line = flow > 0.0
+            if in_line:
+                probe = self._performance(ctx, plane, T_mains, flow)
+                T_out_C = cu.K2C(probe["T_stc_w_out_K"])
+                limit_hold = bool(T_out_C >= placed.T_stc_tank_max)
+                boiling = bool(T_out_C >= placed.T_stc_boil)
+                in_line = probe["T_stc_w_out_K"] > T_mains and not (limit_hold or boiling)
         state = {
             "plane": plane,
             "T_stag_K": T_stag_K,
@@ -2584,39 +2671,42 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
             "boiling": boiling,
             "lockout": False,
             "T_mains_K": T_mains,
-            "stc_active": bool(may_run),
+            "stc_active": bool(in_line),
+            "Q_contribution": 0.0,
+            "E_subsystem": 0.0,
         }
-        if not may_run:
-            return {**state, "Q_contribution": 0.0, "E_subsystem": 0.0, "T_tank_w_in_override_K": None}
+        if not in_line:
+            return {**state, "T_tank_w_in_override_K": None}
 
         def inlet(_T_tank_K: float, dV_in: float) -> float:
             if not dV_in > 0:
                 return T_mains
-            _, _, perf = self._operation(ctx, plane, T_mains, dV_in)
-            share = self._limit_share(perf)
-            return float(T_mains + share * (perf["T_stc_pump_w_out_K"] - T_mains))
+            limit, boil, perf = self._in_line(ctx, plane, T_mains, dV_in)
+            return float(T_mains + min(limit, boil) * max(0.0, perf["T_stc_w_out_K"] - T_mains))
 
-        def pump(_T_tank_K: float, dV_in: float) -> float:
-            if not dV_in > 0:
-                return 0.0
-            duty, _, perf = self._operation(ctx, plane, T_mains, dV_in)
-            power: float = duty * self._limit_share(perf) * placed.E_stc_pump
-            return power
-
-        return {**state, "Q_contribution": 0.0, "E_subsystem": pump, "T_tank_w_in_override_K": inlet}
+        return {**state, "T_tank_w_in_override_K": inlet}
 
     def assemble_results(self, ctx: StepContext, ctrl: ControlState, step_state: dict, T_solved_K: float) -> dict:
-        """Collector columns at the solved makeup flow."""
+        """Collector columns at the solved makeup flow (``stc_duty [-]`` is the in-line share).
+
+        ``stc_limit_hold [-]`` / ``stc_boil_protected [-]`` are also set when
+        the storage limit / boiling protection bypassed the collector for part
+        or all of an in-line piece.
+        """
         dV_in = float(step_state["solved"]["dV_tank_w_in"])
         if not (step_state.get("stc_active", False) and dV_in > 0):
             return self._columns(ctx, step_state, 0.0, None, 0.0, math.nan)
         T_mains = float(step_state["T_mains_K"])
-        duty, dV_op, perf = self._operation(ctx, step_state["plane"], T_mains, dV_in)
-        duty *= self._limit_share(perf)
-        return self._columns(ctx, step_state, duty, perf if duty > 0 else None, dV_op, T_mains)
+        limit, boil, perf = self._in_line(ctx, step_state["plane"], T_mains, dV_in)
+        share = min(limit, boil)
+        state = {**step_state, "limit_hold": limit < 1.0, "boiling": boil < 1.0}
+        return self._columns(ctx, state, share, perf if share > 0 else None, dV_in, T_mains)
 
     def calc_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> SubsystemExergy:
-        """Collector destruction, with the mixing of the bypassed mains; the tank sees the mixed makeup as its inlet."""
+        """Collector destruction, with the mixing of the bypassed mains; the tank sees the mixed makeup as its inlet.
+
+        No electricity crosses the boundary: the mains pressure drives the collector.
+        """
         cols = self._exergy(df, T0_K)
         G_stc = RHO_C_W * df["dV_stc [m3/s]"]
         G_in = RHO_C_W * df["dV_tank_w_in [m3/s]"]
@@ -2627,7 +2717,7 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
             - flow_exergy(G_in, cu.C2K(df["T_tank_w_in [°C]"]), T0_K)
         )
         cols["Xc_stc [W]"] = cols["Xc_stc [W]"] + mixing.where(active, 0.0)
-        return SubsystemExergy(columns=cols, Xc=cols["Xc_stc [W]"], X_tot_add=df["E_stc_pump [W]"])
+        return SubsystemExergy(columns=cols, Xc=cols["Xc_stc [W]"])
 
 
 def make_solar_subsystem(
@@ -4327,7 +4417,23 @@ class StorageTankModel:
         ctx.dV_mix_w_out = D
         is_on, Q_cap, T_cut = self._control(ctx, is_on_prev)
         plan, is_refilling = determine_tank_refill_flow(policy, level, D > 0, is_refilling)
-        ctrl = ControlState(is_on=is_on, Q_heat_source=Q_cap, dV_tank_w_in_ctrl=plan.control_flow, makeup_plan=plan)
+        dV_in_start = makeup_flow_at(
+            T,
+            plan=plan,
+            tank=tank,
+            level_start=level,
+            dt=dt_s,
+            dV_mix_req=D,
+            T_sup_K=T_sup_K,
+            T_mix_target_K=self.T_mix_w_out_K,
+        )
+        ctrl = ControlState(
+            is_on=is_on,
+            Q_heat_source=Q_cap,
+            dV_tank_w_in_ctrl=plan.control_flow,
+            makeup_plan=plan,
+            dV_tank_w_in_start=dV_in_start,
+        )
         sub_states = {name: dict(sub.step(ctx, ctrl, dt_s, T_makeup_K)) for name, sub in self._subsystems.items()}
         inputs = TankStepInputs(
             tank=tank,

@@ -38,7 +38,7 @@ SUNNY = dict(I_DN_schedule=[800.0])
 
 
 def _collector(**kw):
-    return SolarThermalCollector(**{"preheat_start_hour": 0.0, "preheat_end_hour": 24.0, "dV_stc_w": 1e-4, **kw})
+    return SolarThermalCollector(**{"preheat_start_hour": 0.0, "preheat_end_hour": 24.0, **kw})
 
 
 # ------------------------------------- U1–U3, U7 no result frame goes back in
@@ -381,8 +381,8 @@ COLLECTOR_HOSTS = {
 def test_reassigned_collector_is_used_by_the_next_run(host):
     model = COLLECTOR_HOSTS[host](_collector())
     _run(model)
-    model.stc = _collector(dV_stc_w=3e-4)
-    pd.testing.assert_frame_equal(_run(model), _run(COLLECTOR_HOSTS[host](_collector(dV_stc_w=3e-4))), check_exact=True)
+    model.stc = _collector(A_stc=3.0)
+    pd.testing.assert_frame_equal(_run(model), _run(COLLECTOR_HOSTS[host](_collector(A_stc=3.0))), check_exact=True)
 
 
 def test_collector_placement_and_window_are_read_at_every_run():
@@ -461,7 +461,7 @@ def test_hot_makeup_with_mains_just_below_the_target_converges(mains, T_init):
 @pytest.mark.parametrize("T_init", [39.4, 39.5])
 def test_preheated_makeup_with_mains_just_below_the_target_converges(mains, T_init):
     """The collector sweep stopped at 3.8, 76 and −3.1 J (tolerance 0.26 J) a microkelvin below target."""
-    model = preheat(dV_stc_w=1e-4, preheat_end_hour=24)
+    model = preheat(preheat_end_hour=24)
     r = one_step(model, T_init=T_init, T_sup=mains, dt=120)
     assert r["solver_converged [-]"]
     assert abs(r["r_energy_tank [J]"]) <= 1e-9 * model.C_tank * (T_init + 273.15) + 1e-6

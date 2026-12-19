@@ -1,15 +1,16 @@
 """Electric boiler with a solar thermal collector preheating the mains makeup (``mains_preheat``).
 
-In every piece in which the collector runs the whole piece (see
-:class:`~enex_analysis.dynamic_context.SolarCollectorMainsPreheat`) it carries
-exactly the tank makeup flow of that piece and its post-pump outlet is the
-tank inlet; when the outlet reaches the storage limit or the boiling
-protection the collector is bypassed for the rest of the piece, and a step
-split at the edge of the operating window mixes active and idle pieces, so
-such rows need not show these identities.  The collector is the TMHP
-``SolarThermalCollector`` (ISO 9806 efficiency, irradiance on the collector
-plane from the sun position); the pump electricity enters ``E_tot``/``X_tot``
-once.
+The collector sits in the mains line (TMHP's ``STCPreheat``, see
+:class:`~enex_analysis.dynamic_context.SolarCollectorMainsPreheat`): in every
+piece in which it is in line for the whole piece it carries exactly the tank
+makeup flow of that piece and its outlet is the tank inlet; when the outlet
+reaches the storage limit or the boiling protection the collector is
+bypassed for the rest of the piece, and a step split at the edge of the
+operating window mixes active and idle pieces, so such rows need not show
+these identities.  The mains pressure drives the collector: there is no pump
+(``E_stc_pump [W]`` is 0) and nothing enters ``E_tot``/``X_tot`` from it.
+The collector is the TMHP ``SolarThermalCollector`` (ISO 9806 efficiency,
+irradiance on the collector plane from the sun position).
 """
 
 from __future__ import annotations
@@ -24,13 +25,12 @@ from .solar_site import Site
 class EB_STC_preheat(ElectricBoiler):
     """``ElectricBoiler`` with a mains-preheat collector registered as subsystem ``"stc"``.
 
-    Result columns distinguish the collector inlet (``T_stc_w_in``, mains), the
-    collector outlet before the pump (``T_stc_w_out``) and after the pump
-    (``T_stc_pump_w_out``).  In a piece in which the collector runs without
-    reaching a limit, ``T_stc_pump_w_out`` equals ``T_tank_w_in`` and
-    ``dV_stc`` equals ``dV_tank_w_in`` (the average collector flow; the pump
-    runs at the loop flow for the duty ``stc_duty`` when the makeup is
-    smaller, see :class:`~enex_analysis.dynamic_context.SolarCollectorMainsPreheat`).
+    Result columns give the collector inlet (``T_stc_w_in``, mains) and
+    outlet (``T_stc_w_out``; ``T_stc_pump_w_out`` is the same temperature, as
+    there is no pump).  In a piece in which the collector is in line without
+    reaching a limit, ``T_stc_w_out`` equals ``T_tank_w_in``, ``dV_stc``
+    equals ``dV_tank_w_in`` and ``stc_duty`` (the in-line share of the piece)
+    is 1, see :class:`~enex_analysis.dynamic_context.SolarCollectorMainsPreheat`.
     A step row aggregated from active and idle pieces (operating window edge
     inside the step) averages both flows over the whole step: ``dV_stc`` is
     smaller than ``dV_tank_w_in`` exactly when makeup also entered in the
@@ -40,11 +40,12 @@ class EB_STC_preheat(ElectricBoiler):
     Parameters
     ----------
     stc : SolarThermalCollector
-        TMHP collector; its window ``preheat_start_hour``/``preheat_end_hour``,
-        loop flow, pump power and the protections ``T_stc_freeze``,
-        ``T_stc_tank_max`` and ``T_stc_boil`` are used.  The controller
-        settings ``dT_stc_on``, ``dT_stc_off`` and ``T_stc_lockout`` have no
-        effect in this placement and must stay at TMHP's defaults.
+        TMHP collector; its window ``preheat_start_hour``/``preheat_end_hour``
+        and the protections ``T_stc_freeze``, ``T_stc_tank_max`` and
+        ``T_stc_boil`` are used.  The pump and loop settings ``E_stc_pump``
+        and ``dV_stc_w`` and the controller settings ``dT_stc_on``,
+        ``dT_stc_off`` and ``T_stc_lockout`` have no effect in this placement
+        and must stay at TMHP's defaults.
     site : Site
         Location and time zone (:class:`enex_analysis.solar_site.Site`).
     start_time : str or datetime
