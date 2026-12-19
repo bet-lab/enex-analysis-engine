@@ -96,7 +96,9 @@ class GasBoilerTank(StorageTankModel):
         collector is governed by its controller alone, a mains-preheat
         collector by its own ``preheat_start_hour`` / ``preheat_end_hour``
         window, read as TMHP's ``is_preheat_on`` (``start <= hour < end``,
-        not over midnight).
+        not over midnight; at microsecond resolution: window edges are
+        resolved to the microsecond and breakpoints closer than 1 µs to a
+        step edge or to each other are merged).
     site : Site, optional
         Location and time zone (:class:`enex_analysis.solar_site.Site`);
         required with a collector.

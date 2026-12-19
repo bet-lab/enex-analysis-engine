@@ -1063,3 +1063,44 @@ def test_a_site_number_is_no_duration_date_or_out_of_range_integer(field, value)
     numbers = dict(zip(("latitude", "longitude", "utc_offset_h"), LONDON, strict=True)) | {field: value}
     with pytest.raises(ValueError, match=rf"site {field} must be a real number"):
         Site(**numbers)
+
+
+# ------------------------------------------------- implicit preheat window resolution
+
+
+def preheat_run(start_h: float, end_h: float, period: float, dt: float) -> tuple[SolarThermalCollector, pd.DataFrame]:
+    """An implicit-window mains preheat with a constant draw and beam; the collector and the run's pieces."""
+    stc = SolarThermalCollector(preheat_start_hour=start_h, preheat_end_hour=end_h)
+    model = GasBoilerTank(stc=stc, stc_mode="mains_preheat", dV_mix_w_out_max=1e-4, **noon_sun_clock())
+    n = round(period / dt)
+    model.analyze_dynamic(period, dt, 45.0, [("00:00", "24:00", 0.5)], [20.0] * n, I_DN_schedule=[800.0] * n)
+    return stc, model.pieces
+
+
+def test_an_implicit_window_on_whole_seconds_is_tmhps_predicate_at_every_piece_midpoint():
+    """0.5–1.25 h with 700 s steps: the pieces split at 1,800 s and 4,500 s and each is in line as TMHP says."""
+    stc, pieces = preheat_run(0.5, 1.25, 7000.0, 700.0)
+    assert {1800.0, 4500.0} <= set(pieces["time [s]"])
+    midpoints_h = (pieces["time [s]"] + pieces["dt [s]"] / 2) / HOUR
+    expected = [stc.is_preheat_on(h) for h in midpoints_h]
+    assert any(expected) and not all(expected)
+    assert [bool(active) for active in pieces["stc_active [-]"]] == expected
+
+
+@pytest.mark.parametrize(
+    ("start_s", "end_s", "dt", "active", "probe_s"),
+    [(4e-7, 3600.0, 6e-7, True, 3e-7), (0.0, 1e-6, 60.0, False, 0.0)],
+    ids=["edge-rounded-to-midnight", "microsecond-window-merged"],
+)
+def test_an_implicit_window_below_a_microsecond_follows_the_documented_resolution(start_s, end_s, dt, active, probe_s):
+    """Edges are resolved to the microsecond and breakpoints within 1 µs of a step edge are merged.
+
+    An opening 0.4 µs after midnight rounds to midnight, so a 0.6 µs step is
+    in line although TMHP's predicate is false at its midpoint (0.3 µs); a
+    window of the first microsecond does not split a 60 s step, which is
+    not in line although TMHP's predicate is true at its start.
+    """
+    stc, pieces = preheat_run(start_s / HOUR, end_s / HOUR, dt, dt)
+    assert len(pieces) == 1
+    assert stc.is_preheat_on(probe_s / HOUR) is not active
+    assert bool(pieces["stc_active [-]"].iloc[0]) is active

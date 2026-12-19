@@ -112,7 +112,12 @@ and below ``T_stc_tank_max``. Without an explicit operating window the window
 is TMHP's ``SolarThermalCollector.is_preheat_on``: the collector's own hours as
 the ordered half-open interval ``preheat_start_hour <= hour < preheat_end_hour``,
 which does not run over midnight (an 18–06 h pair is never open, as in TMHP's
-``STCPreheat``). An explicit window (``stc_schedule``, ``preheat_schedule`` or
+``STCPreheat``). As in every enex schedule, window edges are resolved to the
+microsecond (so that clock times such as 7.0833… h fall on their second) and
+breakpoints closer than 1 µs to a step edge or to each other are merged, so
+the implicit window equals ``is_preheat_on`` at that resolution: an edge
+below a microsecond after midnight opens at midnight, and a window shorter
+than a microsecond inside a step is not seen. An explicit window (``stc_schedule``, ``preheat_schedule`` or
 an adapter's ``schedule``) is a daily window like every enex schedule: one
 whose start is after its end runs over midnight. A window that covers part of
 a step splits it at its edges. Inside the piece the share in line is

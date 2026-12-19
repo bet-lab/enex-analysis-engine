@@ -142,7 +142,7 @@ print(df[["T_tank_w [°C]", "E_heater [W]", "dV_mix_w_out [m3/s]", "Xc_tank [W]"
 
 #### SolarAssistedGasBoiler
 
-`enex_analysis.solar_assisted_gas_boiler.SolarAssistedGasBoiler` is a thin subclass of `GasBoilerTank` (one physical implementation) that takes a TMHP `SolarThermalCollector` as `stc`, its operating windows as `preheat_schedule` (default `None`: the collector's `preheat_start_hour`–`preheat_end_hour` in the mains-preheat mode, read as TMHP's ordered half-open interval `start <= hour < end` that does not run over midnight, the controller alone in the tank loop; an explicit window whose start is after its end runs over midnight), default irradiance schedules `I_DN_schedule` and `I_dH_schedule`, and, with a collector, the required `site` and `start_time`.
+`enex_analysis.solar_assisted_gas_boiler.SolarAssistedGasBoiler` is a thin subclass of `GasBoilerTank` (one physical implementation) that takes a TMHP `SolarThermalCollector` as `stc`, its operating windows as `preheat_schedule` (default `None`: the collector's `preheat_start_hour`–`preheat_end_hour` in the mains-preheat mode, read as TMHP's ordered half-open interval `start <= hour < end` that does not run over midnight (at microsecond resolution: window edges are resolved to the microsecond and breakpoints closer than 1 µs to a step edge or to each other are merged), the controller alone in the tank loop; an explicit window whose start is after its end runs over midnight), default irradiance schedules `I_DN_schedule` and `I_dH_schedule`, and, with a collector, the required `site` and `start_time`.
 
 #### Main result columns
 

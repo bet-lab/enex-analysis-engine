@@ -2966,7 +2966,10 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
       ``schedule`` (daily windows, ``start > end`` runs over midnight), else
       TMHP's ``is_preheat_on`` on the collector's
       ``preheat_start_hour``/``preheat_end_hour`` (``start <= hour < end``,
-      never open when ``start >= end``);
+      never open when ``start >= end``; at microsecond resolution, as every
+      window: edges are resolved to the microsecond and breakpoints closer
+      than :data:`BREAKPOINT_TOL_S` to a step edge or to each other are
+      merged);
     * the idle collector is not below ``T_stc_freeze`` (drain-back freeze
       protection, ``stc_freeze_protected [-]``);
     * the makeup flow the start-of-piece tank temperature implies
@@ -3009,7 +3012,11 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         window is TMHP's ``SolarThermalCollector.is_preheat_on``: the ordered
         half-open interval ``start <= hour < end``, so a pair with
         ``start >= end`` (18–06 h) is never open, and its breakpoints are
-        those of ``(start, end)`` only when ``start < end``.
+        those of ``(start, end)`` only when ``start < end``.  Like every
+        window it is resolved to the microsecond (:func:`hour_window_schedule`),
+        and breakpoints closer than :data:`BREAKPOINT_TOL_S` to a step edge or
+        to each other are merged, so it equals ``is_preheat_on`` at that
+        resolution.
         """
         if self.schedule is not None:
             return self.schedule
