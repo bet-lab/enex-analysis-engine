@@ -8,6 +8,8 @@ unrestricted run the case must equal.
 from __future__ import annotations
 
 import datetime
+from collections.abc import Callable
+from functools import partial
 
 import numpy as np
 import pandas as pd
@@ -1063,6 +1065,35 @@ def test_a_site_number_is_no_duration_date_or_out_of_range_integer(field, value)
     numbers = dict(zip(("latitude", "longitude", "utc_offset_h"), LONDON, strict=True)) | {field: value}
     with pytest.raises(ValueError, match=rf"site {field} must be a real number"):
         Site(**numbers)
+
+
+@pytest.mark.parametrize("field", ["latitude", "longitude", "utc_offset_h"])
+@pytest.mark.parametrize("kind", ["tank_circuit", "mains_preheat", "pv", "helper"])
+def test_a_device_site_field_set_beyond_float64_after_construction_is_a_named_value_error(kind, field):
+    """A coordinate set to ``10**400`` on a valid device after the model is built is rejected by name.
+
+    TMHP's own constructor checks convert the coordinates with ``float()``,
+    whose ``OverflowError`` names no field; the shared real-number check runs
+    first on every placement, and the user's device keeps the value set.
+    """
+    from enex_analysis.eb_pv_ess import EB_PV_ESS
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
+    device = PhotovoltaicSystem() if kind == "pv" else SolarThermalCollector()
+    run: Callable[[], object]
+    if kind == "pv":
+        run = partial(EB_PV_ESS(pv=device, **(BASE | london_clock())).analyze_dynamic, 3600, 600, 55.0, [], [20.0] * 6)
+    elif kind == "helper":
+        run = partial(calc_stc_performance, 0.0, 0.0, 313.15, 293.15, collector=device, **london_clock(), time_s=0.0)
+    else:
+        model = GasBoilerTank(stc=device, stc_mode=kind, dV_mix_w_out_max=1e-4, **london_clock())
+        run = partial(model.analyze_dynamic, 60, 60, 45.0, [], [20.0])
+    setattr(device, field, 10**400)
+    prefix = "pv" if kind == "pv" else "collector"
+    with pytest.raises(ValueError, match=rf"{prefix} {field} must be a real number within the float range"):
+        run()
+    assert getattr(device, field) == 10**400 and type(getattr(device, field)) is int
 
 
 # ------------------------------------------------- implicit preheat window resolution

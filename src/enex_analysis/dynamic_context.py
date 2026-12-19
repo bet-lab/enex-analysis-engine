@@ -82,7 +82,7 @@ import pandas as pd
 from scipy.optimize import brentq
 from tqdm import tqdm
 
-from .solar_site import BeamLog, MissingSolarClockError, Site, SolarClock, local_midnight
+from .solar_site import SITE_FIELDS, BeamLog, MissingSolarClockError, Site, SolarClock, local_midnight
 from .tmhp import calc_util as cu
 from .tmhp._stc_scenarios import (
     SINK_LIMIT_TOL_K,
@@ -2289,7 +2289,10 @@ def check_live_collector(
     :data:`COLLECTOR_NUMBERS` and :data:`COLLECTOR_OPTIONAL` are checked as
     given (real numbers; the optional ones may be ``None``), with a positive
     finite loop flow, a finite non-negative pump power and a heat loss
-    (``a1_stc`` or ``a2_stc`` positive), then ``check`` (the caller's own
+    (``a1_stc`` or ``a2_stc`` positive); the site fields ``latitude``,
+    ``longitude`` and ``utc_offset_h`` are checked as real numbers too (not
+    stored: placement compares them with the site and replaces them on its
+    own copy, :meth:`SolarClock.place`), then ``check`` (the caller's own
     checks on the converted values) and ``placement`` (on the converted
     copy) run; last, TMHP's constructor checks run on that copy.
 
@@ -2326,6 +2329,10 @@ def check_live_collector(
         if check is not None:
             check(values)
 
+    for name in SITE_FIELDS:
+        # Checked before TMHP's constructor checks on the copy, whose float() of an integer beyond float64
+        # escapes as an unnamed OverflowError; placement compares them with the site (SolarClock.place).
+        real_number(f"collector {name}", getattr(collector, name))
     checked = copy.copy(collector)
     store_real_numbers(checked, fields, optional=COLLECTOR_OPTIONAL, check=check_values, device=True)
     if placement is not None:
