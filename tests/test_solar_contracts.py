@@ -2079,3 +2079,85 @@ def test_a_meridiem_before_an_offset_is_no_zone_name(text, offset):
     for named in ["2026-06-21 12:00 AM UTC+03:00", "00:00 UTC+03:00 2026-06-21"]:
         with pytest.raises(ValueError, match="gives its time zone as a name with an offset"):
             local_midnight(named, -3.0)
+
+
+@pytest.mark.parametrize(
+    "value", ["", "NaT", "nat", "  ", pd.NaT, None], ids=["empty", "NaT", "nat", "blank", "pd.NaT", "None"]
+)
+def test_a_start_time_pandas_reads_as_not_a_time_is_a_named_value_error(value):
+    """An empty or ``NaT`` string, ``pandas.NaT`` and ``None`` are no calendar time, for the helper and a model."""
+    from enex_analysis.solar_site import calendar_time, local_midnight
+
+    match = re.escape(f"start_time must be a calendar time pandas.Timestamp can read, got {value!r}")
+    with pytest.raises(ValueError, match=match):
+        calendar_time(value)
+    with pytest.raises(ValueError, match=match):
+        local_midnight(value, 9.0)
+    if value is not None:  # a model without start_time reports it missing instead
+        with pytest.raises(ValueError, match=match):
+            solar_model("EB_STC_tank", value)
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        ("00:00", "gives no year"),
+        ("00:00Z", "gives no year"),
+        ("12:00 AM", "gives no year"),
+        ("00:00 June", "gives no year"),
+        ("21 Jun", "gives no year"),
+        ("00:00 2026", "gives no month or day"),
+        ("06/21/26", "gives a two-digit year"),
+    ],
+)
+def test_a_start_time_string_without_its_whole_date_is_a_named_value_error(text, match):
+    """pandas fills a missing year, month or day in from today's date (or as year 1), on every host.
+
+    ``'00:00'`` was midnight of the day the code ran, in the host's zone;
+    dateutil takes the century of a two-digit year from today's date.
+    """
+    from enex_analysis.solar_site import local_midnight
+
+    for host in HOST_ZONES:
+        with host_time_zone(host), pytest.raises(ValueError, match=re.escape(f"start_time = {text!r} {match}")):
+            local_midnight(text, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("2026", "2026-01-01"), ("June 2026", "2026-06-01"), ("2026-06", "2026-06-01"), ("2026 00:00", "2026-01-01")],
+)
+def test_a_year_with_its_month_or_day_left_out_is_the_first_as_iso_8601_has_it(text, expected):
+    """A four-digit year without a month or day is read as the first, which does not depend on today."""
+    from enex_analysis.solar_site import local_midnight
+
+    for host in HOST_ZONES:
+        with host_time_zone(host), warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert local_midnight(text, 0.0) == pd.Timestamp(expected)
+
+
+@pytest.mark.parametrize(
+    "text", ["00:00 KST 20260621 -00:00", "00:00KST20260621-00:00", "15:00BST12:00 AM21.06.2026+00:00"]
+)
+def test_a_zone_name_beside_an_offset_is_a_named_value_error_on_every_host(text):
+    """pandas drops a zone name it finds beside an offset without a warning, unless the host's zone has the name.
+
+    Each of these was midnight at UTC on every host but the one whose zone
+    has the name (KST on Asia/Seoul, BST on Europe/London).
+    """
+    from enex_analysis.solar_site import local_midnight
+
+    for host in ["UTC", "Europe/London", "Asia/Seoul", "America/New_York"]:
+        with host_time_zone(host), pytest.raises(ValueError, match="does not give its time zone as a fixed offset"):
+            local_midnight(text, 0.0)
+
+
+def test_a_utc_designator_anywhere_in_the_string_is_utc_on_every_host():
+    """``UTC`` before the date is UTC on a host set to UTC as on any other."""
+    from enex_analysis.solar_site import local_midnight
+
+    for host in HOST_ZONES:
+        with host_time_zone(host), warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert local_midnight("15:00 UTC 2026-06-20", 9.0) == pd.Timestamp("2026-06-21")

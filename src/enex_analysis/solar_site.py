@@ -20,8 +20,9 @@ two required inputs:
     of any unit is read exactly, a string gives a time zone only as ``Z``,
     ``UTC`` (or ``GMT``) or a numeric offset, read the same on every
     computer (not as a name such as ``KST``, nor as a name with an offset
-    such as ``UTC+03:00``), and the resolution is one nanosecond
-    (:func:`calendar_time`).  It must be local
+    such as ``UTC+03:00``), a string gives its year in four digits and
+    the rest of its date (pandas would fill a missing part in from today),
+    and the resolution is one nanosecond (:func:`calendar_time`).  It must be local
     standard midnight: 00:00:00 exactly at ``utc_offset_h`` (``ValueError``
     otherwise).
 
@@ -59,12 +60,15 @@ import dataclasses
 import math
 import numbers
 import re
+import time
 import warnings
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import numpy as np
 import pandas as pd
+from dateutil import parser as dateutil_parser  # type: ignore[import-untyped]  # pandas depends on python-dateutil
 
 from .tmhp.weather import start_day_of_year
 
@@ -180,9 +184,110 @@ def _seconds_fractions(text: str) -> list[str]:
     ]
 
 
-#: A string ending in a UTC designator: ``Z`` after a digit, the word ``UTC`` or ``GMT``, or a zero offset
-#: (``+00:00``, ``+0000``, which dateutil names ``UTC``).
-_UTC_DESIGNATOR = re.compile(r"(?:(?<=\d)[Zz]|(?<![A-Za-z])(?:UTC|GMT)|[+-]00(?::?00)?)\s*$")
+#: A UTC designator: ``Z`` after a digit, the word ``UTC`` or ``GMT``, or a zero offset (``+00:00``, ``+0000``,
+#: which dateutil names ``UTC``).
+_UTC_DESIGNATOR = re.compile(
+    r"(?:(?<=\d)[Zz](?![A-Za-z])|(?<![A-Za-z])(?:UTC|GMT)(?![A-Za-z])|[+-]00(?::?00)?(?![\d:]))"
+)
+
+#: A word of two or more letters.
+_WORD = re.compile(r"(?<![A-Za-z])[A-Za-z]{2,}(?![A-Za-z])")
+
+#: Words of a date-time string that name no time zone, and the UTC designators: a string whose words are all
+#: here names no zone but UTC.
+_NO_ZONE_BUT_UTC = frozenset(
+    [
+        "am",
+        "pm",
+        "utc",
+        "gmt",
+        "jan",
+        "january",
+        "feb",
+        "february",
+        "mar",
+        "march",
+        "apr",
+        "april",
+        "may",
+        "jun",
+        "june",
+        "jul",
+        "july",
+        "aug",
+        "august",
+        "sep",
+        "sept",
+        "september",
+        "oct",
+        "october",
+        "nov",
+        "november",
+        "dec",
+        "december",
+        "mon",
+        "monday",
+        "tue",
+        "tues",
+        "tuesday",
+        "wed",
+        "wednesday",
+        "thu",
+        "thur",
+        "thurs",
+        "thursday",
+        "fri",
+        "friday",
+        "sat",
+        "saturday",
+        "sun",
+        "sunday",
+    ]
+)
+
+
+class _FourDigitYears(dateutil_parser.parserinfo):
+    """dateutil's parser info that refuses a two-digit year (it would take the century from today's date)."""
+
+    def convertyear(self, year: int, century_specified: bool = False) -> int:
+        if not century_specified and year < 100:
+            raise ValueError("a two-digit year")
+        return int(super().convertyear(year, century_specified))
+
+
+#: Two defaults that differ in year, month and day: a string read alike with both gives its whole date.
+_DATE_DEFAULTS = (datetime(2001, 2, 3), datetime(2004, 5, 6))
+
+
+def _missing_date(text: str, ts: pd.Timestamp) -> str | None:
+    """What part of its date ``text`` leaves to today's date when pandas reads it as ``ts``; ``None`` if none.
+
+    pandas reads a string without a year (``'00:00'``, ``'00:00 June'``)
+    with today's date filled in, and some with a year but no month or day
+    (``'00:00 2026'``) with today's month and day, so the run would start
+    on the day the code runs, in the host's time zone; dateutil takes the
+    century of a two-digit year from today's date too.  A year with its
+    month or day left out is fine where pandas reads the first (``'2026'``
+    is 2026-01-01, ``'June 2026'`` 2026-06-01, as ISO 8601 has it).
+    dateutil is asked to read ``text`` with two defaults that differ in
+    year, month and day, which shows the parts the text leaves out.  A
+    string dateutil cannot read is left to pandas' own ISO 8601 reader,
+    which needs a year.
+    """
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            first, second = (dateutil_parser.parse(text, _FourDigitYears(), default=d) for d in _DATE_DEFAULTS)
+    except ValueError as err:
+        return "a two-digit year" if "a two-digit year" in str(err) else None
+    except (OverflowError, TypeError):
+        return None
+    if first.year != second.year:
+        return "no year"
+    if (first.month != second.month and ts.month != 1) or (first.day != second.day and ts.day != 1):
+        return "no month or day"
+    return None
+
 
 #: A zone name followed by an offset after the time of day (``03:00 UTC+03:00``, wherever the date stands), read
 #: with the POSIX sign; ``AM``, ``PM`` and month names are not zone names (``12:00 AM +00:00`` is an offset after
@@ -249,8 +354,13 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
     rejected.  dateutil gives the host's zone to any name the host's zone
     has, ``UTC``, ``Z`` and a zero offset (which it names ``UTC``) on a host
     set to UTC and ``GMT`` on one set to Europe/London (where it is GMT+1 in
-    summer); a string ending in such a UTC designator is therefore read as
-    UTC on every host.  A name followed
+    summer).  Such a string is read as UTC on every host when the host's
+    zone is named ``UTC`` or ``GMT``, the string has a UTC designator and
+    every word of it names no zone but UTC (``AM``, months, weekdays); a
+    string with any other word (a zone name beside an offset, which pandas
+    drops without a warning) is rejected.  A
+    string that gives no whole date, or a two-digit year, is rejected: pandas
+    fills the rest from today's date (:func:`_missing_date`).  A name followed
     by an offset (``UTC+03:00``) is rejected: dateutil reads the offset with
     the POSIX sign, as UTC−3.  pandas keeps nine digits of the seconds
     fraction and drops the rest: a nonzero digit beyond the ninth is
@@ -280,10 +390,17 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
             ts = pd.Timestamp(text)
         except (TypeError, ValueError, OverflowError) as err:
             raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {text!r}") from err
+    if ts is pd.NaT:  # '', 'NaT', 'nat': pandas reads them as "not a time"
+        raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {text!r}")
     zone = type(ts.tzinfo)
     host_zone = zone.__name__ == "tzlocal" and zone.__module__.startswith("dateutil")  # pandas' host-local zone
-    if host_zone and _UTC_DESIGNATOR.search(text):
-        # The text names UTC; only a host whose zone shares the name read it (and warned) as the host's zone.
+    if (
+        host_zone
+        and {"UTC", "GMT"} & set(time.tzname)
+        and _UTC_DESIGNATOR.search(text)
+        and all(word.lower() in _NO_ZONE_BUT_UTC for word in _WORD.findall(text))
+    ):
+        # The text names no zone but UTC; only a host whose zone shares the name read it as the host's zone.
         ts = ts.tz_localize(None).tz_localize("UTC")
     elif caught or host_zone:
         reason = str(caught[0].message).split(". ")[0] if caught else "read in this computer's local time zone"
@@ -291,6 +408,20 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
             f"{name} = {text!r} does not give its time zone as a fixed offset (pandas: {reason}); write the "
             "time zone as an ISO 8601 offset such as '+09:00', or as 'Z' or 'UTC', or give a naive local "
             "standard time"
+        )
+    unknown = [word for word in _WORD.findall(text) if word.lower() not in _NO_ZONE_BUT_UTC]
+    if unknown:
+        # A zone name beside an offset is dropped without a warning, unless the host's zone has that name.
+        raise ValueError(
+            f"{name} = {text!r} does not give its time zone as a fixed offset ({unknown[0]!r} is no ISO 8601 "
+            "offset; pandas drops such a word or reads it as this computer's zone); write the time zone as an "
+            "ISO 8601 offset such as '+09:00', or as 'Z' or 'UTC', or give a naive local standard time"
+        )
+    missing = _missing_date(text, ts)
+    if missing is not None:
+        raise ValueError(
+            f"{name} = {text!r} gives {missing}, which pandas fills in on its own (from today's date, or as year "
+            "1); write the whole date with a four-digit year, such as '2026-06-21 00:00'"
         )
     held = _held_fraction_ns(ts)
     if fractions and held != int(fractions[-1][:9].ljust(9, "0")):  # the last one is the seconds
