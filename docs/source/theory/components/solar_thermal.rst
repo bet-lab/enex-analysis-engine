@@ -1,77 +1,108 @@
 Solar Thermal Collector (STC)
 =============================
 
-Solar Thermal Collectors (STCs) directly capture solar irradiance to provide thermal energy. 
+Solar Thermal Collectors (STCs) capture solar irradiance as heat. The scenario
+models use TMHP's ``SolarThermalCollector``: a glazed collector described by the
+quasi-steady efficiency of ISO 9806 (EN 12975), placed on a site and a clock so
+that the sun position of every step is known.
 
-Irradiance Decomposition and Transposition
-------------------------------------------
+Weather Inputs and the Sun Position
+-----------------------------------
 
-Raw weather data typically provides Global Horizontal Irradiance (GHI). However, solar panels and collectors are usually tilted and oriented towards a specific azimuth. To compute the actual irradiance falling onto the Plane of Array (POA), a multi-step preprocessing logic is executed:
+The dynamic models take two irradiance schedules: the **direct-normal**
+irradiance :math:`I_\text{DN}` (``I_DN_schedule``) and the **diffuse-horizontal**
+irradiance :math:`I_\text{dH}` (``I_dH_schedule``). The collector transposes them
+onto its own plane itself, so the schedules are not plane-of-array values.
 
-1. **Solar Position Calculation**:
-   Using the site's latitude, longitude, altitude, and timezone, the sun's apparent zenith and azimuth are calculated at each time step via ``pvlib.location.Location.get_solarposition()``.
+The sun position needs the place and the time of every step. Both are required
+inputs of the models, with no default:
 
-2. **GHI Decomposition**:
-   The Erbs decomposition model (`pvlib.irradiance.erbs <https://pvlib-python.readthedocs.io/en/stable/reference/generated/pvlib.irradiance.erbs.html>`_) is applied to separate the GHI into Direct Normal Irradiance (DNI) and Diffuse Horizontal Irradiance (DHI).
+* ``site``: ``enex_analysis.solar_site.Site(latitude, longitude, utc_offset_h)``,
+* ``start_time``: the local standard time of simulation second 0.
 
-3. **POA Transposition**:
-   Finally, the Perez transposition model (`pvlib.irradiance.get_total_irradiance <https://pvlib-python.readthedocs.io/en/stable/reference/generated/pvlib.irradiance.get_total_irradiance.html>`_) projects the direct, diffuse, and ground-reflected components onto the tilted surface defined by the user's ``tilt`` and ``azimuth`` parameters.
+At each step the collector places the sun at sub-samples of at most 10 minutes
+across the step, transposes the beam, sky-diffuse and ground-reflected
+irradiance onto its tilt (``stc_tilt``) and azimuth (``stc_azimuth``, 180° =
+south) with the Perez sky model, and averages over the sunlit sub-samples. A
+direct-normal irradiance above 1 W/m² while the sun is below the horizon for the
+whole step contradicts the site or the clock: the beam is dropped, and the run
+reports it once with a ``BeamBelowHorizonWarning`` that counts the steps.
 
-.. tip::
-   
-   **Computational Efficiency**
-   
-   Executing the full ``pvlib`` position and transposition algorithms inside the 1-minute dynamic simulation loop would be computationally prohibitive. Therefore, this process is executed as a **preprocessing step** (e.g., via ``enex_analysis.tmhp.weather.decompose_ghi_to_poa``). The resulting POA components (:math:`I_\text{DN}` and :math:`I_\text{dH}`) are directly fed into the simulation's ``StepContext``, ensuring high-speed dynamic solving.
+If the weather gives only the global horizontal irradiance (GHI), split it
+first. ``enex_analysis.tmhp.weather.decompose_ghi_to_poa`` applies a
+decomposition model (Erbs by default) and returns the columns ``dni`` and
+``dhi``, which are the ``I_DN_schedule`` and ``I_dH_schedule`` inputs. Its time
+zone must match the ``site`` of the model.
 
-Mathematical Modeling
----------------------
+Collector Efficiency (ISO 9806)
+-------------------------------
 
-The STC energy generation model evaluates the solar irradiance converted into useful heat. 
-
-Energy Capture
-^^^^^^^^^^^^^^
-
-The usable thermal energy (:math:`Q_\text{STC}`) produced by the collector is determined by its efficiency (:math:`\eta_\text{STC}`), the incident solar irradiance (:math:`I_\text{solar}`), and the collector surface area (:math:`A_\text{STC}`):
-
-.. math::
-
-   Q_\text{STC} = \eta_\text{STC} \cdot I_\text{solar} \cdot A_\text{STC}
-
-The efficiency (:math:`\eta_\text{STC}`) depends on optical properties, ambient temperature, and the collector operating temperature.
-
-Thermodynamic Outlet Temperature Model
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-To accurately evaluate the dynamic thermal performance of the collector across changing environmental conditions, an analytical exponential model is employed. This model prevents numerical instability and allows precise calculation of the outlet temperature (:math:`T_\text{out}`) based on the mass flow rate and heat loss coefficient.
-
-Given the effective heat capacity rate :math:`G = \dot{m} c_w` and the overall heat transfer coefficient area product :math:`AU`, the thermal response factor :math:`\xi` is defined as:
+On the mean fluid temperature :math:`T_m = (T_\text{in} + T_\text{out})/2` the
+useful heat is
 
 .. math::
 
-   \xi = \exp\left(-\frac{AU}{G}\right)
+   Q_u = A \left[\eta_0 \left(K_b G_b + K_d G_d\right)
+         - a_1 (T_m - T_0) - a_2 (T_m - T_0)\,\lvert T_m - T_0 \rvert\right]
+       = \dot m c_w (T_\text{out} - T_\text{in})
 
-The outlet temperature is then solved analytically as:
+where :math:`A` is the collector area ``A_stc``, :math:`\eta_0` the zero-loss
+efficiency ``eta0_stc``, :math:`a_1` and :math:`a_2` the heat-loss coefficients
+``a1_stc`` and ``a2_stc``, and :math:`T_0` the outdoor temperature.
+:math:`G_b` and :math:`G_d` are the beam and diffuse (sky plus ground)
+irradiance on the collector plane. :math:`K_b = 1 - b_0 (1/\cos\theta - 1)` is
+the ASHRAE incidence-angle modifier of the beam at incidence angle
+:math:`\theta` (``b0_stc``), and :math:`K_d` the diffuse one (from :math:`b_0`,
+or ``K_d_stc`` when given). The absolute value keeps the loss odd in
+:math:`T_m - T_0`. The equation is solved in closed form for
+:math:`T_\text{out}`.
 
-.. math::
+The absorbed heat :math:`Q_\text{sol,stc} = A \eta_0 (K_b G_b + K_d G_d)` and
+the loss :math:`Q_\text{l,stc}` close the collector balance exactly:
+:math:`Q_\text{sol,stc} = \dot m c_w (T_\text{out} - T_\text{in}) + Q_\text{l,stc}`.
+With no flow, all absorbed heat is lost and the absorber settles at the
+**stagnation temperature** :math:`T_\text{stag}`, the root of the same loss
+law; the result column ``T_stc_stag [°C]`` reports it.
 
-   T_\text{out} = \xi \cdot T_\text{in} + (1 - \xi) \cdot T_0 + (1 - \xi) \cdot \frac{Q_\text{sol}}{AU}
+The pump circulates the loop flow ``dV_stc_w``, or the ISO test flow
+0.02 kg/(s·m²) × :math:`A` when ``dV_stc_w`` is ``None``, and draws
+``E_stc_pump`` while it runs. Its power is added to the water leaving the
+collector.
 
-where:
+Exergy of the Absorbed Radiation
+--------------------------------
 
-* :math:`T_\text{in}` is the collector inlet fluid temperature.
-* :math:`T_0` is the ambient outdoor temperature.
-* :math:`Q_\text{sol} = I_\text{solar} \cdot A_\text{STC} \cdot \alpha` is the total absorbed solar energy.
+The radiation entropy of the incident beam and diffuse parts is carried in
+proportion to the absorbed share,
+:math:`S_\text{sol,stc} = Q_\text{sol,stc}\, s_\text{in} / G_T` with
+:math:`s_\text{in} = k_D G_b^{0.9} + k_d G_d^{0.9}` and the total plane
+irradiance :math:`G_T`, and the exergy of the absorbed radiation is
+:math:`X_\text{sol,stc} = Q_\text{sol,stc} - T_0 S_\text{sol,stc}`.
 
-System Configurations
----------------------
+System Configurations and Protections
+-------------------------------------
 
-The generated heat is supplied either directly to the main thermal storage tank (Tank-Circuit configuration) or to preheat the incoming mains water (Mains-Preheat configuration). The activation logic for the STC circulation pump depends heavily on the chosen integration topology and current thermal boundary conditions.
+The heat goes either to the storage tank (``stc_mode="tank_circuit"``, the tank
+water circulates through the collector) or to the makeup water
+(``stc_mode="mains_preheat"``, the collector warms the mains before it enters
+the tank). The collector's control and protection fields act in both:
 
-Interactive Performance Widget
-------------------------------
+* **Differential controller** (``dT_stc_on`` 6 K, ``dT_stc_off`` 2 K, tank loop
+  only): a stopped pump starts when the idle collector is ``dT_stc_on`` above
+  the tank and the outlet would stay ``dT_stc_off`` above it; a running pump
+  runs on while its outlet stays ``dT_stc_off`` above the tank.
+* **Storage limit** (``T_stc_tank_max`` 85 °C): the tank loop stops at the limit
+  within the step and restarts once the tank is 2 K below it; the preheat
+  collector is bypassed when its outlet would pass it.
+* **Boiling** (``T_stc_boil`` 100 °C): no start, and a running loop stops, when
+  the outlet would pass it.
+* **Freezing** (``T_stc_freeze`` 4 °C): no flow while the idle collector is
+  below it (drain-back).
+* **Stagnation lockout** (``T_stc_lockout`` 130 °C, tank loop only): a collector
+  held off while it stagnates at or above the lockout stays off until it has
+  cooled 10 K below it.
 
-To build an intuition for how environmental parameters and system configurations impact the outlet temperature and overall useful heat, utilize the interactive simulator below.
-
-.. raw:: html
-
-   <iframe src="../../_static/widgets/stc_widget.html" width="100%" height="550px" style="border:none;"></iframe>
+Setting a protection to ``None`` (freezing, lockout) turns it off. The result
+columns ``stc_active``, ``stc_limit_hold``, ``stc_boil_protected``,
+``stc_freeze_protected`` and ``stc_stagnation_lockout`` report which one acted
+in each step.

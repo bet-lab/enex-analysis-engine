@@ -52,7 +52,7 @@ The library provides models for a wide range of energy conversion systems, organ
 - **`ElectricBoiler`**: Electric resistance heating system with hot water storage tank
 - **`GasBoiler`**: Advanced natural gas combustion boiler (supports dynamic schedules)
 - **`AirSourceHeatPumpBoiler`**: Air-source heat pump for hot water production (features CoolProp integration and optimal operation search)
-- **`SolarAssistedGasBoiler`**: Hybrid system combining solar thermal collectors with gas backup (a thin subclass of `GasBoilerTank`; `stc_mode` is `"tank_circuit"` or `"mains_preheat"`)
+- **`SolarAssistedGasBoiler`**: Hybrid system combining solar thermal collectors with gas backup (a thin subclass of `GasBoilerTank`; `stc_mode` is `"tank_circuit"` or `"mains_preheat"`). Like every model with a collector or PV array it needs `site` and `start_time` (see [Solar collectors and PV](#solar-collectors-and-pv))
 - **`GroundSourceHeatPumpBoiler`**: Ground-source heat pump for hot water production (features g-function borehole model)
 
 ### Heat Pump Systems
@@ -64,7 +64,8 @@ The library provides models for a wide range of energy conversion systems, organ
 
 ### Renewable Energy Systems
 
-- **`PhotovoltaicSystem`** and **`EnergyStorageSystem`** (`tmhp.subsystems`): PV panel with charge controller, and battery storage
+- **`PhotovoltaicSystem`** and **`EnergyStorageSystem`** (`tmhp.subsystems`): PV array on its own tilted plane with charge controller, and battery storage; `EB_PV_ESS` couples them to an electric boiler
+- **`SolarThermalCollector`** (`tmhp.subsystems`): ISO 9806 flat-plate collector (`A_stc`, `eta0_stc`, `a1_stc`, `a2_stc`, `b0_stc`, tilt and azimuth) with its loop controller and protections; `EB_STC_tank`, `EB_STC_preheat`, `GasBoilerTank` and `SolarAssistedGasBoiler` place it in the tank loop or on the mains
 
 ### Dynamic System Models
 
@@ -115,14 +116,68 @@ The constructor uses heater power in W, tank volume in m³, the explicitly named
 
 - By default (`tank_always_full=True`, `prevent_simultaneous_flow=False`) makeup inflow equals withdrawal in the same step, so the tank stays full. With delayed makeup (`prevent_simultaneous_flow=True` or `tank_always_full=False`), a positive `dV_tank_w_in_refill` [m³/s] is required at construction; refill is `min(rate, missing volume / dt + withdrawal in the same piece)`, so a level-band refill that continues during a draw still stops exactly at its upper bound.
 - Withdrawal is limited to water above `tank_level_min` (default 0.05). Demand that cannot be served is reported in `dV_mix_w_out_unmet [m3/s]` and `Q_mix_w_out_unmet [W]`; the level is never clamped after the solve. A failed solve, or unscaled residuals above tolerance, raises `RuntimeError`.
-- `dhw_usage_schedule` repeats every day (an entry ending before it starts runs over midnight); `simulation_period_sec` must be divisible by `dt_s`. Every time schedule (draws, UV lamp switching, heater, burner and collector operating windows) is piecewise constant. A step `[t, t + dt)` that contains a change of any of them is split at those times into pieces, and each piece is solved with its own constant inputs. Requested draw volumes, the scheduled on-time of every window and the lamp energy therefore follow the actual windows and do not depend on `dt_s`. What happens inside a piece still follows the backward-Euler solve: a mains-preheat collector fed by makeup below its rated flow runs for the makeup that the valve draws at the end-of-piece tank temperature, so its duty varies with `dt_s` (a six-minute draw at rated flow 1e-4 m³/s gives 211.5 s of pump time at `dt_s` = 60 s and 220.1 s at 3,600 s, about 4 %). A step without such a change is one piece, solved as a whole.
+- `dhw_usage_schedule` repeats every day (an entry ending before it starts runs over midnight); `simulation_period_sec` must be divisible by `dt_s`. Every time schedule (draws, UV lamp switching, heater, burner and collector operating windows) is piecewise constant. A step `[t, t + dt)` that contains a change of any of them is split at those times into pieces, and each piece is solved with its own constant inputs. Requested draw volumes, the scheduled on-time of every window and the lamp energy therefore follow the actual windows and do not depend on `dt_s`. What happens inside a piece still follows the backward-Euler solve: a mains-preheat collector fed by makeup below its rated flow runs for the makeup that the valve draws at the end-of-piece tank temperature, so its duty varies with `dt_s` (a six-minute draw at a loop flow of 1e-4 m³/s gives 211.8 s of pump time at `dt_s` = 60 s and 220.6 s at 3,600 s, about 4 %). A step without such a change is one piece, solved as a whole.
 - The heater (or burner) is switched at the start of each piece and cut off inside it at the upper set point; a source cut off within a piece starts the next piece off. Delayed refill is likewise decided at the start of each piece, so a refill that becomes possible when a draw ends starts within the same step.
 - A step row reports time averages over its pieces for flows, powers and exergy rates, the tank state at the end of the step, flow-weighted stream temperatures (`T_tank_w_in`, `T_tank_w_out`, `T_mix_w_out`) and `n_pieces [-]`. Exergy is computed once, inside the run, from each piece's own states and integrated into the step row; ratios are recomputed from the row's integrated rates, never averaged. No function takes a result frame back: to evaluate another dead state, rerun with another `T0_schedule` (it is also the tank's ambient temperature). `model.pieces` is a read-only diagnostic: a copy of the piece rows of the last successful run, assigned only after the whole run succeeded (a failed run leaves it, the cached results and the battery state as they were).
 - Schedules must be finite: irradiance ≥ 0 W/m², dead-state and mains temperatures above 0 K (`ValueError` otherwise).
-- A mains-preheat collector runs only while makeup flows inside its operating window; below its rated loop flow it runs at that flow for part of the piece (`stc_duty`), so pump power and pump heat scale with the makeup. A collector outlet above `T_stc_w_max_C` (default 100 °C) raises `RuntimeError`.
-- Component temperatures (set points, mains, makeup, service target, exhaust and inverter temperatures) must be finite and above 0 K, and the lower thermostat bound must not exceed the upper one; this is checked at construction and again at the start of every run (`ValueError`). While the valve can mix (mains bypass below the service target), the makeup must not be colder than the bypass: colder makeup lets the step balance cross zero up to three times, so the same inputs would admit several end states, and such a model raises a `ValueError` naming both temperatures (a `T_sup_w_schedule` sets the makeup to the scheduled mains, and a device's `T_tank_w_in_override_K` is checked the same way). Ratings and temperatures must be real numbers (a string, `bool`, `None` or complex value raises a `ValueError` naming the attribute). Device configuration is read from the model's live public attributes at the start of every run and checked there too: `subsystems`, `stc`, `uv`, `stc_mode`, `stc_schedule`/`preheat_schedule`, `T_stc_w_max_C`, `pv`, `ess`, `eta_inv`, `T_inv_K`, the collector ratings `dV_stc_w` (positive, finite) and `E_stc_pump` (finite, ≥ 0), the lamp's ratings and switching (`num_switching` a finite non-negative integer, checked before conversion), the heater, burner and collector operating windows (checked on `analyze_steady` too), and the PV and battery values (efficiencies finite in (0, 1], areas and capacities finite and positive, temperatures above 0 K, `0 ≤ SOC_min < SOC_max ≤ 1`), so a reassigned device or a changed rating applies from the next run (`ValueError` naming the attribute otherwise).
+- A mains-preheat collector runs only while makeup flows inside its operating window; below its loop flow it runs at that flow for part of the piece (`stc_duty`), so pump power and pump heat scale with the makeup. The collector's protections stop or bypass it instead of stopping the run (see [Solar collectors and PV](#solar-collectors-and-pv)).
+- Component temperatures (set points, mains, makeup, service target, exhaust and inverter temperatures) must be finite and above 0 K, and the lower thermostat bound must not exceed the upper one; this is checked at construction and again at the start of every run (`ValueError`). While the valve can mix (mains bypass below the service target), the makeup must not be colder than the bypass: colder makeup lets the step balance cross zero up to three times, so the same inputs would admit several end states, and such a model raises a `ValueError` naming both temperatures (a `T_sup_w_schedule` sets the makeup to the scheduled mains, and a device's `T_tank_w_in_override_K` is checked the same way). Ratings and temperatures must be real numbers (a string, `bool`, `None` or complex value raises a `ValueError` naming the attribute). Device configuration is read from the model's live public attributes at the start of every run and checked there too: `subsystems`, `stc`, `uv`, `stc_mode`, `stc_schedule`/`preheat_schedule`, `site`, `start_time`, `pv`, `ess`, `eta_inv`, `T_inv_K`, the collector's values (checked again by TMHP on every run; `dV_stc_w` positive and finite or `None`, `E_stc_pump` finite and ≥ 0), the lamp's ratings and switching (`num_switching` a finite non-negative integer, checked before conversion), the heater, burner and collector operating windows (checked on `analyze_steady` too), and the PV and battery values (efficiencies finite in (0, 1], areas and capacities finite and positive, temperatures above 0 K, `0 ≤ SOC_min < SOC_max ≤ 1`), so a reassigned device or a changed rating applies from the next run (`ValueError` naming the attribute otherwise).
 - Subsystem result columns may not reuse a column the host model writes (for example the name `tank`, which would produce `Q_sub_tank [W]`), two subsystems may not report the same column, an exergy column may not overwrite a subsystem result column, and a subsystem's `aggregation` rules may cover only its own columns (`ValueError`). A device must report the same result columns in every piece (the built-in collector and lamp exactly their declared columns), may only weight its columns by reported columns, and its `calc_exergy` may only read reported columns; otherwise the run stops with a `ValueError` naming the device and the column. A `calc_exergy` returns `SubsystemExergy(columns, Xc, …)`: `Xc`, the device's own exergy destruction [W], is required (leaving it out is a `TypeError`), must match the piece rows, be finite and not below `−1e-6 W` (`DESTRUCTION_TOL_W`), and is checked on every run; `EB_PV_ESS` adds the sum of every device's `Xc` once per piece as `Xc_sub [W]` into `Xc_sys_tot`.
 - Stored exergy is the exact inventory difference, `Xst_tank = [C(L1) b(T1) − C(L0) b(T_start)] / dt` with `b(T) = T − T0 − T0 ln(T/T0)` and `C(L) = C_wall + ρ c V_full L`, both inventories evaluated at the step's dead-state temperature.
+
+### Solar collectors and PV
+
+Every model that evaluates a solar collector or a PV array places the sun from two required inputs:
+
+- `site`: an `enex_analysis.solar_site.Site(latitude, longitude, utc_offset_h)` (degrees north, degrees east, hours ahead of UTC).
+- `start_time`: the local standard time of simulation second 0 (anything `pandas.Timestamp` reads, such as `"2026-06-01 00:00"`).
+
+There is no default location or date. `EB_STC_tank`, `EB_STC_preheat` and `EB_PV_ESS` take them as required keywords; `GasBoilerTank` and `SolarAssistedGasBoiler` with a collector, and any model given a collector subsystem, raise `MissingSolarClockError` at construction when one is missing. Models without a collector or PV array do not need them. A collector or PV array whose own `latitude`, `longitude`, `utc_offset_h` or `start_time` is set to something else is rejected (`ValueError`); leave them at TMHP's defaults and give the place once, to the model.
+
+The schedules (`I_DN_schedule`, draws, operating windows) still count from second 0, so start a run at local midnight when the schedules are clock hours. `I_DN_schedule` is the direct-normal irradiance and `I_dH_schedule` the diffuse-horizontal irradiance: they are transposed to the collector and array planes with the sun position averaged over each piece. Beam irradiance above 1 W/m² that arrives while the sun is below the horizon is dropped (TMHP's rule), and the run reports it once with a `BeamBelowHorizonWarning` giving the number of steps and the first one: it usually means the site, the time zone or `start_time` does not match the weather.
+
+```python
+from enex_analysis.eb_stc_tank import EB_STC_tank
+from enex_analysis.solar_site import Site
+from enex_analysis.tmhp.subsystems import SolarThermalCollector
+
+solar = EB_STC_tank(
+    stc=SolarThermalCollector(A_stc=4.0),
+    site=Site(37.57, 126.98, 9.0),  # Seoul, UTC+9
+    start_time="2026-06-01 00:00",
+    heater_capacity=3000.0,
+    V_tank_full=0.2,
+    T_sup_w_C=15.0,
+    T_tank_w_lower_bound_C=50.0,
+    T_tank_w_upper_bound_C=60.0,
+    T_tank_w_in_C=15.0,
+    T_mix_w_out_C=40.0,
+    dV_mix_w_out_max=1e-4,
+)
+irradiance = [0.0] * 7 + [300.0, 600.0, 800.0, 850.0, 850.0, 800.0, 600.0, 300.0] + [0.0] * 9
+day = solar.analyze_dynamic(
+    86400, 3600, 45.0, [("07:00", "08:00", 1.0)], [20.0] * 24, I_DN_schedule=irradiance
+)
+print(day["stc_active [-]"].sum() > 0, day["Q_sub_tank [W]"].max() > 0)  # True True
+```
+
+The collector is TMHP's ISO 9806 model: on the mean fluid temperature `T_m` it gains `A [η0 (K_b G_b + K_d G_d) − a1 (T_m − T0) − a2 (T_m − T0)|T_m − T0|]`, with the beam and diffuse irradiance `G_b`, `G_d` on its plane and the incidence-angle modifiers from `b0_stc` (or `K_d_stc`). Its pump runs at the loop flow `dV_stc_w`, or at the ISO test flow 0.02 kg/(s·m²) × `A_stc` when `dV_stc_w` is `None` (the default), with the power `E_stc_pump`.
+
+The collector's control and protections are TMHP's fields and act in every piece:
+
+| Field (default) | Tank loop (`stc_mode="tank_circuit"`) | Mains preheat (`stc_mode="mains_preheat"`) | Result column |
+|---|---|---|---|
+| `dT_stc_on` (6 K), `dT_stc_off` (2 K) | a stopped pump starts when the idle collector is `dT_stc_on` above the tank and the outlet would be `dT_stc_off` above it; a running pump runs on while the outlet stays `dT_stc_off` above | not used (a value other than the default raises `ValueError`) | `stc_active` |
+| `T_stc_tank_max` (85 °C) | no start within 0.1 K of it, no restart until the tank is 2 K below it; a running loop stops at it within the step | the collector is bypassed when its outlet would pass it | `stc_limit_hold` |
+| `T_stc_boil` (100 °C) | no start, and a running loop stops, when the outlet would pass it | bypassed likewise | `stc_boil_protected` |
+| `T_stc_freeze` (4 °C, `None` = off) | no flow while the idle collector is below it (drain-back) | likewise | `stc_freeze_protected` |
+| `T_stc_lockout` (130 °C, `None` = off) | a collector held off by a protection or a closed `stc_schedule` while it stagnates at or above it stays locked out until it has cooled 10 K below it | not used (a value other than the default raises `ValueError`) | `stc_stagnation_lockout` |
+
+`T_stc_stag [°C]` reports the stagnation temperature of the idle collector and `I_sol_stc [W/m2]` the irradiance on its plane. In the tank loop the collector runs whenever the controller lets it; `stc_schedule` (hour windows), when given, is an additional permission. The mains-preheat collector runs inside `stc_schedule`, or else inside the collector's `preheat_start_hour`–`preheat_end_hour`, while makeup flows.
+
+The PV array is TMHP's plane-of-array model (`pv_tilt`, `pv_azimuth`, incidence-angle coefficient `b0_pv`, ground `albedo`); `I_eff_pv [W/m2]` is the irradiance it converts after the incidence-angle modifier.
+
+The former lumped collector model is gone. TMHP's `SolarThermalCollector` still converts its old constructor arguments (`A_stc_pipe` to `A_stc`, `alpha_stc` to `eta0_stc`, the construction parameters `h_o_stc`, `h_r_stc`, `k_ins_stc`, `x_air_stc`, `x_ins_stc` to `a1_stc`) with a `DeprecationWarning`; a collector that still carries one of them at run time (set after construction) is rejected with a `ValueError`. The models' `T_stc_w_max_C` is not accepted (the boiling protection `T_stc_boil` replaces it), and `calc_stc_performance` takes `collector=`, `site=`, `start_time=` and `time_s=`.
 
 See the [I/O reference](IO_DOCS.md#동적-저장-탱크-모델) for the result columns and the subsystem coupling contract.
 

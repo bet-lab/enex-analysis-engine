@@ -3,25 +3,17 @@ Photovoltaic and Energy Storage Systems (PV + ESS)
 
 Photovoltaic (PV) systems generate electricity from solar irradiance, while Energy Storage Systems (ESS) allow for temporal shifting of this generated power. The integration of PV and ESS enables high-efficiency heat pump operation by maximizing self-consumption.
 
-Irradiance Decomposition and Transposition
-------------------------------------------
+Weather Inputs and the Array Plane
+----------------------------------
 
-Raw weather data typically provides Global Horizontal Irradiance (GHI). However, solar panels and collectors are usually tilted and oriented towards a specific azimuth. To compute the actual irradiance falling onto the Plane of Array (POA), a multi-step preprocessing logic is executed:
-
-1. **Solar Position Calculation**:
-   Using the site's latitude, longitude, altitude, and timezone, the sun's apparent zenith and azimuth are calculated at each time step via ``pvlib.location.Location.get_solarposition()``.
-
-2. **GHI Decomposition**:
-   The Erbs decomposition model (`pvlib.irradiance.erbs <https://pvlib-python.readthedocs.io/en/stable/reference/generated/pvlib.irradiance.erbs.html>`_) is applied to separate the GHI into Direct Normal Irradiance (DNI) and Diffuse Horizontal Irradiance (DHI).
-
-3. **POA Transposition**:
-   Finally, the Perez transposition model (`pvlib.irradiance.get_total_irradiance <https://pvlib-python.readthedocs.io/en/stable/reference/generated/pvlib.irradiance.get_total_irradiance.html>`_) projects the direct, diffuse, and ground-reflected components onto the tilted surface defined by the user's ``tilt`` and ``azimuth`` parameters.
-
-.. tip::
-   
-   **Computational Efficiency**
-   
-   Executing the full ``pvlib`` position and transposition algorithms inside the 1-minute dynamic simulation loop would be computationally prohibitive. Therefore, this process is executed as a **preprocessing step** (e.g., via ``enex_analysis.tmhp.weather.decompose_ghi_to_poa``). The resulting POA components (:math:`I_\text{DN}` and :math:`I_\text{dH}`) are directly fed into the simulation's ``StepContext``, ensuring high-speed dynamic solving.
+The PV array is TMHP's ``PhotovoltaicSystem``. Like the solar thermal collector
+(see :doc:`solar_thermal`), it takes the **direct-normal** irradiance
+:math:`I_\text{DN}` and the **diffuse-horizontal** irradiance
+:math:`I_\text{dH}` and transposes them onto its own plane (``pv_tilt``,
+``pv_azimuth``, ground ``albedo``) with the sun position of each step. The
+model therefore needs the required ``site`` and ``start_time`` inputs, and a
+beam that arrives while the sun is below the horizon is dropped and reported
+once with a ``BeamBelowHorizonWarning``.
 
 Mathematical Modeling
 ---------------------
@@ -29,15 +21,28 @@ Mathematical Modeling
 PV Generation
 ^^^^^^^^^^^^^
 
-The PV array converts the incident Plane of Array (POA) solar irradiance (:math:`I_\text{sol} = I_\text{DN} + I_\text{dH}`) into DC electricity. The cell temperature (:math:`T_\text{pv}`) is dynamically approximated based on the ambient temperature (:math:`T_0`), irradiance, absorptivity (:math:`\alpha_\text{pv}`), and the external convective coefficient (:math:`h_o`).
+Reflection at the module glass is removed with the ASHRAE incidence-angle
+modifier of ``b0_pv`` for the beam and its diffuse equivalents for the sky and
+ground parts. The irradiance the cells convert is
 
-The nominal efficiency of the PV panel is derated based on this cell temperature using the temperature coefficient (:math:`\beta_\text{pv}`):
+.. math::
+
+   I_\text{eff,pv} = K_b G_b + K_\text{sky} G_\text{sky} + K_\text{gnd} G_\text{gnd}
+
+(result column ``I_eff_pv [W/m2]``). The cell temperature :math:`T_\text{pv}`
+follows from the ambient temperature :math:`T_0`, :math:`I_\text{eff,pv}`, the
+absorptivity :math:`\alpha_\text{pv}` and the convective coefficient
+:math:`h_o` of both faces,
+:math:`T_\text{pv} = T_0 + I_\text{eff,pv} (\alpha_\text{pv} - \eta_\text{pv}) / (2 h_o)`,
+and the nominal efficiency is derated with the temperature coefficient
+:math:`\beta_\text{pv}`:
 
 .. math::
 
    \eta_\text{pv,actual} = \eta_\text{pv,ref} \left[1 - \beta_\text{pv} (T_\text{pv} - T_\text{ref})\right]
 
-The resulting DC power output is then regulated by the charge controller.
+The DC power :math:`E_\text{pv} = A_\text{pv}\, \eta_\text{pv,actual}\, I_\text{eff,pv}`
+then passes the charge controller (efficiency ``eta_ctrl``).
 
 Energy Storage System (ESS)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -742,86 +742,110 @@ pump.show_graph()
 
 ### 예시 16: 태양열 보조 가스 보일러 분석
 
+집열기는 TMHP의 ISO 9806 모델(`SolarThermalCollector`)입니다. 일사량은 직달 법선(`I_DN_schedule`)과 수평면 확산(`I_dH_schedule`)으로 주고, 집열기가 자기 경사면으로 옮깁니다. 해의 위치를 정하는 `site`(위도·경도·UTC 시차)와 `start_time`(0초의 현지 표준시)은 기본값이 없는 필수 입력입니다.
+
 ```python
+import numpy as np
+
 from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
-from enex_analysis.enex_functions import print_balance
+from enex_analysis.solar_site import Site
+from enex_analysis.tmhp.subsystems import SolarThermalCollector
 
-# 태양열 보조 가스 보일러 생성
-solar_boiler = SolarAssistedGasBoiler()
+# 서울, 하지 하루를 10분 간격으로 계산합니다 (0초 = 현지 표준시 자정)
+dt_s = 600
+n = 86400 // dt_s
+hour = (np.arange(n) + 0.5) * dt_s / 3600
+clear_day = np.clip(np.sin(np.pi * (hour - 5.5) / 14), 0, None)
+I_DN = 850 * clear_day  # 직달 법선 일사량 [W/m²]
+I_dH = 120 * clear_day  # 수평면 확산 일사량 [W/m²]
 
-# 태양열 파라미터
-solar_boiler.I_DN = 500  # 직달 일사량 [W/m²]
-solar_boiler.I_dH = 200  # 확산 일사량 [W/m²]
-solar_boiler.A_stc = 2  # 집열기 면적 [m²]
-solar_boiler.alpha = 0.95  # 흡수율
+solar_boiler = SolarAssistedGasBoiler(
+    stc=SolarThermalCollector(A_stc=4.0),  # ISO 9806 집열기, 남향 35° (기본값)
+    site=Site(latitude=37.57, longitude=126.98, utc_offset_h=9.0),
+    start_time="2026-06-21 00:00",
+    T_tank_w_lower_bound=45.0,  # 버너 켜짐 [°C]
+    T_tank_w_upper_bound=50.0,  # 버너 꺼짐 [°C]
+    T_mix_w_out=42.0,  # 급탕 온도 [°C]
+    r0=0.3,  # 저탕조 반지름 [m]
+    H=1.2,  # 저탕조 높이 [m]
+    dV_mix_w_out_max=1e-4,
+)
+day = solar_boiler.analyze_dynamic(
+    86400,
+    dt_s,
+    50.0,  # 초기 저탕 온도 [°C]
+    [("07:00", "08:00", 1.0), ("19:00", "20:00", 1.0)],  # 급탕 사용
+    [24.0] * n,  # 외기 온도 [°C]
+    I_DN_schedule=I_DN,
+    I_dH_schedule=I_dH,
+)
 
-# 온도 파라미터
-solar_boiler.T0 = 0
-solar_boiler.T_w_comb = 60
-solar_boiler.T_w_serv = 45
-solar_boiler.T_w_sup = 10
-solar_boiler.T_exh = 70
+to_kWh = dt_s / 3.6e6
+print(f"집열기가 저탕조에 넣은 열: {day['Q_sub_tank [W]'].sum() * to_kWh:.2f} kWh")
+print(f"천연가스 입력: {day['E_NG [W]'].sum() * to_kWh:.2f} kWh")
+print(f"집열기 운전 시간: {day['stc_active [-]'].sum() * dt_s / 3600:.1f} h")
+print(f"최고 저탕 온도: {day['T_tank_w [°C]'].max():.1f} °C")
+print(f"정체 온도 최고값: {day['T_stc_stag [°C]'].max():.0f} °C")
+print(f"집열기 엑서지 파괴: {day['Xc_stc [W]'].sum() * to_kWh:.3f} kWh")
 
-solar_boiler.dV_w_serv = 1.2
-
-# 시스템 계산
-solar_boiler.system_update()
-
-# 결과 출력
-print(f"태양열 흡수 열전달률: {solar_boiler.Q_sol:.2f} W")
-print(f"집열기 출구 온수 온도: {solar_boiler.T_w_stc_out-273.15:.2f} °C")
-print(f"천연가스 에너지 입력: {solar_boiler.E_NG:.2f} W")
-print(f"태양열 기여도: {solar_boiler.Q_sol/(solar_boiler.Q_sol+solar_boiler.E_NG)*100:.1f} %")
-print(f"엑서지 효율: {solar_boiler.X_eff:.3f}")
-
-# 태양열 패널 엑서지 밸런스
-print("\n=== 태양열 패널 엑서지 밸런스 ===")
-print_balance({"solar thermal panel": solar_boiler.exergy_balance["solar thermal panel"]})
+# 집열기가 저탕조에 넣은 열: 10.87 kWh
+# 천연가스 입력: 18.45 kWh
+# 집열기 운전 시간: 6.7 h
+# 최고 저탕 온도: 76.9 °C
+# 정체 온도 최고값: 153 °C
+# 집열기 엑서지 파괴: 12.124 kWh
 ```
 
 ### 예시 17: 일사량 변화에 따른 태양열 시스템 분석
 
+같은 날을 최대 직달 일사량만 바꿔 계산합니다. 집열기는 차온 제어기(`dT_stc_on` 6 K, `dT_stc_off` 2 K)를 따르므로, 약한 일사에서는 출구가 저탕조보다 충분히 높아지지 않아 펌프가 켜지지 않습니다.
+
 ```python
 import numpy as np
-import matplotlib.pyplot as plt
-import dartwork_mpl as dm
+
 from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
+from enex_analysis.solar_site import Site
+from enex_analysis.tmhp.subsystems import SolarThermalCollector
 
-# 일사량 범위
-I_DN_values = np.linspace(0, 1000, 21)
-gas_inputs = []
-solar_contributions = []
+dt_s = 600
+n = 86400 // dt_s
+hour = (np.arange(n) + 0.5) * dt_s / 3600
+clear_day = np.clip(np.sin(np.pi * (hour - 5.5) / 14), 0, None)
+to_kWh = dt_s / 3.6e6
 
-solar_boiler = SolarAssistedGasBoiler()
-solar_boiler.I_dH = 200
-solar_boiler.A_stc = 2
-solar_boiler.T_w_comb = 60
-solar_boiler.T_w_serv = 45
-solar_boiler.T_w_sup = 10
-solar_boiler.dV_w_serv = 1.2
+print("최대 직달 [W/m²] | 집열 [kWh] | 가스 [kWh] | 태양열 기여 [%]")
+for peak in (0, 300, 450, 600, 750, 900):
+    solar_boiler = SolarAssistedGasBoiler(
+        stc=SolarThermalCollector(A_stc=4.0),
+        site=Site(37.57, 126.98, 9.0),
+        start_time="2026-06-21 00:00",
+        T_tank_w_lower_bound=45.0,
+        T_tank_w_upper_bound=50.0,
+        T_mix_w_out=42.0,
+        r0=0.3,
+        H=1.2,
+        dV_mix_w_out_max=1e-4,
+    )
+    day = solar_boiler.analyze_dynamic(
+        86400,
+        dt_s,
+        50.0,
+        [("07:00", "08:00", 1.0), ("19:00", "20:00", 1.0)],
+        [24.0] * n,
+        I_DN_schedule=peak * clear_day,
+        I_dH_schedule=0.15 * peak * clear_day,
+    )
+    Q_solar = day["Q_sub_tank [W]"].sum() * to_kWh
+    E_gas = day["E_NG [W]"].sum() * to_kWh
+    print(f"{peak:15d} | {Q_solar:10.2f} | {E_gas:10.2f} | {100 * Q_solar / (Q_solar + E_gas):14.1f}")
 
-for I_DN in I_DN_values:
-    solar_boiler.I_DN = I_DN
-    solar_boiler.system_update()
-    gas_inputs.append(solar_boiler.E_NG)
-    total_energy = solar_boiler.Q_sol + solar_boiler.E_NG
-    solar_contributions.append(solar_boiler.Q_sol / total_energy * 100)
-
-# 시각화
-fig, axes = plt.subplots(1, 2, figsize=(dm.cm2in(15), dm.cm2in(5)))
-
-axes[0].plot(I_DN_values, gas_inputs, 'o-', color='dm.red6')
-axes[0].set_xlabel('Direct Normal Irradiance [W/m²]')
-axes[0].set_ylabel('Natural Gas Input [W]')
-axes[0].grid(True, alpha=0.3)
-
-axes[1].plot(I_DN_values, solar_contributions, 's-', color='dm.orange6')
-axes[1].set_xlabel('Direct Normal Irradiance [W/m²]')
-axes[1].set_ylabel('Solar Contribution [%]')
-axes[1].grid(True, alpha=0.3)
-
-dm.simple_layout(fig)
-dm.save_and_show(fig)
+# 최대 직달 [W/m²] | 집열 [kWh] | 가스 [kWh] | 태양열 기여 [%]
+#               0 |       0.00 |      30.31 |            0.0
+#             300 |       0.00 |      30.31 |            0.0
+#             450 |       3.85 |      26.10 |           12.8
+#             600 |       6.62 |      23.08 |           22.3
+#             750 |       9.28 |      20.18 |           31.5
+#             900 |      11.93 |      17.30 |           40.8
 ```
 
 ---
@@ -907,21 +931,58 @@ print(f"Fan Power: {result['E_fan_ou']:.2f} W")
 print(f"Condenser Heat Rate: {result['Q_LMTD_cond']:.2f} W")
 ```
 
-### 예시 19: 태양광 발전 및 전력 변환 밸런스 분석
+### 예시 19: 태양광 발전과 축전지가 붙은 전기 보일러
 
-`PV_to_Converter` 모델을 이용해 태양광 에너지가 배터리와 인버터를 거쳐 사용 가능한 AC로 도달할 때까지의 에너지 파괴를 추적합니다.
+`EB_PV_ESS` 는 TMHP의 `PhotovoltaicSystem` 배열면(`pv_tilt`, `pv_azimuth`)으로 일사량을 옮기고, 유리면 반사를 뺀 일사(`I_eff_pv`)로 발전합니다. 전기 부하는 PV, 축전지, 계통 순서로 채웁니다. 집열기와 마찬가지로 `site`, `start_time` 이 필수입니다.
 
 ```python
-from enex_analysis import PV_to_Converter
+import numpy as np
 
-pv_sys = PV_to_Converter()
-# 기본 내장된 파라미터로(예: I_DN=500, I_dH=150) 시스템 밸런스 계산
-pv_sys.system_update()
+from enex_analysis.eb_pv_ess import EB_PV_ESS
+from enex_analysis.solar_site import Site
+from enex_analysis.tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
 
-print(f"PV Cell Output Power: {pv_sys.E_pv0:.2f} W")
-print(f"Final AC Output Power: {pv_sys.E_pv3:.2f} W")
-print(f"Exergy Destroyed in PV Panel: {pv_sys.X_c_pv:.2f} W")
-print(f"Exergy Destroyed in DC/AC Converter: {pv_sys.X_c_DC_AC:.2f} W")
+dt_s = 600
+n = 86400 // dt_s
+hour = (np.arange(n) + 0.5) * dt_s / 3600
+clear_day = np.clip(np.sin(np.pi * (hour - 5.5) / 14), 0, None)
+
+system = EB_PV_ESS(
+    pv=PhotovoltaicSystem(A_pv=10.0),  # 남향 35° 배열 (기본값)
+    ess=EnergyStorageSystem(SOC_init=0.5),
+    site=Site(37.57, 126.98, 9.0),
+    start_time="2026-06-21 00:00",
+    heater_capacity=3000.0,
+    V_tank_full=0.2,
+    T_sup_w_C=15.0,
+    T_tank_w_lower_bound_C=50.0,
+    T_tank_w_upper_bound_C=60.0,
+    T_tank_w_in_C=15.0,
+    T_mix_w_out_C=40.0,
+    dV_mix_w_out_max=1e-4,
+)
+day = system.analyze_dynamic(
+    86400,
+    dt_s,
+    55.0,
+    [("07:00", "08:00", 1.0), ("19:00", "20:00", 1.0)],
+    [24.0] * n,
+    I_DN_schedule=850 * clear_day,
+    I_dH_schedule=120 * clear_day,
+)
+to_kWh = dt_s / 3.6e6
+for column in ("E_pv_out [W]", "E_heater [W]", "E_ess_dis [W]", "E_grid_import [W]", "E_dump [W]"):
+    print(f"{column:>20}: {day[column].sum() * to_kWh:6.2f} kWh")
+print(f"배열면 유효 일사 최고값: {day['I_eff_pv [W/m2]'].max():.0f} W/m²")
+print(f"PV 엑서지 파괴: {day['X_c_pv [W]'].sum() * to_kWh:.2f} kWh")
+
+#         E_pv_out [W]:   8.51 kWh
+#         E_heater [W]:  18.61 kWh
+#        E_ess_dis [W]:   1.21 kWh
+#    E_grid_import [W]:  15.80 kWh
+#           E_dump [W]:   5.29 kWh
+# 배열면 유효 일사 최고값: 920 W/m²
+# PV 엑서지 파괴: 38.06 kWh
 ```
 
 ### 예시 20: 1차원 열성층화 온수 탱크(TDMA) 시뮬레이션
