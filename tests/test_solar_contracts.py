@@ -65,6 +65,80 @@ def test_an_omitted_preheat_schedule_uses_the_collectors_preheat_window():
     assert whole_day["stc_active [-]"]
 
 
+@pytest.mark.parametrize(
+    "hours", [(18.0, 6.0), (6.0, 18.0), (0.0, 24.0), (6.0, 6.0)], ids=lambda h: f"{h[0]:g}-{h[1]:g}"
+)
+def test_an_omitted_preheat_schedule_opens_where_tmhps_preheat_controller_does(hours):
+    """Without a schedule the preheat window is TMHP's ``STCPreheat`` flag at the hour: 18–06 h is closed at 0 h.
+
+    TMHP tests ``start <= hour < end`` (no wrap over midnight); the
+    midnight draw runs in line exactly when that flag is set.
+    """
+    from types import SimpleNamespace
+
+    from enex_analysis.tmhp._stc_scenarios import STCPreheat
+
+    start, end = hours
+    stc_kw = dict(preheat_start_hour=start, preheat_end_hour=end)
+    tmhp_flag = STCPreheat._get_activation_flags(SimpleNamespace(_stc=SolarThermalCollector(**stc_kw)), 0.0)["stc"]
+    row = one_minute(gas_collector("mains_preheat", None, **stc_kw))
+    assert bool(row["stc_active [-]"]) is tmhp_flag
+    assert bool(row["Q_sol_stc [W]"] > 0.0) is tmhp_flag
+    if hours == (18.0, 6.0):
+        assert not tmhp_flag and row["T_tank_w_in [°C]"] == 10.0  # the mains, bypassing the collector
+
+
+def test_an_explicit_overnight_preheat_schedule_still_runs_over_midnight():
+    """``stc_schedule=[(18, 6)]`` is an enex daily window: open at 0 h, whatever the collector's own hours say."""
+    row = one_minute(gas_collector("mains_preheat", [(18.0, 6.0)], preheat_start_hour=18.0, preheat_end_hour=6.0))
+    assert row["stc_active [-]"] and row["Q_sol_stc [W]"] > 0.0
+
+
+@pytest.mark.parametrize(
+    ("schedule", "hours", "expected_h"),
+    [
+        (None, (18.0, 6.0), []),
+        (None, (6.0, 18.0), [6.0, 18.0]),
+        (None, (0.0, 24.0), []),
+        ([(18.0, 6.0)], (18.0, 6.0), [6.0, 18.0]),
+    ],
+    ids=["implicit-18-06", "implicit-06-18", "implicit-00-24", "explicit-18-06"],
+)
+def test_the_preheat_window_breakpoints_follow_the_window_in_force(schedule, hours, expected_h):
+    """Over one day the implicit 18–06 h window never opens (no breakpoint); an explicit one opens at 18 h."""
+    from enex_analysis.dynamic_context import SolarCollectorMainsPreheat
+
+    stc = SolarThermalCollector(preheat_start_hour=hours[0], preheat_end_hour=hours[1])
+    adapter = SolarCollectorMainsPreheat(stc, schedule)
+    assert adapter.breakpoints(0.0, 24 * HOUR) == [h * HOUR for h in expected_h]
+
+
+def collector_fields(stc: SolarThermalCollector) -> dict:
+    """Every instance field of a collector with its exact type and value."""
+    return {name: (type(value), repr(value)) for name, value in vars(stc).items()}
+
+
+@pytest.mark.parametrize("mode", ["tank_circuit", "mains_preheat"])
+def test_the_users_collector_is_left_as_given_after_construction_and_a_run(mode):
+    """NumPy float32 hours and coefficients stay float32 on the user's collector; the model computes with a copy.
+
+    The run equals the one with the same values given as Python floats, so
+    the copy holds their floats.
+    """
+    numbers = dict(preheat_start_hour=0.0, preheat_end_hour=24.0, A_stc=2.5, a1_stc=3.5, T_stc_tank_max=80.0)
+    stc = SolarThermalCollector(**{k: np.float32(v) for k, v in numbers.items()})
+    before = collector_fields(stc)
+    model = GasBoilerTank(stc=stc, stc_mode=mode, dV_mix_w_out_max=1e-4, **noon_sun_clock())
+    assert collector_fields(stc) == before
+    row = one_minute(model)
+    assert collector_fields(stc) == before
+    assert type(stc.preheat_start_hour) is np.float32 and stc.preheat_end_hour == np.float32(24.0)
+    reference = SolarThermalCollector(**{k: float(np.float32(v)) for k, v in numbers.items()})
+    expected = one_minute(GasBoilerTank(stc=reference, stc_mode=mode, dV_mix_w_out_max=1e-4, **noon_sun_clock()))
+    pd.testing.assert_series_equal(row, expected, check_exact=True)
+    assert row["stc_active [-]"]
+
+
 def test_an_empty_electric_preheat_window_never_runs():
     """The explicit adapter's ``schedule=[]`` closes an electric preheat too."""
     from enex_analysis import dynamic_context as dc

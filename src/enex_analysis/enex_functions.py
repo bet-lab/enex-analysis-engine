@@ -644,8 +644,8 @@ def calc_stc_performance(
     if not isinstance(collector, SolarThermalCollector):
         raise TypeError(f"collector must be a SolarThermalCollector, got {type(collector)!r}")
     T0 = absolute_temperature("T0_K", T0_K)  # both branches below rely on a valid ambient temperature
-    check_live_collector(collector)  # the models' check of the live values, before placement
-    placed = SolarClock.require(site, start_time, "calc_stc_performance").place(collector, "collector")
+    checked = check_live_collector(collector)  # the models' check of the live values, on a copy
+    placed = SolarClock.require(site, start_time, "calc_stc_performance").place(checked, "collector")
     beam = BeamLog("collector")
     plane = beam.plane(placed, I_DN_stc, I_dH_stc, time_s, dt_s)
     beam.warn(stacklevel=2)

@@ -91,10 +91,12 @@ class GasBoilerTank(StorageTankModel):
         by the mains pressure at the makeup flow, without a pump; see
         :class:`enex_analysis.dynamic_context.SolarCollectorMainsPreheat`).
     stc_schedule : list of (start_h, end_h), optional
-        Hour windows in which the collector may run.  Default ``None``: a
-        tank-circuit collector is governed by its controller alone, a
-        mains-preheat collector by its own ``preheat_start_hour`` /
-        ``preheat_end_hour`` window.
+        Hour windows in which the collector may run (a window whose start is
+        after its end runs over midnight).  Default ``None``: a tank-circuit
+        collector is governed by its controller alone, a mains-preheat
+        collector by its own ``preheat_start_hour`` / ``preheat_end_hour``
+        window, read as TMHP's ``is_preheat_on`` (``start <= hour < end``,
+        not over midnight).
     site : Site, optional
         Location and time zone (:class:`enex_analysis.solar_site.Site`);
         required with a collector.

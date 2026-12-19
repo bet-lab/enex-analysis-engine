@@ -41,6 +41,7 @@ class EB_STC_preheat(ElectricBoiler):
     ----------
     stc : SolarThermalCollector
         TMHP collector; its window ``preheat_start_hour``/``preheat_end_hour``
+        (TMHP's ``is_preheat_on``: ``start <= hour < end``, not over midnight)
         and the protections ``T_stc_freeze``, ``T_stc_tank_max`` and
         ``T_stc_boil`` are used.  The pump and loop settings ``E_stc_pump``
         and ``dV_stc_w`` and the controller settings ``dT_stc_on``,

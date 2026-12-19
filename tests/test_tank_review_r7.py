@@ -205,7 +205,11 @@ def test_an_adapter_built_from_a_bad_lamp_leaves_the_lamp_as_it_was():
 
 @pytest.mark.parametrize("dtype", NUMPY_FLOATS, ids=lambda t: t.__name__)
 def test_numpy_collector_and_lamp_ratings_are_used_as_their_floats(dtype):
-    """The TMHP collector computes its outlet with its own E_stc_pump: the adapter stores the float there."""
+    """NumPy collector and lamp ratings give the result of their floats.
+
+    The collector computes from a checked copy holding the floats and is
+    itself left unchanged; the lamp's ratings are stored back as floats.
+    """
 
     def collector(**kw):
         return SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=1e-4, **kw)
@@ -218,7 +222,7 @@ def test_numpy_collector_and_lamp_ratings_are_used_as_their_floats(dtype):
     m = EB_STC_tank(stc=pump, subsystems={"uv": uv}, **_kw())
     ref = EB_STC_tank(stc=rated, subsystems={"uv": lamp(100.0)}, **_kw())
     pd.testing.assert_series_equal(one_step(m, T_init=45.0), one_step(ref, T_init=45.0), check_exact=True)
-    assert type(pump.E_stc_pump) is float and type(pump.A_stc) is float
+    assert type(pump.E_stc_pump) is dtype and type(pump.A_stc) is dtype
     assert type(uv.lamp_watts) is float and type(uv.exposure_sec) is float
 
 

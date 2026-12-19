@@ -30,10 +30,12 @@ class SolarAssistedGasBoiler(GasBoilerTank):
     Parameters are those of :class:`GasBoilerTank` plus
 
     preheat_schedule : list of (start_h, end_h), optional
-        Hour windows in which the collector may run.  Default ``None``: a
-        tank-circuit collector is governed by its controller alone, a
-        mains-preheat collector by its own ``preheat_start_hour`` /
-        ``preheat_end_hour`` window.  A public attribute (``stc_schedule`` is
+        Hour windows in which the collector may run (a window whose start is
+        after its end runs over midnight).  Default ``None``: a tank-circuit
+        collector is governed by its controller alone, a mains-preheat
+        collector by its own ``preheat_start_hour`` / ``preheat_end_hour``
+        window, read as TMHP's ``is_preheat_on`` (``start <= hour < end``,
+        not over midnight).  A public attribute (``stc_schedule`` is
         the same list), read at every run.
     I_DN_schedule, I_dH_schedule : array-like, optional
         Default irradiance schedules [W/m²] used when ``analyze_dynamic`` is

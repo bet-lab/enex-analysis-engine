@@ -388,12 +388,14 @@ def test_a_live_collector_protection_is_checked_at_every_validation(value):
 
 
 @pytest.mark.parametrize("dtype", NUMPY_FLOATS, ids=lambda t: t.__name__)
-def test_a_live_numpy_collector_protection_is_stored_as_its_float(dtype):
+def test_a_live_numpy_collector_protection_is_used_as_its_float(dtype):
+    """A NumPy value set after construction is run as its float, on the placed copy; the collector keeps it."""
     loop = dc.SolarCollectorTankLoop(SolarThermalCollector())
     m = _boiler(subsystems={"stc": loop})
     loop.collector.T_stc_boil = dtype(90.0)
     one_step(m, T_init=45.0)
-    assert type(loop.collector.T_stc_boil) is float and loop.collector.T_stc_boil == 90.0
+    assert type(loop.placed.T_stc_boil) is float and loop.placed.T_stc_boil == 90.0
+    assert type(loop.collector.T_stc_boil) is dtype
 
 
 # ------------------------------------------- C3 gating coefficients and thresholds
@@ -618,11 +620,14 @@ def test_a_duck_typed_collector_is_rejected():
         EB_STC_tank(stc=_PlainCollector(), **BASE)
 
 
-def test_a_numpy_device_number_is_written_back_as_its_float():
+def test_a_numpy_collector_number_is_converted_on_the_checked_copy_only():
+    """The adapter computes with the float of a NumPy number (an ``int`` is kept); the collector is unchanged."""
     collector = SolarThermalCollector(dV_stc_w=np.float32(1e-4), E_stc_pump=50)
-    EB_STC_tank(stc=collector, **BASE)
-    assert type(collector.dV_stc_w) is float and collector.dV_stc_w == float(np.float32(1e-4))
-    assert type(collector.E_stc_pump) is int
+    one_step(EB_STC_tank(stc=collector, **BASE), T_init=45.0)
+    checked = dc.SolarCollectorTankLoop(collector).checked
+    assert type(checked.dV_stc_w) is float and checked.dV_stc_w == float(np.float32(1e-4))
+    assert type(checked.E_stc_pump) is int
+    assert type(collector.dV_stc_w) is np.float32 and type(collector.E_stc_pump) is int
 
 
 def test_a_rejected_configuration_keeps_every_value():

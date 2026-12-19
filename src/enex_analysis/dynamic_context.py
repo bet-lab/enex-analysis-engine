@@ -2218,20 +2218,24 @@ a collector that carries one at run time (set after construction) is rejected.""
 def check_live_collector(
     collector: Any,
     check: Callable[[dict[str, float]], None] | None = None,
-    placement: Callable[[], None] | None = None,
-) -> None:
+    placement: Callable[[Any], None] | None = None,
+) -> Any:
     """Check a TMHP collector's current (live) values before it is placed; shared by the models and helpers.
 
     ``collector`` must be a TMHP ``SolarThermalCollector`` (the caller checks
     the type and names its own argument).  The parameters of the former
     lumped model (:data:`COLLECTOR_REMOVED`) must be unset; the numbers of
     :data:`COLLECTOR_NUMBERS` and :data:`COLLECTOR_OPTIONAL` are checked as
-    given (real numbers; the optional ones may be ``None``) and stored back
-    as Python floats (:func:`store_real_numbers` with ``device``), with a
-    positive finite loop flow, a finite non-negative pump power and a heat
-    loss (``a1_stc`` or ``a2_stc`` positive), then ``check`` (the caller's
-    own checks on the converted values) and ``placement`` run; last, TMHP's
-    constructor checks run on a copy with the current values.
+    given (real numbers; the optional ones may be ``None``), with a positive
+    finite loop flow, a finite non-negative pump power and a heat loss
+    (``a1_stc`` or ``a2_stc`` positive), then ``check`` (the caller's own
+    checks on the converted values) and ``placement`` (on the converted
+    copy) run; last, TMHP's constructor checks run on that copy.
+
+    Result: a shallow copy of ``collector`` whose numbers are the checked
+    Python floats (:func:`store_real_numbers` with ``device`` on the copy:
+    a plain Python ``float`` or ``int`` is kept); callers place and compute
+    with it.  ``collector`` itself is not changed.
 
     Raises
     ------
@@ -2261,10 +2265,12 @@ def check_live_collector(
         if check is not None:
             check(values)
 
-    store_real_numbers(collector, fields, optional=COLLECTOR_OPTIONAL, check=check_values, device=True)
+    checked = copy.copy(collector)
+    store_real_numbers(checked, fields, optional=COLLECTOR_OPTIONAL, check=check_values, device=True)
     if placement is not None:
-        placement()
-    copy.copy(collector).__post_init__()
+        placement(checked)
+    checked.__post_init__()
+    return checked
 
 
 PREHEAT_UNUSED: tuple[str, ...] = ("dT_stc_on", "dT_stc_off", "T_stc_lockout", "E_stc_pump", "dV_stc_w")
@@ -2406,6 +2412,7 @@ class _SolarCollectorAdapter:
             raise TypeError(f"stc must be a SolarThermalCollector, got {type(collector)!r}")
         self.collector = collector
         self.schedule = list(schedule) if schedule is not None else None
+        self._checked: Any = None
         self._placed: Any = None
         self.beam_log = BeamLog("solar collector")
         self._controller: dict[str, bool] = dict(STC_CONTROLLER_STATE0)
@@ -2416,12 +2423,11 @@ class _SolarCollectorAdapter:
 
         The numbers of :data:`COLLECTOR_NUMBERS` and :data:`COLLECTOR_OPTIONAL`
         are checked as given (real numbers; the optional ones may be
-        ``None``); one that is not a plain Python ``float`` or ``int`` is
-        stored back on the collector as its Python float
-        (:func:`store_real_numbers` with ``device``).  TMHP's range checks
-        then run on a copy of the collector with its current values,
-        independently of any placement; the host places the collector once
-        per run, at its current site and clock (:meth:`bind_clock`).
+        ``None``) and converted to Python floats on a copy of the collector
+        (:func:`check_live_collector`); the collector itself is not changed.
+        TMHP's range checks then run on that copy, independently of any
+        placement; the host places the copy once per run, at its current
+        site and clock (:meth:`bind_clock`).
 
         Raises
         ------
@@ -2442,21 +2448,32 @@ class _SolarCollectorAdapter:
             raise TypeError(f"stc must be a SolarThermalCollector, got {type(collector)!r}")
 
         def check(values: dict[str, float]) -> None:
-            windows = self._windows()
-            if windows is not None:
+            if self.schedule is not None:
+                check_hour_windows("stc_schedule", self.schedule)
+            elif self.uses_preheat_hours:
                 check_hour_windows(
-                    "stc_schedule" if self.schedule is not None else "collector preheat_start_hour/preheat_end_hour",
-                    windows,
+                    "collector preheat_start_hour/preheat_end_hour",
+                    [(values["preheat_start_hour"], values["preheat_end_hour"])],
                 )
 
-        check_live_collector(collector, check=check, placement=self._check_placement_settings)
+        self._checked = check_live_collector(collector, check=check, placement=self._check_placement_settings)
 
-    def _check_placement_settings(self) -> None:
-        """Reject a collector setting the placement does not use (subclass hook; default none)."""
+    uses_preheat_hours: bool = False
+    """Whether the collector's ``preheat_start_hour``/``preheat_end_hour`` are the window without ``schedule``."""
+
+    @property
+    def checked(self) -> Any:
+        """The collector's copy with its numbers checked as Python floats (:meth:`check_ratings`)."""
+        if self._checked is None:
+            self.check_ratings()
+        return self._checked
+
+    def _check_placement_settings(self, collector: Any) -> None:
+        """Reject a setting of the checked ``collector`` the placement does not use (subclass hook; default none)."""
 
     def _place(self, clock: SolarClock) -> Any:
-        """The collector placed at ``clock`` (subclass hook; default :meth:`SolarClock.place`)."""
-        return clock.place(self.collector, "collector")
+        """The checked collector placed at ``clock`` (subclass hook; default :meth:`SolarClock.place`)."""
+        return clock.place(self.checked, "collector")
 
     def bind_clock(self, clock: SolarClock) -> None:
         """Place the collector at the model's site and clock (called by the host at every run).
@@ -2884,9 +2901,11 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
     The collector is in line in a piece when, at the start of the piece,
 
-    * its operating window (``schedule``, else the collector's
-      ``preheat_start_hour``/``preheat_end_hour``) is open and the plane
-      irradiance is positive;
+    * its operating window is open and the plane irradiance is positive:
+      ``schedule`` (daily windows, ``start > end`` runs over midnight), else
+      TMHP's ``is_preheat_on`` on the collector's
+      ``preheat_start_hour``/``preheat_end_hour`` (``start <= hour < end``,
+      never open when ``start >= end``);
     * the idle collector is not below ``T_stc_freeze`` (drain-back freeze
       protection, ``stc_freeze_protected [-]``);
     * the makeup flow the start-of-piece tank temperature implies
@@ -2919,13 +2938,25 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
     mode = "mains_preheat"
 
+    uses_preheat_hours = True
+
     def _windows(self) -> list[tuple[float, float]] | None:
-        """``schedule`` (an empty list: never in line), else the collector's preheat window."""
+        """``schedule`` (an empty list: never in line), else the collector's preheat window as TMHP reads it.
+
+        An explicit ``schedule`` keeps the daily windows of every enex
+        schedule (``start > end`` runs over midnight).  Without one the
+        window is TMHP's ``SolarThermalCollector.is_preheat_on``: the ordered
+        half-open interval ``start <= hour < end``, so a pair with
+        ``start >= end`` (18–06 h) is never open, and its breakpoints are
+        those of ``(start, end)`` only when ``start < end``.
+        """
         if self.schedule is not None:
             return self.schedule
-        return [(self.collector.preheat_start_hour, self.collector.preheat_end_hour)]
+        checked = self.checked
+        start, end = checked.preheat_start_hour, checked.preheat_end_hour
+        return [(start, end)] if start < end else []
 
-    def _check_placement_settings(self) -> None:
+    def _check_placement_settings(self, collector: Any) -> None:
         """Reject collector settings that have no effect in this placement (:data:`PREHEAT_UNUSED`).
 
         Raises
@@ -2933,9 +2964,9 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         ValueError
             If one differs from TMHP's default (the message names it).
         """
-        defaults = {f.name: f.default for f in dataclasses.fields(self.collector)}
+        defaults = {f.name: f.default for f in dataclasses.fields(collector)}
         for name in PREHEAT_UNUSED:
-            value = getattr(self.collector, name)
+            value = getattr(collector, name)
             if value != defaults[name]:
                 raise ValueError(
                     f"collector {name} = {value!r} has no effect in the mains-preheat placement: the collector "
@@ -2946,7 +2977,7 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
     def _place(self, clock: SolarClock) -> Any:
         """The collector placed at ``clock`` with no pump: the mains pressure drives it (TMHP's ``STCPreheat``)."""
-        placed = clock.place(self.collector, "collector")
+        placed = clock.place(self.checked, "collector")
         placed.E_stc_pump = 0.0
         return placed
 
@@ -3529,8 +3560,9 @@ def store_real_numbers(
     is the one place a model or device turns its numbers into floats: later
     code reads the stored attribute and never converts it again.
 
-    With ``device`` (a user-supplied TMHP collector, lamp, PV or battery)
-    a value is written back only when its type would change the device's
+    With ``device`` (a user-supplied TMHP lamp, PV or battery, or the
+    checked copy of a collector, :func:`check_live_collector`) a value is
+    written back only when its type would change the device's
     computation, i.e. when it is not already a plain Python ``float`` or
     ``int``; so no instance attribute is created over a class default that
     holds a plain Python number.
