@@ -106,7 +106,7 @@ CALLER_STYLES = {
 
 def shown_under(style, cls, shows: list[tuple[matplotlib.figure.Figure, np.ndarray]]) -> np.ndarray:
     """Pixels of ``cls().show_graph()`` drawn at ``plt.show`` under the caller ``style``; the caller's rcParams stay."""
-    with plt.style.context(style):
+    with plt.style.context(style, after_reset=True):
         before = dict(matplotlib.rcParams)
         cls().show_graph()
         assert dict(matplotlib.rcParams) == before
@@ -134,5 +134,5 @@ def test_a_redraw_after_show_keeps_the_graph(shown_pixels, cls, style):
     settings at the redraw, it dropped the pump's y ticks from six to three.
     """
     at_show = shown_under(style, cls, shown_pixels)
-    with plt.style.context(style):
+    with plt.style.context(style, after_reset=True):
         assert np.array_equal(pixels(shown_pixels[-1][0]), at_show)
