@@ -627,6 +627,35 @@ def test_the_collector_helper_checks_live_values_like_the_models(name, value):
     assert str(helper.value) == str(model.value)
 
 
+@pytest.mark.parametrize("active", [True, False], ids=["active", "idle"])
+def test_the_collector_helper_reports_the_outdoor_temperature_as_stagnation_in_the_dark(active):
+    """No irradiance, a quadratic-only loss law: the idle absorber is at T0 (the loss law's only root).
+
+    TMHP's stagnation formula divides 0/0 there; the helper answers T0 like
+    the models' adapters, finite and without a numerical warning.
+    """
+    import warnings
+
+    from tank_checks import solar_clock
+
+    from enex_analysis.enex_functions import calc_stc_performance
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = calc_stc_performance(
+            0.0,
+            0.0,
+            313.15,
+            263.15,
+            collector=SolarThermalCollector(a1_stc=0.0, a2_stc=0.015),
+            **solar_clock(),
+            time_s=0.0,
+            dt_s=3600.0,
+            is_active=active,
+        )
+    assert result["T_stc_stag_K"] == 263.15
+
+
 @pytest.mark.parametrize(
     "start_time",
     [0, 1.5, True, np.int64(12345678), np.float64(0.0), np.bool_(False), np.uint8(3)],

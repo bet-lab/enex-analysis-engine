@@ -610,6 +610,9 @@ def calc_stc_performance(
         ``T_stc_pump_w_out_K`` (after the pump), ``T_stc_w_in_K``, ``T_stc_K``
         (mean fluid), ``Q_l_stc``, ``eta_stc``, ``aoi_stc``, ``T_stc_stag_K``
         and the plane components ``G_stc_beam``/``G_stc_sky``/``G_stc_ground``.
+        ``T_stc_stag_K`` is always finite: with no absorbed irradiance it is
+        ``T0_K`` (the idle absorber's only equilibrium; TMHP's formula
+        divides 0/0 there for ``a1_stc = 0``), as in the models.
 
     Raises
     ------
@@ -628,7 +631,8 @@ def calc_stc_performance(
         (:func:`enex_analysis.dynamic_context.check_live_collector`: a
         parameter of the former lumped model set after construction, a value
         that is not a real number, a lossless collector, or a value TMHP
-        rejects), checked before the collector is placed.
+        rejects), checked before the collector is placed; or if TMHP returns
+        a non-finite stagnation temperature under absorbed irradiance.
     """
     from .dynamic_context import check_live_collector
     from .solar_site import BeamLog, SolarClock
@@ -641,6 +645,18 @@ def calc_stc_performance(
     beam = BeamLog("collector")
     plane = beam.plane(placed, I_DN_stc, I_dH_stc, time_s, dt_s)
     beam.warn(stacklevel=2)
-    return placed.calc_performance(
+    if not placed.absorbed_irradiance(plane) > 0.0:
+        # No absorbed irradiance: the idle absorber is at T0 (the loss law's only root), where TMHP's
+        # stagnation formula divides 0/0 for a1_stc = 0; answer it as the models' adapters do.
+        with np.errstate(invalid="ignore", divide="ignore"):
+            result = placed.calc_performance(
+                I_DN_stc, I_dH_stc, T_stc_w_in_K, T0_K, dV_stc=dV_stc, is_active=is_active, plane=plane
+            )
+        result["T_stc_stag_K"] = float(T0_K)
+        return result
+    result = placed.calc_performance(
         I_DN_stc, I_dH_stc, T_stc_w_in_K, T0_K, dV_stc=dV_stc, is_active=is_active, plane=plane
     )
+    if not math.isfinite(result["T_stc_stag_K"]):
+        raise ValueError("collector stagnation temperature is not finite; check a1_stc and a2_stc")
+    return result
