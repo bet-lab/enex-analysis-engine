@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import math
 import re
+import sys
 import warnings
 from collections import UserString
 from decimal import Decimal
@@ -306,19 +307,25 @@ def test_flow_weights_that_sum_beyond_the_float_range_are_refused(name):
         ([2.0, math.nan], [0.0, 0.0], math.nan),
         ([10.0, 20.0], [math.inf, 1.0], math.nan),
         ([math.inf, 1.0], [1e306, 1e-320], math.nan),
+        ([math.inf, -1e306], [1e-320, 1.0], math.nan),
+        ([-math.inf, 1e306], [1e-320, 1.0], math.nan),
     ],
     ids=[
         "no-flow-keeps-the-last-piece",
         "no-flow-keeps-a-missing-last-piece",
         "infinite-flow",
         "an-infinite-value-of-weights-summing-beyond-the-float-range",
+        "an-infinite-value-beside-a-finite-product-that-overflows",
+        "a-negative-infinite-value-beside-a-finite-product-that-overflows",
     ],
 )
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, flows, expected):
     """A step without flow keeps its last piece, also a missing one; an infinite flow is a piece that is not
     finite, not an overflow.  Weights summing beyond the float range are plain float64 arithmetic, ∞/∞, also
-    beside a weight below the normal range."""
+    beside a weight below the normal range.  So is a finite value whose product with its weight overflows
+    beside an infinite value of the other sign, ∞ − ∞ = NaN as before, also when the infinite value's weight is
+    below the normal range: it was the infinity of that value."""
     weights = {"q [m3/s]": [*flows, 1.0, 1.0]}
     device = _Column("meter [W]", [*values, 3.0, 3.0], ("flow", "q [m3/s]"), weights)
     df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
@@ -456,17 +463,39 @@ def test_a_positive_flow_whose_weight_underflows_still_weighs(cut, values, flows
     pd.testing.assert_frame_equal(df, run())
 
 
-@pytest.mark.parametrize("rule, flows", [("mean", [7.0, 7.0]), (("flow", "q [m3/s]"), [1.0, 1.0])])
-def test_a_step_in_the_normal_range_keeps_its_float64_average(rule, flows):
-    """0 W over 100 s and 0.1 W over 500 s average to 0.08333333333333333 W in float64 arithmetic, as before;
-    rounding the exact average once would give 0.08333333333333334 W.  Only steps whose arithmetic leaves the
-    normal range are computed exactly."""
-    device = _SplitAt(100.0, "meter [W]", [0.0, 0.1, 30.0], rule, {"q [m3/s]": [*flows, 1.0]})
-    df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
-    assert float(df["meter [W]"].iloc[0]) == 0.08333333333333333
-
-
 MAX = 1.7976931348623157e308  # the largest float
+FLOW = ("flow", "q [m3/s]")
+
+
+@pytest.mark.parametrize(
+    "cut, values, rule, flows, expected",
+    [
+        (100.0, [0.0, 0.1], "mean", [7.0, 7.0], 0.08333333333333333),
+        (100.0, [0.0, 0.1], FLOW, [1.0, 1.0], 0.08333333333333333),
+        (300.0, [1e-308, -9.999999999999984e-309], "mean", [7.0, 7.0], 5e-324),
+        (300.0, [1e-308, -9.999999999999984e-309], FLOW, [1.0, 1.0], 5e-324),
+        (100.0, [1e-308, -9.999999999999974e-309], "mean", [7.0, 7.0], -6.66666666666665e-309),
+        (1.0, [MAX, MAX], FLOW, [0.001, 0.001], 1.7976931348623155e308),
+    ],
+    ids=[
+        "time-average",
+        "flow-weighted",
+        "normal-products-that-cancel-below-the-normal-range",
+        "normal-weighted-products-that-cancel-below-the-normal-range",
+        "a-quotient-alone-below-the-normal-range",
+        "the-largest-float-over-1-s-and-599-s",
+    ],
+)
+def test_a_step_of_normal_products_and_a_finite_quotient_keeps_its_float64_average(cut, values, rule, flows, expected):
+    """Steps whose products are normal and whose quotient is finite keep float64 arithmetic and its rounding, as
+    before.  0 W over 100 s and 0.1 W over 500 s average to 0.08333333333333333 W; rounding the exact average
+    once would give 0.08333333333333334 W.  So do a numerator that normal products leave below the normal range
+    by cancelling (5e-324 W, exactly 1e-323 W), a quotient that alone falls below it (-6.66666666666665e-309 W,
+    exactly -6.666666666666643e-309 W), and the largest float weighted over 1 s and 599 s (one float below
+    it)."""
+    device = _SplitAt(cut, "meter [W]", [*values, 30.0], rule, {"q [m3/s]": [*flows, 1.0]})
+    df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert float(df["meter [W]"].iloc[0]) == expected
 
 
 @pytest.mark.parametrize(
@@ -498,6 +527,26 @@ def test_an_average_whose_quotient_alone_leaves_the_float_range_is_finite(
             df = model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0], result_save_csv_path=str(csv))
         assert float(df[name].iloc[0]) == expected
         assert pd.read_csv(csv, float_precision="round_trip")[name].iloc[0] == expected
+
+
+class _SplitInThree(_Column):
+    """Like ``_Column``, but only the first step is split, at 200 s and 400 s: three pieces, then one."""
+
+    def breakpoints(self, t0, t1):
+        return [t for t in (200.0, 400.0) if t0 < t < t1]
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0], ids=["positive-infinity", "negative-infinity"])
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_an_infinite_value_beside_finite_products_summing_beyond_the_float_range_is_float64(sign):
+    """Two values of ∓7.5e305 W at 1 m³/s over 200 s give finite products of ∓1.5e308 whose sum is not finite,
+    beside ±∞ W at 1e-320 m³/s, a weight below the normal range.  A sum of finite values beyond the float range
+    is plain float64 also beside an infinite value: ∓∞ ± ∞ is NaN, as before.  It was the infinity of that
+    value."""
+    values = [-sign * 7.5e305, -sign * 7.5e305, sign * math.inf, 3.0]
+    device = _SplitInThree("meter [W]", values, FLOW, {"q [m3/s]": [1.0, 1.0, 1e-320, 1.0]})
+    df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert math.isnan(float(df["meter [W]"].iloc[0]))
 
 
 @pytest.mark.parametrize("strict", ["raise", "warn"])
@@ -608,14 +657,21 @@ def test_a_weight_whose_repr_fails_still_weighs(step):
 )
 def test_a_weight_that_cannot_be_displayed_is_named_by_its_type(weight, shown):
     """An unhashable weight whose ``repr`` fails, or holds an integer too long to display, is named by its type;
-    the message keeps the device, the column and why.  The run stopped with the error of ``repr``."""
+    the message keeps the device, the column and why.  The run stopped with the error of ``repr``.  The limit on
+    the digits of a displayed integer is Python's default (4,300) during the test, whatever the interpreter was
+    given, so the integer of 5,001 digits cannot be displayed."""
     device = _HalfSplit("reading [-]", [10.0] * 3, ("flow", weight), {"q": [1.0] * 3})
     message = (
         f"subsystem 'meter' weights its column 'reading [-]' by <{shown} object that cannot be displayed>, which "
         "cannot name a column: it cannot be hashed"
     )
-    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
-        _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    try:
+        with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+            _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    finally:
+        sys.set_int_max_str_digits(limit)
 
 
 def test_an_unreadable_weight_whose_name_cannot_be_displayed_is_named_by_its_type():

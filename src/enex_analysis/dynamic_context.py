@@ -3010,23 +3010,29 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     ``np.errstate(all="raise")`` or warnings turned into errors the
     arithmetic still runs, an infinite flow still gives NaN and an overflow
     still raises the ``ValueError`` above.  The time average and the
-    flow-weighted average leave plain float64 in a step where it would
-    leave the normal range (about 2.2e-308) or only its quotient would
-    leave the float range: there the average is computed exactly from the
-    floats read and rounded once (:func:`_exact_average`).  That is a step
-    whose entering values are not NaN and whose weights (``dt``, or
-    ``flow_col · dt``) sum to a finite float, and where either a product ``flow_col · dt`` or ``x · weight`` of nonzero
-    factors rounds below the normal range, to a subnormal or to 0, while
-    ``Σ x · weight`` stays finite or a value is infinite, or
-    ``Σ x · weight`` stays finite and only the quotient leaves the float
+    flow-weighted average are plain float64, except in a step where a
+    product of nonzero factors would fall below the normal range (about
+    2.2e-308) or only the quotient would leave the float range: there the
+    average is computed exactly from the floats read and rounded once
+    (:func:`_exact_average`).  That is a step whose entering values are not
+    NaN, whose weights (``dt``, or ``flow_col · dt``) sum to a finite float
+    and whose products ``x · weight`` of finite values and their sum are
+    finite, and where either a product ``flow_col · dt`` or ``x · weight``
+    of nonzero factors rounds below the normal range, to a subnormal or to
+    0, or ``Σ x · weight`` is finite and only the quotient leaves the float
     range.  So a positive flow times a short ``dt`` keeps its weight however
     small (5e-324 m³/s over 0.25 s beside a piece without flow gives that
     piece's value, not the last; an infinite value there gives infinity,
-    not 0), the smallest values are kept (two values of 5e-324 weighted by
-    1e-200 m³/s average to 5e-324, not 0) and the average of the largest
-    float is the largest float, not infinity.  Other steps keep their plain
-    float64 bits, and a step whose products or sums of finite pieces leave
-    the float range is not recomputed, so the judgements above stand.
+    not 0), values whose products with their weights fall below the normal
+    range are kept (two values of 5e-324 weighted by 1e-200 m³/s average to
+    5e-324, not 0) and an average whose quotient alone exceeds the float
+    range is finite (the largest float weighted by 0.001 m³/s over 100 s
+    and 500 s averages to the largest float, not infinity).  Other steps
+    keep their plain float64 bits and its rounding: a subnormal
+    ``Σ x · weight`` left by normal products that cancel, or a quotient that
+    alone falls below the normal range, is not recomputed, and neither is a
+    step whose products of finite values or their sum leave the float
+    range, also beside an infinite value, so the judgements above stand.
     Reading the values and weights is the exception: it runs under the
     caller's settings, so a NumPy error a value's ``__float__`` raises
     under them is that column's ``ValueError``, whether the column is read
@@ -3081,29 +3087,28 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         and the float64 ``Σ w``.  The entering factors are positive: piece widths, and flows that flow.
 
         Plain float64 arithmetic, except in a step whose entering values are not NaN, whose float64 ``Σ w`` is
-        finite (so are its factors), and where either some product ``a·b``, or ``x·w`` of a nonzero ``x``,
-        falls below the normal range (rounded to a subnormal or to 0) while ``Σ x·w`` stays finite or a value
-        is infinite, or ``Σ x·w`` stays finite and only the quotient leaves the float range.  That step's
-        average is computed exactly from the floats and rounded once (:func:`_exact_average`).  A product or
-        sum of finite pieces that leaves the float range is left as plain float64 gives it.
+        finite (so are its factors), whose products ``x·w`` of finite values and their float64 sum are finite,
+        and where either some product ``a·b``, or ``x·w`` of a nonzero ``x``, falls below the normal range
+        (rounded to a subnormal or to 0), or ``Σ x·w`` is finite and only the quotient leaves the float range.
+        That step's average is computed exactly from the floats and rounded once (:func:`_exact_average`).
+        Every other step keeps plain float64 and its rounding: a product or sum of finite values that leaves
+        the float range, also beside an infinite value, a subnormal ``Σ x·w`` left by normal products that
+        cancel, or a quotient that alone falls below the normal range.
         """
         a = np.broadcast_to(a, x.shape)
         w = np.where(enters, a * b, 0.0)
-        num = np.bincount(group, np.multiply(x, w, out=np.zeros(len(x)), where=enters))
+        xw = np.multiply(x, w, out=np.zeros(len(x)), where=enters)
+        num = np.bincount(group, xw)
         den = np.bincount(group, w)
         mean = num / den
         tiny = np.finfo(float).tiny
-        lost = enters & ((w < tiny) | ((x != 0) & (np.abs(x * w) < tiny)))
-        known = ~np.isnan(x) | ~enters  # an infinite factor makes Σ w infinite: it is excluded below
-        infinite = np.logical_or.reduceat(enters & np.isinf(x), first)
+        lost = enters & ((w < tiny) | ((x != 0) & (np.abs(xw) < tiny)))
+        finite = np.bincount(group, np.where(np.isinf(x), 0.0, xw))  # Σ x·w but infinite values: NaN beside a NaN
         redo = (
             np.logical_or.reduceat(enters, first)  # a step no piece enters divides 0 by 0, as its caller expects
-            & np.logical_and.reduceat(known, first)
             & np.isfinite(den)
-            & (
-                (np.logical_or.reduceat(lost, first) & (np.isfinite(num) | infinite))
-                | (np.isfinite(num) & ~np.isfinite(mean))
-            )
+            & np.isfinite(finite)
+            & (np.logical_or.reduceat(lost, first) | (np.isfinite(num) & ~np.isfinite(mean)))
         )
         for i in np.flatnonzero(redo):
             j = first[i] + np.flatnonzero(enters[first[i] : last[i] + 1])
