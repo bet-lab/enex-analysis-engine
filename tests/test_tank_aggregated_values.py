@@ -305,13 +305,20 @@ def test_flow_weights_that_sum_beyond_the_float_range_are_refused(name):
         ([math.nan, 2.0], [0.0, 0.0], 2.0),
         ([2.0, math.nan], [0.0, 0.0], math.nan),
         ([10.0, 20.0], [math.inf, 1.0], math.nan),
+        ([math.inf, 1.0], [1e306, 1e-320], math.nan),
     ],
-    ids=["no-flow-keeps-the-last-piece", "no-flow-keeps-a-missing-last-piece", "infinite-flow"],
+    ids=[
+        "no-flow-keeps-the-last-piece",
+        "no-flow-keeps-a-missing-last-piece",
+        "infinite-flow",
+        "an-infinite-value-of-weights-summing-beyond-the-float-range",
+    ],
 )
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, flows, expected):
     """A step without flow keeps its last piece, also a missing one; an infinite flow is a piece that is not
-    finite, not an overflow."""
+    finite, not an overflow.  Weights summing beyond the float range are plain float64 arithmetic, ∞/∞, also
+    beside a weight below the normal range."""
     weights = {"q [m3/s]": [*flows, 1.0, 1.0]}
     device = _Column("meter [W]", [*values, 3.0, 3.0], ("flow", "q [m3/s]"), weights)
     df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
@@ -329,6 +336,12 @@ def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, f
         ([1e-200, 3e-200], ("flow", "q [m3/s]"), [1e-200, 3e-200], 2.5e-200),
         ([1e-200, 1.0], ("flow", "q [m3/s]"), [1e-200, 1e306], "the weights 'q [m3/s]' · dt of its finite pieces sum"),
         ([1e-200, 1.0], ("flow", "q [m3/s]"), [1e-200, math.inf], math.nan),
+        (
+            [1e306, 1.0],
+            ("flow", "q [m3/s]"),
+            [1.0, 1e-320],
+            "is inf in step 0: the flow-weighted average of its finite",
+        ),
         ([5e-324, 5e-324], ("flow", "q [m3/s]"), [1e-200, 1e-200], 5e-324),
         ([1.7e308, 1.7e308], ("flow", "q [m3/s]"), [0.99 * 2.0**-600] * 2, 1.7e308),
     ],
@@ -341,6 +354,7 @@ def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, f
         "tiny-products-of-unequal-weights",
         "underflow-beside-a-weight-overflow",
         "underflow-beside-an-infinite-flow",
+        "underflow-beside-a-numerator-overflow",
         "smallest-values-and-tiny-flows",
         "largest-values-and-tiny-flows",
     ],
@@ -352,8 +366,8 @@ def test_numpy_error_settings_do_not_change_the_aggregation(values, rule, weight
     ``np.errstate(under="raise")`` so did the product of a tiny value and a tiny flow, also beside an infinite
     flow or weights summing beyond the float range.  Warnings turned into errors did the same.  Under the
     default settings that product underflowed to 0: 1e-200 W weighted by 1e-200 m³/s averaged to 0 W, and so
-    did two values of 5e-324 W, the smallest float, after the weights alone were scaled.  Scaling tiny weights up
-    must not make values near the float limit overflow: 1.7e308 W stays 1.7e308 W."""
+    did two values of 5e-324 W, the smallest float.  Values near the float limit weighted by tiny flows stay
+    1.7e308 W."""
 
     def run():
         device = _Column("meter [W]", [*values, 3.0, 3.0], rule, {"q [m3/s]": [*weights, 1.0, 1.0]})
@@ -389,6 +403,14 @@ class _SplitAt(_Column):
         (0.25, [10.0, 20.0], [5e-324, 5e-324], 19.995833333333334),
         (300.0, [0.75 * 2.0**-1000, 0.0], [2.0**-400, 2.0**-326], 5e-324),
         (256.0, [5e-324, 100.0], [2.0**-600, 0.0], 5e-324),
+        (math.nextafter(1 / 6, 1), [1.0, 0.0], [1.5e-323, 0.0016], 5e-324),
+        (0.25, [1e308, 0.0], [5e-324, 0.001], 2.0594649680752253e-16),
+        (0.25, [math.inf, 0.0], [5e-324, 0.001], math.inf),
+        (math.nextafter(1 / 6, 1), [math.inf, 0.0], [1.5e-323, 0.001], math.inf),
+        (0.25, [math.nan, 0.0], [5e-324, 0.001], math.nan),
+        (0.25, [-math.inf, 0.0], [5e-324, 0.001], -math.inf),
+        (0.25, [math.inf, -math.inf], [5e-324, 0.001], math.nan),
+        (0.25, [math.nan, math.inf], [5e-324, 0.001], math.nan),
     ],
     ids=[
         "the-only-flow-in-a-short-piece",
@@ -397,6 +419,14 @@ class _SplitAt(_Column):
         "two-tiny-flows",
         "normal-factors-of-a-subnormal-average",
         "beside-a-larger-value-without-flow",
+        "a-weight-of-half-the-smallest-float",
+        "a-weight-of-a-quarter-of-the-smallest-float",
+        "an-infinite-value-of-a-weight-that-rounds-to-0",
+        "an-infinite-value-of-a-weight-of-half-the-smallest-float",
+        "a-missing-value-of-a-weight-that-rounds-to-0",
+        "a-negative-infinite-value-of-a-weight-that-rounds-to-0",
+        "infinite-values-of-both-signs",
+        "a-missing-value-beside-an-infinite-one",
     ],
 )
 @pytest.mark.parametrize("strict", ["raise", "warn"])
@@ -406,7 +436,11 @@ def test_a_positive_flow_whose_weight_underflows_still_weighs(cut, values, flows
     once.  Before, 5e-324 m³/s over 0.25 s weighed 0 and the step, counted as one without flow, saved its last
     piece: 20 W, or NaN.  Two such flows gave 20 W instead of 19.9958 W, and values and flows of normal size
     whose average is 5e-324 W gave 0 W, also when the only flowing value is the smallest float beside a larger
-    one that does not flow.  The NumPy error settings change nothing."""
+    one that does not flow.  1e308 W weighted by a quarter of the smallest float beside 0 W gave 0 W, not
+    2.06e-16 W, an infinite value in its place 0 W, not infinity of its sign, and a missing one 0 W, not NaN
+    (also beside an infinite value; infinite values of both signs give NaN too).  A weight of half the smallest float keeps
+    its value too: 1 W of it beside 0 W averages to 5e-324 W, and an infinite value to infinity.  The NumPy
+    error settings change nothing."""
 
     def run(csv=None):
         device = _SplitAt(cut, "meter [W]", [*values, 30.0], ("flow", "q [m3/s]"), {"q [m3/s]": [*flows, 1.0]})
@@ -417,9 +451,53 @@ def test_a_positive_flow_whose_weight_underflows_still_weighs(cut, values, flows
     csv = tmp_path / "steps.csv"
     with _strict(strict):
         df = run(str(csv))
-    assert float(df["meter [W]"].iloc[0]) == expected
-    assert pd.read_csv(csv, float_precision="round_trip")["meter [W]"].iloc[0] == expected
+    np.testing.assert_equal(float(df["meter [W]"].iloc[0]), expected)  # NaN equals NaN, the rest exactly
+    np.testing.assert_equal(pd.read_csv(csv, float_precision="round_trip")["meter [W]"].iloc[0], expected)
     pd.testing.assert_frame_equal(df, run())
+
+
+@pytest.mark.parametrize("rule, flows", [("mean", [7.0, 7.0]), (("flow", "q [m3/s]"), [1.0, 1.0])])
+def test_a_step_in_the_normal_range_keeps_its_float64_average(rule, flows):
+    """0 W over 100 s and 0.1 W over 500 s average to 0.08333333333333333 W in float64 arithmetic, as before;
+    rounding the exact average once would give 0.08333333333333334 W.  Only steps whose arithmetic leaves the
+    normal range are computed exactly."""
+    device = _SplitAt(100.0, "meter [W]", [0.0, 0.1, 30.0], rule, {"q [m3/s]": [*flows, 1.0]})
+    df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert float(df["meter [W]"].iloc[0]) == 0.08333333333333333
+
+
+MAX = 1.7976931348623157e308  # the largest float
+
+
+@pytest.mark.parametrize(
+    "cut, values, flows, power, temperature",
+    [
+        (100.0, [MAX, MAX], [0.001, 0.001], MAX, MAX),
+        (299.9, [MAX, math.nextafter(MAX, 0)], [5e-311, 4e-311], MAX, MAX),
+        (300.0, [MAX, MAX], [1.0, 1.0], "the flow-weighted average of its finite pieces exceeds", math.inf),
+    ],
+    ids=["only-the-quotient", "weights-below-the-normal-range", "the-products-overflow"],
+)
+@pytest.mark.parametrize("strict", ["raise", "warn"])
+def test_an_average_whose_quotient_alone_leaves_the_float_range_is_finite(
+    cut, values, flows, power, temperature, strict, tmp_path
+):
+    """Two values of the largest float weighted by 0.1 and 0.5 m³ (0.001 m³/s over 100 s and 500 s) sum to a
+    finite numerator and weight, yet their float64 quotient exceeded the float range: the temperature was saved as inf and the power refused.
+    The average of the largest float is the largest float, also when the weights are below the normal range.
+    Products of the values and their weights that exceed the float range are still an overflow."""
+    for name, expected in (("meter [W]", power), ("supply [°C]", temperature)):
+        device = _SplitAt(cut, name, [*values, 30.0], ("flow", "q [m3/s]"), {"q [m3/s]": [*flows, 1.0]})
+        model = _boiler(subsystems={"meter": device})
+        csv = tmp_path / f"{name[:5]}.csv"
+        if isinstance(expected, str):
+            with _strict(strict), pytest.raises(ValueError, match=re.escape(expected)):
+                model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0], result_save_csv_path=str(csv))
+            continue
+        with _strict(strict):
+            df = model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0], result_save_csv_path=str(csv))
+        assert float(df[name].iloc[0]) == expected
+        assert pd.read_csv(csv, float_precision="round_trip")[name].iloc[0] == expected
 
 
 @pytest.mark.parametrize("strict", ["raise", "warn"])
@@ -504,6 +582,52 @@ def test_a_set_weight_beside_its_frozenset_column_says_it_cannot_be_hashed(step)
     device = _HalfSplit("reading [-]", [10.0] * n, ("flow", {"q"}), {frozenset({"q"}): [1.0] * n})
     with pytest.raises(ValueError, match=re.escape("by {'q'}, which cannot name a column: it cannot be hashed")):
         _boiler(subsystems={"meter": device}).analyze_dynamic(1200, step, 45.0, [], [20.0] * (1200 // step))
+
+
+class _Unshown(str):
+    """A column name whose ``repr`` fails."""
+
+    def __repr__(self) -> str:
+        raise RuntimeError("no repr")
+
+
+@pytest.mark.parametrize("step", [600, 300], ids=["split", "unsplit"])
+def test_a_weight_whose_repr_fails_still_weighs(step):
+    """A weight that names its column but cannot be displayed is used as it is: the split step averaged 10 and
+    20 weighted by 3 and 1 to 12.5.  It was displayed for a message before any error and stopped the run."""
+    n = 1200 // step + (step == 600)
+    device = _HalfSplit(
+        "reading [-]", [10.0, 20.0, 30.0, 40.0][:n], ("flow", _Unshown("q")), {"q": [3.0, 1.0, 1.0, 1.0][:n]}
+    )
+    df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, step, 45.0, [], [20.0] * (1200 // step))
+    assert df["reading [-]"].tolist() == ([12.5, 30.0] if step == 600 else [10.0, 20.0, 30.0, 40.0])
+
+
+@pytest.mark.parametrize(
+    "weight, shown", [([_Unshown("q")], "list"), ({10**5000}, "set")], ids=["failing-repr", "integer-too-long"]
+)
+def test_a_weight_that_cannot_be_displayed_is_named_by_its_type(weight, shown):
+    """An unhashable weight whose ``repr`` fails, or holds an integer too long to display, is named by its type;
+    the message keeps the device, the column and why.  The run stopped with the error of ``repr``."""
+    device = _HalfSplit("reading [-]", [10.0] * 3, ("flow", weight), {"q": [1.0] * 3})
+    message = (
+        f"subsystem 'meter' weights its column 'reading [-]' by <{shown} object that cannot be displayed>, which "
+        "cannot name a column: it cannot be hashed"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+
+
+def test_an_unreadable_weight_whose_name_cannot_be_displayed_is_named_by_its_type():
+    """The message for a flow that ``float()`` cannot read names the flow column by its type when its ``repr``
+    fails, and keeps the column it weights, the step and the value."""
+    device = _HalfSplit("reading [-]", [10.0] * 3, ("flow", _Unshown("q")), {"q": ["oops", 1.0, 1.0]})
+    message = (
+        "column <_Unshown object that cannot be displayed> cannot be aggregated as the flow weight of "
+        "'reading [-]' in step 0: the piece starting at 0.0 s holds 'oops' (str), which float() cannot read"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
 
 
 class _OddKey:

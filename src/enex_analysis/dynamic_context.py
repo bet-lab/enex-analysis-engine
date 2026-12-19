@@ -72,6 +72,7 @@ import math
 import numbers
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
@@ -2939,7 +2940,7 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     """Aggregate the run's piece rows (column ``step [-]``) into one row per step.
 
     Preconditions: rows of one step are consecutive; ``dt [s]`` holds the
-    piece widths; ``dt_s`` is the step width.
+    piece widths, all positive; ``dt_s`` is the step width.
     Result: one row per step with ``n_pieces [-]``.  A step of one piece is
     its piece row unchanged.  For a step of several pieces each column
     follows ``rules[col]``:
@@ -2988,8 +2989,9 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     column narrower than float64 (``float16``, ``float32``) becomes float64,
     so an aggregate is never rounded back to the narrower type.
 
-    The arithmetic is plain float64, so an average or sum of finite pieces
-    can exceed the float range (``x · dt`` of 1e306 W over 300 s); opposite
+    The arithmetic is plain float64, except in the steps of the two averages
+    described below, so an average or sum of finite pieces can exceed the
+    float range (``x · dt`` of 1e306 W over 300 s); opposite
     overflows give NaN, not infinity (1e306 W and -1e306 W over 300 s sum
     ``inf + -inf``).  For a column whose name ends in ``[W]``
     (:func:`_is_power_column`), a split step whose pieces it read are all
@@ -3007,26 +3009,28 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     judgements do not depend on NumPy's error settings: under
     ``np.errstate(all="raise")`` or warnings turned into errors the
     arithmetic still runs, an infinite flow still gives NaN and an overflow
-    still raises the ``ValueError`` above.  Powers of two keep the two
-    averages from underflowing.  In a step whose weights (``dt``, or
-    ``flow_col · dt``) sum below 1, the weights are built from the exponents
-    and significands of their factors and scaled to sum within [0.5, 1), so
-    a positive flow times a short ``dt`` that rounds to 0 or loses digits
-    below the float range keeps its weight relative to the others (5e-324
-    m³/s over 0.25 s beside a piece without flow gives that piece's value,
-    not the last).  Values whose largest finite magnitude in a step is below
-    0.5 are scaled to within [0.5, 1) and the average scaled back (two values
-    of 5e-324 weighted by 1e-200 m³/s average to 5e-324, not 0).  The
-    scalings themselves are exact and each weight is rounded once, as its
-    product is, so where no product, sum or average of plain float64
-    arithmetic falls below the normal range (about 2.2e-308) the average has
-    its bits.  An average below that range is rounded to its spacing,
-    5e-324, and a value times a weight more than about 1e308 times smaller
-    than the step's largest value times its largest weight can still lose
-    digits.  Reading the values and weights is the exception: it runs under
-    the caller's settings, so a NumPy error a value's ``__float__`` raises
-    under them is that column's ``ValueError``, whether the column is
-    read by its own rule or as a weight.
+    still raises the ``ValueError`` above.  The time average and the
+    flow-weighted average leave plain float64 in a step where it would
+    leave the normal range (about 2.2e-308) or only its quotient would
+    leave the float range: there the average is computed exactly from the
+    floats read and rounded once (:func:`_exact_average`).  That is a step
+    whose entering values are not NaN and whose weights (``dt``, or
+    ``flow_col · dt``) sum to a finite float, and where either a product ``flow_col · dt`` or ``x · weight`` of nonzero
+    factors rounds below the normal range, to a subnormal or to 0, while
+    ``Σ x · weight`` stays finite or a value is infinite, or
+    ``Σ x · weight`` stays finite and only the quotient leaves the float
+    range.  So a positive flow times a short ``dt`` keeps its weight however
+    small (5e-324 m³/s over 0.25 s beside a piece without flow gives that
+    piece's value, not the last; an infinite value there gives infinity,
+    not 0), the smallest values are kept (two values of 5e-324 weighted by
+    1e-200 m³/s average to 5e-324, not 0) and the average of the largest
+    float is the largest float, not infinity.  Other steps keep their plain
+    float64 bits, and a step whose products or sums of finite pieces leave
+    the float range is not recomputed, so the judgements above stand.
+    Reading the values and weights is the exception: it runs under the
+    caller's settings, so a NumPy error a value's ``__float__`` raises
+    under them is that column's ``ValueError``, whether the column is read
+    by its own rule or as a weight.
     """
     step = pieces["step [-]"].to_numpy()
     n = len(step)
@@ -3049,12 +3053,12 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
 
     cache: dict = {}  # each column is read once, also when it weights several columns
 
-    def floats(name: Any, how: str) -> np.ndarray:
+    def floats(name: Any, how: str, about: Any) -> np.ndarray:
         if name not in cache:
-            cache[name] = _read_floats(name, how)
+            cache[name] = _read_floats(name, how, about)
         return cache[name]
 
-    def _read_floats(name: Any, how: str) -> np.ndarray:
+    def _read_floats(name: Any, how: str, about: Any) -> np.ndarray:  # how and about are displayed on error only
         values = pieces[name].to_numpy()[read]
         if values.dtype.kind in "fiub":
             return values.astype(float)
@@ -3067,42 +3071,44 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
                 out[j] = float(value)
             except Exception as err:
                 raise ValueError(
-                    f"column {name!r} cannot be aggregated {how} in step {step[read[j]]}: the piece starting at "
-                    f"{time[read[j]]} s holds {_value_text(value)}, which float() cannot read"
+                    f"column {_shown(name)} cannot be aggregated {how} {_shown(about)} in step {step[read[j]]}: the "
+                    f"piece starting at {time[read[j]]} s holds {_value_text(value)}, which float() cannot read"
                 ) from err
         return out
 
     def average(x: np.ndarray, a: Any, b: np.ndarray, enters: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """``Σ x·w / Σ w`` with weights ``w = a·b`` over the read pieces that ``enters`` marks, per split step,
-        and ``Σ w``: the float64 sum of the products, except in the steps described next.
+        and the float64 ``Σ w``.  The entering factors are positive: piece widths, and flows that flow.
 
-        Powers of two keep the arithmetic within the float range.  In a step where some piece enters and the
-        products ``a·b`` sum below 1, the weights are built from the significands and exponents of ``a`` and
-        ``b`` (so a product below the float range keeps its size relative to the others) and scaled to sum
-        within [0.5, 1); that sum is the step's ``Σ w``.  Values whose largest finite magnitude among the
-        entering pieces is below 0.5 are scaled to within [0.5, 1), and the average is scaled back.  Each
-        weight is rounded once, as the product is; where no product, sum or average was below the normal
-        range the average keeps its bits.  Values and weights summing 1 or more are never scaled down, so a
-        product or sum that leaves the float range still does, and a step whose weights are all 0 divides 0
-        by 0.
+        Plain float64 arithmetic, except in a step whose entering values are not NaN, whose float64 ``Σ w`` is
+        finite (so are its factors), and where either some product ``a·b``, or ``x·w`` of a nonzero ``x``,
+        falls below the normal range (rounded to a subnormal or to 0) while ``Σ x·w`` stays finite or a value
+        is infinite, or ``Σ x·w`` stays finite and only the quotient leaves the float range.  That step's
+        average is computed exactly from the floats and rounded once (:func:`_exact_average`).  A product or
+        sum of finite pieces that leaves the float range is left as plain float64 gives it.
         """
+        a = np.broadcast_to(a, x.shape)
         w = np.where(enters, a * b, 0.0)
+        num = np.bincount(group, np.multiply(x, w, out=np.zeros(len(x)), where=enters))
         den = np.bincount(group, w)
-        small = np.logical_or.reduceat(enters, first) & (den < 1)
-        if small.any():
-            (ma, ea), (mb, eb) = np.frexp(a), np.frexp(b)
-            m, e = ma * mb, np.add(ea, eb, dtype=np.int64)  # a·b = m·2**e, m rounded as a·b is
-            weighs = enters & (m > 0)
-            e -= np.maximum.reduceat(np.where(weighs, e, -(2**31)), first)[group]
-            e = np.where(weighs, e, 0)  # the largest weight of a step becomes m, within [0.25, 1)
-            e -= np.frexp(np.bincount(group, np.where(weighs, np.ldexp(m, e), 0.0)))[1][group]
-            scaled = np.where(weighs, np.ldexp(m, e), 0.0)  # summing within about [0.5, 1)
-            w = np.where(small[group], scaled, w)
-            den = np.where(small, np.bincount(group, scaled), den)
-        top = np.maximum.reduceat(np.where(enters & np.isfinite(x), np.abs(x), 0.0), first)
-        shift = -np.minimum(np.frexp(top)[1], 0)
-        num = np.bincount(group, np.multiply(np.ldexp(x, shift[group]), w, out=np.zeros(len(x)), where=enters))
-        return np.ldexp(num / den, -shift), den
+        mean = num / den
+        tiny = np.finfo(float).tiny
+        lost = enters & ((w < tiny) | ((x != 0) & (np.abs(x * w) < tiny)))
+        known = ~np.isnan(x) | ~enters  # an infinite factor makes Σ w infinite: it is excluded below
+        infinite = np.logical_or.reduceat(enters & np.isinf(x), first)
+        redo = (
+            np.logical_or.reduceat(enters, first)  # a step no piece enters divides 0 by 0, as its caller expects
+            & np.logical_and.reduceat(known, first)
+            & np.isfinite(den)
+            & (
+                (np.logical_or.reduceat(lost, first) & (np.isfinite(num) | infinite))
+                | (np.isfinite(num) & ~np.isfinite(mean))
+            )
+        )
+        for i in np.flatnonzero(redo):
+            j = first[i] + np.flatnonzero(enters[first[i] : last[i] + 1])
+            mean[i] = _exact_average(x[j], a[j], b[j])
+        return mean, den
 
     for col in out.columns:
         if col == "n_pieces [-]":
@@ -3122,9 +3128,9 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
             func = np.logical_or if rule == "any" else np.logical_and
             vals = func.reduceat(x[read].astype(bool), first)
         else:
-            xf = floats(col, f"by its rule {rule!r}")
+            xf = floats(col, "by its rule", rule)
             flow = isinstance(rule, tuple) and rule[0] == "flow"
-            q = floats(rule[1], f"as the flow weight of {col!r}") if flow else None
+            q = floats(rule[1], "as the flow weight of", col) if flow else None
             finite = np.logical_and.reduceat(np.isfinite(xf), first)
             # values and weights are read above, under the caller's NumPy settings: an error a device's value
             # raises when read is that value's.  The arithmetic may leave the float range either way or meet
@@ -3143,8 +3149,8 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
                     if len(spread):  # a finite numerator over an infinite total weight would give 0
                         i = spread[0]
                         raise ValueError(
-                            f"column {col!r} cannot be aggregated by its rule {rule!r} in step "
-                            f"{step[starts[rows[i]]]}: the weights {rule[1]!r} · dt of its finite pieces sum "
+                            f"column {_shown(col)} cannot be aggregated by its rule {_shown(rule)} in step "
+                            f"{step[starts[rows[i]]]}: the weights {_shown(rule[1])} · dt of its finite pieces sum "
                             "beyond the float range"
                         )
                     vals, how = np.where(something, mean, xf[last]), "flow-weighted average"
@@ -3154,13 +3160,13 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
                     if differ.any():
                         vals = np.where(differ, average(xf, 1.0, dt, differ[group])[0], vals)
                 else:
-                    raise ValueError(f"unknown aggregation rule {rule!r} for column {col!r}")
+                    raise ValueError(f"unknown aggregation rule {_shown(rule)} for column {_shown(col)}")
             if _is_power_column(col):
                 overflow = np.flatnonzero(finite & ~np.isfinite(vals))
                 if len(overflow):
                     i = overflow[0]
                     raise ValueError(
-                        f"result column {col!r} is {vals[i]} in step {step[starts[rows[i]]]}: the {how} of its "
+                        f"result column {_shown(col)} is {vals[i]} in step {step[starts[rows[i]]]}: the {how} of its "
                         "finite pieces exceeds the float range"
                     )
         vals = np.asarray(vals)
@@ -3172,6 +3178,29 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         column[rows] = vals
         out[col] = column
     return out
+
+
+def _exact_average(x: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
+    """``Σ x·a·b / Σ a·b`` of positive finite weight factors ``a``, ``b`` and values ``x`` that are not NaN,
+    computed exactly from the floats and rounded once to float64.
+
+    An infinite value makes the average infinite, of its sign; infinite values of both signs make it NaN.  The
+    exact average lies between the values, so its rounding is finite.
+    """
+    infinite = {v > 0 for v in x if math.isinf(v)}
+    if infinite:
+        return math.nan if len(infinite) > 1 else (math.inf if infinite.pop() else -math.inf)
+    weights = [Fraction(float(p)) * Fraction(float(q)) for p, q in zip(a, b, strict=True)]
+    return float(sum(Fraction(float(v)) * w for v, w in zip(x, weights, strict=True)) / sum(weights))
+
+
+def _shown(value: Any) -> str:
+    """``repr(value)`` for a message, or the name of its type when ``repr`` fails (a failing ``__repr__``, an
+    integer too long to display), so the message keeps the rest of what it says."""
+    try:
+        return repr(value)
+    except Exception:
+        return f"<{type(value).__name__} object that cannot be displayed>"
 
 
 def _value_text(value: Any) -> str:
@@ -3530,19 +3559,19 @@ class StorageTankModel:
             for col, rule in sub_rules.items():
                 if col in host:
                     raise ValueError(
-                        f"subsystem {name!r} sets the aggregation of the host column {col!r}; "
+                        f"subsystem {_shown(name)} sets the aggregation of the host column {_shown(col)}; "
                         "a subsystem may only set rules for its own columns"
                     )
                 other = setter.get(col) or owners.get(col)
                 if other is not None and other != name:
                     raise ValueError(
-                        f"subsystem {name!r} sets the aggregation of column {col!r}, which belongs to "
-                        f"subsystem {other!r}; a subsystem may only set rules for its own columns"
+                        f"subsystem {_shown(name)} sets the aggregation of column {_shown(col)}, which belongs to "
+                        f"subsystem {_shown(other)}; a subsystem may only set rules for its own columns"
                     )
                 if col in copies:
                     raise ValueError(
-                        f"subsystem {name!r} sets the aggregation of {col!r}, which the host copies from "
-                        f"{copies[col]!r} in every row; set the rule of {copies[col]!r}"
+                        f"subsystem {_shown(name)} sets the aggregation of {_shown(col)}, which the host copies "
+                        f"from {_shown(copies[col])} in every row; set the rule of {_shown(copies[col])}"
                     )
                 setter[col] = name
                 weight = rule[1] if isinstance(rule, tuple) and rule[:1] == ("flow",) else None
@@ -3551,12 +3580,12 @@ class StorageTankModel:
                 # hashability is asked first: a set is found among the reported columns when they hold the
                 # frozenset of its elements, yet cannot be looked up as a key
                 if not _hashable(weight):
-                    why = f"{weight!r}, which cannot name a column: it cannot be hashed"
+                    why = f"{_shown(weight)}, which cannot name a column: it cannot be hashed"
                 elif weight not in reported:
-                    why = f"the column {weight!r}, which no device reported in this run"
+                    why = f"the column {_shown(weight)}, which no device reported in this run"
                 else:
                     continue
-                raise ValueError(f"subsystem {name!r} weights its column {col!r} by {why}")
+                raise ValueError(f"subsystem {_shown(name)} weights its column {_shown(col)} by {why}")
             rules.update(sub_rules)
         rules.update(dict.fromkeys(copies, "last"))  # not read: _steps copies the aggregated electricity
         if reported is None:
