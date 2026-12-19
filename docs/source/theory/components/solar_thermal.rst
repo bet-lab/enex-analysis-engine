@@ -119,13 +119,14 @@ splits the step :math:`[t_0, t_1)` only when, compared in float arithmetic,
 :math:`t_0 + 10^{-6} < t < t_1 - 10^{-6}` s (``BREAKPOINT_TOL_S``) and
 :math:`t` exceeds the previous kept edge by more than :math:`10^{-6}` s; each
 piece then takes the window's value at its midpoint. For the implicit window
-enex thus compares each piece midpoint in seconds with the rounded edges. That
-agrees with TMHP's ``is_preheat_on`` read at the midpoint hour unless the edge
-rounding moves an edge across the midpoint, or converting the midpoint to hours
-moves it onto or across an edge: with a 55 µs opening and 2 µs steps the
-54–56 µs piece has the midpoint 5.4999999999999995e-05 s, below 55 µs, and stays
-off, while that midpoint divided by 3600 is exactly the opening hour, where
-``is_preheat_on`` is true. The rounding
+enex thus compares each piece midpoint in seconds with the rounded edges of the
+Python-float hours of its checked copy of the collector, while TMHP's
+``is_preheat_on`` compares the midpoint in hours with the hours as stored on
+the device. The two can differ, in either direction, for a midpoint at an edge
+or within its rounding (with a 55 µs opening and 2 µs steps the 54–56 µs
+piece's midpoint lies just below 55 µs, so the piece is off, but divides by
+3600 to exactly the opening hour), and more widely when the device's hours are
+NumPy scalars of lower precision. The rounding
 and the float comparisons decide windows near a microsecond: an opening at
 0.4 µs rounds to midnight and turns a 0.6 µs step on, although
 ``is_preheat_on`` at its 0.3 µs midpoint is off, while one at 0.8 µs rounds to 1 µs and

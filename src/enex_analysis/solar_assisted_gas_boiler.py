@@ -40,10 +40,10 @@ class SolarAssistedGasBoiler(GasBoilerTank):
         only when it lies more than 1 µs (``BREAKPOINT_TOL_S``, a float
         comparison) after the step start, before the step end and after the
         previous kept breakpoint, and each piece takes the window's value
-        at its midpoint, compared in seconds; it differs from
-        ``is_preheat_on`` read at the midpoint hour only where the edge
-        rounding moves an edge across the midpoint or the conversion to hours
-        moves the midpoint onto or across an edge).  A public attribute (``stc_schedule`` is
+        at its midpoint, compared in seconds with the hours as Python floats;
+        ``is_preheat_on`` compares the midpoint hour with the hours as stored,
+        so the two can differ near an edge or with NumPy hours of lower
+        precision).  A public attribute (``stc_schedule`` is
         the same list), read at every run.
     I_DN_schedule, I_dH_schedule : array-like, optional
         Default irradiance schedules [W/m²] used when ``analyze_dynamic`` is

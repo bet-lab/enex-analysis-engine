@@ -3094,10 +3094,10 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
       each edge rounded to the nearest microsecond
       (:func:`hour_window_schedule`), the step split by the float
       comparisons of :data:`BREAKPOINT_TOL_S`, each piece's midpoint
-      compared in seconds, which differs from ``is_preheat_on`` read at the
-      midpoint hour only where the edge rounding moves an edge across the
-      midpoint or the conversion to hours moves the midpoint onto or across
-      an edge);
+      compared in seconds with the checked copy's Python-float hours;
+      ``is_preheat_on`` compares the midpoint hour with the hours stored on
+      the device, so the two can differ near an edge or with NumPy hours of
+      lower precision);
     * the idle collector is not below ``T_stc_freeze`` (drain-back freeze
       protection, ``stc_freeze_protected [-]``);
     * the makeup flow the start-of-piece tank temperature implies
@@ -3144,14 +3144,12 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         window each edge is rounded to the nearest microsecond
         (:func:`hour_window_schedule`), a step is split only by the float
         comparisons of :data:`BREAKPOINT_TOL_S`, and each piece is read at its
-        midpoint, compared in seconds with the rounded edges.  That agrees
-        with ``is_preheat_on`` read at the midpoint hour unless the edge
-        rounding moves an edge across the midpoint (a 0.4 µs opening rounds to
-        midnight and puts a 0.6 µs step in line, although ``is_preheat_on`` at
-        its 0.3 µs midpoint is off) or converting the midpoint to hours moves
-        it onto or across an edge (with a 55 µs opening and 2 µs steps the
-        54–56 µs piece's midpoint lies just below 55 µs, so the piece is off,
-        but divides by 3600 to exactly the opening hour).
+        midpoint, compared in seconds with the rounded edges of these
+        Python-float hours of the checked copy.  TMHP's ``is_preheat_on``
+        compares the midpoint in hours with the hours as stored on the device:
+        the two can differ, in either direction, for a midpoint at an edge or
+        within its rounding, and more widely when the device's hours are NumPy
+        scalars of lower precision.
         """
         if self.schedule is not None:
             return self.schedule

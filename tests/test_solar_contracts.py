@@ -1584,3 +1584,80 @@ def test_a_collector_start_time_changed_to_a_calendar_time_is_still_compared_wit
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         run()
+
+
+# ------------------------------------------------- flows of a split preheat step
+
+
+def test_a_split_preheat_step_lacks_collector_flow_by_the_time_average_of_the_bypassed_makeup():
+    """The step's makeup minus collector flow is the piece time average of ``(1 − stc_duty) × dV_tank_w_in``.
+
+    Window and draw end at 00:45 in a one-hour step: the first 2,700 s run at
+    a partial duty (the storage ramp bypasses part of the makeup) and the
+    last 900 s carry no makeup at all, yet the step's collector flow is below
+    its makeup flow.
+    """
+    from enex_analysis.eb_stc_preheat import EB_STC_preheat
+
+    model = EB_STC_preheat(
+        stc=SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=0.75), **(BASE | {"heater_capacity": 6000.0})
+    )
+    step = model.analyze_dynamic(
+        3600, 3600, 45.0, [("00:00", "00:45", 0.05695)], [20.0], I_DN_schedule=[800.0], T_sup_w_schedule=[15.0]
+    ).iloc[0]
+    pieces = model.pieces
+    dt, duty = pieces["dt [s]"], pieces["stc_duty [-]"]
+    makeup = pieces["dV_tank_w_in [m3/s]"]
+    assert list(dt) == [2700.0, 900.0]
+    assert 0.0 < duty.iloc[0] < 1.0 and duty.iloc[1] == 0.0 and makeup.iloc[1] == 0.0
+    bypassed = float(((1.0 - duty) * makeup * dt).sum() / 3600.0)
+    assert bypassed > 0.0
+    assert step["dV_tank_w_in [m3/s]"] - step["dV_stc [m3/s]"] == pytest.approx(bypassed, rel=1e-12)
+    assert step["dV_stc [m3/s]"] == pytest.approx(float((duty * makeup * dt).sum() / 3600.0), rel=1e-12)
+    assert step["dV_tank_w_in [m3/s]"] == pytest.approx(float((makeup * dt).sum() / 3600.0), rel=1e-12)
+
+
+# ------------------------------------------------- the two midpoint comparisons
+
+
+def test_a_midpoint_on_an_edge_in_seconds_can_divide_to_just_below_it_in_hours():
+    """21 µs opening (the hour just above 21e-6 / 3600), 2 µs steps: the 20–22 µs piece is on, ``is_preheat_on`` off.
+
+    The midpoint 21e-6 s equals both ``3600 * start_h`` and the rounded
+    edge, so the seconds comparison opens the piece; divided by 3600 it lies
+    just below ``start_h``.
+    """
+    start_h = math.nextafter(21e-6 / HOUR, math.inf)
+    assert 3600 * start_h == round(3600 * start_h, 6) == 21e-6
+    stc, pieces = preheat_run(start_h, 1.0, 32 * 2e-6, 2e-6)
+    midpoints = pieces["time [s]"] + 0.5 * pieces["dt [s]"]
+    piece = pieces[midpoints == 21e-6].iloc[0]
+    assert start_h > 21e-6 / HOUR
+    assert bool(piece["stc_active [-]"])
+    assert not stc.is_preheat_on(21e-6 / HOUR)
+    assert [bool(active) for active in pieces["stc_active [-]"]] == seconds_oracle(start_h, 1.0, pieces)
+
+
+@pytest.mark.parametrize(("cast", "bits"), [(np.float16, 13), (np.float32, 26)], ids=["float16", "float32"])
+def test_a_numpy_hour_field_is_compared_at_its_own_precision_by_tmhp_but_as_a_python_float_by_enex(cast, bits):
+    """Opening at a NumPy 1 h: the piece just before 3,600 s is off in enex, on in the device's ``is_preheat_on``.
+
+    Two steps of ``3600 − 7200 · 2**−bits`` s put the middle piece's midpoint
+    an exact number of hours just below 1 h.  Compared with the NumPy field,
+    that Python-float hour rounds to 1 h at the field's precision; the
+    checked copy's Python-float hours leave it below.
+    """
+    from enex_analysis.dynamic_context import SolarCollectorMainsPreheat
+
+    start = cast(1.0)
+    dt = 3600.0 - 7200 * 2.0**-bits
+    stc, pieces = preheat_run(start, 2.0, 2 * dt, dt)
+    piece = pieces.iloc[1]
+    mid_h = (float(piece["time [s]"]) + 0.5 * float(piece["dt [s]"])) / HOUR
+    assert mid_h < 1.0 and (mid_h * HOUR) / HOUR == mid_h
+    checked = SolarCollectorMainsPreheat(stc).checked
+    assert type(checked.preheat_start_hour) is float and type(stc.preheat_start_hour) is cast
+    assert not bool(piece["stc_active [-]"])
+    assert not checked.is_preheat_on(mid_h)
+    assert stc.is_preheat_on(mid_h)
+    assert [bool(active) for active in pieces["stc_active [-]"]] == seconds_oracle(float(start), 2.0, pieces)

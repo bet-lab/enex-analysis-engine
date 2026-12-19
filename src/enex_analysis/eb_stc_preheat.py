@@ -31,11 +31,14 @@ class EB_STC_preheat(ElectricBoiler):
     reaching a limit, ``T_stc_w_out`` equals ``T_tank_w_in``, ``dV_stc``
     equals ``dV_tank_w_in`` and ``stc_duty`` (the in-line share of the piece)
     is 1, see :class:`~enex_analysis.dynamic_context.SolarCollectorMainsPreheat`.
-    A step row aggregated from active and idle pieces (operating window edge
-    inside the step) averages both flows over the whole step: ``dV_stc`` is
-    smaller than ``dV_tank_w_in`` exactly when makeup also entered in the
-    idle pieces, unheated, and ``T_tank_w_in`` then averages that unheated
-    makeup too.
+    A step row aggregated from several pieces (an operating window edge
+    inside the step) averages both flows over the whole step, so
+    ``dV_tank_w_in − dV_stc`` is the time average over the pieces of
+    ``(1 − stc_duty) × dV_tank_w_in``: the makeup that entered unheated,
+    bypassed within an active piece or during an idle one, which
+    ``T_tank_w_in`` averages too.  When every active piece runs at full
+    duty, ``dV_stc`` is smaller than ``dV_tank_w_in`` exactly when makeup
+    also entered in the idle pieces.
 
     Parameters
     ----------
@@ -47,10 +50,10 @@ class EB_STC_preheat(ElectricBoiler):
         only when it lies more than 1 µs (``BREAKPOINT_TOL_S``, a float
         comparison) after the step start, before the step end and after the
         previous kept breakpoint, and each piece takes the window's value
-        at its midpoint, compared in seconds; it differs from
-        ``is_preheat_on`` read at the midpoint hour only where the edge
-        rounding moves an edge across the midpoint or the conversion to hours
-        moves the midpoint onto or across an edge)
+        at its midpoint, compared in seconds with the hours as Python floats;
+        ``is_preheat_on`` compares the midpoint hour with the hours as stored,
+        so the two can differ near an edge or with NumPy hours of lower
+        precision)
         and the protections ``T_stc_freeze``, ``T_stc_tank_max`` and
         ``T_stc_boil`` are used.  The pump and loop settings ``E_stc_pump``
         and ``dV_stc_w`` and the controller settings ``dT_stc_on``,
