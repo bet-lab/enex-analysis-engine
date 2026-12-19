@@ -7,6 +7,8 @@ unrestricted run the case must equal.
 
 from __future__ import annotations
 
+import datetime
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -927,8 +929,6 @@ def test_a_number_is_no_start_time(start_time):
     ids=["text", "datetime64", "timestamp"],
 )
 def test_date_time_types_are_start_times(start_time):
-    import datetime
-
     from enex_analysis.solar_site import local_midnight
 
     expected = pd.Timestamp("2026-06-21")
@@ -979,3 +979,87 @@ def test_another_devices_jump_is_not_closed_by_a_stopped_collectors_sliding_shar
     assert dc._solve_sliding(inputs, 0.0, bracket, tol) is None
     with pytest.raises(RuntimeError, match="tank energy residual"):
         dc.solve_tank_step(inputs, 0.0, None)
+
+
+# ------------------------------------------------------- device site fields and Site numbers
+
+LONDON = (51.5, 0.0, 0.0)
+
+
+def london_clock() -> dict:
+    from enex_analysis.solar_site import Site
+
+    return {"site": Site(*LONDON), "start_time": "2026-06-21"}
+
+
+def place_device(kind: str, device) -> None:
+    """Place ``device`` the way ``kind`` does: a model run (collectors), a model build (PV) or the helper."""
+    from enex_analysis.eb_pv_ess import EB_PV_ESS
+    from enex_analysis.enex_functions import calc_stc_performance
+
+    if kind == "pv":
+        EB_PV_ESS(pv=device, **(BASE | london_clock()))
+    elif kind == "helper":
+        calc_stc_performance(0.0, 0.0, 313.15, 293.15, collector=device, **london_clock(), time_s=0.0)
+    else:
+        model = GasBoilerTank(stc=device, stc_mode=kind, dV_mix_w_out_max=1e-4, **london_clock())
+        model.analyze_dynamic(60, 60, 45.0, [], [20.0])
+
+
+# (field, value, conflicts): a value other than TMHP's default and the site; the site's own value;
+# TMHP's default (utc_offset_h 9 h, which every float type holds exactly).
+DEVICE_SITE_CASES = [("longitude", 127.0, True), ("longitude", 0.0, False), ("utc_offset_h", 9.0, False)]
+
+
+@pytest.mark.parametrize("cast", [float, np.float16, np.float32], ids=lambda t: t.__name__)
+@pytest.mark.parametrize(("field", "value", "conflicts"), DEVICE_SITE_CASES, ids=["127E", "site", "default"])
+@pytest.mark.parametrize("kind", ["tank_circuit", "mains_preheat", "pv", "helper"])
+def test_a_device_site_field_is_compared_as_its_python_float(kind, field, value, conflicts, cast):
+    """A NumPy device coordinate gives the outcome of its Python float, and the device keeps the value given.
+
+    ``np.float16(127.0)`` equals TMHP's default longitude 126.98 at float16
+    precision; compared as 127.0 it conflicts with a model site at 0° E,
+    as the Python value does.
+    """
+    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
+    make = PhotovoltaicSystem if kind == "pv" else SolarThermalCollector
+    device = make(**{field: cast(value)})
+    before = {
+        name: (type(v), repr(v))
+        for name, v in vars(device).items()
+        if name in ("latitude", "longitude", "utc_offset_h")
+    }
+    if conflicts:
+        with pytest.raises(ValueError, match=rf"{field} = .* differs from the model's site\.{field}"):
+            place_device(kind, device)
+    else:
+        place_device(kind, device)
+    after = {
+        name: (type(v), repr(v))
+        for name, v in vars(device).items()
+        if name in ("latitude", "longitude", "utc_offset_h")
+    }
+    assert after == before
+
+
+@pytest.mark.parametrize("field", ["latitude", "longitude", "utc_offset_h"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        np.timedelta64(9, "ns"),
+        np.timedelta64(9, "h"),
+        np.datetime64("2026-06-21"),
+        datetime.timedelta(hours=9),
+        datetime.datetime(2026, 6, 21),
+        10**400,
+    ],
+    ids=["ns", "hours", "datetime64", "timedelta", "datetime", "10**400"],
+)
+def test_a_site_number_is_no_duration_date_or_out_of_range_integer(field, value):
+    """Each site field rejects temporal values and integers beyond float64 with a ValueError naming it."""
+    from enex_analysis.solar_site import Site
+
+    numbers = dict(zip(("latitude", "longitude", "utc_offset_h"), LONDON, strict=True)) | {field: value}
+    with pytest.raises(ValueError, match=rf"site {field} must be a real number"):
+        Site(**numbers)

@@ -82,10 +82,18 @@ class BeamBelowHorizonWarning(UserWarning):
 
 
 def _site_number(name: str, value: Any, low: float, high: float) -> float:
-    """``value`` as a float in ``[low, high]``; ``bool``, strings and non-finite values are rejected."""
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
-        raise ValueError(f"site {name} must be a real number, got {value!r} ({type(value).__name__})")
-    number = float(value)
+    """``value`` as a float in ``[low, high]``, checked as the models check their numbers.
+
+    The type is checked before any conversion
+    (:func:`~enex_analysis.dynamic_context.real_number`): ``bool``, strings,
+    complex numbers and temporal values (``np.timedelta64``, which NumPy
+    registers as an integer, ``np.datetime64``, ``datetime.timedelta``) are
+    rejected, and an integer beyond the float range is a ``ValueError``
+    naming the field rather than an ``OverflowError``.
+    """
+    from .dynamic_context import real_number  # imported here: dynamic_context imports this module
+
+    number = real_number(f"site {name}", value)
     if not (math.isfinite(number) and low <= number <= high):
         raise ValueError(f"site {name} must be finite and in [{low:g}, {high:g}], got {value!r}")
     return number
@@ -109,7 +117,10 @@ class Site:
     ------
     ValueError
         For a value that is not a finite real number in its range (the
-        message names it).
+        message names it); a duration or date (``np.timedelta64``,
+        ``np.datetime64``, ``datetime.timedelta``, ``datetime.datetime``) is
+        not a number, and an integer beyond the float range is rejected
+        with the same named error.
     """
 
     latitude: float
@@ -250,18 +261,25 @@ class SolarClock:
         ------
         ValueError
             If the device's own ``latitude``, ``longitude`` or ``utc_offset_h``
-            differs from TMHP's default and from the site, or its own
+            is not a real number, or, compared as its Python float (so a NumPy
+            ``float16`` value is not compared at its own precision), differs
+            from TMHP's default and from the site, or its own
             ``start_time`` is set to another instant (both are read in the
             site's local standard time, so ``'2026-06-20 15:00+00:00'`` and
             ``'2026-06-21 00:00'`` agree at UTC+9; the message names the field
             and ``name``); or for a value TMHP rejects.
         """
+        from .dynamic_context import real_number  # imported here: dynamic_context imports this module
+
         defaults = {f.name: f.default for f in dataclasses.fields(device)}
         for field in SITE_FIELDS:
-            own, wanted = getattr(device, field), getattr(self.site, field)
-            if own != defaults[field] and own != wanted:
+            given, wanted = getattr(device, field), getattr(self.site, field)
+            # Compared as the checked Python float: np.float16(127.0) equals TMHP's default 126.98 at
+            # float16 precision, which would let a non-default device site pass unchecked.
+            own = real_number(f"{name} {field}", given)
+            if own != float(defaults[field]) and own != wanted:
                 raise ValueError(
-                    f"{name} {field} = {own!r} differs from the model's site.{field} = {wanted!r}; "
+                    f"{name} {field} = {given!r} differs from the model's site.{field} = {wanted!r}; "
                     "give the site once, as the model's site"
                 )
         own_start = getattr(device, "start_time", None)
