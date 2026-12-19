@@ -348,5 +348,5 @@ class Fan:
             ax.legend()
 
         plt.subplots_adjust(wspace=0.3)
-        dm.simple_layout(fig)
+        dm.simple_layout(fig, margin=0.05)  # 5 % of the figure on every side
         plt.show()
