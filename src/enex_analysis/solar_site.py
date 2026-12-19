@@ -159,16 +159,20 @@ _PANDAS_UNIT: dict[str, str] = {
     "as": "ns",
 }
 
-#: The seconds fraction of a date-time string, after ``hh:mm[:ss]`` or a basic-format ``Thhmm[ss]`` (or `` hhmmss``).
-_SECONDS_FRACTION = re.compile(r"(?:\d:\d{2}|[Tt ]\d{4}(?:\d{2})?)[.,](\d+)")
+#: The seconds fraction of a date-time string, after ``hh:mm[:ss]``, a basic-format ``Thhmm[ss]`` or the
+#: ``hhmmss`` that follows an eight-digit date and a space (``20260621 000000.5``), never after a year.
+_SECONDS_FRACTION = re.compile(r"(?:\d:\d{2}|[Tt]\d{4}(?:\d{2})?|(?<=\d{8}) \d{6})[.,](\d+)")
 
-#: A string ending in a UTC designator: ``Z`` after a digit, or the word ``UTC`` or ``GMT``.
-_UTC_DESIGNATOR = re.compile(r"(?:(?<=\d)[Zz]|(?<![A-Za-z])(?:UTC|GMT))\s*$")
+#: A string ending in a UTC designator: ``Z`` after a digit, the word ``UTC`` or ``GMT``, or a zero offset
+#: (``+00:00``, ``+0000``, which dateutil names ``UTC``).
+_UTC_DESIGNATOR = re.compile(r"(?:(?<=\d)[Zz]|(?<![A-Za-z])(?:UTC|GMT)|[+-]00(?::?00)?)\s*$")
 
-#: A zone name followed by an offset that ends the string after the time of day (``03:00 UTC+03:00``), read with
-#: the POSIX sign; ``AM`` and ``PM`` are not zone names (``12:00 AM +00:00`` is an offset after the meridiem).
+#: A zone name followed by an offset after the time of day (``03:00 UTC+03:00``, wherever the date stands), read
+#: with the POSIX sign; ``AM``, ``PM`` and month names are not zone names (``12:00 AM +00:00`` is an offset after
+#: the meridiem, ``00:00 Jun-21-2026`` a date).
 _NAME_WITH_OFFSET = re.compile(
-    r"\d:\d{2}.*?(?<![A-Za-z])(?![AaPp][Mm](?![A-Za-z]))[A-Za-z]{2,}\s*[+-]\d{1,2}(?::?\d{2})?\s*$"
+    r"\d:\d{2}.*?(?<![A-Za-z])(?!(?i:am|pm|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?![A-Za-z]))"
+    r"[A-Za-z]{2,}\s*[+-]\d"
 )
 
 #: Units per second of each resolution a pandas.Timestamp can hold.
@@ -226,9 +230,10 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
     zone, so the same text would mean different instants on different
     computers; a parse that warns, or gives the host's local zone, is
     rejected.  dateutil gives the host's zone to any name the host's zone
-    has, ``UTC`` and ``Z`` on a host set to UTC and ``GMT`` on one set to
-    Europe/London (where it is GMT+1 in summer); a string ending in such a
-    UTC designator is therefore read as UTC on every host.  A name followed
+    has, ``UTC``, ``Z`` and a zero offset (which it names ``UTC``) on a host
+    set to UTC and ``GMT`` on one set to Europe/London (where it is GMT+1 in
+    summer); a string ending in such a UTC designator is therefore read as
+    UTC on every host.  A name followed
     by an offset (``UTC+03:00``) is rejected: dateutil reads the offset with
     the POSIX sign, as UTC−3.  pandas keeps nine digits of the seconds
     fraction and drops the rest: a nonzero digit beyond the ninth is

@@ -2009,9 +2009,25 @@ def test_a_basic_format_or_comma_fraction_is_held_exactly_or_rejected(text, matc
             local_midnight(text, 0.0)
 
 
-@pytest.mark.parametrize("text", ["20260621T000000.000000000", "2026-06-21 00:00:00,000Z", "21.06.2026"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "20260621T000000.000000000",
+        "2026-06-21 00:00:00,000Z",
+        "21.06.2026",
+        "2026.06.21",
+        " 2026.06.21",
+        "21 Jun 2026 00:00 +0000",
+        "00:00 Jun-21-2026",
+    ],
+)
 def test_a_zero_fraction_or_a_dotted_date_is_still_midnight(text):
-    """Zeros after a basic-format or comma time and the dots of a date are no seconds fraction to reject."""
+    """Zeros after a basic-format or comma time and the dots of a date are no seconds fraction to reject.
+
+    Nor is a month name before a hyphen a zone name with an offset, or a
+    zero offset (which dateutil names ``UTC``, the host's zone on a UTC
+    host) a zone the host decides.
+    """
     from enex_analysis.solar_site import local_midnight
 
     for host in HOST_ZONES:
@@ -2036,7 +2052,8 @@ def test_a_timestamp_that_displays_a_fraction_it_does_not_hold_is_a_named_value_
 
 
 @pytest.mark.parametrize(
-    ("text", "offset"), [("2026-06-21 12:00 AM +09:00", 9.0), ("2026-06-21 12:00 am -03:00", -3.0)]
+    ("text", "offset"),
+    [("2026-06-21 12:00 AM +09:00", 9.0), ("2026-06-21 12:00 am -03:00", -3.0), ("2026-06-21 12:00 AM +00:00", 0.0)],
 )
 def test_a_meridiem_before_an_offset_is_no_zone_name(text, offset):
     """``AM`` before ``+09:00`` is the 12-hour clock, which pandas reads with that offset: midnight at the site."""
@@ -2046,5 +2063,6 @@ def test_a_meridiem_before_an_offset_is_no_zone_name(text, offset):
         with host_time_zone(host), warnings.catch_warnings():
             warnings.simplefilter("error")
             assert local_midnight(text, offset) == pd.Timestamp("2026-06-21")
-    with pytest.raises(ValueError, match="gives its time zone as a name with an offset"):
-        local_midnight("2026-06-21 12:00 AM UTC+03:00", -3.0)
+    for named in ["2026-06-21 12:00 AM UTC+03:00", "00:00 UTC+03:00 2026-06-21"]:
+        with pytest.raises(ValueError, match="gives its time zone as a name with an offset"):
+            local_midnight(named, -3.0)
