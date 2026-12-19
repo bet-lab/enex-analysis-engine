@@ -1519,3 +1519,68 @@ def test_an_invalid_solved_makeup_flow_in_preheat_results_is_a_named_value_error
     adapter, ctx, ctrl, state = noon_step("mains_preheat")
     with pytest.raises(ValueError, match=r"step_state\['solved'\]\['dV_tank_w_in'\] " + match):
         adapter.assemble_results(ctx, ctrl, {**state, "solved": {"dV_tank_w_in": flow}}, 313.0)
+
+
+# ------------------------------------------------- a collector clock changed after construction
+
+
+def collector_runs(stc: SolarThermalCollector) -> dict[str, Callable[[], object]]:
+    """A run of each collector placement and a ``calc_stc_performance`` call that read ``stc`` live."""
+    from enex_analysis.eb_stc_preheat import EB_STC_preheat
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+    from enex_analysis.enex_functions import calc_stc_performance
+
+    tank, preheat = EB_STC_tank(stc=stc, **BASE), EB_STC_preheat(stc=stc, **BASE)
+    clock = {"site": BASE["site"], "start_time": BASE["start_time"]}
+    return {
+        "tank_circuit": partial(tank.analyze_dynamic, 60, 60, 45.0, [], [20.0]),
+        "mains_preheat": partial(preheat.analyze_dynamic, 60, 60, 45.0, [], [20.0]),
+        "calc_stc_performance": partial(
+            calc_stc_performance, 800.0, 100.0, 313.0, 293.15, collector=stc, time_s=0.0, **clock
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    "start_time",
+    [0.0, np.float16(313), np.float32(313), np.True_, np.timedelta64(1, "D")],
+    ids=["float", "float16", "float32", "numpy-bool", "timedelta64"],
+)
+@pytest.mark.parametrize("path", ["tank_circuit", "mains_preheat", "calc_stc_performance"])
+def test_a_collector_start_time_set_to_a_count_after_construction_is_a_named_value_error(path, start_time):
+    """A number or time span set on the live collector is rejected by name before TMHP's checks read it.
+
+    pandas reads a number as nanoseconds after 1970, so it is not a calendar
+    time; before this check a float16 overflowed inside pandas and a NumPy
+    Boolean or ``timedelta64`` escaped as pandas' ``TypeError``.  The device
+    keeps every attribute it had.
+    """
+    stc = SolarThermalCollector()
+    run = collector_runs(stc)[path]
+    stc.start_time = start_time
+    before = dict(vars(stc))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=r"collector start_time must be a calendar time \(e\.g\."):
+            run()
+    after = vars(stc)
+    assert after.keys() == before.keys() and all(after[k] is before[k] for k in before)
+
+
+@pytest.mark.parametrize("path", ["tank_circuit", "mains_preheat", "calc_stc_performance"])
+def test_a_collector_start_time_changed_to_a_calendar_time_is_still_compared_with_the_models_clock(path):
+    """Another local midnight is rejected as a different clock; the model's instant written in UTC is accepted.
+
+    The model starts at 2026-06-21 00:00 at UTC−3, which is 03:00 UTC.
+    """
+    stc = SolarThermalCollector()
+    run = collector_runs(stc)[path]
+    stc.start_time = "2026-06-22 00:00"
+    with pytest.raises(
+        ValueError, match="collector start_time = '2026-06-22 00:00' differs from the model's start_time"
+    ):
+        run()
+    stc.start_time = "2026-06-21 03:00+00:00"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        run()

@@ -82,7 +82,7 @@ import pandas as pd
 from scipy.optimize import brentq
 from tqdm import tqdm
 
-from .solar_site import SITE_FIELDS, BeamLog, MissingSolarClockError, Site, SolarClock, local_midnight
+from .solar_site import SITE_FIELDS, BeamLog, MissingSolarClockError, Site, SolarClock, calendar_time, local_midnight
 from .tmhp import calc_util as cu
 from .tmhp._stc_scenarios import (
     SINK_LIMIT_TOL_K,
@@ -2300,7 +2300,10 @@ def check_live_collector(
     (``a1_stc`` or ``a2_stc`` positive); the site fields ``latitude``,
     ``longitude`` and ``utc_offset_h`` are checked as real numbers too (not
     stored: placement compares them with the site and replaces them on its
-    own copy, :meth:`SolarClock.place`), then ``check`` (the caller's own
+    own copy, :meth:`SolarClock.place`) and a ``start_time`` that is not
+    ``None`` must be a calendar time (:func:`calendar_time`, the check the
+    PV array's clock gets first; placement compares it with the model's
+    clock), then ``check`` (the caller's own
     checks on the converted values) and ``placement`` (on the converted
     copy) run; last, TMHP's constructor checks run on that copy.
 
@@ -2341,6 +2344,11 @@ def check_live_collector(
         # Checked before TMHP's constructor checks on the copy, whose float() of an integer beyond float64
         # escapes as an unnamed OverflowError; placement compares them with the site (SolarClock.place).
         real_number(f"collector {name}", getattr(collector, name))
+    start_time = getattr(collector, "start_time", None)
+    if start_time is not None:
+        # Before TMHP's constructor checks hand it to pandas (a float16 overflows there, a timedelta64 escapes
+        # as a TypeError); placement compares it with the model's clock at the site's offset (SolarClock.place).
+        calendar_time(start_time, "collector start_time")
     checked = copy.copy(collector)
     store_real_numbers(checked, fields, optional=COLLECTOR_OPTIONAL, check=check_values, device=True)
     if placement is not None:

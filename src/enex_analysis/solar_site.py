@@ -134,6 +134,34 @@ class Site:
         object.__setattr__(self, "utc_offset_h", _site_number("utc_offset_h", self.utc_offset_h, -14.0, 14.0))
 
 
+def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
+    """``start_time`` read by :class:`pandas.Timestamp`, checked to be a calendar time (the first check of :func:`local_midnight`).
+
+    Neither the time of day nor the time zone is checked here: whether it is
+    local standard midnight depends on the site's ``utc_offset_h``
+    (:func:`local_midnight`).
+
+    Raises
+    ------
+    ValueError
+        If ``start_time`` is a number (Python or NumPy, Boolean and
+        :class:`numpy.timedelta64` included: :class:`pandas.Timestamp` would
+        read it as nanoseconds after 1970) or another value
+        :class:`pandas.Timestamp` cannot read as a time (the message names
+        ``name`` and shows the value).
+    """
+    if isinstance(start_time, (numbers.Number, np.bool_)):
+        # pandas reads a number as nanoseconds after 1970: a count is not a calendar time.
+        raise ValueError(f"{name} must be a calendar time (e.g. '2026-06-01 00:00'), got {start_time!r}")
+    try:
+        ts = pd.Timestamp(start_time)
+    except (TypeError, ValueError, OverflowError) as err:
+        raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {start_time!r}") from err
+    if ts is pd.NaT:
+        raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {start_time!r}")
+    return ts
+
+
 def local_midnight(start_time: Any, utc_offset_h: float | None, name: str = "start_time") -> pd.Timestamp:
     """``start_time`` as a naive local standard time at ``utc_offset_h``, checked to be midnight.
 
@@ -161,14 +189,9 @@ def local_midnight(start_time: Any, utc_offset_h: float | None, name: str = "sta
         local standard time of day is not exactly 00:00:00 (the message names
         ``name`` and shows the value and its local time).
     """
-    if isinstance(start_time, (numbers.Number, np.bool_)):
-        # pandas reads a number as nanoseconds after 1970: a count is not a calendar time.
-        raise ValueError(f"{name} must be a calendar time (e.g. '2026-06-01 00:00'), got {start_time!r}")
+    ts = calendar_time(start_time, name)
+    aware = ts.tzinfo is not None
     try:
-        ts = pd.Timestamp(start_time)
-        if ts is pd.NaT:
-            raise ValueError("not a time")
-        aware = ts.tzinfo is not None
         if aware and utc_offset_h is not None:
             ts = ts.tz_convert("UTC").tz_localize(None) + pd.Timedelta(hours=utc_offset_h)
     except (TypeError, ValueError, OverflowError) as err:
