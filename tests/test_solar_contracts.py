@@ -522,3 +522,44 @@ def test_date_time_types_are_start_times(start_time):
     assert local_midnight(start_time, 9.0) == expected
     assert local_midnight(datetime.date(2026, 6, 21), 9.0) == expected
     assert local_midnight(datetime.datetime(2026, 6, 21), 9.0) == expected
+
+
+def test_another_devices_jump_is_not_closed_by_a_stopped_collectors_sliding_share():
+    """A thermostat-like device drops 0.05 W at 40 °C while a sliding device is off there: no sliding share.
+
+    The 2 L tank 0.01 K below 40 °C has no root (−96 J below, +84 J above
+    the jump of the other device, whose 180 J drop over the hour exceeds the
+    tolerance).  The device that offers ``"slide"`` gives no heat on either
+    side, so the jump is not its own: closing the balance with its running
+    side (1 kW) would put heat into the tank that nothing delivers.  The
+    solve reports the missing root instead.
+    """
+    from enex_analysis import dynamic_context as dc
+
+    switch_K = 313.15
+
+    def jumper(tank_K: float, _dV: float) -> float:
+        return 0.05 if tank_K < switch_K else 0.0
+
+    inputs = dc.TankStepInputs(
+        tank=dc.TankProperties(0.002, 0.0, 0.0, 0.05),
+        T_start_K=switch_K - 0.01,
+        level_start=1.0,
+        dt=3600.0,
+        plan=dc.MakeupPlan("match_outflow"),
+        dV_mix_req=0.0,
+        T_sup_K=283.15,
+        T_makeup_K=283.15,
+        T_mix_target_K=313.15,
+        T_amb_K=293.15,
+        sub_states={
+            "thermostat": {"Q_contribution": jumper, "E_subsystem": 0.0},
+            "loop": {"Q_contribution": 0.0, "E_subsystem": 0.0, "slide": lambda T, dV: (1000.0, 10.0)},
+        },
+    )
+    C = inputs.tank.heat_capacity(1.0)
+    tol = 1e-9 * C * inputs.T_start_K + 1e-6
+    for T in (switch_K - 1e-10, switch_K + 1e-10):
+        assert dc._solve_sliding(inputs, 0.0, T, tol) is None
+    with pytest.raises(RuntimeError, match="tank energy residual"):
+        dc.solve_tank_step(inputs, 0.0, None)

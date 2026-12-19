@@ -142,7 +142,8 @@ end-of-piece temperature, and when that temperature would fall on the drop the
 balance has no root: it is negative just below the switch point :math:`T^*` and
 positive just above it. Only in that case, detected from the solver's bracket
 (the balance changes sign across a point where it cannot be closed within the
-energy tolerance), the piece is held at :math:`T^*` and runs the share
+energy tolerance, and the jump goes away with the loop's heat held at its
+stopped value, so it is the loop's own and not another device's), the piece is held at :math:`T^*` and runs the share
 
 .. math::
 

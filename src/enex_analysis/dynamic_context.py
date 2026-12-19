@@ -1541,9 +1541,13 @@ def _solve_sliding(inputs: TankStepInputs, Q_source: float, T_K: float, tol_e: f
     cannot change by twice the tolerance over 2e-8 K: its slope is about the
     heat capacity).  A subsystem whose step dict offers ``"slide"``, a
     callable ``slide(T_tank_K, dV_in) -> (heat, electricity)`` returning its
-    running side at the switching point, is then run at
-    ``Q = Q_off + d (Q_on − Q_off)`` (and so its electricity), ``Q_off`` its
-    heat just above ``T_K``.  The balance is linear in ``d``, so
+    running side at the switching point, is used only when the jump is its
+    own: its heat falls from just below ``T_K`` to just above it, and with
+    its heat held at the value just above (``Q_off``) the balance no longer
+    jumps over zero across ``T_K``.  A jump of another device (a thermostat,
+    a lamp) at a temperature where this one does not switch is left to the
+    caller's failure.  The device is then run at
+    ``Q = Q_off + d (Q_on − Q_off)`` (and so its electricity).  The balance is linear in ``d``, so
     ``d = r_off / (dt (Q_on − Q_off))`` with ``r_off`` the residual with the
     device off; it is accepted only for ``0 < d < 1`` and when the state at
     ``T_K`` with that share meets the energy tolerance.
@@ -1571,13 +1575,20 @@ def _solve_sliding(inputs: TankStepInputs, Q_source: float, T_K: float, tol_e: f
         on = sub["slide"](T_K, dV_in)
         Q_on = _evaluate(on[0], T_K, dV_in, name, "slide heat")
         E_on = _evaluate(on[1], T_K, dV_in, name, "slide electricity")
+        Q_below = _evaluate(sub.get("Q_contribution", 0.0), T_K - SLIDE_PROBE_K, dV_in, name, "Q_contribution")
         Q_off = _evaluate(sub.get("Q_contribution", 0.0), T_K + SLIDE_PROBE_K, dV_in, name, "Q_contribution")
         E_off = _evaluate(sub.get("E_subsystem", 0.0), T_K + SLIDE_PROBE_K, dV_in, name, "E_subsystem")
-        if not Q_on > Q_off:
-            continue
+        if not (Q_on > Q_off and Q_below > Q_off):
+            continue  # this device does not switch off at T_K
 
         off = {**sub, "Q_contribution": Q_off, "E_subsystem": E_off}
-        r_off = _tank_residual(T_K, replace(inputs, sub_states={**inputs.sub_states, name: off}), Q_source).r_energy
+        held = replace(inputs, sub_states={**inputs.sub_states, name: off})
+        if (
+            _tank_residual(T_K - SLIDE_PROBE_K, held, Q_source).r_energy < -tol_e
+            and _tank_residual(T_K + SLIDE_PROBE_K, held, Q_source).r_energy > tol_e
+        ):
+            continue  # the jump stays with this device held off: it is another device's
+        r_off = _tank_residual(T_K, held, Q_source).r_energy
         d = r_off / (inputs.dt * (Q_on - Q_off))
         if not 0.0 < d < 1.0:
             continue
@@ -2617,7 +2628,8 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
     ``f E_pump`` at once, because the pump's heat and electricity stop with
     the collector; a tank whose backward-Euler end temperature would fall on
     that drop has no root.  Only then (detected from the solver's bracket:
-    the balance changes sign across a point where it cannot be closed) the
+    the balance changes sign across a point where it cannot be closed, and
+    the jump is the loop's own, see :func:`_solve_sliding`) the
     piece runs the share ``d`` in (0, 1) of its running side that closes
     the balance, holding the tank at the switch point (the Filippov sliding
     solution): heat and pump electricity scale with ``d`` and the next piece
