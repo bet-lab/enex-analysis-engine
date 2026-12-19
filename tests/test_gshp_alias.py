@@ -73,3 +73,19 @@ def test_old_and_new_names_are_bit_identical_over_a_mixed_series():
         assert row_old.keys() == row_new.keys()
         mismatched = [k for k in row_new if not _same(row_old[k], row_new[k])]
         assert mismatched == []
+
+
+def test_the_load_and_outdoor_temperature_are_given_by_keyword():
+    """``Q_r_iu`` and ``T0`` follow TMHP's ``gfunc_boundary_condition`` field, so they are given by keyword.
+
+    One heating step at −8 kW and 2 °C serves the request in full (the rated
+    heating capacity is 16.45 kW), with a heating COP above 1 that is the
+    served heat over the compressor power.
+    """
+    model = engine.GroundSourceHeatPumpEmpirical(sim_hours=24, Q_r_iu=-8000.0, T0=2.0)
+    assert (model.Q_r_iu, model.T0, model.gfunc_boundary_condition) == (-8000.0, 2.0, "UBWT")
+    model.system_update()
+    assert model.Q_iu == -8000.0
+    cop = model.COP
+    assert cop > 1.0
+    assert cop == pytest.approx(8000.0 / model.E_cmp, rel=1e-12)

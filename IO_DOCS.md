@@ -283,6 +283,7 @@ COP 는 EnergyPlus WaterToAir EquationFit 상관식, 지중 응답은 pygfunctio
 
 - 입력: dataclass 필드(`H_b`, `D_b`, `r_b`, 배관·그라우트·지반 물성, `T_g` [°C], `dV_f` [L/min], `Q_rated_cooling`, `Q_rated_heating`, `E_pmp`, `dt_hours`, `sim_hours`)와 스텝마다 넣는 `Q_r_iu` [W](양수 냉방, 음수 난방, 0 Off), `T0` [°C].
 - 사용: `Q_r_iu`, `T0` 를 넣고 `system_update()` 를 스텝마다 부릅니다.
+- 생성할 때 `sim_hours` 뒤의 인자(`gfunc_boundary_condition`, `Q_r_iu`, `T0`, `T_a_room`)는 키워드로 줍니다(예: `GroundSourceHeatPumpEmpirical(sim_hours=24, Q_r_iu=-8000.0, T0=2.0)`). 핀한 TMHP 가 `Q_r_iu` 와 `T0` 앞에 문자열 필드 `gfunc_boundary_condition` 을 넣어서, 예전처럼 위치로 주면 부하가 그 필드로 들어가 `AttributeError` 로 멈춥니다.
 - 입출력의 전체 목록은 TMHP 문서와 `tmhp/src/tmhp/gshp_empirical.py` 를 따릅니다.
 
 **이름 주의:**

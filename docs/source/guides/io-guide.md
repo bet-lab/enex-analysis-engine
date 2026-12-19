@@ -289,6 +289,7 @@ A combined cooling and heating ground-source heat pump. `enex_analysis.enex_engi
 - COP: the EnergyPlus WaterToAir EquationFit correlation.
 - Soil response: pygfunction g-functions with temporal superposition.
 - Inputs: the dataclass fields (borehole, pipe, grout and soil properties, `T_g` [°C], `dV_f` [L/min], rated capacities, `E_pmp`, `dt_hours`, `sim_hours`), plus `Q_r_iu` [W] (positive cooling, negative heating, 0 Off) and `T0` [°C] set before each `system_update()` call.
+- Construction: give the arguments after `sim_hours` (`gfunc_boundary_condition`, `Q_r_iu`, `T0`, `T_a_room`) by keyword, e.g. `GroundSourceHeatPumpEmpirical(sim_hours=24, Q_r_iu=-8000.0, T0=2.0)`. The pinned TMHP inserted the string field `gfunc_boundary_condition` before `Q_r_iu` and `T0`, so a load passed by position lands in that field and construction stops with `AttributeError`.
 - Outputs: see `tmhp/src/tmhp/gshp_empirical.py`.
 
 **Names:**
