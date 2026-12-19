@@ -56,6 +56,7 @@ import warnings
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from .tmhp.weather import start_day_of_year
@@ -140,12 +141,17 @@ def local_midnight(start_time: Any, utc_offset_h: float | None, name: str = "sta
     Raises
     ------
     ValueError
-        If ``start_time`` is not a calendar time :class:`pandas.Timestamp`
-        can read, is timezone-aware while ``utc_offset_h`` is ``None``, or its
+        If ``start_time`` is a number (Python or NumPy, Boolean included:
+        :class:`pandas.Timestamp` would read it as nanoseconds after 1970) or
+        another value that is not a calendar time :class:`pandas.Timestamp`
+        can read (a date-time string, :class:`datetime.datetime`,
+        :class:`datetime.date`, :class:`numpy.datetime64` or
+        :class:`pandas.Timestamp`), is timezone-aware while ``utc_offset_h`` is ``None``, or its
         local standard time of day is not exactly 00:00:00 (the message names
         ``name`` and shows the value and its local time).
     """
-    if isinstance(start_time, (bool, int, float)):
+    if isinstance(start_time, (numbers.Number, np.bool_)):
+        # pandas reads a number as nanoseconds after 1970: a count is not a calendar time.
         raise ValueError(f"{name} must be a calendar time (e.g. '2026-06-01 00:00'), got {start_time!r}")
     try:
         ts = pd.Timestamp(start_time)
@@ -245,8 +251,10 @@ class SolarClock:
         ValueError
             If the device's own ``latitude``, ``longitude`` or ``utc_offset_h``
             differs from TMHP's default and from the site, or its own
-            ``start_time`` is set to another time (the message names the
-            field and ``name``); or for a value TMHP rejects.
+            ``start_time`` is set to another instant (both are read in the
+            site's local standard time, so ``'2026-06-20 15:00+00:00'`` and
+            ``'2026-06-21 00:00'`` agree at UTC+9; the message names the field
+            and ``name``); or for a value TMHP rejects.
         """
         defaults = {f.name: f.default for f in dataclasses.fields(device)}
         for field in SITE_FIELDS:
@@ -258,8 +266,10 @@ class SolarClock:
                 )
         own_start = getattr(device, "start_time", None)
         if own_start is not None:
-            _day_of_year(f"{name} start_time", own_start, self.site.utc_offset_h)
-            if pd.Timestamp(own_start) != pd.Timestamp(self.start_time):
+            offset = self.site.utc_offset_h
+            # Both read in the site's local standard time (full calendar timestamps, year included).
+            own_local = local_midnight(own_start, offset, f"{name} start_time")
+            if own_local != local_midnight(self.start_time, offset):
                 raise ValueError(
                     f"{name} start_time = {own_start!r} differs from the model's start_time = {self.start_time!r}; "
                     "give the clock once, as the model's start_time"
@@ -279,23 +289,32 @@ class BeamLog:
         """Start an empty log for ``device`` (its name in the warning)."""
         self.device = device
         self.times: list[float] = []
+        self._last: tuple[tuple, dict] | None = None
 
     def reset(self) -> None:
         """Forget the previous run."""
         self.times = []
+        self._last = None
 
     def plane(self, placed: Any, I_DN: float, I_dH: float, time_s: float, dt_s: float) -> dict:
-        """TMHP ``plane_irradiance`` of the step ``[time_s, time_s + dt_s)``, logging a dropped beam.
+        """TMHP ``plane_irradiance`` of the step ``[time_s, time_s + dt_s)``, logging a dropped beam once per step.
 
-        TMHP's own per-step warning is replaced by the run's summary
-        (:meth:`warn`): it would be shown once per process at most, whatever
-        the number of steps and runs.
+        The pieces of a split step ask for the same step: the plane is
+        evaluated once and reused (the same ``dict``), so the step is logged
+        once, at its start time, when the sun is below the horizon for the
+        whole step (TMHP's condition).  TMHP's own per-step warning is
+        replaced by the run's summary (:meth:`warn`): it would be shown once
+        per process at most, whatever the number of steps and runs.
         """
+        key = (id(placed), I_DN, I_dH, time_s, dt_s)
+        if self._last is not None and self._last[0] == key:
+            return self._last[1]
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", message=_TMHP_BEAM_MESSAGE, category=UserWarning)
             plane: dict = placed.plane_irradiance(I_DN, I_dH, time_s, dt_s)
         if I_DN > BEAM_BELOW_HORIZON_W_M2 and plane["zenith"] >= 90.0:
             self.times.append(float(time_s))
+        self._last = (key, plane)
         return plane
 
     def warn(self, stacklevel: int = 2) -> None:

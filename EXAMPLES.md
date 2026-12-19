@@ -783,7 +783,7 @@ day = solar_boiler.analyze_dynamic(
 to_kWh = dt_s / 3.6e6
 print(f"집열기가 저탕조에 넣은 열: {day['Q_sub_tank [W]'].sum() * to_kWh:.2f} kWh")
 print(f"천연가스 입력: {day['E_NG [W]'].sum() * to_kWh:.2f} kWh")
-print(f"집열기 운전 시간: {day['stc_active [-]'].sum() * dt_s / 3600:.1f} h")
+print(f"집열기 운전 시간: {day['stc_duty [-]'].sum() * dt_s / 3600:.1f} h")  # 스텝마다 운전 비율 × 스텝 길이
 print(f"최고 저탕 온도: {day['T_tank_w [°C]'].max():.1f} °C")
 print(f"정체 온도 최고값: {day['T_stc_stag [°C]'].max():.0f} °C")
 print(f"집열기 엑서지 파괴: {day['Xc_stc [W]'].sum() * to_kWh:.3f} kWh")

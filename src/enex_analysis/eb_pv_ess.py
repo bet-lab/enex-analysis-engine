@@ -168,8 +168,8 @@ class EB_PV_ESS(ElectricBoiler):
     pv : PhotovoltaicSystem
         TMHP PV + charge-controller model.  The array sees the irradiance on
         its own plane (``A_pv``, ``pv_tilt``, ``pv_azimuth``), transposed
-        from ``I_DN``/``I_dH`` with the sun position of each piece (averaged
-        over the piece) and reduced by the module-glass reflection
+        from ``I_DN``/``I_dH`` with the sun position averaged over the whole
+        step (every piece of a split step uses it) and reduced by the module-glass reflection
         (incidence-angle coefficient ``b0_pv``).
     site : Site
         Location and time zone (:class:`enex_analysis.solar_site.Site`).
@@ -380,7 +380,8 @@ class EB_PV_ESS(ElectricBoiler):
         dt = state.dt
         T0_K = ctx.T0_K
         where = f"in the piece starting at {ctx.current_time_s} s"
-        plane = self._pv_beam_log.plane(self._pv_placed, ctx.I_DN, ctx.I_dH, ctx.current_time_s, dt)
+        # The step's irradiance is an interval mean: transposed once over the whole step, used by each piece.
+        plane = self._pv_beam_log.plane(self._pv_placed, ctx.I_DN, ctx.I_dH, *ctx.solar_interval)
         pv_r = _result_floats(
             "PV performance",
             self._pv_placed.calc_performance(ctx.I_DN, ctx.I_dH, T0_K, plane=plane),

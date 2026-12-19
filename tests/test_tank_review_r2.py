@@ -163,12 +163,15 @@ def test_delayed_refill_is_not_suppressed_for_whole_steps(dt):
 
 @pytest.mark.parametrize("dt", STEPS)
 def test_schedule_volumes_and_energies_do_not_depend_on_step(dt):
-    """Draw, served water, makeup, UV, pump and collector water agree for every step width."""
+    """Draw, served water, makeup, UV, pump and collector water agree for every step width; the sun is the step mean."""
 
-    def run(step: int) -> dict[str, float]:
+    from enex_analysis.solar_site import SolarClock
+
+    def run(step: int) -> tuple[dict[str, float], float]:
         lamp = UVLamp(lamp_watts=100.0, exposure_sec=60.0, period_sec=3600.0, num_switching=1)
+        stc = SolarThermalCollector(preheat_start_hour=0.25, preheat_end_hour=1.25)
         model = EB_STC_preheat(
-            stc=SolarThermalCollector(preheat_start_hour=0.25, preheat_end_hour=1.25),
+            stc=stc,
             subsystems={"uv": lamp},
             **{**BASE, "heater_capacity": 0.0, "UA_tank": 0.0, "T_mix_w_out_C": 70.0},
         )
@@ -182,17 +185,21 @@ def test_schedule_volumes_and_energies_do_not_depend_on_step(dt):
             I_DN_schedule=[800.0] * n,
             T_sup_w_schedule=[15.0] * n,
         )
-        return totals(df)
+        # The weather row of a step is an interval mean: every piece of the
+        # step absorbs TMHP's plane irradiance over the whole step, here
+        # recomputed per step and weighted by the step's in-line time.
+        placed = SolarClock.require(BASE["site"], BASE["start_time"], "test").place(stc, "test")
+        absorbed = [placed.absorbed_irradiance(placed.plane_irradiance(800.0, 0.0, k * step, step)) for k in range(n)]
+        in_line_s = df["stc_duty [-]"].to_numpy(dtype=float) * step
+        return totals(df), float(stc.A_stc * np.dot(absorbed, in_line_s))
 
-    ref, got = run(60), run(dt)
+    (ref, _), (got, solar_J) = run(60), run(dt)
     # A target above the tank keeps the valve fully open, so the makeup equals
-    # the draw and every total is fixed by the schedules alone.  The absorbed
-    # solar energy follows the sun, whose plane irradiance each piece averages
-    # from samples at most 10 min apart: over an hour of a June noon the
-    # sampled average moves by well under 1e-4 of the energy.
+    # the draw and every total but the sun is fixed by the schedules alone.
     for key, value in ref.items():
-        rel = 1e-4 if key == "solar_J" else 1e-9
-        assert got[key] == pytest.approx(value, rel=rel, abs=1e-9), key
+        if key != "solar_J":
+            assert got[key] == pytest.approx(value, rel=1e-9, abs=1e-9), key
+    assert got["solar_J"] == pytest.approx(solar_J, rel=1e-12)
     # Collector window 00:15–01:15: 5 min of the full draw and 15 min of the
     # 40 % draw, both warmed well below the storage limit, so the collector is
     # in line for 20 min and carries their makeup; no pump energy is spent.

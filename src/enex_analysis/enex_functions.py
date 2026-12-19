@@ -617,13 +617,19 @@ def calc_stc_performance(
         If ``I_DN_stc`` is above 1 W/m² while the sun is below the horizon;
         the beam is dropped (TMHP's rule).
     ValueError
-        For an invalid start time or collector value.
+        For an invalid start time or a collector value the models reject
+        (:func:`enex_analysis.dynamic_context.check_live_collector`: a
+        parameter of the former lumped model set after construction, a value
+        that is not a real number, a lossless collector, or a value TMHP
+        rejects), checked before the collector is placed.
     """
+    from .dynamic_context import check_live_collector
     from .solar_site import BeamLog, SolarClock
     from .tmhp.subsystems import SolarThermalCollector
 
     if not isinstance(collector, SolarThermalCollector):
         raise TypeError(f"collector must be a SolarThermalCollector, got {type(collector)!r}")
+    check_live_collector(collector)  # the models' check of the live values, before placement
     placed = SolarClock.require(site, start_time, "calc_stc_performance").place(collector, "collector")
     beam = BeamLog("collector")
     plane = beam.plane(placed, I_DN_stc, I_dH_stc, time_s, dt_s)

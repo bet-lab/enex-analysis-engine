@@ -29,10 +29,14 @@ inputs of the models, with no default:
 At each step the collector places the sun at sub-samples of at most 10 minutes
 across the step, transposes the beam, sky-diffuse and ground-reflected
 irradiance onto its tilt (``stc_tilt``) and azimuth (``stc_azimuth``, 180° =
-south) with the Perez sky model, and averages over the sunlit sub-samples. A
-direct-normal irradiance above 1 W/m² while the sun is below the horizon for the
-whole step contradicts the site or the clock: the beam is dropped, and the run
-reports it once with a ``BeamBelowHorizonWarning`` that counts the steps.
+south) with the Perez sky model, and averages over the sunlit sub-samples. The
+irradiance of a step is a measured interval mean, so this is done once over the
+whole step: when a schedule splits the step into pieces, every piece uses the
+step's plane irradiance. A direct-normal irradiance above 1 W/m² while the sun
+is below the horizon for the whole step contradicts the site or the clock: the
+beam is dropped, and the run reports it once with a ``BeamBelowHorizonWarning``
+that counts those steps (each once, however many pieces it has) and gives the
+start of the first.
 
 If the weather gives only the global horizontal irradiance (GHI), split it
 first. ``enex_analysis.tmhp.weather.decompose_ghi_to_poa`` applies a
@@ -136,4 +140,6 @@ The collector's control and protection fields act in both:
 Setting a protection to ``None`` (freezing, lockout) turns it off. The result
 columns ``stc_active``, ``stc_limit_hold``, ``stc_boil_protected``,
 ``stc_freeze_protected`` and ``stc_stagnation_lockout`` report which one acted
-in each step.
+in each step. In both placements ``stc_limit_hold`` and ``stc_boil_protected``
+are true in a piece where that protection held the collector off from the
+start or stopped it within the piece (its share of the piece below 1).

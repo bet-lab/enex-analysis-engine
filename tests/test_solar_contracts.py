@@ -1,0 +1,432 @@
+"""Solar collector, PV and UV lamp contracts: operating windows, step irradiance, clocks and edge cases.
+
+Each expected value comes from an independent source: a closed form of the
+device equations, TMHP's own function at the same state, or the
+unrestricted run the case must equal.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+from tank_checks import noon_sun_clock
+from test_tank_solar_pv import BASE
+
+from enex_analysis.gas_boiler_tank import GasBoilerTank
+from enex_analysis.tmhp.subsystems import SolarThermalCollector
+
+HOUR = 3600
+
+
+def one_minute(model) -> pd.Series:
+    """One 60 s step with a draw, 800 W/m² direct-normal and 20 °C outdoors; the result row."""
+    return model.analyze_dynamic(60, 60, 45.0, [("00:00", "24:00", 0.5)], [20.0], I_DN_schedule=[800.0]).iloc[0]
+
+
+# ----------------------------------------------------------- operating windows
+
+
+def gas_collector(mode: str, schedule, **stc) -> GasBoilerTank:
+    return GasBoilerTank(
+        stc=SolarThermalCollector(**stc),
+        stc_mode=mode,
+        stc_schedule=schedule,
+        dV_mix_w_out_max=1e-4,
+        **noon_sun_clock(),
+    )
+
+
+@pytest.mark.parametrize("mode", ["tank_circuit", "mains_preheat"])
+def test_an_empty_operating_schedule_never_runs_the_collector(mode):
+    """``[]`` permits no hour: the collector stays off, as an all-day window would let it run."""
+    off = one_minute(gas_collector(mode, []))
+    on = one_minute(gas_collector(mode, [(0.0, 24.0)], preheat_start_hour=0.0))
+    assert not off["stc_active [-]"] and off["stc_duty [-]"] == 0.0
+    assert off["Q_sol_stc [W]"] == 0.0 and off["E_stc_pump [W]"] == 0.0 and off["Q_sub_tank [W]"] == 0.0
+    assert on["stc_active [-]"] and on["Q_sol_stc [W]"] > 0.0
+
+
+def test_an_omitted_tank_loop_schedule_leaves_the_loop_to_its_controller():
+    """``None`` is unrestricted in the tank loop: the same row as an all-day window."""
+    pd.testing.assert_series_equal(
+        one_minute(gas_collector("tank_circuit", None)), one_minute(gas_collector("tank_circuit", [(0.0, 24.0)]))
+    )
+
+
+def test_an_omitted_preheat_schedule_uses_the_collectors_preheat_window():
+    """``None`` in the preheat is the collector's own window: 06–18 h is closed at hour 0, 0–24 h is all day."""
+    default = one_minute(gas_collector("mains_preheat", None))
+    whole_day = one_minute(gas_collector("mains_preheat", None, preheat_start_hour=0.0, preheat_end_hour=24.0))
+    assert not default["stc_active [-]"]
+    pd.testing.assert_series_equal(
+        whole_day, one_minute(gas_collector("mains_preheat", [(0.0, 24.0)], preheat_start_hour=0.0))
+    )
+    assert whole_day["stc_active [-]"]
+
+
+def test_an_empty_electric_preheat_window_never_runs():
+    """The explicit adapter's ``schedule=[]`` closes an electric preheat too."""
+    from enex_analysis import dynamic_context as dc
+    from enex_analysis.electric_boiler import ElectricBoiler
+
+    stc = SolarThermalCollector(preheat_start_hour=0.0)
+    row = one_minute(ElectricBoiler(subsystems={"stc": dc.SolarCollectorMainsPreheat(stc, schedule=[])}, **BASE))
+    assert not row["stc_active [-]"] and row["dV_stc [m3/s]"] == 0.0
+
+
+# ------------------------------------------------------- in-step protection flags
+
+
+@pytest.mark.parametrize(
+    "limits, flag, value",
+    [
+        ({"T_stc_tank_max": 61.0}, "stc_limit_hold [-]", "T_tank_w [°C]"),
+        ({"T_stc_boil": 66.0, "T_stc_tank_max": 65.0}, "stc_boil_protected [-]", "T_stc_pump_w_out [°C]"),
+    ],
+    ids=["storage-limit", "boiling"],
+)
+def test_a_protection_that_stops_the_tank_loop_within_the_piece_is_flagged(limits, flag, value):
+    """Started below the limit, the loop runs until the tank (outlet) passes it within the 30-minute piece.
+
+    TMHP's ramp gives the share ``1 − (T − T_limit)/0.05 K`` from the reported
+    temperature; it is below 1, so the protection acted and its flag is set.
+    """
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+
+    model = EB_STC_tank(
+        stc=SolarThermalCollector(A_stc=8.0, **limits), **(BASE | {"heater_capacity": 0.0, "UA_tank": 0.0})
+    )
+    row = model.analyze_dynamic(1800, 1800, 60.0, [], [20.0], I_DN_schedule=[800.0]).iloc[0]
+    limit = limits["T_stc_tank_max"] if flag == "stc_limit_hold [-]" else limits["T_stc_boil"]
+    share = 1.0 - (row[value] - limit) / 0.05
+    assert 0.0 < share < 1.0
+    assert row["stc_duty [-]"] == pytest.approx(share, abs=1e-9)
+    assert row[flag]
+
+
+# ------------------------------------------------------- mains preheat at the makeup flow
+
+
+def absorbed_noon_irradiance(stc: SolarThermalCollector, dt: float) -> float:
+    """Absorbed irradiance S [W/m²] of 800 W/m² beam over ``[0, dt)`` on the noon-sun clock (TMHP's own functions)."""
+    from tank_checks import MIDNIGHT, NOON_SUN_SITE_ARGS
+
+    from enex_analysis.solar_site import Site, SolarClock
+
+    placed = SolarClock.require(Site(*NOON_SUN_SITE_ARGS), MIDNIGHT, "test").place(stc, "collector")
+    return float(placed.absorbed_irradiance(placed.plane_irradiance(800.0, 0.0, 0.0, dt)))
+
+
+def flow_exergy_W(dV: float, T_C: float, T0_C: float) -> float:
+    """Exergy flow of water [W]: ``ρ c V̇ [(T − T0) − T0 ln(T/T0)]``."""
+    from tank_checks import RHO_C
+
+    T, T0 = T_C + 273.15, T0_C + 273.15
+    return float(RHO_C * dV * ((T - T0) - T0 * np.log(T / T0)))
+
+
+def test_a_draw_above_the_former_rated_flow_runs_in_line_below_a_low_storage_limit():
+    """A 1e-4 m³/s makeup (2.5 × the ISO test flow of the 2 m² collector) leaves at the closed-form outlet,
+    below a 20 °C storage limit: in line for the whole minute, the feed is that outlet."""
+    from tank_checks import iso9806_outlet_K
+
+    from enex_analysis.eb_stc_preheat import EB_STC_preheat
+
+    stc = SolarThermalCollector(preheat_start_hour=0.0, T_stc_tank_max=20.0)
+    model = EB_STC_preheat(stc=stc, **(BASE | {"heater_capacity": 0.0}))
+    r = model.analyze_dynamic(60, 60, 40.0, [("00:00", "24:00", 1.0)], [20.0], I_DN_schedule=[800.0]).iloc[0]
+    dV = r["dV_tank_w_in [m3/s]"]
+    assert dV == pytest.approx(1e-4, rel=1e-12) and dV > 0.02 * stc.A_stc / 1000.0
+    T_out = iso9806_outlet_K(stc, absorbed_noon_irradiance(stc, 60.0), 288.15, 293.15, dV) - 273.15
+    assert 15.0 < T_out < 20.0
+    assert r["stc_active [-]"] and r["stc_duty [-]"] == 1.0 and not r["stc_limit_hold [-]"]
+    assert r["T_stc_w_out [°C]"] == pytest.approx(T_out, abs=1e-9)
+    assert r["T_tank_w_in [°C]"] == pytest.approx(T_out, abs=1e-9)
+
+
+def test_the_mixing_of_a_partial_bypass_is_the_exergy_the_collector_ledger_adds():
+    """Bypassed for part of the step (the makeup falls within it), the collector outlet mixes with mains water.
+
+    The mixing destruction ``X(G_stc, T_out) + X(G_in − G_stc, T_mains) − X(G_in, T_in)`` from the reported
+    flows and temperatures is the part of ``Xc_stc`` beyond the collector's own ledger, and ``Xc_stc`` closes
+    the boundary of collector and bypass: ``X_sol − X_l + X(G_in, T_mains) − X(G_in, T_in)``.
+    """
+    from enex_analysis.eb_stc_preheat import EB_STC_preheat
+
+    model = EB_STC_preheat(stc=SolarThermalCollector(preheat_start_hour=0.0), **(BASE | {"heater_capacity": 6000.0}))
+    r = model.analyze_dynamic(
+        HOUR, HOUR, 45.0, [("00:00", "24:00", 0.05695)], [20.0], I_DN_schedule=[800.0], T_sup_w_schedule=[15.0]
+    ).iloc[0]
+    s = r["stc_duty [-]"]
+    assert 0.0 < s < 1.0
+    dV_in, dV_stc, T0 = r["dV_tank_w_in [m3/s]"], r["dV_stc [m3/s]"], r["T0 [°C]"]
+    mixing = (
+        flow_exergy_W(dV_stc, r["T_stc_w_out [°C]"], T0)
+        + flow_exergy_W(dV_in - dV_stc, 15.0, T0)
+        - flow_exergy_W(dV_in, r["T_tank_w_in [°C]"], T0)
+    )
+    assert mixing > 0.0
+    own = r["X_sol_stc [W]"] + r["X_stc_w_in [W]"] - r["X_stc_pump_w_out [W]"] - r["X_l_stc [W]"]
+    assert r["X_stc_w_in [W]"] == pytest.approx(flow_exergy_W(dV_stc, 15.0, T0), rel=1e-12)
+    assert r["Xc_stc [W]"] - own == pytest.approx(mixing, rel=1e-9)
+    boundary = (
+        r["X_sol_stc [W]"]
+        - r["X_l_stc [W]"]
+        + flow_exergy_W(dV_in, 15.0, T0)
+        - flow_exergy_W(dV_in, r["T_tank_w_in [°C]"], T0)
+    )
+    assert r["Xc_stc [W]"] == pytest.approx(boundary, rel=1e-9)
+
+
+# ------------------------------------------------------------ stagnation temperature
+
+
+def placed_models():
+    from enex_analysis.eb_stc_preheat import EB_STC_preheat
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+
+    return {"tank-loop": EB_STC_tank, "preheat": EB_STC_preheat}
+
+
+@pytest.mark.parametrize("name", ["tank-loop", "preheat"])
+def test_a_quadratic_loss_law_without_radiation_stagnates_at_the_outdoor_temperature(name):
+    """``a1 = 0``, ``a2 > 0`` and no radiation: the loss law ``a2 y|y| = 0`` has the root ``y = 0``, so the idle
+    collector is at −10 °C outdoors and the 4 °C freeze protection drains it."""
+    model = placed_models()[name](stc=SolarThermalCollector(a1_stc=0.0, a2_stc=0.015), **BASE)
+    r = model.analyze_dynamic(60, 60, 40.0, [], [-10.0], I_DN_schedule=[0.0]).iloc[0]
+    assert r["T_stc_stag [°C]"] == pytest.approx(-10.0, abs=1e-12)
+    assert r["stc_freeze_protected [-]"] and not r["stc_active [-]"]
+
+
+@pytest.mark.parametrize("name", ["tank-loop", "preheat"])
+def test_a_quadratic_loss_law_in_sunshine_stagnates_at_its_closed_form(name):
+    """``a1 = 0``: ``S = a2 y²`` gives ``T_stag = T0 + √(S/a2)`` with TMHP's absorbed irradiance ``S``."""
+    stc = SolarThermalCollector(a1_stc=0.0, a2_stc=0.015)
+    model = placed_models()[name](stc=stc, **BASE)
+    r = model.analyze_dynamic(60, 60, 40.0, [], [-10.0], I_DN_schedule=[800.0]).iloc[0]
+    S = absorbed_noon_irradiance(stc, 60.0)
+    assert r["T_stc_stag [°C]"] == pytest.approx(-10.0 + np.sqrt(S / 0.015), rel=1e-12)
+
+
+@pytest.mark.parametrize("name", ["tank-loop", "preheat"])
+def test_a_lossless_collector_is_rejected(name):
+    """``a1 = a2 = 0`` has no finite stagnation temperature: rejected by name instead of an infinite reading."""
+    with pytest.raises(ValueError, match="a1_stc = a2_stc = 0 describes a lossless collector"):
+        placed_models()[name](stc=SolarThermalCollector(a1_stc=0.0, a2_stc=0.0), **BASE)
+
+
+# ------------------------------------------------------------------- clocks
+
+
+def pv_minute(pv_start_time, start_time="2026-06-21 00:00") -> pd.Series:
+    from enex_analysis.eb_pv_ess import EB_PV_ESS
+    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
+    model = EB_PV_ESS(pv=PhotovoltaicSystem(start_time=pv_start_time), **(BASE | {"start_time": start_time}))
+    return model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0]).iloc[0]
+
+
+@pytest.mark.parametrize(
+    "pv_start_time",
+    ["2026-06-21 00:00", "2026-06-21 03:00Z", "2026-06-21 00:00-03:00", pd.Timestamp("2026-06-21 03:00", tz="UTC")],
+    ids=["naive", "utc-text", "offset-text", "utc-timestamp"],
+)
+def test_a_device_clock_at_the_same_instant_matches_the_model_clock(pv_start_time):
+    """Midnight at UTC−3 (the noon-sun clock) is 03:00 UTC: every spelling of that instant is the model's clock."""
+    pd.testing.assert_series_equal(pv_minute(pv_start_time), pv_minute(None))
+
+
+def test_a_device_clock_a_year_apart_is_a_conflict():
+    with pytest.raises(ValueError, match="pv start_time = '2025-06-21 00:00' differs from the model's start_time"):
+        pv_minute("2025-06-21 00:00")
+
+
+def test_a_reused_tank_loop_runs_on_the_clock_set_for_its_next_run():
+    """Host and collector moved to the next day between runs: the second run is the fresh pair on that day."""
+    from enex_analysis import dynamic_context as dc
+    from enex_analysis.electric_boiler import ElectricBoiler
+
+    def run(model) -> pd.Series:
+        return model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0]).iloc[0]
+
+    collector = SolarThermalCollector(start_time="2026-06-21 00:00")
+    model = ElectricBoiler(subsystems={"stc": dc.SolarCollectorTankLoop(collector)}, **BASE)
+    first = run(model)
+    model.start_time = collector.start_time = "2026-06-22 00:00"
+    second = run(model)
+    fresh = run(
+        ElectricBoiler(
+            subsystems={"stc": dc.SolarCollectorTankLoop(SolarThermalCollector(start_time="2026-06-22 00:00"))},
+            **(BASE | {"start_time": "2026-06-22 00:00"}),
+        )
+    )
+    pd.testing.assert_series_equal(second, fresh)
+    assert second["I_sol_stc [W/m2]"] != first["I_sol_stc [W/m2]"]
+
+
+# ------------------------------------------------------------ step irradiance
+
+SUNRISE_SITE_ARGS = (37.57, 126.98, 4.0)
+"""Seoul's position on a UTC+4 clock: local midnight is 05:00 KST, so the first hour is the sunrise hour."""
+
+
+def east_wall_pv():
+    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
+    return PhotovoltaicSystem(pv_tilt=90, pv_azimuth=90, sky_model="isotropic")
+
+
+def sunrise_hour(model, draw=(), dni: float = 300.0) -> tuple[pd.Series, list]:
+    """One 3600 s step of the sunrise hour; its row and the beam warnings."""
+    import warnings
+
+    from enex_analysis.solar_site import BeamBelowHorizonWarning
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        row = model.analyze_dynamic(3600, 3600, 50.0, list(draw), [20.0], I_DN_schedule=[dni]).iloc[0]
+    return row, [w for w in caught if issubclass(w.category, BeamBelowHorizonWarning)]
+
+
+def whole_step_plane(device, start_time: str = "2026-06-21 00:00") -> dict:
+    """TMHP ``plane_irradiance`` of the whole sunrise hour at the device placed on the sunrise clock."""
+    from enex_analysis.solar_site import Site, SolarClock
+
+    placed = SolarClock.require(Site(*SUNRISE_SITE_ARGS), start_time, "test").place(device, "test")
+    plane: dict = placed.plane_irradiance(300.0, 0.0, 0.0, 3600.0)
+    return plane
+
+
+def sunrise_pv(**options):
+    from enex_analysis.eb_pv_ess import EB_PV_ESS
+    from enex_analysis.solar_site import Site
+
+    clock = {"site": Site(*SUNRISE_SITE_ARGS), "start_time": "2026-06-21 00:00"}
+    return EB_PV_ESS(pv=east_wall_pv(), **(BASE | clock | {"heater_capacity": 0.0} | options))
+
+
+@pytest.mark.parametrize(
+    ("options", "draw"),
+    [({}, ()), ({"on_schedule": {"winter": [(1 / 3, 2 / 3)]}}, ()), ({}, [("00:20", "00:40", 0.5)])],
+    ids=["one-piece", "heater-window", "draw-boundary"],
+)
+def test_pieces_of_a_sunrise_step_keep_the_step_irradiance(options, draw):
+    """A zero-capacity heater window or a draw boundary splits the step but not its solar input.
+
+    The expected plane irradiance is TMHP's ``plane_irradiance`` over the
+    whole hour (the review measured 269.708 W/m² there and 179.806 W/m² when
+    the pieces each sampled their own part of the sunrise).
+    """
+    expected = whole_step_plane(east_wall_pv())
+    model = sunrise_pv(**options)
+    row, warned = sunrise_hour(model, draw)
+    assert len(model.pieces) == (1 if not options and not draw else 3)
+    assert row["I_sol_pv [W/m2]"] == pytest.approx(expected["total"], rel=1e-12)
+    assert row["I_sol_pv [W/m2]"] == pytest.approx(269.708453, rel=1e-8)
+    assert row["E_pv_out [W]"] == pytest.approx(sunrise_hour(sunrise_pv())[0]["E_pv_out [W]"], rel=1e-12)
+    assert not warned
+
+
+@pytest.mark.parametrize("mode", ["tank_circuit", "mains_preheat"])
+def test_pieces_of_a_sunrise_step_keep_the_collector_plane_irradiance(mode):
+    """The collector's plane irradiance and absorbed irradiance of a split sunrise hour are the whole hour's."""
+    from enex_analysis.solar_site import Site
+
+    stc = SolarThermalCollector(stc_tilt=90, stc_azimuth=90, preheat_start_hour=0.0)
+    expected = whole_step_plane(stc)
+    clock = {"site": Site(*SUNRISE_SITE_ARGS), "start_time": "2026-06-21 00:00"}
+    for draw in ((), [("00:20", "00:40", 0.5)]):
+        model = GasBoilerTank(stc=stc, stc_mode=mode, dV_mix_w_out_max=1e-4, **clock)
+        row, warned = sunrise_hour(model, draw)
+        assert row["I_sol_stc [W/m2]"] == pytest.approx(expected["total"], rel=1e-12)
+        assert not warned
+
+
+def test_a_dark_step_with_beam_warns_once_at_its_start():
+    """Beam at local midnight in Seoul: one dark step, reported once at its start, however many pieces."""
+    from enex_analysis.solar_site import Site
+
+    clock = {"site": Site(37.57, 126.98, 9.0)}
+    for options in ({}, {"on_schedule": {"winter": [(1 / 3, 2 / 3)]}}):
+        model = sunrise_pv(**(clock | options))
+        row, warned = sunrise_hour(model)
+        assert row["I_sol_pv [W/m2]"] == 0.0
+        assert len(warned) == 1
+        assert "in 1 step(s), the first starting at 0 s" in str(warned[0].message)
+
+
+def test_a_beam_warning_raised_as_an_error_keeps_the_previous_run(tmp_path):
+    """The warning is part of the run: promoted to an error, it leaves the battery, results and CSV of the last run."""
+    import warnings
+
+    from enex_analysis.solar_site import BeamBelowHorizonWarning, Site
+
+    model = sunrise_pv()
+    csv = tmp_path / "steps.csv"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", BeamBelowHorizonWarning)
+        first = model.analyze_dynamic(3600, 3600, 50.0, [], [20.0], I_DN_schedule=[300.0], result_save_csv_path=csv)
+    soc, pieces, written = model.ess.SOC_ess, model.pieces.copy(), csv.read_text()
+    assert soc != model.ess.SOC_init
+
+    model.site = Site(37.57, 126.98, 9.0)  # midnight in Seoul: the beam arrives in the dark
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", BeamBelowHorizonWarning)
+        with pytest.raises(BeamBelowHorizonWarning):
+            model.analyze_dynamic(3600, 3600, 50.0, [], [20.0], I_DN_schedule=[300.0], result_save_csv_path=csv)
+    assert model.ess.SOC_ess == soc
+    pd.testing.assert_frame_equal(model.pieces, pieces)
+    assert csv.read_text() == written
+    assert len(first) == 1
+
+
+# ------------------------------------------------------- live collector values
+
+
+@pytest.mark.parametrize(("name", "value"), [("alpha_stc", 0.1), ("a1_stc", "3.5"), ("a2_stc", float("nan"))])
+def test_the_collector_helper_checks_live_values_like_the_models(name, value):
+    """A value set after construction that a model rejects is rejected by ``calc_stc_performance`` too."""
+    from tank_checks import MIDNIGHT, SITE_ARGS
+
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.solar_site import Site
+
+    collector = SolarThermalCollector()
+    setattr(collector, name, value)
+    with pytest.raises(ValueError, match=name) as helper:
+        calc_stc_performance(
+            800.0, 0.0, 313.15, 293.15, collector=collector, site=Site(*SITE_ARGS), start_time=MIDNIGHT, time_s=0.0
+        )
+    with pytest.raises(ValueError, match=name) as model:
+        one_minute(GasBoilerTank(stc=collector, dV_mix_w_out_max=1e-4, **noon_sun_clock()))
+    assert str(helper.value) == str(model.value)
+
+
+@pytest.mark.parametrize(
+    "start_time",
+    [0, 1.5, True, np.int64(12345678), np.float64(0.0), np.bool_(False), np.uint8(3)],
+    ids=lambda v: type(v).__name__,
+)
+def test_a_number_is_no_start_time(start_time):
+    """pandas reads a number as nanoseconds after 1970; Python and NumPy numbers are rejected alike."""
+    from enex_analysis.solar_site import local_midnight
+
+    with pytest.raises(ValueError, match="start_time must be a calendar time"):
+        local_midnight(start_time, 9.0)
+
+
+@pytest.mark.parametrize(
+    "start_time",
+    ["2026-06-21", np.datetime64("2026-06-21T00:00"), pd.Timestamp("2026-06-21")],
+    ids=["text", "datetime64", "timestamp"],
+)
+def test_date_time_types_are_start_times(start_time):
+    import datetime
+
+    from enex_analysis.solar_site import local_midnight
+
+    expected = pd.Timestamp("2026-06-21")
+    assert local_midnight(start_time, 9.0) == expected
+    assert local_midnight(datetime.date(2026, 6, 21), 9.0) == expected
+    assert local_midnight(datetime.datetime(2026, 6, 21), 9.0) == expected

@@ -10,7 +10,8 @@ The PV array is TMHP's ``PhotovoltaicSystem``. Like the solar thermal collector
 (see :doc:`solar_thermal`), it takes the **direct-normal** irradiance
 :math:`I_\text{DN}` and the **diffuse-horizontal** irradiance
 :math:`I_\text{dH}` and transposes them onto its own plane (``pv_tilt``,
-``pv_azimuth``, ground ``albedo``) with the sun position of each step. The
+``pv_azimuth``, ground ``albedo``) with the sun position of each step, once
+over the whole step (every piece of a split step uses that value). The
 model therefore needs the required ``site`` and ``start_time`` inputs, and a
 beam that arrives while the sun is below the horizon is dropped and reported
 once with a ``BeamBelowHorizonWarning``.
