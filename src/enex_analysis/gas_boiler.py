@@ -15,6 +15,7 @@ from .dynamic_context import (
     PeriodicSchedule,
     celsius_K,
     dhw_schedule,
+    heat_exergy,
     period_and_step,
     real_array,
     real_number,
@@ -199,7 +200,7 @@ class GasBoiler:
             * dV_w_sup_comb
             * ((self.T_comb_setpoint_K - T0_K) - T0_K * math.log(self.T_comb_setpoint_K / T0_K))
         )
-        X_exh = (1 - T0_K / self.T_exh_K) * Q_exh
+        X_exh = heat_exergy(Q_exh, self.T_exh, T0)
         X_c_comb = S_g_comb * T0_K
 
         X_w_sup_mix = c_w * rho_w * dV_w_sup_mix * ((self.T_sup_w_K - T0_K) - T0_K * math.log(self.T_sup_w_K / T0_K))

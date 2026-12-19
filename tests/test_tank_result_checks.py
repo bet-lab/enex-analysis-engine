@@ -30,6 +30,7 @@ from test_tank_solar_pv import BASE, pv_model
 
 from enex_analysis import dynamic_context as dc
 from enex_analysis.eb_pv_ess import EB_PV_ESS
+from enex_analysis.electric_boiler import ElectricBoiler
 from enex_analysis.tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
 
 # ------------------------------------------------------- D1 PV and battery results
@@ -301,6 +302,24 @@ def test_a_ledger_beyond_the_float_range_is_not_published(meters, message, tmp_p
     assert not csv.exists()
     pd.testing.assert_frame_equal(model.pieces, pieces, check_exact=True)
     assert model.time is time
+
+
+class _OverflowingTotals(ElectricBoiler):
+    """A model whose recomputed step total ``E_tot`` of a split row exceeds the float range."""
+
+    def _system_totals(self, df: pd.DataFrame) -> pd.DataFrame:
+        df["E_tot [W]"] = df["E_tot [W]"] * 1e308
+        return df
+
+
+@pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
+def test_a_step_total_beyond_the_float_range_is_not_published(tmp_path):
+    """The host's step rows are checked after a split row's totals are recomputed from its aggregates."""
+    model = _OverflowingTotals(**(BASE | {"subsystems": {"0": _Meter(1.0, 1.0, split=True)}}))
+    csv = tmp_path / "steps.csv"
+    with pytest.raises(ValueError, match=re.escape("'E_tot [W]' is inf in step 0: a sum of finite terms")):
+        model.analyze_dynamic(600, 600, 45.0, [], [20.0], result_save_csv_path=str(csv))
+    assert not csv.exists()
 
 
 class _Diagnostic:

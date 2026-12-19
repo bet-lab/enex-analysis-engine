@@ -422,12 +422,12 @@ def _solve(lower, main, upper, rhs, entry=None):
 def TDMA(a, b, c, d):
     """Solve a strictly row diagonally dominant tri-diagonal system ``A x = d``.
 
-    Thomas algorithm (Gaussian elimination without pivoting, O(N)). Narrowed
-    contract: ``main`` inverted any nonsingular matrix densely; this solver
-    accepts only strictly row diagonally dominant matrices that pass the
-    checks (a)–(c) of the module docstring, for which every pivot is provably
-    non-zero and the error bound there holds, and raises ``ValueError`` for
-    everything else.
+    Thomas algorithm (Gaussian elimination without pivoting, O(N)). Only
+    strictly row diagonally dominant matrices that pass the checks (a)–(c) of
+    the module docstring are solved; for them every pivot is provably non-zero
+    and the error bound there holds. Every other matrix, a nonsingular one
+    included, raises ``ValueError``: a caller that needs such a system needs a
+    solver of its own, not a wider contract here.
 
     Reference: https://doi.org/10.1016/j.ijheatmasstransfer.2017.09.057
     [Appendix B - Eq.(B7)]

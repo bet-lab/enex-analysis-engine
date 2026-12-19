@@ -1,46 +1,28 @@
 """
 Utility functions for energy, entropy, and exergy analysis.
 
-This module contains helper functions organized into the following categories:
+Defined here:
 
-1. Friction and Flow Functions
-   - darcy_friction_factor: Calculate Darcy friction factor
-   - calc_Orifice_flow_coefficient: Calculate orifice flow coefficient
-   - calc_boussinessq_mixing_flow: Calculate mixing flow based on Boussinesq approximation
+- Curve fitting: ``linear_function``, ``quadratic_function``, ``cubic_function``,
+  ``quartic_function``.
+- Balances: ``print_balance`` prints an energy, entropy or exergy balance dictionary.
+- Mixing valve: ``calc_mixing_valve_temp``, ``calc_mixing_valve_flows``.
+- Flow: ``calc_Orifice_flow_coefficient``, ``calc_boussinessq_mixing_flow``.
+- Heat exchanger: ``calc_HX_perf_for_target_heat``.
+- Tank: ``update_tank_temperature`` (exact solution of a one-node tank step).
+- Solar collector: ``calc_stc_performance`` (delegates to TMHP).
 
-2. Heat Transfer Functions
-   - calc_h_vertical_plate: Natural convection heat transfer coefficient
-   - calc_UA_tank_arr: Tank heat loss UA calculation
-   - calc_lmtd_*: Log mean temperature difference calculations
-   - calc_UA_from_dV_fan: Heat transfer coefficient from fan flow rate
+Re-exported from the embedded TMHP package (``enex_analysis.tmhp``): the COP
+correlations ``calc_ASHP_cooling_COP``, ``calc_ASHP_heating_COP`` and
+``calc_GSHP_COP`` (``tmhp.cop``); the g-function helpers ``f``, ``chi``,
+``G_FLS``, ``air_dynamic_viscosity`` and ``air_prandtl_number``
+(``tmhp.g_function``); ``calc_UA_from_dV_fan`` and ``calc_fan_power_from_dV_fan``
+(``tmhp.hx_fan``); ``calc_energy_flow`` (``tmhp.thermodynamics``); and the UV
+helpers ``calc_uv_exposure_time``, ``calc_uv_lamp_power`` and
+``get_uv_params_from_turbidity`` (``tmhp.uv_treatment``).
 
-3. Curve Fitting Functions
-   - linear_function, quadratic_function, cubic_function, quartic_function
-
-4. Exergy and Entropy Functions
-   - generate_entropy_exergy_term: Calculate entropy and exergy terms
-   - calc_exergy_flow: Calculate exergy flow rate due to material flow
-
-5. G-function Calculations (Ground Source Heat Pumps)
-   - f, chi, G_FLS: Helper functions for g-function calculation
-
-6. TDMA Solver Functions
-   - TDMA: Solve tri-diagonal matrix system
-   - _add_loop_advection_terms: Add forced convection terms to TDMA coefficients
-
-7. Heat Pump Cycle Functions
-   - calculate_ASHP_*_COP: Air source heat pump COP calculations
-   - calculate_GSHP_COP: Ground source heat pump COP calculation
-   - calc_ref_state: Calculate refrigerant cycle states (with superheating/subcooling support)
-   - find_ref_loop_optimal_operation: Find optimal operation point
-8. Tank Functions
-   - update_tank_temperature: Update tank temperature based on energy balance
-
-9. Schedule Functions
-   - _build_dhw_usage_ratio: Build schedule ratio array
-
-10. Balance Printing Utilities
-    - print_balance: Print energy/entropy/exergy balance
+The tri-diagonal solvers are not here: import ``TDMA`` and
+``solve_tridiagonal_with_entry`` from ``enex_analysis.tdma``.
 """
 
 import math
@@ -178,11 +160,6 @@ def print_balance(balance, decimal=2):
 
             for symbol, value in terms.items():
                 print(f"{symbol}: {round(value, decimal)} {unit}")
-
-
-# COP, G-function, Air property, and TDMA functions are now in dedicated
-# modules.  Re-exported here for backward compatibility.
-# See: cop.py, g_function.py, tdma.py
 
 
 # ============================================================================
@@ -343,15 +320,6 @@ def calc_boussinessq_mixing_flow(T_upper, T_lower, A, dz, C_d=0.1):
 # ============================================================================
 # Tank Heat Transfer Functions
 # ============================================================================
-
-
-# ============================================================================
-# TDMA Solver Functions
-# ============================================================================
-
-
-# TDMA and advection-term functions have been moved to tdma.py.
-# Re-exported above via ``from .tdma import …`` for backward compatibility.
 
 
 # calc_UA_from_dV_fan has been moved to hx_fan.py.
