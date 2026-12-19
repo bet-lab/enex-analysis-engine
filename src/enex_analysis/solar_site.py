@@ -13,11 +13,15 @@ two required inputs:
     positive, and ``utc_offset_h``, the local standard time offset from UTC in
     hours);
 ``start_time``
-    the local standard time of simulation second 0, anything
-    :class:`pandas.Timestamp` accepts (``"2026-06-01"``, a ``datetime``; a
-    timezone-aware timestamp is converted to ``utc_offset_h``, as TMHP reads
-    it for the day of year).  It must be local standard midnight: 00:00:00
-    exactly at ``utc_offset_h`` (``ValueError`` otherwise).
+    the local standard time of simulation second 0: a date-time string
+    (``"2026-06-01"``), a ``datetime``, :class:`pandas.Timestamp` or
+    :class:`numpy.datetime64`; a timezone-aware value is converted to
+    ``utc_offset_h``, as TMHP reads it for the day of year.  A ``datetime64``
+    of any unit is read exactly, a string gives a time zone only as ``Z``,
+    ``UTC`` or a numeric offset (not as a name such as ``KST``), and the
+    resolution is one nanosecond (:func:`calendar_time`).  It must be local
+    standard midnight: 00:00:00 exactly at ``utc_offset_h`` (``ValueError``
+    otherwise).
 
 There is no default: a model built with a collector or PV array but without
 one of them raises :class:`MissingSolarClockError` at construction.  The step
@@ -52,6 +56,7 @@ import copy
 import dataclasses
 import math
 import numbers
+import re
 import warnings
 from dataclasses import dataclass
 from typing import Any
@@ -134,29 +139,137 @@ class Site:
         object.__setattr__(self, "utc_offset_h", _site_number("utc_offset_h", self.utc_offset_h, -14.0, 14.0))
 
 
-def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
-    """``start_time`` read by :class:`pandas.Timestamp`, checked to be a calendar time (the first check of :func:`local_midnight`).
+#: The resolution pandas holds for each NumPy datetime64 unit: calendar and clock units are read in seconds,
+#: finer ones down to nanoseconds as they are, and units below a nanosecond in nanoseconds (exactly or not at all).
+_PANDAS_UNIT: dict[str, str] = {
+    "Y": "s",
+    "M": "s",
+    "W": "s",
+    "D": "s",
+    "h": "s",
+    "m": "s",
+    "s": "s",
+    "ms": "ms",
+    "us": "us",
+    "ns": "ns",
+    "ps": "ns",
+    "fs": "ns",
+    "as": "ns",
+}
 
-    Neither the time of day nor the time zone is checked here: whether it is
-    local standard midnight depends on the site's ``utc_offset_h``
-    (:func:`local_midnight`).
+#: The seconds fraction of a date-time string (pandas keeps nine digits and drops the rest).
+_SECONDS_FRACTION = re.compile(r"\d:\d{2}[.,](\d+)")
+
+
+def _exact_datetime64(value: np.datetime64, name: str) -> np.datetime64:
+    """``value`` in a unit pandas holds, converted exactly (a unit multiplier such as ``15m`` resolved first).
+
+    pandas 2.2 reads a multiplied unit as the plain unit (``2026-06-21`` in
+    ``15m`` as 1973-10-07); the value is therefore converted by NumPy, and
+    each conversion is checked to give back the value it started from.
+
+    Raises
+    ------
+    ValueError
+        If ``value`` is NaT, has no unit, lies outside the range its unit or
+        seconds can hold, or is finer than one nanosecond (the message names
+        ``name`` and says why).
+    """
+    if np.isnat(value):
+        raise ValueError(f"{name} must be a calendar time, got {value!r} (NaT, not a time)")
+    unit, count = np.datetime_data(value.dtype)
+    if unit not in _PANDAS_UNIT:
+        raise ValueError(f"{name} must be a calendar time, got {value!r} (a datetime64 without a unit)")
+    given = int(value.astype(np.int64)) * count
+    target_unit = _PANDAS_UNIT[unit]
+    try:
+        plain = value.astype(f"datetime64[{unit}]")
+        exact = int(plain.astype(np.int64)) == given
+        target: np.datetime64 = plain.astype(f"datetime64[{target_unit}]")
+        back = int(target.astype(f"datetime64[{unit}]").astype(np.int64))
+    except (OverflowError, ValueError) as err:
+        raise ValueError(f"{name} = {value!r} lies outside the range numpy.datetime64 can hold") from err
+    if not exact:
+        raise ValueError(f"{name} = {value!r} lies outside the range numpy.datetime64 can hold in its unit {unit!r}")
+    if np.isnat(target) or back != given:
+        if target_unit == "ns" and unit != "ns":
+            raise ValueError(f"{name} = {value!r} is finer than one nanosecond, the clock's resolution")
+        raise ValueError(f"{name} = {value!r} lies outside the range numpy.datetime64 can hold in seconds")
+    return target
+
+
+def _parse_text(text: str, name: str) -> pd.Timestamp:
+    """A date-time string read by :class:`pandas.Timestamp`, with a time zone only as ``Z``, ``UTC`` or an offset.
+
+    pandas 2.2 drops an unknown zone name (``'XYZ'``, with a
+    ``FutureWarning``) and reads some (``'KST'``) in the host's local time
+    zone, so the same text would mean different instants on different
+    computers; a parse that warns, or gives the host's local zone, is
+    rejected.  pandas keeps nine digits of the seconds fraction and drops
+    the rest: a nonzero digit beyond the ninth is rejected as finer than the
+    clock's resolution.
+
+    Raises
+    ------
+    ValueError
+        For such a string or one pandas cannot read (the message names
+        ``name`` and shows the value).
+    """
+    fraction = _SECONDS_FRACTION.search(text)
+    if fraction is not None and fraction.group(1)[9:].strip("0"):
+        raise ValueError(f"{name} = {text!r} gives seconds finer than one nanosecond, the clock's resolution")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            ts = pd.Timestamp(text)
+        except (TypeError, ValueError, OverflowError) as err:
+            raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {text!r}") from err
+    zone = type(ts.tzinfo)
+    host_zone = zone.__name__ == "tzlocal" and zone.__module__.startswith("dateutil")  # pandas' host-local zone
+    if caught or host_zone:
+        reason = str(caught[0].message).split(". ")[0] if caught else "read in this computer's local time zone"
+        raise ValueError(
+            f"{name} = {text!r} does not give its time zone as a fixed offset (pandas: {reason}); write the "
+            "time zone as an ISO 8601 offset such as '+09:00', or as 'Z' or 'UTC', or give a naive local "
+            "standard time"
+        )
+    return ts
+
+
+def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
+    """``start_time`` as a checked :class:`pandas.Timestamp` (the first check of :func:`local_midnight`).
+
+    This is the one place a ``start_time`` is read: the midnight check, the
+    comparison of two clocks, the day of year and the devices handed to
+    TMHP all use the Timestamp it returns.  A :class:`numpy.datetime64` of
+    any unit is read exactly (:func:`_exact_datetime64`); a string may give
+    a time zone only as ``Z``, ``UTC`` or a numeric offset; the resolution
+    is one nanosecond.  Neither the time of day nor the time zone is
+    checked here: whether it is local standard midnight depends on the
+    site's ``utc_offset_h`` (:func:`local_midnight`).
 
     Raises
     ------
     ValueError
         If ``start_time`` is a number (Python or NumPy, Boolean and
         :class:`numpy.timedelta64` included: :class:`pandas.Timestamp` would
-        read it as nanoseconds after 1970) or another value
-        :class:`pandas.Timestamp` cannot read as a time (the message names
-        ``name`` and shows the value).
+        read it as nanoseconds after 1970), a datetime64 or string the rules
+        above reject, or another value :class:`pandas.Timestamp` cannot read
+        as a time (the message names ``name`` and shows the value).
     """
     if isinstance(start_time, (numbers.Number, np.bool_)):
         # pandas reads a number as nanoseconds after 1970: a count is not a calendar time.
         raise ValueError(f"{name} must be a calendar time (e.g. '2026-06-01 00:00'), got {start_time!r}")
-    try:
-        ts = pd.Timestamp(start_time)
-    except (TypeError, ValueError, OverflowError) as err:
-        raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {start_time!r}") from err
+    if isinstance(start_time, str):
+        ts = _parse_text(start_time, name)
+    else:
+        value = _exact_datetime64(start_time, name) if isinstance(start_time, np.datetime64) else start_time
+        try:
+            ts = pd.Timestamp(value)
+        except (TypeError, ValueError, OverflowError) as err:
+            if isinstance(start_time, np.datetime64):
+                raise ValueError(f"{name} = {start_time!r} lies outside the range pandas.Timestamp holds") from err
+            raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {start_time!r}") from err
     if ts is pd.NaT:
         raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {start_time!r}")
     return ts
@@ -180,16 +293,19 @@ def local_midnight(start_time: Any, utc_offset_h: float | None, name: str = "sta
     Raises
     ------
     ValueError
-        If ``start_time`` is a number (Python or NumPy, Boolean included:
-        :class:`pandas.Timestamp` would read it as nanoseconds after 1970) or
-        another value that is not a calendar time :class:`pandas.Timestamp`
-        can read (a date-time string, :class:`datetime.datetime`,
-        :class:`datetime.date`, :class:`numpy.datetime64` or
-        :class:`pandas.Timestamp`), is timezone-aware while ``utc_offset_h`` is ``None``, or its
-        local standard time of day is not exactly 00:00:00 (the message names
-        ``name`` and shows the value and its local time).
+        If :func:`calendar_time` rejects ``start_time`` (a number, a
+        ``datetime64`` it cannot hold exactly, a string that names its time
+        zone or is finer than a nanosecond, or another value that is not a
+        calendar time), if it is timezone-aware while ``utc_offset_h`` is
+        ``None``, or if its local standard time of day is not exactly
+        00:00:00 (the message names ``name`` and shows the value and its
+        local time, to the nanosecond).
     """
-    ts = calendar_time(start_time, name)
+    return _midnight(calendar_time(start_time, name), start_time, utc_offset_h, name)
+
+
+def _midnight(ts: pd.Timestamp, start_time: Any, utc_offset_h: float | None, name: str) -> pd.Timestamp:
+    """The checked ``ts`` (read from ``start_time``, shown in messages) as :func:`local_midnight` returns it."""
     aware = ts.tzinfo is not None
     try:
         if aware and utc_offset_h is not None:
@@ -205,7 +321,7 @@ def local_midnight(start_time: Any, utc_offset_h: float | None, name: str = "sta
         at = "local standard time" if utc_offset_h is None else f"at utc_offset_h = {utc_offset_h:g} h"
         raise ValueError(
             f"{name} must be local standard midnight (00:00:00 {at}), got "
-            f"{start_time!r}, which is {ts.time().isoformat()} local standard time: every schedule (service-water "
+            f"{start_time!r}, which is {ts.isoformat().split('T', 1)[1]} local standard time: every schedule (service-water "
             "draws, heat-source and collector operating windows) counts the hour of day from simulation second 0 "
             "as local midnight, while the sun is placed from start_time; start the run at midnight and shift the "
             "schedules instead"
@@ -213,11 +329,12 @@ def local_midnight(start_time: Any, utc_offset_h: float | None, name: str = "sta
     return ts
 
 
-def _day_of_year(name: str, start_time: Any, utc_offset_h: float) -> float:
-    """Fractional day of year of ``start_time`` at ``utc_offset_h`` (TMHP's clock), checked.
+def _day_of_year(name: str, start_time: Any, utc_offset_h: float) -> tuple[pd.Timestamp, float]:
+    """``(checked Timestamp, fractional day of year)`` of ``start_time`` at ``utc_offset_h`` (TMHP's clock).
 
     ``start_time`` must be local standard midnight (:func:`local_midnight`),
-    so the day of year is a whole number.
+    so the day of year is a whole number.  TMHP reads the checked
+    Timestamp (:func:`calendar_time`), never the value as given.
 
     Raises
     ------
@@ -225,27 +342,36 @@ def _day_of_year(name: str, start_time: Any, utc_offset_h: float) -> float:
         If ``start_time`` is not a time :class:`pandas.Timestamp` can read, or
         is not local standard midnight.
     """
-    local_midnight(start_time, utc_offset_h, name)
+    ts = calendar_time(start_time, name)
+    _midnight(ts, start_time, utc_offset_h, name)
     try:
-        doy = start_day_of_year(start_time, utc_offset_h)
+        doy = start_day_of_year(ts, utc_offset_h)
     except (TypeError, ValueError, OverflowError) as err:
         raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {start_time!r}") from err
     if not math.isfinite(doy):
         raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {start_time!r}")
-    return doy
+    return ts, doy
+
+
+#: Default of :meth:`SolarClock.place`'s ``given_start_time``: show the device's ``start_time`` as stored.
+_AS_STORED: Any = object()
 
 
 @dataclass(frozen=True)
 class SolarClock:
     """A checked ``(site, start_time)`` pair; it places the devices of one model.
 
-    Build it with :meth:`require`.  ``day_of_year`` is TMHP's fractional day of
+    Build it with :meth:`require`.  ``start_time`` is the value as given
+    (shown in messages), ``timestamp`` the checked
+    :class:`pandas.Timestamp` every comparison and every placed device uses
+    (:func:`calendar_time`), and ``day_of_year`` TMHP's fractional day of
     year of simulation second 0.
     """
 
     site: Site
     start_time: Any
     day_of_year: float
+    timestamp: pd.Timestamp
 
     @classmethod
     def require(cls, site: Any, start_time: Any, what: str) -> SolarClock:
@@ -271,14 +397,19 @@ class SolarClock:
             )
         if not isinstance(site, Site):
             raise TypeError(f"site must be an enex_analysis.solar_site.Site, got {type(site).__name__}")
-        return cls(site, start_time, _day_of_year("start_time", start_time, site.utc_offset_h))
+        timestamp, day_of_year = _day_of_year("start_time", start_time, site.utc_offset_h)
+        return cls(site, start_time, day_of_year, timestamp)
 
-    def place(self, device: Any, name: str) -> Any:
+    def place(self, device: Any, name: str, given_start_time: Any = _AS_STORED) -> Any:
         """A copy of the TMHP collector or PV array ``device`` at this site and clock.
 
         The copy is a shallow copy (a subclass keeps its own attributes) whose
-        site and start time are set and whose TMHP checks are run again.  The
-        device itself is not changed.
+        site is set, whose ``start_time`` is the model's checked
+        :attr:`timestamp`, and whose TMHP checks are run again.  The device
+        itself is not changed.  The device's own ``start_time`` is read with
+        :func:`calendar_time`; ``given_start_time``, when passed, is the value
+        the caller gave for it, shown in messages instead (a checked copy
+        carries its Timestamp, :func:`~enex_analysis.dynamic_context.check_live_collector`).
 
         Raises
         ------
@@ -307,18 +438,20 @@ class SolarClock:
                 )
         own_start = getattr(device, "start_time", None)
         if own_start is not None:
+            shown = own_start if given_start_time is _AS_STORED else given_start_time
             offset = self.site.utc_offset_h
+            field = f"{name} start_time"
             # Both read in the site's local standard time (full calendar timestamps, year included).
-            own_local = local_midnight(own_start, offset, f"{name} start_time")
-            if own_local != local_midnight(self.start_time, offset):
+            own_local = _midnight(calendar_time(own_start, field), shown, offset, field)
+            if own_local != _midnight(self.timestamp, self.start_time, offset, "start_time"):
                 raise ValueError(
-                    f"{name} start_time = {own_start!r} differs from the model's start_time = {self.start_time!r}; "
+                    f"{name} start_time = {shown!r} differs from the model's start_time = {self.start_time!r}; "
                     "give the clock once, as the model's start_time"
                 )
         placed = copy.copy(device)
         for field in SITE_FIELDS:
             setattr(placed, field, getattr(self.site, field))
-        placed.start_time = self.start_time
+        placed.start_time = self.timestamp
         placed.__post_init__()
         return placed
 

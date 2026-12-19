@@ -7,12 +7,17 @@ unrestricted run the case must equal.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import math
+import os
+import re
+import time
 import warnings
 from collections.abc import Callable
 from functools import partial
-from typing import Any
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -909,6 +914,7 @@ def test_the_collector_helper_rejects_an_ambient_temperature_that_is_not_a_finit
             is_active=active,
         )
         return result
+        return result
 
     assert (call(293.15)["I_sol_stc"] > 0.0) == (diffuse > 0.0)  # the branch the case names
     with pytest.raises(ValueError, match="T0_K must be finite and above 0 K"):
@@ -1661,3 +1667,278 @@ def test_a_numpy_hour_field_is_compared_at_its_own_precision_by_tmhp_but_as_a_py
     assert not checked.is_preheat_on(mid_h)
     assert stc.is_preheat_on(mid_h)
     assert [bool(active) for active in pieces["stc_active [-]"]] == seconds_oracle(float(start), 2.0, pieces)
+
+
+# ------------------------------------------------- how a start_time is read
+
+#: ``2026-06-21`` in NumPy units with and without a multiplier; ``2D`` counts
+#: even days from 1970, so it holds the day before (2026-06-21 is an odd count).
+DATETIME64_UNITS = ["5m", "15m", "30m", "60m", "2D", "12h", "24h", "3600s", "1000ms", "1000000us", "1000000ns"]
+
+
+def iso_of(value: np.datetime64) -> str:
+    """The instant a ``datetime64`` holds, written by NumPy itself in whole seconds."""
+    return str(np.datetime_as_string(value, unit="s"))
+
+
+def solar_model(kind: str, start_time: Any, device_start_time: Any = None) -> Any:
+    """A collector or PV model on the noon-sun site starting at ``start_time``; the device carries its own clock."""
+    from enex_analysis.eb_pv_ess import EB_PV_ESS
+    from enex_analysis.eb_stc_preheat import EB_STC_preheat
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
+    clock = BASE | {"start_time": start_time}
+    if kind == "EB_PV_ESS":
+        return EB_PV_ESS(pv=PhotovoltaicSystem(start_time=device_start_time), **clock)
+    stc = SolarThermalCollector(start_time=device_start_time)
+    return (EB_STC_tank if kind == "EB_STC_tank" else EB_STC_preheat)(stc=stc, **clock)
+
+
+def one_sunny_minute(model: Any) -> pd.DataFrame:
+    """One 60 s step with a draw, 800 W/m² direct-normal and 100 W/m² diffuse; the whole frame."""
+    return model.analyze_dynamic(
+        60, 60, 45.0, [("00:00", "24:00", 0.5)], [20.0], I_DN_schedule=[800.0], I_dH_schedule=[100.0]
+    )
+
+
+@pytest.mark.parametrize("unit", DATETIME64_UNITS)
+def test_a_datetime64_start_time_of_any_unit_is_read_as_the_instant_numpy_writes_for_it(unit):
+    """``calendar_time``, the day of year and the clock's Timestamp are those of NumPy's ISO string.
+
+    pandas 2.2 reads a unit with a multiplier as a count of the bare unit:
+    ``Timestamp(datetime64('2026-06-21', '15m'))`` is in 1973, a day of year
+    TMHP would place the sun on.
+    """
+    from enex_analysis.solar_site import SolarClock, calendar_time
+
+    value = np.datetime64("2026-06-21", unit)
+    iso = iso_of(value)
+    assert iso[:10] == ("2026-06-20" if unit == "2D" else "2026-06-21")
+    expected = pd.Timestamp(iso)
+    read = calendar_time(value, "start_time")
+    assert type(read) is pd.Timestamp and read == expected
+    clock = SolarClock.require(BASE["site"], value, "test")
+    assert clock.timestamp == expected and clock.start_time is value
+    assert clock.day_of_year == datetime.date.fromisoformat(iso[:10]).timetuple().tm_yday
+    assert clock.day_of_year == (171 if unit == "2D" else 172)
+
+
+@pytest.mark.parametrize("unit", DATETIME64_UNITS)
+@pytest.mark.parametrize("kind", ["EB_STC_tank", "EB_STC_preheat", "EB_PV_ESS"])
+def test_a_model_started_at_a_datetime64_gives_the_frame_of_its_iso_string(kind, unit):
+    """The model clock given as ``datetime64`` and as NumPy's ISO string of it run the same frame, bit for bit."""
+    value = np.datetime64("2026-06-21", unit)
+    pd.testing.assert_frame_equal(
+        one_sunny_minute(solar_model(kind, value)), one_sunny_minute(solar_model(kind, iso_of(value))), check_exact=True
+    )
+
+
+@pytest.mark.parametrize("unit", DATETIME64_UNITS)
+def test_calc_stc_performance_at_a_datetime64_gives_the_result_of_its_iso_string(unit):
+    """The helper reads its ``start_time`` exactly as the models do."""
+    from enex_analysis.enex_functions import calc_stc_performance
+
+    value = np.datetime64("2026-06-21", unit)
+
+    def run(start_time: Any) -> dict:
+        result: dict = calc_stc_performance(
+            800.0,
+            100.0,
+            313.0,
+            293.15,
+            collector=SolarThermalCollector(),
+            time_s=0.0,
+            site=BASE["site"],
+            start_time=start_time,
+        )
+        return result
+
+    assert same_row(run(value), run(iso_of(value)))
+
+
+@pytest.mark.parametrize("unit", DATETIME64_UNITS)
+@pytest.mark.parametrize("kind", ["EB_STC_tank", "EB_STC_preheat", "EB_PV_ESS"])
+def test_a_device_whose_own_start_time_is_a_datetime64_agrees_with_the_iso_model_clock(kind, unit):
+    """A device clock in any NumPy unit is the model's ISO clock: the run equals the one with the ISO string on both."""
+    value = np.datetime64("2026-06-21", unit)
+    iso = iso_of(value)
+    model = solar_model(kind, iso, value)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        frame = one_sunny_minute(model)
+    pd.testing.assert_frame_equal(frame, one_sunny_minute(solar_model(kind, iso, iso)), check_exact=True)
+    device = model.pv if kind == "EB_PV_ESS" else model.stc
+    assert device.start_time is value
+
+
+@pytest.mark.parametrize("unit", DATETIME64_UNITS)
+@pytest.mark.parametrize("kind", ["collector", "pv"])
+def test_a_placed_device_carries_the_checked_timestamp_of_the_model_clock(kind, unit):
+    """The copies a model checks and places hold a ``pandas.Timestamp``, never the ``datetime64`` TMHP would misread.
+
+    TMHP converts ``start_time`` with ``pandas.Timestamp`` at every plane
+    irradiance, so a ``datetime64`` with a multiplier left on a copy would
+    move the sun to 1973.
+    """
+    from enex_analysis.dynamic_context import adapt_subsystem
+    from enex_analysis.solar_site import SolarClock
+    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
+    value = np.datetime64("2026-06-21", unit)
+    expected = pd.Timestamp(iso_of(value))
+    clock = SolarClock.require(BASE["site"], value, "test")
+    if kind == "pv":
+        device = PhotovoltaicSystem(start_time=value)
+        placed = clock.place(device, "pv")
+    else:
+        device = SolarThermalCollector(start_time=value)
+        adapter = adapt_subsystem(device)
+        adapter.check_ratings()
+        assert type(adapter.checked.start_time) is pd.Timestamp and adapter.checked.start_time == expected
+        adapter.bind_clock(clock)
+        placed = adapter.placed
+    assert type(placed.start_time) is pd.Timestamp and placed.start_time == expected
+    assert device.start_time is value
+
+
+def test_a_picosecond_datetime64_at_midnight_is_accepted_and_one_picosecond_after_is_finer_than_the_clock():
+    """Picoseconds hold about ±106 days around 1970, so the cases sit on 1970-01-02."""
+    from enex_analysis.solar_site import local_midnight
+
+    midnight = np.datetime64("1970-01-02T00:00:00.000000000000")
+    assert np.datetime_data(midnight.dtype)[0] == "ps"
+    assert local_midnight(midnight, 9.0) == pd.Timestamp("1970-01-02")
+    with pytest.raises(ValueError, match=r"is finer than one nanosecond, the clock's resolution"):
+        local_midnight(midnight + np.timedelta64(1, "ps"), 9.0)
+
+
+@pytest.mark.parametrize(
+    ("value", "match"),
+    [
+        (
+            np.datetime64("NaT", "s"),
+            r"start_time must be a calendar time, got np\.datetime64\('NaT'\) \(NaT, not a time\)",
+        ),
+        (
+            np.datetime64(10**12, "Y"),
+            r"start_time = np\.datetime64\('1000000001970'\) lies outside the range numpy\.datetime64 can hold in seconds",
+        ),
+    ],
+    ids=["NaT", "far-future-year"],
+)
+def test_a_datetime64_that_is_no_time_or_beyond_the_seconds_range_is_a_named_value_error(value, match):
+    """``NaT`` and a year count whose seconds overflow int64 are rejected by name, by the helper and by a model."""
+    from enex_analysis.solar_site import local_midnight
+
+    with pytest.raises(ValueError, match=match):
+        local_midnight(value, 9.0)
+    with pytest.raises(ValueError, match=match):
+        solar_model("EB_STC_tank", value)
+
+
+ZONE_ADVICE = r"; write the time zone as an ISO 8601 offset such as '\+09:00', or as 'Z' or 'UTC'"
+
+
+@contextlib.contextmanager
+def host_time_zone(name: str):
+    """The process runs with ``TZ = name`` (``time.tzset``) and is restored afterwards."""
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = name
+    time.tzset()
+    try:
+        yield
+    finally:
+        if old is None:
+            del os.environ["TZ"]
+        else:
+            os.environ["TZ"] = old
+        time.tzset()
+
+
+def zone_errors(text: str, mode: Literal["always", "error"]) -> list[str]:
+    """The messages for ``text`` as a model clock, as a live collector clock and without a site; no warning escapes."""
+    from enex_analysis.solar_site import local_midnight
+
+    stc = SolarThermalCollector()
+    run = collector_runs(stc)["tank_circuit"]
+    stc.start_time = text
+    calls: list[Callable[[], object]] = [
+        partial(solar_model, "EB_STC_tank", text),
+        run,
+        partial(local_midnight, text, None),
+    ]
+    messages = []
+    for call in calls:
+        with warnings.catch_warnings(record=True) as records:
+            warnings.simplefilter(mode)
+            with pytest.raises(ValueError) as err:
+                call()
+        assert records == []
+        messages.append(str(err.value))
+    return messages
+
+
+@pytest.mark.parametrize("mode", ["always", "error"])
+@pytest.mark.parametrize("text", ["2026-06-21 00:00 KST", "2026-06-21 00:00 XYZ"])
+def test_a_zone_name_in_a_start_time_string_is_a_named_value_error_whatever_the_host_zone(text, mode):
+    """A zone name pandas drops (``XYZ``) or reads as the host zone (``KST`` on a KST host) is rejected by name.
+
+    Before, ``KST`` meant UTC+9 on a host set to Asia/Seoul and was silently
+    dropped elsewhere, so the same input placed the sun 9 h apart.  The
+    message is the same on both hosts except for the reason pandas gives.
+    """
+    by_host = {}
+    for zone in ["UTC", "Asia/Seoul"]:
+        with host_time_zone(zone):
+            assert time.tzname[0] == ("UTC" if zone == "UTC" else "KST")
+            messages = zone_errors(text, mode)
+        for message in messages:
+            assert re.search(re.escape(f"= {text!r} does not give its time zone as a fixed offset (pandas: "), message)
+            assert re.search(ZONE_ADVICE, message)
+        by_host[zone] = [re.sub(r"\(pandas: .*\);", "(pandas: …);", m) for m in messages]
+    assert by_host["UTC"] == by_host["Asia/Seoul"]
+
+
+@pytest.mark.parametrize(
+    "start_time",
+    [
+        "2026-06-21 03:00Z",
+        "2026-06-21 03:00 UTC",
+        "2026-06-21T00:00:00-03:00",
+        datetime.datetime(2026, 6, 21, 3, tzinfo=ZoneInfo("UTC")),
+        datetime.datetime(2026, 6, 21, tzinfo=ZoneInfo("America/Sao_Paulo")),
+        pd.Timestamp("2026-06-21 12:00", tz="Asia/Seoul"),
+    ],
+    ids=["Z", "UTC", "offset", "ZoneInfo-UTC", "ZoneInfo-Sao-Paulo", "Timestamp-Seoul"],
+)
+def test_a_start_time_with_a_fixed_offset_or_an_aware_zone_still_gives_the_naive_local_run(start_time):
+    """``Z``, ``UTC``, a numeric offset and an aware value at the instant of 00:00 UTC−3 run the naive frame."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        aware = one_sunny_minute(solar_model("EB_STC_tank", start_time))
+    pd.testing.assert_frame_equal(
+        aware, one_sunny_minute(solar_model("EB_STC_tank", "2026-06-21 00:00")), check_exact=True
+    )
+
+
+def test_one_nanosecond_after_midnight_is_shown_to_the_nanosecond():
+    """The midnight message prints the fraction of the second: ``00:00:00.000000001`` at UTC+9 and at UTC−3."""
+    from enex_analysis.solar_site import local_midnight
+
+    with pytest.raises(ValueError, match=r"which is 00:00:00\.000000001 local standard time"):
+        local_midnight("2026-06-20T15:00:00.000000001Z", 9.0)
+    with pytest.raises(ValueError, match=r"which is 00:00:00\.000000001 local standard time"):
+        solar_model("EB_STC_tank", "2026-06-21T03:00:00.000000001Z")
+
+
+@pytest.mark.parametrize("separator", [".", ","])
+def test_a_start_time_string_is_read_to_the_nanosecond_and_finer_digits_must_be_zero(separator):
+    """A nonzero digit past the ninth fraction digit is rejected; trailing zeros are the same midnight."""
+    from enex_analysis.solar_site import local_midnight
+
+    finer = f"2026-06-21T00:00:00{separator}000000000001"
+    with pytest.raises(ValueError, match=re.escape(f"start_time = {finer!r} gives seconds finer than one nanosecond")):
+        local_midnight(finer, 9.0)
+    assert local_midnight(f"2026-06-21T00:00:00{separator}000000000000", 9.0) == pd.Timestamp("2026-06-21")
+    assert local_midnight(f"2026-06-20T15:00:00{separator}000000000000Z", 9.0) == pd.Timestamp("2026-06-21")

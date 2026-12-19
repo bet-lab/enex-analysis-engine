@@ -676,7 +676,8 @@ def calc_stc_performance(
     if flow is not None and not flow > 0:
         raise ValueError(f"dV_stc must be positive and finite, got {flow}")
     checked = check_live_collector(collector)  # the models' check of the live values, on a copy
-    placed = SolarClock.require(site, start_time, "calc_stc_performance").place(checked, "collector")
+    clock = SolarClock.require(site, start_time, "calc_stc_performance")
+    placed = clock.place(checked, "collector", getattr(collector, "start_time", None))
     beam = BeamLog("collector")
     plane = beam.plane(placed, I_DN, I_dH, time, width)
     beam.warn(stacklevel=2)

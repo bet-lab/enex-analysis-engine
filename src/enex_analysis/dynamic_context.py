@@ -2301,16 +2301,19 @@ def check_live_collector(
     ``longitude`` and ``utc_offset_h`` are checked as real numbers too (not
     stored: placement compares them with the site and replaces them on its
     own copy, :meth:`SolarClock.place`) and a ``start_time`` that is not
-    ``None`` must be a calendar time (:func:`calendar_time`, the check the
-    PV array's clock gets first; placement compares it with the model's
-    clock), then ``check`` (the caller's own
+    ``None`` is read as a checked Timestamp (:func:`calendar_time`, the
+    reading the PV array's clock gets in placement; placement compares it
+    with the model's clock), then ``check`` (the caller's own
     checks on the converted values) and ``placement`` (on the converted
     copy) run; last, TMHP's constructor checks run on that copy.
 
     Result: a shallow copy of ``collector`` whose numbers are the checked
     Python floats (:func:`store_real_numbers` with ``device`` on the copy:
-    a plain Python ``float`` or ``int`` is kept); callers place and compute
-    with it.  ``collector`` itself is not changed.
+    a plain Python ``float`` or ``int`` is kept) and whose ``start_time`` is
+    the checked Timestamp, so TMHP's constructor checks never read the value
+    as given; callers place and compute with it (passing the given
+    ``start_time`` to :meth:`SolarClock.place` for its messages).
+    ``collector`` itself is not changed.
 
     Raises
     ------
@@ -2345,11 +2348,13 @@ def check_live_collector(
         # escapes as an unnamed OverflowError; placement compares them with the site (SolarClock.place).
         real_number(f"collector {name}", getattr(collector, name))
     start_time = getattr(collector, "start_time", None)
-    if start_time is not None:
-        # Before TMHP's constructor checks hand it to pandas (a float16 overflows there, a timedelta64 escapes
-        # as a TypeError); placement compares it with the model's clock at the site's offset (SolarClock.place).
-        calendar_time(start_time, "collector start_time")
+    # Read before TMHP's constructor checks hand it to pandas (a float16 overflows there, a timedelta64 escapes
+    # as a TypeError, a 15m datetime64 reads as another date); placement compares it with the model's clock
+    # at the site's offset (SolarClock.place).
+    timestamp = None if start_time is None else calendar_time(start_time, "collector start_time")
     checked = copy.copy(collector)
+    if timestamp is not None:
+        checked.start_time = timestamp
     store_real_numbers(checked, fields, optional=COLLECTOR_OPTIONAL, check=check_values, device=True)
     if placement is not None:
         placement(checked)
@@ -2569,6 +2574,7 @@ class _SolarCollectorAdapter:
         self.collector = collector
         self.schedule = list(schedule) if schedule is not None else None
         self._checked: Any = None
+        self._given_start_time: Any = None
         self._placed: Any = None
         self.beam_log = BeamLog("solar collector")
         self._controller: dict[str, bool] = dict(STC_CONTROLLER_STATE0)
@@ -2613,6 +2619,7 @@ class _SolarCollectorAdapter:
                 )
 
         self._checked = check_live_collector(collector, check=check, placement=self._check_placement_settings)
+        self._given_start_time = getattr(collector, "start_time", None)
 
     uses_preheat_hours: bool = False
     """Whether the collector's ``preheat_start_hour``/``preheat_end_hour`` are the window without ``schedule``."""
@@ -2629,7 +2636,7 @@ class _SolarCollectorAdapter:
 
     def _place(self, clock: SolarClock) -> Any:
         """The checked collector placed at ``clock`` (subclass hook; default :meth:`SolarClock.place`)."""
-        return clock.place(self.checked, "collector")
+        return clock.place(self.checked, "collector", self._given_start_time)
 
     def bind_clock(self, clock: SolarClock) -> None:
         """Place the collector at the model's site and clock (called by the host at every run).
@@ -3178,7 +3185,7 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
     def _place(self, clock: SolarClock) -> Any:
         """The collector placed at ``clock`` with no pump: the mains pressure drives it (TMHP's ``STCPreheat``)."""
-        placed = clock.place(self.checked, "collector")
+        placed = clock.place(self.checked, "collector", self._given_start_time)
         placed.E_stc_pump = 0.0
         return placed
 
