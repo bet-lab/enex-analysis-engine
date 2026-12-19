@@ -382,13 +382,17 @@ def calc_HX_perf_for_target_heat(
         Returns dict with all values as np.nan if is_active=False
 
         The UA scaling is TMHP's ``calc_UA_from_dV_fan``, which rejects a
-        missing, non-finite or non-positive ``UA_design``, ``dV_fan_design``
-        or ``A_cross`` and a negative ``exponent``.  Such an input returns the
-        failure result (``converged`` False, the other values NaN), as an
-        unreachable target does and as ``UA_design = 0`` always did; it does
-        not raise.  (Before TMHP's pinned revision a negative exponent was
-        scaled as given, a non-positive ``A_cross`` raised
-        ``ZeroDivisionError`` and ``A_cross = None`` a ``TypeError``.)
+        missing ``UA_design`` or ``A_cross``, a non-finite or non-positive
+        ``UA_design``, ``dV_fan_design`` or ``A_cross``, and a non-finite or
+        negative ``exponent``.  Such an input returns the failure result
+        (``converged`` False, the other values NaN), as an unreachable target
+        does and as ``UA_design = 0`` always did; it does not raise.  A
+        missing ``dV_fan_design`` or ``exponent`` (``None``) is not a number
+        the search can use and raises ``TypeError`` before the search.
+        (Before TMHP's pinned revision a negative exponent was scaled as
+        given, a non-positive ``A_cross`` raised ``ZeroDivisionError``,
+        ``A_cross = None`` and ``UA_design = None`` raised ``TypeError``, and
+        ``UA_design = inf`` returned a converged result with ``UA = inf``.)
     """
     # ── Legacy alias 하위호환 ──
     if T_a_in_C is None:
