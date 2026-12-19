@@ -3013,9 +3013,13 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     would be a wrong finite value, 0 for a finite numerator).  These
     judgements do not depend on NumPy's error settings: under
     ``np.errstate(all="raise")`` or warnings turned into errors the
-    arithmetic still runs, an underflow still gives the nearest float, an
-    infinite flow still gives NaN and an overflow still raises the
-    ``ValueError`` above.  Reading the values and weights does: it runs
+    arithmetic still runs, an infinite flow still gives NaN and an overflow
+    still raises the ``ValueError`` above.  Flow weights ``flow_col · dt``
+    summing below 1 in a step are scaled by a power of two to sum within
+    [0.5, 1) before they multiply the values; the scaling is exact, so the
+    average keeps its bits, and the products of tiny values and tiny weights
+    do not underflow to 0 (1e-200 weighted by 1e-200 m³/s averages to
+    1e-200).  Reading the values and weights does: it runs
     under the caller's settings, so a NumPy error a value's ``__float__``
     raises under them is that column's ``ValueError``, whether the column is
     read by its own rule or as a weight.
@@ -3097,8 +3101,14 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
                     w = q * dt
                     flows = w > 0
                     w = np.where(flows, w, 0.0)  # a zero, negative or missing flow carries no weight
-                    num = np.bincount(group, np.multiply(xf, w, out=np.zeros(len(read)), where=flows))
                     den = np.bincount(group, w)
+                    # weights summing below 1 are scaled by a power of two to sum within [0.5, 1): exact, so
+                    # the average keeps its bits, and a tiny value times a tiny weight does not underflow to 0
+                    small = (den > 0) & (den < 1)
+                    if small.any():
+                        w = np.ldexp(w, np.where(small, -np.frexp(den)[1], 0)[group])
+                        den = np.bincount(group, w)
+                    num = np.bincount(group, np.multiply(xf, w, out=np.zeros(len(read)), where=flows))
                     # only the pieces that flow enter the average; a step without flow keeps its last piece
                     finite = np.logical_and.reduceat(~flows | (np.isfinite(xf) & np.isfinite(q)), first) & (den > 0)
                     spread = np.flatnonzero(finite & ~np.isfinite(den))

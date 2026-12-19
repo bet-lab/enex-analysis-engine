@@ -326,6 +326,7 @@ def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, f
         ([1.0, 1.0], ("flow", "q [m3/s]"), [1e306, 1.0], "the weights 'q [m3/s]' · dt of its finite pieces sum"),
         ([1e306, 5e305], "mean", [1.0, 1.0], "is inf in step 0: the time average of its finite pieces exceeds"),
         ([1e-200, 1e-200], ("flow", "q [m3/s]"), [1e-200, 1e-200], 1e-200),
+        ([1e-200, 3e-200], ("flow", "q [m3/s]"), [1e-200, 3e-200], 2.5e-200),
         ([1e-200, 1.0], ("flow", "q [m3/s]"), [1e-200, 1e306], "the weights 'q [m3/s]' · dt of its finite pieces sum"),
         ([1e-200, 1.0], ("flow", "q [m3/s]"), [1e-200, math.inf], math.nan),
     ],
@@ -335,6 +336,7 @@ def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, f
         "one-weight-overflows",
         "time-average-overflows",
         "tiny-product-underflows",
+        "tiny-products-of-unequal-weights",
         "underflow-beside-a-weight-overflow",
         "underflow-beside-an-infinite-flow",
     ],
@@ -344,7 +346,8 @@ def test_numpy_error_settings_do_not_change_the_aggregation(values, rule, weight
     """Under ``np.errstate(... "raise")`` an infinite flow stopped the run with ``FloatingPointError`` instead
     of giving NaN, and so did the division or product before the check that names the column; under
     ``np.errstate(under="raise")`` so did the product of a tiny value and a tiny flow, also beside an infinite
-    flow or weights summing beyond the float range.  Warnings turned into errors did the same."""
+    flow or weights summing beyond the float range.  Warnings turned into errors did the same.  Under the
+    default settings that product underflowed to 0, and 1e-200 W weighted by 1e-200 m³/s averaged to 0 W."""
 
     def run():
         device = _Column("meter [W]", [*values, 3.0, 3.0], rule, {"q [m3/s]": [*weights, 1.0, 1.0]})
@@ -356,7 +359,7 @@ def test_numpy_error_settings_do_not_change_the_aggregation(values, rule, weight
     else:
         with _strict(strict):
             df = run()
-        assert float(df["meter [W]"].iloc[0]) == pytest.approx(outcome, nan_ok=True)
+        assert float(df["meter [W]"].iloc[0]) == pytest.approx(outcome, nan_ok=True, abs=0)
         pd.testing.assert_frame_equal(df, run())  # the same as under NumPy's default settings
 
 
