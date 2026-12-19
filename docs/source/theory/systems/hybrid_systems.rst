@@ -35,7 +35,7 @@ Mains-Preheat Placement (``_stc_preheat``)
 In the mains-preheat configuration, the STC is placed on the cold water supply line (mains water) upstream of the primary storage tank.
 
 - **Operation:** Cold makeup water is preheated by the STC before entering the main storage tank to replace drawn domestic hot water (DHW).
-- **Activation Logic:** The STC operates inside its clock window while makeup water flows (a DHW draw triggers the makeup), unless the storage-limit, boiling or freezing protection bypasses it.
+- **Activation Logic:** The STC carries the makeup flow itself, driven by the mains pressure with no pump. It is in line inside its clock window while makeup water flows (a DHW draw triggers the makeup) and its outlet is warmer than the mains, unless the storage-limit, boiling or freezing protection bypasses it.
 - **Exergy Boundary:** The preheated water enters the main tank at a higher exergy level than the mains water, effectively reducing the necessary heat load on the heat pump's condenser.
 
 PV+ESS Integration Logic

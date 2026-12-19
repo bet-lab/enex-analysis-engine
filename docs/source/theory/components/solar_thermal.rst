@@ -18,7 +18,13 @@ The sun position needs the place and the time of every step. Both are required
 inputs of the models, with no default:
 
 * ``site``: ``enex_analysis.solar_site.Site(latitude, longitude, utc_offset_h)``,
-* ``start_time``: the local standard time of simulation second 0.
+* ``start_time``: the local standard time of simulation second 0. It must be
+  local standard midnight (00:00:00 at ``utc_offset_h``), because every
+  schedule and operating window counts the hour of day from second 0 as local
+  midnight (``t % 86400``, as in TMHP) while the sun is placed from
+  ``start_time``; any other time of day raises a ``ValueError``. A
+  timezone-aware value is converted to the site's standard time first, so
+  daylight saving time does not move it.
 
 At each step the collector places the sun at sub-samples of at most 10 minutes
 across the step, transposes the beam, sky-diffuse and ground-reflected
@@ -64,10 +70,10 @@ With no flow, all absorbed heat is lost and the absorber settles at the
 **stagnation temperature** :math:`T_\text{stag}`, the root of the same loss
 law; the result column ``T_stc_stag [°C]`` reports it.
 
-The pump circulates the loop flow ``dV_stc_w``, or the ISO test flow
-0.02 kg/(s·m²) × :math:`A` when ``dV_stc_w`` is ``None``, and draws
+In the tank loop the pump circulates the loop flow ``dV_stc_w``, or the ISO
+test flow 0.02 kg/(s·m²) × :math:`A` when ``dV_stc_w`` is ``None``, and draws
 ``E_stc_pump`` while it runs. Its power is added to the water leaving the
-collector.
+collector. The mains-preheat collector has no pump (see below).
 
 Exergy of the Absorbed Radiation
 --------------------------------
@@ -85,7 +91,31 @@ System Configurations and Protections
 The heat goes either to the storage tank (``stc_mode="tank_circuit"``, the tank
 water circulates through the collector) or to the makeup water
 (``stc_mode="mains_preheat"``, the collector warms the mains before it enters
-the tank). The collector's control and protection fields act in both:
+the tank).
+
+The mains-preheat collector follows TMHP's ``STCPreheat``. It sits in the
+makeup line and carries the makeup flow itself: the implicit tank solve
+evaluates its outlet at the makeup flow of every tank temperature it tries.
+The mains pressure drives the water, so there is no pump power or pump heat
+(``E_stc_pump [W]`` is 0 and nothing enters ``E_tot`` or ``X_tot``), and
+``dV_stc_w`` and ``E_stc_pump`` must stay at their defaults. The collector is
+put in line for a piece when its window is open, the plane irradiance is
+positive, it is not freeze-protected, and at the makeup flow that the
+start-of-piece tank temperature implies its outlet is warmer than the mains
+and below ``T_stc_tank_max``. Inside the piece the share in line is
+
+.. math::
+
+   s = \min\bigl(r(T_\text{out}, T_\text{tank,max}),\; r(T_\text{out}, T_\text{boil})\bigr),
+   \qquad r(T, T_\text{lim}) = \operatorname{clip}\!\left(\frac{T_\text{lim} + 0.05\,\text{K} - T}{0.05\,\text{K}}, 0, 1\right)
+
+and the makeup enters the tank at
+:math:`T_\text{mains} + s \max(0, T_\text{out} - T_\text{mains})`; the column
+``stc_duty [-]`` reports :math:`s` (in the tank loop it is the share of the
+piece the pump runs). Mixing the bypassed mains with the collector outlet
+destroys exergy, which ``Xc_stc`` carries.
+
+The collector's control and protection fields act in both:
 
 * **Differential controller** (``dT_stc_on`` 6 K, ``dT_stc_off`` 2 K, tank loop
   only): a stopped pump starts when the idle collector is ``dT_stc_on`` above
@@ -93,7 +123,8 @@ the tank). The collector's control and protection fields act in both:
   runs on while its outlet stays ``dT_stc_off`` above the tank.
 * **Storage limit** (``T_stc_tank_max`` 85 °C): the tank loop stops at the limit
   within the step and restarts once the tank is 2 K below it; the preheat
-  collector is bypassed when its outlet would pass it.
+  collector is not put in line when its outlet would pass it and is bypassed
+  for the rest of the piece once it does (:math:`s < 1`).
 * **Boiling** (``T_stc_boil`` 100 °C): no start, and a running loop stops, when
   the outlet would pass it.
 * **Freezing** (``T_stc_freeze`` 4 °C): no flow while the idle collector is

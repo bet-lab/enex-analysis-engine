@@ -742,7 +742,7 @@ pump.show_graph()
 
 ### 예시 16: 태양열 보조 가스 보일러 분석
 
-집열기는 TMHP의 ISO 9806 모델(`SolarThermalCollector`)입니다. 일사량은 직달 법선(`I_DN_schedule`)과 수평면 확산(`I_dH_schedule`)으로 주고, 집열기가 자기 경사면으로 옮깁니다. 해의 위치를 정하는 `site`(위도·경도·UTC 시차)와 `start_time`(0초의 현지 표준시)은 기본값이 없는 필수 입력입니다.
+집열기는 TMHP의 ISO 9806 모델(`SolarThermalCollector`)입니다. 일사량은 직달 법선(`I_DN_schedule`)과 수평면 확산(`I_dH_schedule`)으로 주고, 집열기가 자기 경사면으로 옮깁니다. 해의 위치를 정하는 `site`(위도·경도·UTC 시차)와 `start_time`(0초의 현지 표준시)은 기본값이 없는 필수 입력입니다. 일사·급탕 스케줄과 운전 창은 0초를 현지 자정으로 보고 시각을 세므로, `start_time` 은 현지 표준시 자정이어야 합니다(다른 시각이면 `ValueError`).
 
 ```python
 import numpy as np

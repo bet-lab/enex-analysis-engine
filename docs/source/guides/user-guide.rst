@@ -124,8 +124,10 @@ Renewable and Storage Components
 
 A model that evaluates a collector or a PV array needs the place and the clock of
 the sun: ``site=enex_analysis.solar_site.Site(latitude, longitude, utc_offset_h)``
-and ``start_time`` (the local standard time of simulation second 0). They have no
-default; a missing one raises ``MissingSolarClockError`` when the model is built.
+and ``start_time`` (the local standard time of simulation second 0, which must be
+local standard midnight because the schedules count the hour of day from second
+0). They have no default; a missing one raises ``MissingSolarClockError`` when
+the model is built.
 
 Dynamic Systems and Components
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
