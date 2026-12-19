@@ -3032,10 +3032,11 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     infinity).  Other steps keep plain float64 and its rounding: a
     subnormal ``Σ x · weight`` left by normal products that cancel, or a
     quotient that alone falls below the normal range, is not recomputed,
-    and neither is a step with a NaN or infinite value or with products or
-    their sum beyond the float range, so the judgements above stand.
-    ``Σ x · weight`` adds the entering terms in the order of the pieces, so
-    an infinite value gives its infinity, or NaN where infinities of both
+    and neither is a step with an entering NaN or infinite value or with
+    products or their sum beyond the float range, so the judgements above
+    stand.  An entering NaN gives NaN.  Without one, ``Σ x · weight`` adds
+    the entering terms in the order of the pieces, so an entering infinite
+    value gives its infinity, or NaN where infinities of both
     signs meet in that running sum: an infinite value of the other sign, a
     product of the other sign that overflows by itself, or finite products
     of the other sign added before it whose sum has already overflowed.
@@ -3100,8 +3101,9 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         and the float64 ``Σ w``.  The entering factors are positive: piece widths, and flows that flow.
 
         Plain float64 arithmetic, in which an entering infinite value adds its infinity to ``Σ x·w`` also
-        where its weight ``a·b`` rounds to 0, for the weight is positive.  ``np.bincount`` adds the terms in the
-        order of the pieces, so the sum is NaN where infinities of both signs meet in that order: beside an
+        where its weight ``a·b`` rounds to 0, for the weight is positive.  An entering NaN makes the sum NaN.
+        Without one, ``np.bincount`` adds the terms in the order of the pieces, so the sum is NaN where
+        infinities of both signs meet in that order: beside an
         infinite value or an overflowing product of the other sign, or where finite products of the other sign
         overflow in their partial sum before the infinity is added.  Added after it, they keep the sum infinite.
         The exception is a step whose float64
@@ -3109,7 +3111,7 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         either some product ``a·b``, or ``x·w`` of a nonzero ``x``, falls below the normal range (rounded to a
         subnormal or to 0), or only the quotient leaves the float range.  That step's average is computed
         exactly from the floats and rounded once (:func:`_exact_average`).  Every other step keeps plain
-        float64 and its rounding: one with a NaN or infinite value or with a product or sum that leaves the
+        float64 and its rounding: one with an entering NaN or infinite value or with a product or sum that leaves the
         float range, a subnormal ``Σ x·w`` left by normal products that cancel, or a quotient that alone falls
         below the normal range.
         """
