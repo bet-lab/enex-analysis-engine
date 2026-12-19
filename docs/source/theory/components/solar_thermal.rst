@@ -119,6 +119,44 @@ and the makeup enters the tank at
 piece the pump runs). Mixing the bypassed mains with the collector outlet
 destroys exergy, which ``Xc_stc`` carries.
 
+The tank loop follows TMHP's ``_tank_loop_heat``. The pump draws tank water at
+the end-of-piece tank temperature :math:`T` and returns it after the collector
+and the pump, so with the loop gain :math:`g(T) = G\,(T_\text{out} - T)` the
+heat into the tank is
+
+.. math::
+
+   Q(T) = \begin{cases} 0, & g(T) \le 0,\\
+   f\,\bigl(g(T) + E_\text{pump}\bigr), & g(T) > 0,\end{cases}
+   \qquad f = \min\bigl(r(T, T_\text{tank,max}),\; r(T_\text{out}, T_\text{boil})\bigr),
+
+and the pump electricity is :math:`f\,E_\text{pump}` (0 when the gain is not
+positive). The pump is still running at the end of the piece only when
+:math:`f = 1`.
+
+**The one departure from TMHP.** At :math:`g = 0` the heat drops by
+:math:`f\,E_\text{pump}` at once, because the pump's heat stops together with
+the collector's. TMHP's explicit step evaluates :math:`Q` once and steps over
+the drop. enex solves the tank balance implicitly (backward Euler) for the
+end-of-piece temperature, and when that temperature would fall on the drop the
+balance has no root: it is negative just below the switch point :math:`T^*` and
+positive just above it. Only in that case, detected from the solver's bracket
+(the balance changes sign across a point where it cannot be closed within the
+energy tolerance), the piece is held at :math:`T^*` and runs the share
+
+.. math::
+
+   d = \frac{R_\text{off}(T^*)}{\Delta t\,\bigl(Q_\text{on}(T^*) - Q_\text{off}(T^*)\bigr)} \in (0, 1)
+
+of its running side, where :math:`R_\text{off}` is the balance with the loop
+off and :math:`Q_\text{on} = f\,E_\text{pump}` is the running heat at the
+switch point. This is the Filippov sliding solution: heat and pump
+electricity are :math:`d` times their running values, the balance closes
+within the same tolerance as every other piece, ``stc_duty`` reports
+:math:`d\,f`, and the next piece starts with the pump stopped (:math:`d < 1`).
+Away from the drop enex and TMHP give the same heat at the same tank
+temperature.
+
 The collector's control and protection fields act in both:
 
 * **Differential controller** (``dT_stc_on`` 6 K, ``dT_stc_off`` 2 K, tank loop

@@ -353,6 +353,14 @@ class Subsystem(Protocol):
       balance jump like a jumping heat (no root is promised; the residual
       check decides).
 
+    - ``"slide"`` (optional): a callable ``f(T_tank_K, dV_tank_w_in) ->
+      (heat, electricity)`` for a device whose heat switches off at a tank
+      temperature: its running side there.  When the step balance jumps over
+      zero at that temperature (no root), the host holds the tank on it and
+      runs the device for the share ``d`` in (0, 1) that closes the balance
+      (:func:`_solve_sliding`); the step dict then carries ``"slide_share"
+      = d`` (``None`` otherwise) before :meth:`assemble_results`.
+
     Before :meth:`assemble_results` the host stores the solved state under the
     key ``"solved"`` of the step dict (keys ``T_tank_K``, ``dV_tank_w_in``,
     ``dV_tank_w_out``, ``T_tank_w_in_K``).
@@ -1180,7 +1188,9 @@ class TankStepState:
     ``Q_sub``/``E_sub`` map subsystem names to their heat and electricity [W].
     ``source_cut_off`` is true when the thermostat switched the heat source
     off within the step at its upper bound (see :func:`solve_tank_step`); the
-    driver then starts the next step with the source off.
+    driver then starts the next step with the source off.  ``sliding`` maps
+    a subsystem that ran the step on its switching point to the share of its
+    running side that closed the balance (see :func:`_solve_sliding`).
     """
 
     T_start_K: float
@@ -1207,6 +1217,7 @@ class TankStepState:
     r_energy: float
     r_mass: float
     source_cut_off: bool = False
+    sliding: dict = field(default_factory=dict)
 
     def solved(self) -> dict:
         """Solved values handed to subsystems before ``assemble_results``."""
@@ -1451,7 +1462,9 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     one root: the state the tank reaches from its start state.  A root on the
     valve's mixing branch that the temperature cannot resolve (mains just
     below the target, see :func:`_solve_on_valve_fraction`) is located again
-    in the valve hot fraction.  The accepted state is then re-checked
+    in the valve hot fraction.  A balance that jumps over zero where a device
+    switches off (no root) is closed on the switching point by that device's
+    sliding share (:func:`_solve_sliding`).  The accepted state is then re-checked
     against the *unscaled* residuals and the physical level bounds.
 
     Raises
@@ -1492,6 +1505,8 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     if not abs(state.r_energy) <= tol_e:
         state = _solve_on_valve_fraction(inputs, Q_source, hi, lo) or state
     if not abs(state.r_energy) <= tol_e:
+        state = _solve_sliding(inputs, Q_source, float(T_end), tol_e) or state
+    if not abs(state.r_energy) <= tol_e:
         raise RuntimeError(
             f"tank energy residual {state.r_energy:.3e} J exceeds {tol_e:.3e} J at T = {state.T_end_K:.6f} K"
         )
@@ -1500,6 +1515,77 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     if not (tank.level_min - 1e-12 <= state.level_end <= 1.0 + 1e-12):
         raise RuntimeError(f"tank level {state.level_end:.12f} left [{tank.level_min}, 1]")
     return state
+
+
+SLIDE_PROBE_K: float = 1e-8
+"""Half-width [K] of the bracket around Brent's end point in which :func:`_solve_sliding` looks for a jump
+of the step balance (ten times the temperature solve's 1e-9 K stopping distance)."""
+
+
+def _solve_sliding(inputs: TankStepInputs, Q_source: float, T_K: float, tol_e: float) -> TankStepState | None:
+    """Close a step balance that jumps over zero where a device switches off (Filippov's sliding solution).
+
+    Why: a device whose heat switches off at a tank temperature ``T*``
+    (TMHP's collector loop stops when its gain is no longer positive, and
+    its pump heat goes with it) makes the step balance jump at ``T*``.  If
+    the jump crosses zero the balance has no root: run on, the tank would
+    end below ``T*``, where the device runs and warms it past ``T*``;
+    stopped, it would end above ``T*``, where the device is off and it
+    cools back.  The physical state is the tank held at ``T*`` with the
+    device running a share ``d`` of the step, the ``d`` that closes the
+    balance there (the device "chatters" on the switching surface).
+
+    Detection, from the bracket only: Brent's end point ``T_K`` failed the
+    energy tolerance and the residual is beyond the tolerance below it and
+    above it at ``T_K ∓`` :data:`SLIDE_PROBE_K` (a continuous balance
+    cannot change by twice the tolerance over 2e-8 K: its slope is about the
+    heat capacity).  A subsystem whose step dict offers ``"slide"``, a
+    callable ``slide(T_tank_K, dV_in) -> (heat, electricity)`` returning its
+    running side at the switching point, is then run at
+    ``Q = Q_off + d (Q_on − Q_off)`` (and so its electricity), ``Q_off`` its
+    heat just above ``T_K``.  The balance is linear in ``d``, so
+    ``d = r_off / (dt (Q_on − Q_off))`` with ``r_off`` the residual with the
+    device off; it is accepted only for ``0 < d < 1`` and when the state at
+    ``T_K`` with that share meets the energy tolerance.
+
+    Result: the accepted state with ``sliding = {name: d}``, its ``Q_sub``
+    and ``E_sub`` at the share, or ``None`` (no jump, no device offering
+    ``"slide"``, or no share in ``(0, 1)`` closes the balance: the caller
+    reports its failure).  No side effects.
+
+    Raises
+    ------
+    ValueError
+        As :func:`_evaluate`, for a ``slide`` result that is not two finite
+        real numbers.
+    """
+    slides = {name: s for name, s in inputs.sub_states.items() if s.get("slide") is not None}
+    if not slides:
+        return None
+    below = _tank_residual(T_K - SLIDE_PROBE_K, inputs, Q_source).r_energy
+    above = _tank_residual(T_K + SLIDE_PROBE_K, inputs, Q_source).r_energy
+    if not (below < -tol_e and above > tol_e):
+        return None
+    dV_in = _tank_residual(T_K, inputs, Q_source).dV_tank_in
+    for name, sub in slides.items():
+        on = sub["slide"](T_K, dV_in)
+        Q_on = _evaluate(on[0], T_K, dV_in, name, "slide heat")
+        E_on = _evaluate(on[1], T_K, dV_in, name, "slide electricity")
+        Q_off = _evaluate(sub.get("Q_contribution", 0.0), T_K + SLIDE_PROBE_K, dV_in, name, "Q_contribution")
+        E_off = _evaluate(sub.get("E_subsystem", 0.0), T_K + SLIDE_PROBE_K, dV_in, name, "E_subsystem")
+        if not Q_on > Q_off:
+            continue
+
+        off = {**sub, "Q_contribution": Q_off, "E_subsystem": E_off}
+        r_off = _tank_residual(T_K, replace(inputs, sub_states={**inputs.sub_states, name: off}), Q_source).r_energy
+        d = r_off / (inputs.dt * (Q_on - Q_off))
+        if not 0.0 < d < 1.0:
+            continue
+        shared = {**sub, "Q_contribution": Q_off + d * (Q_on - Q_off), "E_subsystem": E_off + d * (E_on - E_off)}
+        state = _tank_residual(T_K, replace(inputs, sub_states={**inputs.sub_states, name: shared}), Q_source)
+        if abs(state.r_energy) <= tol_e:
+            return replace(state, sliding={name: d})
+    return None
 
 
 def _solve_on_valve_fraction(
@@ -2127,17 +2213,6 @@ def _run_share(value_C: float, limit_C: float) -> float:
     return float(min(1.0, max(0.0, 1.0 - (value_C - limit_C) / TANK_LIMIT_RAMP_K)))
 
 
-def _rise_share(rise_K: float) -> float:
-    """Share of a piece a loop runs whose collector warms the water by ``rise_K``.
-
-    0 when the collector no longer warms the water, rising linearly to 1 at
-    :data:`~tmhp._stc_scenarios.TANK_LIMIT_RAMP_K`: TMHP stops the loop when
-    the collector stops gaining; the ramp keeps that stop continuous in the
-    end temperature, like the storage and boiling limits.
-    """
-    return float(min(1.0, max(0.0, rise_K / TANK_LIMIT_RAMP_K)))
-
-
 class _SolarCollectorAdapter:
     """Common parts of the two collector placements (see subclasses).
 
@@ -2533,11 +2608,22 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
       above ``T_stc_lockout`` is locked out until it has cooled 10 K below
       it (``stc_stagnation_lockout [-]``).
 
-    Within a running piece the duty ``f`` falls from 1 to 0 over 0.05 K as
-    the end-of-piece tank passes ``T_stc_tank_max`` or the outlet passes
-    ``T_stc_boil`` (TMHP's ramps), and over 0.05 K of collector rise as the
-    collector stops warming the water, so the tank balance stays continuous
-    and decreasing in the end temperature; ``stc_limit_hold [-]`` /
+    Within a running piece the duty follows TMHP's ``_tank_loop_heat`` at the
+    end-of-piece tank temperature: 0 while the collector gain
+    ``G (T_out − T_tank)`` is not positive, otherwise the smaller of the
+    storage-limit and boiling shares, each falling from 1 to 0 over 0.05 K as
+    the tank passes ``T_stc_tank_max`` or the outlet passes ``T_stc_boil``
+    (TMHP's ramps).  When the gain reaches zero the heat drops by
+    ``f E_pump`` at once, because the pump's heat and electricity stop with
+    the collector; a tank whose backward-Euler end temperature would fall on
+    that drop has no root.  Only then (detected from the solver's bracket:
+    the balance changes sign across a point where it cannot be closed) the
+    piece runs the share ``d`` in (0, 1) of its running side that closes
+    the balance, holding the tank at the switch point (the Filippov sliding
+    solution): heat and pump electricity scale with ``d`` and the next piece
+    starts with the pump stopped.  This is the one place enex departs from
+    TMHP, whose explicit step has no such equation to close.
+    ``stc_limit_hold [-]`` /
     ``stc_boil_protected [-]`` are set in a piece whose storage-limit /
     boiling ramp stopped the loop within it, as well as in one the
     protection held off from its start.  The pump is running at the end
@@ -2594,15 +2680,31 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
         }
 
     def _loop(self, ctx: StepContext, plane: dict, T_tank_K: float) -> tuple[float, float, dict]:
-        """``(heat into the tank [W], duty, running performance)`` with the tank at ``T_tank_K``."""
-        placed = self.placed
-        perf = self._performance(ctx, plane, T_tank_K, placed.loop_flow)
-        rise = perf["T_stc_w_out_K"] - T_tank_K
-        duty = min(self._limit_share(perf, T_tank_K), _rise_share(rise))
-        if not duty > 0.0:
-            return 0.0, 0.0, perf
+        """``(heat into the tank [W], duty, running performance)`` with the tank at ``T_tank_K``.
+
+        TMHP's ``_tank_loop_heat``: the loop stops (duty 0) when the
+        collector gain ``Q_stc_w_out − Q_stc_w_in`` is not positive, and
+        otherwise runs the smaller of the storage-limit and boiling shares
+        (:meth:`_limit_share`); the tank gains ``duty (gain + E_stc_pump)``.
+        """
+        perf = self._performance(ctx, plane, T_tank_K, self.placed.loop_flow)
         gain = perf["Q_stc_w_out"] - perf["Q_stc_w_in"]
-        return duty * (gain + placed.E_stc_pump), duty, perf
+        if not gain > 0.0:
+            return 0.0, 0.0, perf
+        duty = self._limit_share(perf, T_tank_K)
+        return duty * (gain + self.placed.E_stc_pump), duty, perf
+
+    def _running(self, ctx: StepContext, plane: dict, T_tank_K: float) -> tuple[float, float, dict]:
+        """:meth:`_loop` on its running side at ``T_tank_K``: the gain taken as at least 0.
+
+        At the switching point the gain is zero to the solver's resolution
+        (its sign there is round-off); the running side is the limit from
+        below, where the loop still gains.
+        """
+        perf = self._performance(ctx, plane, T_tank_K, self.placed.loop_flow)
+        gain = max(0.0, perf["Q_stc_w_out"] - perf["Q_stc_w_in"])
+        duty = self._limit_share(perf, T_tank_K)
+        return duty * (gain + self.placed.E_stc_pump), duty, perf
 
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
         """Take the controller decision and return the coupling terms (see :class:`Subsystem`)."""
@@ -2619,7 +2721,11 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
             power: float = self._loop(ctx, plane, T_tank_K)[1] * self.placed.E_stc_pump
             return power
 
-        return {**state, "Q_contribution": heat, "E_subsystem": pump}
+        def slide(T_tank_K: float, _dV_in: float) -> tuple[float, float]:
+            Q_on, duty, _ = self._running(ctx, plane, T_tank_K)
+            return Q_on, duty * self.placed.E_stc_pump
+
+        return {**state, "Q_contribution": heat, "E_subsystem": pump, "slide": slide}
 
     def assemble_results(self, ctx: StepContext, ctrl: ControlState, step_state: dict, T_solved_K: float) -> dict:
         """Collector columns at the solved tank temperature; commits the controller state for the next piece.
@@ -2634,8 +2740,13 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
         dV = self.placed.loop_flow
         duty, perf = 0.0, None
         state = step_state
-        if step_state.get("stc_active", False):
+        share = step_state.get("slide_share")
+        if step_state.get("stc_active", False) and share is not None:
+            _, running, perf = self._running(ctx, step_state["plane"], T_solved_K)
+            duty = share * running
+        elif step_state.get("stc_active", False):
             _, duty, perf = self._loop(ctx, step_state["plane"], T_solved_K)
+        if perf is not None:
             limit, boil = self._limit_shares(perf, T_solved_K)
             state = {
                 **step_state,
@@ -4630,6 +4741,7 @@ class StorageTankModel:
         reported: dict[str, frozenset[str]] = {}
         for name, sub in self._subsystems.items():
             sub_states[name]["solved"] = state.solved()
+            sub_states[name]["slide_share"] = state.sliding.get(name)
             cols = (
                 sub.assemble_results(ctx, ctrl, sub_states[name], state.T_end_K)
                 if hasattr(sub, "assemble_results")

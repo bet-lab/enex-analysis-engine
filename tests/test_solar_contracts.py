@@ -105,6 +105,98 @@ def test_a_protection_that_stops_the_tank_loop_within_the_piece_is_flagged(limit
     assert row[flag]
 
 
+# ------------------------------------------------------- tank loop at its switching point
+
+#: Horizontal collector in diffuse light, linear losses and a 1 W pump: with
+#: ``K_d = 1`` it absorbs ``η0 I_dH`` = 82 W/m², so its gain is zero where the
+#: water enters at ``T0 + η0 I_dH / a1`` = 40.5 °C (outdoor 20 °C).
+SWITCH_COLLECTOR = dict(
+    stc_tilt=0,
+    sky_model="isotropic",
+    K_d_stc=1.0,
+    eta0_stc=0.8,
+    a1_stc=4.0,
+    a2_stc=0.0,
+    dT_stc_on=0.4,
+    dT_stc_off=0.01,
+    E_stc_pump=1.0,
+)
+SWITCH_I_DH = 102.5
+SWITCH_T_C = 20.0 + 0.8 * SWITCH_I_DH / 4.0
+
+
+def switch_tank(**tank):
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+
+    return EB_STC_tank(stc=SolarThermalCollector(**SWITCH_COLLECTOR), **(BASE | {"heater_capacity": 0.0} | tank))
+
+
+def test_the_tank_loop_heat_is_tmhps_at_the_solved_tank_temperature():
+    """A tank 0.5 K below the switching point warms for a minute: TMHP's ``_tank_loop_heat`` at the same end temperature.
+
+    TMHP's own function gives the heat and the share at the temperature enex
+    solved; the share is 1, so the pump is still running for the next piece.
+    """
+    from types import SimpleNamespace
+
+    from tank_checks import MIDNIGHT, NOON_SUN_SITE_ARGS
+
+    from enex_analysis.solar_site import Site, SolarClock
+    from enex_analysis.tmhp._stc_scenarios import STCScenario
+
+    model = switch_tank(UA_tank=0.0)
+    row = model.analyze_dynamic(60, 60, 40.0, [], [20.0], I_dH_schedule=[SWITCH_I_DH]).iloc[0]
+
+    tmhp = STCScenario()
+    tmhp._stc = SolarClock.require(Site(*NOON_SUN_SITE_ARGS), MIDNIGHT, "test").place(
+        SolarThermalCollector(**SWITCH_COLLECTOR), "collector"
+    )
+    ctx = SimpleNamespace(I_DN=0.0, I_dH=SWITCH_I_DH, T0_K=293.15, T_tank_w_K=313.15, current_time_s=0.0)
+    state = tmhp._tank_loop_state(ctx, 60.0)
+    heat, share, _ = tmhp._tank_loop_heat(ctx, state, row["T_tank_w [°C]"] + 273.15)
+
+    assert state["stc_active"] and row["stc_active [-]"]
+    assert share == 1.0 and row["stc_duty [-]"] == 1.0
+    assert row["Q_sub_stc [W]"] == pytest.approx(heat, rel=1e-9)
+    assert row["Q_sub_stc [W]"] == pytest.approx(4.9039, abs=1e-4)
+    assert row["E_stc_pump [W]"] == 1.0
+    assert model._subsystems["stc"]._controller["pump_on"]
+
+
+def test_a_tank_whose_end_temperature_lies_on_the_pump_heat_drop_slides_on_it():
+    """Running, the 1 W pump heat alone overshoots the switching point; stopped, the tank cools below it.
+
+    Under TMHP's rule the heat drops by the pump power where the gain reaches
+    zero, so the backward-Euler balance has no root.  The piece stays at the
+    switching point ``T*`` and runs the share ``d`` of the loop that closes
+    the balance:
+
+        ρ c V (T* − T_start) = dt [d E_pump − UA (T* − T_out)].
+
+    Each term is checked on its own; with ``d < 1`` the pump is stopped for
+    the next piece.
+    """
+    from tank_checks import RHO_C
+
+    V, UA, dt, T_start = 0.002, 0.01, 7200.0, 40.0
+    model = switch_tank(UA_tank=UA, V_tank_full=V)
+    row = model.analyze_dynamic(dt, dt, T_start, [], [20.0], I_dH_schedule=[SWITCH_I_DH]).iloc[0]
+
+    C = RHO_C * V
+    loss = UA * (SWITCH_T_C - 20.0)
+    d = (C * (SWITCH_T_C - T_start) + dt * loss) / (dt * SWITCH_COLLECTOR["E_stc_pump"])
+    assert 0.0 < d < 1.0
+    assert row["T_tank_w [°C]"] == pytest.approx(SWITCH_T_C, abs=1e-6)
+    assert row["stc_duty [-]"] == pytest.approx(d, rel=1e-6)
+    assert row["E_stc_pump [W]"] == pytest.approx(d * SWITCH_COLLECTOR["E_stc_pump"], rel=1e-6)
+    assert row["Q_sub_stc [W]"] == pytest.approx(d * SWITCH_COLLECTOR["E_stc_pump"], rel=1e-6)
+    assert row["Q_tank_loss [W]"] == pytest.approx(UA * (row["T_tank_w [°C]"] - 20.0), rel=1e-12)
+    stored = C * (row["T_tank_w [°C]"] - T_start)
+    supplied = dt * (row["Q_sub_stc [W]"] - row["Q_tank_loss [W]"])
+    assert abs(stored - supplied) <= 1e-9 * C * (T_start + 273.15) + 1e-6
+    assert not model._subsystems["stc"]._controller["pump_on"]
+
+
 # ------------------------------------------------------- mains preheat at the makeup flow
 
 
