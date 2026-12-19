@@ -329,6 +329,81 @@ def test_refinement_alone_closes_a_brent_end_point_beyond_the_tolerance(monkeypa
     assert row["T_tank_w [°C]"] + 273.15 == pytest.approx(ramp_end_K(0.05, 7200.0), abs=1e-9)
 
 
+def ramp_balance_J(V: float, dt: float, T_K: float, area: float, T_start_C: float = 38.0) -> float:
+    """Energy residual [J] ``ρcV (T − T_start) − dt Q(T)`` of the separately written ramp balance."""
+    from tank_checks import RHO_C
+
+    residual: float = RHO_C * V * (T_K - T_start_C - 273.15) - dt * ramp_heat(T_K, area)
+    return residual
+
+
+def test_a_ramp_too_steep_for_float64_names_the_adjacent_temperatures():
+    """128 m² on 2 L over one day: the balance changes by more than the tolerance across one float64 step.
+
+    The separately written ramp balance gives ``dt·|dQ/dT|·ulp(T)`` above
+    twice the tolerance ``1e-9 C T_start + 1e-6`` there, so no float64
+    temperature closes it.  The run stops with the two adjacent
+    temperatures and their residuals, which are that balance's residuals
+    at those temperatures (opposite signs, both beyond the tolerance).
+    """
+    import math
+    import re
+
+    from tank_checks import RHO_C
+
+    V, area, dt = 0.002, 128.0, 86400.0
+    tol = 1e-9 * RHO_C * V * (38.0 + 273.15) + 1e-6
+    root_K = ramp_end_K(V, dt, area)
+    slope = (ramp_heat(root_K + 1e-10, area) - ramp_heat(root_K - 1e-10, area)) / 2e-10
+    assert dt * abs(slope) * math.ulp(root_K) > 2.0 * tol
+    with pytest.raises(RuntimeError, match="cannot be resolved finer than one float64 temperature step") as err:
+        ramp_tank(V, area).analyze_dynamic(dt, dt, 38.0, [], [20.0], I_dH_schedule=[RAMP_I_DH])
+    found = re.search(
+        r"changes from (\S+) J at T = (\S+) K to (\S+) J at the adjacent float64 temperature (\S+) K", str(err.value)
+    )
+    assert found is not None and "tank energy residual" in str(err.value)
+    r_lo, T_lo, r_hi, T_hi = (float(x) for x in found.groups())
+    assert T_hi == np.nextafter(T_lo, np.inf)
+    assert r_lo < -tol and r_hi > tol
+    assert r_lo == pytest.approx(ramp_balance_J(V, dt, T_lo, area), rel=2e-3)
+    assert r_hi == pytest.approx(ramp_balance_J(V, dt, T_hi, area), rel=2e-3)
+
+
+def test_a_steep_ramp_within_float64_resolution_solves():
+    """32 m² on 2 L over 6 h: ``dt·|dQ/dT|·ulp(T)`` is below the tolerance, and the step ends at the root."""
+    V, area, dt = 0.002, 32.0, 21600.0
+    row = ramp_tank(V, area).analyze_dynamic(dt, dt, 38.0, [], [20.0], I_dH_schedule=[RAMP_I_DH]).iloc[0]
+    end_K = row["T_tank_w [°C]"] + 273.15
+    assert end_K == pytest.approx(ramp_end_K(V, dt, area), abs=1e-9)
+    assert row["stc_duty [-]"] == pytest.approx(1.0 - (end_K - 273.15 - RAMP_CAP_C) / 0.05, abs=1e-12)
+
+
+@pytest.mark.parametrize("offset_K", [9e-8, 1.1e-7, 1.27e-7], ids=["90nK", "110nK", "127nK"])
+def test_refinement_looks_for_the_sign_change_no_farther_than_its_reach(monkeypatch, offset_K):
+    """A converged Brent end point ``offset_K`` above the root: refined within 100 nK, reported beyond it.
+
+    The root is the separately written ramp balance's (20 L, 8 m², 1 h).
+    Doubling from 1 nK would probe 128 nK after 64 nK; the search stops at
+    :data:`REFINE_REACH_K`, so a sign change 110 or 127 nK away is not
+    reached and the run reports the end point's residual.
+    """
+    from types import SimpleNamespace
+
+    from enex_analysis import dynamic_context as dc
+
+    root_K = ramp_end_K(0.02, 3600.0)
+    monkeypatch.setattr(dc, "brentq", lambda *a, **k: (root_K + offset_K, SimpleNamespace(converged=True)))
+    model = ramp_tank(0.02)
+    run = lambda: model.analyze_dynamic(3600, 3600, 38.0, [], [20.0], I_dH_schedule=[RAMP_I_DH]).iloc[0]  # noqa: E731
+    assert dc.REFINE_REACH_K == 1e-7
+    if offset_K < dc.REFINE_REACH_K:
+        assert run()["T_tank_w [°C]"] + 273.15 == pytest.approx(root_K, abs=1e-9)
+    else:
+        with pytest.raises(RuntimeError, match="tank energy residual") as err:
+            run()
+        assert "float64" not in str(err.value)
+
+
 # ------------------------------------------------------- mains preheat at the makeup flow
 
 

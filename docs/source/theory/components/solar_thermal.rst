@@ -176,6 +176,27 @@ the balance closes within the same tolerance, and the next piece starts with
 the pump stopped (:math:`d < 1`). Away from the drop enex and TMHP give the
 same heat at the same tank temperature.
 
+**The float64 resolution limit.** The energy tolerance of a step is
+:math:`10^{-9}\,C\,T_\text{start} + 10^{-6}` J, and refinement can place the end
+temperature no finer than one float64 step :math:`\operatorname{ulp}(T)`
+(5.7e-14 K near 300 K). The float64 temperature nearest to the root of a
+continuous balance leaves at most half the change of the balance across one
+such step, so a step always solves while
+:math:`\Delta t\,|\mathrm{d}Q/\mathrm{d}T|\,\operatorname{ulp}(T) \le 2` times the
+tolerance (the heat-capacity term :math:`C\,\operatorname{ulp}(T)` is about
+2e-7 of it). On the storage ramp :math:`|\mathrm{d}Q/\mathrm{d}T| = Q_\text{on}/0.05\,\text{K}`,
+so the ratio grows with the collector area and the step length over the
+tank's heat capacity. Measured at the solved temperature at 800 W/m²: 8 m² on
+20 L over one hour gives 6.8e-4, a default 2 m² collector on 200 L ending on
+its 85 °C ramp 9.3e-6, and 32 m² on 2 L over 6 hours 0.16; all solve. 128 m²
+on 2 L over one 24-hour step gives 2.59: the two adjacent float64 temperatures
+leave −3.54e-3 J and +3.21e-3 J against a tolerance of 2.61e-3 J. Past this
+limit, and wherever a heat term jumps at a temperature without the collector's
+sliding share applying (another device switching), the run stops with a
+``RuntimeError`` that names the two adjacent temperatures, their residuals and
+the change between them against the tolerance. The tolerance is not loosened
+for it; a shorter step or a tank sized for the collector solves.
+
 The collector's control and protection fields act in both:
 
 * **Differential controller** (``dT_stc_on`` 6 K, ``dT_stc_off`` 2 K, tank loop

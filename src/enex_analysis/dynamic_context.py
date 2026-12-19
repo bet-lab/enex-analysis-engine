@@ -1478,7 +1478,14 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     RuntimeError
         If no bracket is found, the root finder reports non-convergence, the
         energy or mass residual exceeds its tolerance, or the level leaves
-        ``[level_min, 1]``.
+        ``[level_min, 1]``.  When refinement has closed the bracket to two
+        adjacent float64 temperatures whose residuals both exceed the
+        tolerance and no sliding share applies, the message names both
+        temperatures, their residuals and the change between them: the
+        balance changes by more than the tolerance across one float64
+        temperature step, either because a heat term jumps there or because
+        ``dt * |dQ/dT| * ulp(T)`` exceeds the tolerance (a collector far
+        larger than the tank over a long step).
     """
 
     def f(T: float) -> float:
@@ -1512,6 +1519,18 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
         state = _solve_on_valve_fraction(inputs, Q_source, hi, lo) or state
     if not abs(state.r_energy) <= tol_e and bracket is not None:
         state = _solve_sliding(inputs, Q_source, bracket, tol_e) or state
+    if not abs(state.r_energy) <= tol_e and bracket is not None:
+        lower, upper = bracket
+        change = upper.r_energy - lower.r_energy
+        raise RuntimeError(
+            f"tank energy residual {state.r_energy:.3e} J exceeds {tol_e:.3e} J at T = {state.T_end_K:.6f} K: "
+            f"the balance changes from {lower.r_energy:.3e} J at T = {lower.T_end_K!r} K to "
+            f"{upper.r_energy:.3e} J at the adjacent float64 temperature {upper.T_end_K!r} K, "
+            f"a change of {change:.3e} J ({change / tol_e:.2f} times the tolerance), so the balance "
+            "cannot be resolved finer than one float64 temperature step there: either a heat term "
+            "jumps at that temperature (another device switching) or it is too steep to resolve "
+            "(for example a collector far larger than the tank over a long step)"
+        )
     if not abs(state.r_energy) <= tol_e:
         raise RuntimeError(
             f"tank energy residual {state.r_energy:.3e} J exceeds {tol_e:.3e} J at T = {state.T_end_K:.6f} K"
@@ -1570,7 +1589,7 @@ def _refine_temperature(
             break
         if width >= REFINE_REACH_K or (a <= T_lo_K and b >= T_hi_K):
             return at, None
-        width *= 2.0
+        width = min(2.0 * width, REFINE_REACH_K)
     while True:
         m = 0.5 * (a + b)
         if not a < m < b:
