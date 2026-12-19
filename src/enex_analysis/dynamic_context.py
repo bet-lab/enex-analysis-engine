@@ -1480,12 +1480,16 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
         energy or mass residual exceeds its tolerance, or the level leaves
         ``[level_min, 1]``.  When refinement has closed the bracket to two
         adjacent float64 temperatures whose residuals both exceed the
-        tolerance and no sliding share applies, the message names both
-        temperatures, their residuals and the change between them: the
-        balance changes by more than the tolerance across one float64
-        temperature step, either because a heat term jumps there or because
-        ``dt * |dQ/dT| * ulp(T)`` exceeds the tolerance (a collector far
-        larger than the tank over a long step).
+        tolerance, none of the scanned float64 neighbours outside them meets
+        it (:func:`_refine_temperature`) and no sliding share applies, the
+        message names both temperatures, their residuals and the change
+        between them: the balance changes by more than the tolerance across
+        one float64 temperature step, either because a heat term jumps there
+        or because it is too steep to resolve.  ``dt * |dQ/dT| * ulp(T)``
+        over the tolerance estimates that steepness (a collector far larger
+        than the tank over a long step); it is a conditioning estimate, not a
+        guarantee, because rounding inside a device's heat can move the
+        computed balance by more than the derivative suggests across one ulp.
     """
 
     def f(T: float) -> float:
@@ -1526,9 +1530,10 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
             f"tank energy residual {state.r_energy:.3e} J exceeds {tol_e:.3e} J at T = {state.T_end_K:.6f} K: "
             f"the balance changes from {lower.r_energy:.3e} J at T = {lower.T_end_K!r} K to "
             f"{upper.r_energy:.3e} J at the adjacent float64 temperature {upper.T_end_K!r} K, "
-            f"a change of {change:.3e} J ({change / tol_e:.2f} times the tolerance), so the balance "
-            "cannot be resolved finer than one float64 temperature step there: either a heat term "
-            "jumps at that temperature (another device switching) or it is too steep to resolve "
+            f"a change of {change:.3e} J ({change / tol_e:.2f} times the tolerance), and no float64 "
+            f"temperature within {REFINE_NEIGHBOURS} steps outward from either end meets the tolerance, "
+            "so the balance cannot be resolved finer than one float64 temperature step there: either a "
+            "heat term jumps at that temperature (another device switching) or it is too steep to resolve "
             "(for example a collector far larger than the tank over a long step)"
         )
     if not abs(state.r_energy) <= tol_e:
@@ -1541,6 +1546,11 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
         raise RuntimeError(f"tank level {state.level_end:.12f} left [{tank.level_min}, 1]")
     return state
 
+
+REFINE_NEIGHBOURS: int = 16
+"""Float64 temperatures on each side of a closed bracket that :func:`_refine_temperature` evaluates
+before it reports the bracket (several times the few ulps by which rounding inside a device's heat,
+such as the collector outlet, moves the computed balance)."""
 
 REFINE_REACH_K: float = 1e-7
 """Farthest distance [K] from Brent's end point at which :func:`_refine_temperature` looks for the sign change
@@ -1567,11 +1577,27 @@ def _refine_temperature(
     farther from the sign change is not Brent's converged root, and the
     caller reports its residual instead of searching the whole bracket.
 
+    Bisection assumes that the computed residual is monotone, so that the
+    closed bracket holds the representable temperature nearest the root.
+    Rounding inside a device's heat (the collector outlet moves by a few
+    ulps in either direction from one tank ulp to the next) can break that
+    on the ulp scale: the two bracket ends both miss the tolerance while a
+    float64 temperature just outside meets it.  Before the bracket is
+    reported, the :data:`REFINE_NEIGHBOURS` float64 temperatures stepping
+    outward (``nextafter``) from each end are evaluated, none beyond
+    :data:`REFINE_REACH_K` from ``T_K`` nor outside ``[T_lo_K, T_hi_K]``.
+    Of the neighbours whose computed residual meets the tolerance, the one
+    with the smallest absolute residual is returned; a tie goes to the one
+    fewer steps from the bracket, then to the lower temperature (so the
+    choice depends only on the computed residuals).  The acceptance test is
+    the computed residual, as for every other state.
+
     Result: ``(state, None)`` for a state within the tolerance, else
     ``(best, (lower, upper))``: the end state with the smaller residual and
     the two states of the closed bracket, whose residuals both exceed the
-    tolerance with opposite signs (the balance jumps over zero between two
-    adjacent temperatures).  ``(state at T_K, None)`` when no sign change is
+    tolerance with opposite signs while no scanned neighbour meets it (the
+    balance jumps over zero between two adjacent temperatures, or changes
+    across them by more than the tolerance).  ``(state at T_K, None)`` when no sign change is
     found within the reach (the caller reports the residual).  No side
     effects.
     """
@@ -1601,8 +1627,43 @@ def _refine_temperature(
             a, lower = m, mid
         else:
             b, upper = m, mid
+    neighbour = _in_tolerance_neighbour(inputs, Q_source, (a, b), T_K, T_lo_K, T_hi_K, tol_e)
+    if neighbour is not None:
+        return neighbour, None
     best = lower if abs(lower.r_energy) <= abs(upper.r_energy) else upper
     return best, (lower, upper)
+
+
+def _in_tolerance_neighbour(
+    inputs: TankStepInputs,
+    Q_source: float,
+    bracket_K: tuple[float, float],
+    T_K: float,
+    T_lo_K: float,
+    T_hi_K: float,
+    tol_e: float,
+) -> TankStepState | None:
+    """The scanned float64 neighbour of a closed bracket that meets the tolerance (see :func:`_refine_temperature`).
+
+    Steps :data:`REFINE_NEIGHBOURS` times outward from each end of
+    ``bracket_K`` with ``nextafter``, within :data:`REFINE_REACH_K` of
+    ``T_K`` and within ``[T_lo_K, T_hi_K]``.  Result: the in-tolerance
+    state with the smallest absolute residual (ties: fewer steps, then the
+    lower temperature), or ``None``.  No side effects.
+    """
+    found: list[tuple[float, int, float, TankStepState]] = []
+    for end_K, direction in ((bracket_K[0], -math.inf), (bracket_K[1], math.inf)):
+        T = end_K
+        for steps in range(1, REFINE_NEIGHBOURS + 1):
+            T = math.nextafter(T, direction)
+            if not (T_lo_K <= T <= T_hi_K and abs(T - T_K) <= REFINE_REACH_K):
+                break
+            state = _tank_residual(T, inputs, Q_source)
+            if abs(state.r_energy) <= tol_e:
+                found.append((abs(state.r_energy), steps, T, state))
+    if not found:
+        return None
+    return min(found, key=lambda item: item[:3])[3]
 
 
 def _solve_sliding(

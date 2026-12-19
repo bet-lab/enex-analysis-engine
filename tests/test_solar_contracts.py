@@ -441,6 +441,77 @@ def test_a_ramp_too_steep_for_float64_names_the_adjacent_temperatures():
     assert r_lo < -tol and r_hi > tol
     assert r_lo == pytest.approx(ramp_balance_J(V, dt, T_lo, area), rel=2e-3)
     assert r_hi == pytest.approx(ramp_balance_J(V, dt, T_hi, area), rel=2e-3)
+    assert "no float64 temperature within 16 steps outward from either end meets the tolerance" in str(err.value)
+    below, above = T_lo, T_hi
+    for _ in range(16):  # the separately written balance grows outward: no scanned neighbour closes it
+        below, above = np.nextafter(below, -np.inf), np.nextafter(above, np.inf)
+        assert ramp_balance_J(V, dt, below, area) < -tol and ramp_balance_J(V, dt, above, area) > tol
+
+
+def boiling_tank():
+    """2 L insulated tank under 132 m² at 800 W/m² diffuse, 98 °C storage and 100 °C boiling limits."""
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+
+    stc = SolarThermalCollector(
+        A_stc=132.0, stc_tilt=0, sky_model="isotropic", K_d_stc=1.0, T_stc_tank_max=98.0, T_stc_boil=100.0
+    )
+    return EB_STC_tank(stc=stc, **(BASE | {"heater_capacity": 0.0, "UA_tank": 0.0, "V_tank_full": 0.002}))
+
+
+def boiling_balance_J(model, T_K: float, dt: float = 86400.0, T_start_C: float = 96.0) -> float:
+    """``ρcV (T − T_start) − dt f (gain + E_pump)`` with TMHP's collector and the boiling share on its post-pump outlet."""
+    from tank_checks import RHO_C
+
+    from enex_analysis.solar_site import SolarClock
+
+    placed = SolarClock.require(model.site, model.start_time, "test").place(model.stc, "collector")
+    plane = placed.plane_irradiance(0.0, RAMP_I_DH, 0.0, dt)
+    perf = placed.calc_performance(0.0, RAMP_I_DH, T_K, 293.15, plane=plane)
+    out_C = perf["T_stc_pump_w_out_K"] - 273.15
+    share = min(1.0, max(0.0, 1.0 - (out_C - 100.0) / 0.05), max(0.0, 1.0 - (T_K - 273.15 - 98.0) / 0.05))
+    heat = share * (perf["Q_stc_w_out"] - perf["Q_stc_w_in"] + float(placed.E_stc_pump))
+    residual: float = RHO_C * 0.002 * (T_K - T_start_C - 273.15) - dt * heat
+    return residual
+
+
+def test_a_ramp_whose_closed_bracket_misses_the_tolerance_ends_at_an_in_tolerance_neighbour(monkeypatch):
+    """132 m² on 2 L, one day on the boiling ramp: bisection closes on two temperatures that both miss the tolerance.
+
+    Rounding of the post-pump outlet makes the computed balance step by
+    more than the tolerance across one ulp although its derivative ratio
+    is below 1.  A float64 neighbour just outside the bracket meets it; the
+    run ends there.  The separately written balance (TMHP's collector, the
+    boiling share on its post-pump outlet) misses the tolerance at both
+    bracket ends and meets it at the returned temperature.
+    """
+    from tank_checks import RHO_C
+
+    from enex_analysis import dynamic_context as dc
+
+    tol = 1e-9 * RHO_C * 0.002 * (96.0 + 273.15) + 1e-6
+    seen = []
+    scan = dc._in_tolerance_neighbour
+
+    def recording(inputs, Q_source, bracket_K, *args):
+        state = scan(inputs, Q_source, bracket_K, *args)
+        seen.append((bracket_K, state))
+        return state
+
+    monkeypatch.setattr(dc, "_in_tolerance_neighbour", recording)
+    model = boiling_tank()
+    row = model.analyze_dynamic(86400, 86400, 96.0, [], [20.0], I_dH_schedule=[RAMP_I_DH]).iloc[0]
+    assert len(seen) == 1
+    (lo_K, hi_K), state = seen[0]
+    assert state is not None and hi_K == np.nextafter(lo_K, np.inf)
+    end_K = state.T_end_K
+    steps = [np.nextafter(lo_K, -np.inf), np.nextafter(hi_K, np.inf)]
+    for _ in range(15):
+        steps += [np.nextafter(steps[-2], -np.inf), np.nextafter(steps[-1], np.inf)]
+    assert end_K in steps
+    assert abs(boiling_balance_J(model, lo_K)) > tol and abs(boiling_balance_J(model, hi_K)) > tol
+    assert abs(boiling_balance_J(model, end_K)) <= tol
+    assert row["r_energy_tank [J]"] == state.r_energy
+    assert row["r_energy_tank [J]"] == pytest.approx(boiling_balance_J(model, end_K), abs=1e-6)
 
 
 def test_a_steep_ramp_within_float64_resolution_solves():

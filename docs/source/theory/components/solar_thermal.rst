@@ -186,23 +186,40 @@ same heat at the same tank temperature.
 **The float64 resolution limit.** The energy tolerance of a step is
 :math:`10^{-9}\,C\,T_\text{start} + 10^{-6}` J, and refinement can place the end
 temperature no finer than one float64 step :math:`\operatorname{ulp}(T)`
-(5.7e-14 K near 300 K). The float64 temperature nearest to the root of a
-continuous balance leaves at most half the change of the balance across one
-such step, so a step always solves while
-:math:`\Delta t\,|\mathrm{d}Q/\mathrm{d}T|\,\operatorname{ulp}(T) \le 2` times the
-tolerance (the heat-capacity term :math:`C\,\operatorname{ulp}(T)` is about
-2e-7 of it). On the storage ramp :math:`|\mathrm{d}Q/\mathrm{d}T| = Q_\text{on}/0.05\,\text{K}`,
-so the ratio grows with the collector area and the step length over the
-tank's heat capacity. Measured at the solved temperature at 800 W/m²: 8 m² on
-20 L over one hour gives 6.8e-4, a default 2 m² collector on 200 L ending on
-its 85 °C ramp 9.3e-6, and 32 m² on 2 L over 6 hours 0.16; all solve. 128 m²
-on 2 L over one 24-hour step gives 2.59: the two adjacent float64 temperatures
-leave −3.54e-3 J and +3.21e-3 J against a tolerance of 2.61e-3 J. Past this
-limit, and wherever a heat term jumps at a temperature without the collector's
-sliding share applying (another device switching), the run stops with a
-``RuntimeError`` that names the two adjacent temperatures, their residuals and
-the change between them against the tolerance. The tolerance is not loosened
-for it; a shorter step or a tank sized for the collector solves.
+(5.7e-14 K near 300 K). The ratio
+:math:`\Delta t\,|\mathrm{d}Q/\mathrm{d}T|\,\operatorname{ulp}(T)` to the tolerance
+estimates how much the balance changes across one such step (the
+heat-capacity term :math:`C\,\operatorname{ulp}(T)` is about 2e-7 of the
+tolerance). On a ramp the heat is the duty :math:`f` times the unthrottled
+heat :math:`Q_\text{un}`, so
+:math:`\mathrm{d}Q/\mathrm{d}T = f\,\mathrm{d}Q_\text{un}/\mathrm{d}T + Q_\text{un}\,\mathrm{d}f/\mathrm{d}T`,
+with :math:`\mathrm{d}f/\mathrm{d}T = -1/0.05\,\text{K}` on the storage ramp (on
+the boiling ramp, times the slope of the post-pump outlet); the ratio grows
+with the collector area and the step length over the tank's heat capacity.
+Measured at the solved temperature at 800 W/m²: 8 m² on 20 L over one hour
+gives 6.8e-4, a default 2 m² collector on 200 L ending on its 85 °C ramp
+9.3e-6, and 32 m² on 2 L over 6 hours 0.16. The ratio is a conditioning
+estimate, not a guarantee: rounding inside a device's heat can move the
+computed balance by more than the derivative suggests. On a boiling ramp of
+132 m² on 2 L over one 24-hour step (96 °C start, 98 °C storage and 100 °C
+boiling limits) the ratio is 0.97, but the rounded post-pump outlet moves by
+−1, +3 and −1 ulps over four neighbouring tank temperatures and the computed
+balance changes by 3.13 times the tolerance across the middle step, so the
+two temperatures that close the bisection bracket both miss it. The
+acceptance test is therefore the computed residual: before it reports a
+closed bracket, the solver evaluates the 16 float64 temperatures stepping
+outward from each end (within 1e-7 K of Brent's end point) and accepts the
+in-tolerance one with the smallest residual (that case ends one ulp above
+the bracket, +7.1e-4 J against 3.09e-3 J). 128 m² on 2 L over one 24-hour
+step at the 39 °C storage limit (ratio 2.59) has no such neighbour: the two
+adjacent temperatures leave −3.54e-3 J and +3.21e-3 J against a tolerance of
+2.61e-3 J, and the residual grows outward from them. There, and wherever a
+heat term jumps at a temperature without the collector's sliding share
+applying (another device switching), the run stops with a ``RuntimeError``
+that names the two adjacent temperatures, their residuals and the change
+between them against the tolerance, and says that no scanned neighbour meets
+it. The tolerance is not loosened for it; a shorter step or a tank sized for
+the collector solves.
 
 The collector's control and protection fields act in both:
 
