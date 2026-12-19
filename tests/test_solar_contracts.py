@@ -8,9 +8,11 @@ unrestricted run the case must equal.
 from __future__ import annotations
 
 import datetime
+import math
 import warnings
 from collections.abc import Callable
 from functools import partial
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -1315,3 +1317,180 @@ def test_an_invalid_mains_temperature_or_start_flow_on_a_direct_preheat_call_is_
     """The preheat adapter checks the mains temperature and the start-of-piece makeup flow it reads."""
     with pytest.raises(ValueError, match=match):
         adapter_call("mains_preheat", {}, T_mains=T_mains, flow=flow)
+
+
+# ------------------------------------------------- values the solver passes to the collector adapters
+
+
+def noon_step(kind: str) -> tuple:
+    """``(adapter, ctx, ctrl, step state)`` of a fresh adapter of ``kind`` in line at noon (Python-float context)."""
+    from enex_analysis.dynamic_context import (
+        ControlState,
+        SolarCollectorMainsPreheat,
+        SolarCollectorTankLoop,
+        StepContext,
+    )
+    from enex_analysis.solar_site import Site, SolarClock
+
+    cls = SolarCollectorTankLoop if kind == "tank_circuit" else SolarCollectorMainsPreheat
+    adapter = cls(SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0))
+    adapter.bind_clock(SolarClock.require(Site(37.57, 126.98, 9.0), "2026-06-21", "test"))
+    ctx = StepContext(0, 43200.0, 12.0, 12.0, 20.0, 293.15, {}, 313.0, 1.0, 4e-5, I_DN=800.0, I_dH=100.0, dt_s=600.0)
+    ctrl = ControlState(False, 0.0, None, dV_tank_w_in_start=4e-5)
+    state = adapter.step(ctx, ctrl, 600.0, 288.3)
+    assert state["stc_active"]
+    return adapter, ctx, ctrl, state
+
+
+def same_row(a: dict, b: dict) -> bool:
+    """Equal keys and values, a NaN equal to a NaN."""
+    return a.keys() == b.keys() and all(
+        x == y or (isinstance(x, float) and isinstance(y, float) and math.isnan(x) and math.isnan(y))
+        for x, y in ((a[k], b[k]) for k in a)
+    )
+
+
+CASTS = [np.float16, np.float32]
+
+
+@pytest.mark.parametrize("cast", CASTS, ids=lambda t: t.__name__)
+@pytest.mark.parametrize("term", ["Q_contribution", "E_subsystem", "slide"])
+def test_a_numpy_trial_temperature_in_a_tank_loop_callable_gives_the_result_of_its_python_float(term, cast):
+    """The solver's trial tank temperature is used as its exact ``float(x)``.
+
+    A float16 313 K stopped the loop's heat and pump (0 W instead of about
+    1,178 W and the 50 W pump) and made ``slide`` report a negative heat.
+    Independent of the conversion, the loop at noon delivers more than 500 W
+    into a 313.25 K tank.
+    """
+    x = cast(313.3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        given = noon_step("tank_circuit")[3][term](x, 0.0)
+        exact = noon_step("tank_circuit")[3][term](float(x), 0.0)
+    assert given == exact
+    heat = exact[0] if term == "slide" else exact
+    assert heat > (500.0 if term != "E_subsystem" else 0.0)
+
+
+def tank_loop_row(T_solved_K: Any, share: Any = None) -> tuple[dict, dict]:
+    """``(columns, committed controller state)`` of tank-loop ``assemble_results`` on a fresh adapter."""
+    adapter, ctx, ctrl, state = noon_step("tank_circuit")
+    if share is not None:
+        state = {**state, "slide_share": share}
+    row = adapter.assemble_results(ctx, ctrl, state, T_solved_K)
+    return row, dict(adapter._controller)
+
+
+@pytest.mark.parametrize("cast", CASTS, ids=lambda t: t.__name__)
+@pytest.mark.parametrize(("T_solved_K", "share"), [(313.3, None), (313.0, 0.7866)], ids=["solved-T", "slide-share"])
+def test_numpy_solved_temperature_and_slide_share_in_tank_loop_results_give_those_of_their_python_floats(
+    T_solved_K, share, cast
+):
+    """``assemble_results`` gives the columns and the pump latch of the exact ``float(x)``.
+
+    A float16 313 K solved temperature gave duty 0, a NaN outlet and a
+    cleared pump latch; a float16 share was multiplied in float16.  The
+    reference runs the whole piece (duty 1, pump latched) or the share.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        if share is None:
+            x = cast(T_solved_K)
+            (row, latch), (ref, ref_latch) = tank_loop_row(x), tank_loop_row(float(x))
+        else:
+            x = cast(share)
+            (row, latch), (ref, ref_latch) = tank_loop_row(T_solved_K, x), tank_loop_row(T_solved_K, float(x))
+    assert same_row(row, ref) and latch == ref_latch
+    if share is None:
+        assert ref["stc_duty [-]"] == 1.0 and ref_latch["pump_on"]
+    else:
+        assert 0.0 < ref["stc_duty [-]"] == pytest.approx(float(x), rel=1e-12) and not ref_latch["pump_on"]
+
+
+@pytest.mark.parametrize("cast", CASTS, ids=lambda t: t.__name__)
+@pytest.mark.parametrize("flow", [4e-5, 0.0], ids=["4e-5", "zero"])
+def test_a_numpy_makeup_flow_in_the_preheat_inlet_gives_the_result_of_its_python_float(flow, cast):
+    """The preheat inlet uses the makeup flow as its exact ``float(x)``; a zero flow returns the mains.
+
+    A float16 4e-5 m³/s overflowed the balance and raised on an infinite
+    inlet heat flow.  Independent of the conversion, a positive flow at noon
+    returns water warmer than the 288.3 K mains.
+    """
+    x = cast(flow)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        given = noon_step("mains_preheat")[3]["T_tank_w_in_override_K"](313.0, x)
+        exact = noon_step("mains_preheat")[3]["T_tank_w_in_override_K"](313.0, float(x))
+    assert given == exact
+    assert exact > 288.3 if flow else exact == 288.3
+
+
+@pytest.mark.parametrize("cast", CASTS, ids=lambda t: t.__name__)
+def test_a_numpy_solved_makeup_flow_in_preheat_results_gives_the_columns_of_its_python_float(cast):
+    """Preheat ``assemble_results`` reads the solved makeup flow as its exact ``float(x)``."""
+
+    def row(flow: Any) -> dict:
+        adapter, ctx, ctrl, state = noon_step("mains_preheat")
+        columns: dict = adapter.assemble_results(ctx, ctrl, {**state, "solved": {"dV_tank_w_in": flow}}, 313.0)
+        return columns
+
+    x = cast(4e-5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        given, exact = row(x), row(float(x))
+    assert same_row(given, exact) and exact["stc_duty [-]"] > 0.0
+
+
+BAD_TEMPERATURES = [float("nan"), float("inf"), 0.0, -1.0]
+
+
+@pytest.mark.parametrize("T", BAD_TEMPERATURES, ids=["nan", "inf", "zero", "negative"])
+@pytest.mark.parametrize("term", ["Q_contribution", "E_subsystem", "slide"])
+def test_an_invalid_trial_temperature_in_a_tank_loop_callable_is_a_named_value_error(term, T):
+    """A trial tank temperature that is not finite and above 0 K names ``T_tank_K``."""
+    callable_ = noon_step("tank_circuit")[3][term]
+    with pytest.raises(ValueError, match="T_tank_K must be finite and above 0 K"):
+        callable_(T, 0.0)
+
+
+@pytest.mark.parametrize("T", BAD_TEMPERATURES, ids=["nan", "inf", "zero", "negative"])
+def test_an_invalid_solved_temperature_in_tank_loop_results_is_a_named_value_error(T):
+    """A solved tank temperature that is not finite and above 0 K names ``T_solved_K``."""
+    with pytest.raises(ValueError, match="T_solved_K must be finite and above 0 K"):
+        tank_loop_row(T)
+
+
+@pytest.mark.parametrize(
+    ("share", "match"),
+    [
+        (float("nan"), "must be finite"),
+        (float("inf"), "must be finite"),
+        (-0.1, r"must be within \[0, 1\]"),
+        (1.5, r"must be within \[0, 1\]"),
+    ],
+    ids=["nan", "inf", "negative", "above-one"],
+)
+def test_an_invalid_slide_share_in_tank_loop_results_is_a_named_value_error(share, match):
+    """A slide share outside the finite closed interval [0, 1] names ``step_state['slide_share']``."""
+    with pytest.raises(ValueError, match=r"step_state\['slide_share'\] " + match):
+        tank_loop_row(313.0, share)
+
+
+BAD_FLOWS = [(float("nan"), "must be finite"), (float("inf"), "must be finite"), (-1e-5, "must be >= 0 m3/s")]
+
+
+@pytest.mark.parametrize(("flow", "match"), BAD_FLOWS, ids=["nan", "inf", "negative"])
+def test_an_invalid_makeup_flow_in_the_preheat_inlet_is_a_named_value_error(flow, match):
+    """A makeup flow that is not finite and non-negative names ``dV_in``."""
+    inlet = noon_step("mains_preheat")[3]["T_tank_w_in_override_K"]
+    with pytest.raises(ValueError, match="dV_in " + match):
+        inlet(313.0, flow)
+
+
+@pytest.mark.parametrize(("flow", "match"), BAD_FLOWS, ids=["nan", "inf", "negative"])
+def test_an_invalid_solved_makeup_flow_in_preheat_results_is_a_named_value_error(flow, match):
+    """A solved makeup flow that is not finite and non-negative names its ``step_state`` entry."""
+    adapter, ctx, ctrl, state = noon_step("mains_preheat")
+    with pytest.raises(ValueError, match=r"step_state\['solved'\]\['dV_tank_w_in'\] " + match):
+        adapter.assemble_results(ctx, ctrl, {**state, "solved": {"dV_tank_w_in": flow}}, 313.0)

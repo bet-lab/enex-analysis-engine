@@ -2421,6 +2421,33 @@ def collector_context(ctx: StepContext) -> StepContext:
     )
 
 
+def trial_tank_K(T_tank_K: Any) -> float:
+    """The tank temperature [K] a solver passes to a collector's coupling callable, as a checked Python float.
+
+    Raises
+    ------
+    ValueError
+        If it is not a finite real number above 0 K (the message names
+        ``T_tank_K``).
+    """
+    return absolute_temperature("T_tank_K", T_tank_K)
+
+
+def makeup_flow(name: str, value: Any) -> float:
+    """A makeup flow [m³/s] a collector adapter reads, as a checked Python float.
+
+    Raises
+    ------
+    ValueError
+        If it is not a finite non-negative real number (the message names
+        ``name``).
+    """
+    flow = finite_number(name, value)
+    if not flow >= 0.0:
+        raise ValueError(f"{name} must be >= 0 m3/s, got {flow}")
+    return flow
+
+
 def _run_share(value_C: float, limit_C: float) -> float:
     """Share of a piece the collector runs as ``value_C`` passes ``limit_C`` (TMHP's ramp).
 
@@ -2949,6 +2976,10 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
         (:func:`collector_context`); the makeup inlet ``T_tank_w_in_K`` and the
         control state are not used by the tank loop.
 
+        The returned ``Q_contribution``, ``E_subsystem`` and ``slide`` read
+        their tank temperature as a checked Python float
+        (:func:`trial_tank_K`).
+
         Raises
         ------
         ValueError
@@ -2962,14 +2993,14 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
             return {**state, "Q_contribution": 0.0, "E_subsystem": 0.0}
 
         def heat(T_tank_K: float, _dV_in: float) -> float:
-            return self._loop(ctx, plane, T_tank_K)[0]
+            return self._loop(ctx, plane, trial_tank_K(T_tank_K))[0]
 
         def pump(T_tank_K: float, _dV_in: float) -> float:
-            power: float = self._loop(ctx, plane, T_tank_K)[1] * self.placed.E_stc_pump
+            power: float = self._loop(ctx, plane, trial_tank_K(T_tank_K))[1] * self.placed.E_stc_pump
             return power
 
         def slide(T_tank_K: float, _dV_in: float) -> tuple[float, float]:
-            Q_on, duty, _ = self._running(ctx, plane, T_tank_K)
+            Q_on, duty, _ = self._running(ctx, plane, trial_tank_K(T_tank_K))
             return Q_on, duty * self.placed.E_stc_pump
 
         return {**state, "Q_contribution": heat, "E_subsystem": pump, "slide": slide}
@@ -2982,13 +3013,26 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
         from its start, or stopping it within the piece (its share below 1).
         The controller state carried to the next piece keeps TMHP's
         start-of-piece hold (an in-step stop is caught by the next piece's
-        decision).  The context is read as in :meth:`step`.
+        decision).  The context is read as in :meth:`step`; ``T_solved_K`` and
+        ``step_state["slide_share"]`` are read as checked Python floats.
+
+        Raises
+        ------
+        ValueError
+            As :func:`collector_context`, if ``T_solved_K`` is not a finite
+            real number above 0 K, or if a ``slide_share`` that is not
+            ``None`` is not a finite real number in [0, 1].
         """
         ctx = collector_context(ctx)
+        T_solved_K = absolute_temperature("T_solved_K", T_solved_K)
         dV = self.placed.loop_flow
         duty, perf = 0.0, None
         state = step_state
         share = step_state.get("slide_share")
+        if share is not None:
+            share = finite_number("step_state['slide_share']", share)
+            if not 0.0 <= share <= 1.0:
+                raise ValueError(f"step_state['slide_share'] must be within [0, 1], got {share}")
         if step_state.get("stc_active", False) and share is not None:
             _, running, perf = self._running(ctx, step_state["plane"], T_solved_K)
             duty = share * running
@@ -3144,7 +3188,9 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
         The context's numbers, the mains temperature ``T_tank_w_in_K`` and
         :attr:`ControlState.dV_tank_w_in_start` are read as checked Python
-        floats first (:func:`collector_context`).
+        floats first (:func:`collector_context`), and the returned
+        ``T_tank_w_in_override_K`` reads its makeup flow ``dV_in`` the same
+        way (:func:`makeup_flow`).
 
         Raises
         ------
@@ -3168,9 +3214,7 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
                     "the mains-preheat collector needs ControlState.dV_tank_w_in_start, the makeup flow at the "
                     "start-of-step tank temperature; the host model sets it in every piece"
                 )
-            flow = finite_number("ControlState.dV_tank_w_in_start", ctrl.dV_tank_w_in_start)
-            if not flow >= 0.0:
-                raise ValueError(f"ControlState.dV_tank_w_in_start must be >= 0 m3/s, got {flow}")
+            flow = makeup_flow("ControlState.dV_tank_w_in_start", ctrl.dV_tank_w_in_start)
             in_line = flow > 0.0
             if in_line:
                 probe = self._performance(ctx, plane, T_mains, flow)
@@ -3194,9 +3238,10 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
             return {**state, "T_tank_w_in_override_K": None}
 
         def inlet(_T_tank_K: float, dV_in: float) -> float:
-            if not dV_in > 0:
+            flow = makeup_flow("dV_in", dV_in)
+            if not flow > 0:
                 return T_mains
-            limit, boil, perf = self._in_line(ctx, plane, T_mains, dV_in)
+            limit, boil, perf = self._in_line(ctx, plane, T_mains, flow)
             return float(T_mains + min(limit, boil) * max(0.0, perf["T_stc_w_out_K"] - T_mains))
 
         return {**state, "T_tank_w_in_override_K": inlet}
@@ -3206,13 +3251,22 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
         ``stc_limit_hold [-]`` / ``stc_boil_protected [-]`` are also set when
         the storage limit / boiling protection bypassed the collector for part
-        or all of an in-line piece.  The context is read as in :meth:`step`.
+        or all of an in-line piece.  The context is read as in :meth:`step`;
+        the solved makeup flow and ``step_state["T_mains_K"]`` are read as
+        checked Python floats.
+
+        Raises
+        ------
+        ValueError
+            As :func:`collector_context`, if the solved flow is not a finite
+            non-negative real number, or if the mains temperature of an
+            in-line piece is not a finite real number above 0 K.
         """
         ctx = collector_context(ctx)
-        dV_in = float(step_state["solved"]["dV_tank_w_in"])
+        dV_in = makeup_flow("step_state['solved']['dV_tank_w_in']", step_state["solved"]["dV_tank_w_in"])
         if not (step_state.get("stc_active", False) and dV_in > 0):
             return self._columns(ctx, step_state, 0.0, None, 0.0, math.nan)
-        T_mains = float(step_state["T_mains_K"])
+        T_mains = absolute_temperature("step_state['T_mains_K']", step_state["T_mains_K"])
         limit, boil, perf = self._in_line(ctx, step_state["plane"], T_mains, dV_in)
         share = min(limit, boil)
         state = {**step_state, "limit_hold": limit < 1.0, "boiling": boil < 1.0}
