@@ -7,8 +7,11 @@ column stopped the run inside the aggregation with an unnamed ``TypeError``
 the run raises a ``ValueError`` naming the column, the step, the piece and the
 value. ``None``, ``pd.NA`` and NaN are missing values, as a nullable ``Float64`` or
 ``Int64`` column already holds them as NaN. Each value is read by ``float()`` on
-the value itself, and only in the pieces of split steps, so what another step
-holds changes neither the result nor the error.
+the value itself, once, and only in the pieces of split steps, so what another
+step holds changes neither the result nor the error. A power column [W] whose
+average of finite pieces overflows is rejected on the values read, an
+aggregate is float64 even in a narrower float column, and a flow that is zero,
+negative or missing carries no weight.
 """
 
 from __future__ import annotations
@@ -200,16 +203,74 @@ def test_an_error_of_float_is_chained_with_the_piece():
     assert isinstance(caught.value.__cause__, RuntimeError)
 
 
+@pytest.mark.parametrize("name", ["count [-]", "meter [W]"])
 @pytest.mark.parametrize(
     "rule, extra",
     [("mean", None), ("sum", None), (("flow", "q [m3/s]"), {"q [m3/s]": [1.0, 1.0, _FloatFails()]})],
     ids=["mean", "sum", "flow-weight"],
 )
-def test_the_pieces_of_an_unsplit_step_are_not_read(rule, extra):
-    """The unsplit step's value and flow weight are never converted: ``__float__`` would raise."""
-    device = _HalfSplit("count [-]", [1.0, 2.0, _FloatFails()], rule, extra)
+def test_the_pieces_of_an_unsplit_step_are_not_read(rule, extra, name):
+    """The unsplit step's value and flow weight are never converted: ``__float__`` would raise.  A power column
+    [W] was read again by the check of the finished rows, which raised the device's ``RuntimeError``."""
+    device = _HalfSplit(name, [1.0, 2.0, _FloatFails()], rule, extra)
     df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
-    assert isinstance(df["count [-]"].iloc[1], _FloatFails)
+    assert isinstance(df[name].iloc[1], _FloatFails)
+
+
+class _ReadOnce:
+    """A value that ``float()`` reads as 1e306 the first time and cannot read again."""
+
+    def __init__(self) -> None:
+        self.read = False
+
+    def __float__(self) -> float:
+        if self.read:
+            raise ValueError("read twice")
+        self.read = True
+        return 1e306
+
+
+@pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
+def test_an_overflow_is_judged_on_the_values_the_average_read():
+    """1e306 W and 5e305 W over 300 s each average to inf.  The check of the finished rows read the first value
+    again, took the error for a missing value and published the inf."""
+    model = _boiler(subsystems={"meter": _Column("meter [W]", [_ReadOnce(), 5e305, 3.0, 3.0], "mean")})
+    with pytest.raises(ValueError, match=re.escape("'meter [W]' is inf in step 0: the time average of its finite")):
+        model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+
+
+@pytest.mark.parametrize("name", ["count [-]", "meter [W]"])
+@pytest.mark.parametrize("dtype", ["float16", "float32"])
+def test_a_narrow_float_column_holds_its_aggregate_in_float64(dtype, name):
+    """Two float16 pieces of 49,984 sum to 99,968, beyond float16 (inf, and a power column [W] stopped the run),
+    and 2,048 and 2,050 average to 2,049, which float16 rounds to 2,048."""
+    values = [49984.0, 49984.0, 2048.0, 2050.0]
+    sums = _boiler(subsystems={"meter": _Column(name, values, "sum", dtype=dtype)})
+    means = _boiler(subsystems={"meter": _Column(name, values, "mean", dtype=dtype)})
+    summed = sums.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])[name]
+    averaged = means.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])[name]
+    assert summed.dtype == averaged.dtype == np.float64
+    assert summed.tolist() == [99968.0, 4098.0]
+    assert averaged.tolist() == [49984.0, 2049.0]
+
+
+@pytest.mark.parametrize("weight", [0.0, -1e-4, math.nan, None, pd.NA], ids=["zero", "negative", "nan", "none", "na"])
+def test_a_flow_that_is_zero_negative_or_missing_carries_no_weight(weight):
+    """Temperatures 10 °C and 20 °C with flows 2e-4 and -1e-4 m³/s gave 20 °C, and with a missing second flow
+    the last piece's 20 °C: the weights a piece carries in the sum and in its total differed."""
+    weights = {"q [m3/s]": [2e-4, weight, 1e-4, 1e-4]}
+    device = _Column("T_dev [°C]", [10.0, 20.0, 25.0, 25.0], ("flow", "q [m3/s]"), weights)
+    df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert df["T_dev [°C]"].astype(float).tolist() == [10.0, 25.0]
+
+
+def test_a_flow_weighted_column_reads_its_values_before_its_weights():
+    """A weight that cannot be read at 0 s is not reported before the column's own value at 300 s."""
+    weights = {"q [m3/s]": ["first", 1e-4, 1e-4, 1e-4]}
+    device = _Column("T_dev [°C]", [10.0, "bad", 25.0, 25.0], ("flow", "q [m3/s]"), weights)
+    model = _boiler(subsystems={"meter": device})
+    with pytest.raises(ValueError, match=r"column 'T_dev \[°C\]' cannot .* starting at 300\.0 s holds 'bad'"):
+        model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
 
 
 @pytest.mark.parametrize(

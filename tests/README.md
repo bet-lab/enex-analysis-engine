@@ -41,7 +41,9 @@ Storage tanks and the tri-diagonal solver:
   (`dV_mix_req`) must be finite and non-negative, in the standalone step solve
   and through the models.
 - `test_tank_aggregated_values.py`: a value a step aggregation cannot read as a
-  number names its column, rule and step; missing values stay missing.
+  number names its column, rule and step; missing values stay missing, an
+  overflow of a power column is judged on the values read, aggregates are
+  float64, and a zero, negative or missing flow carries no weight.
 - `test_dead_state_exergy.py`: the exergy of heat near the dead state (tank
   loss, collector loss, burner heat and exhaust) keeps its digits and its sign.
 - `test_tank_helpers.py`, `test_gas_boiler_direct.py`: the collector and

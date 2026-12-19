@@ -1577,19 +1577,25 @@ def flow_exergy(G: Any, T_K: Any, T0_K: Any) -> Any:
 def heat_exergy(Q: Any, T_C: Any, T0_C: Any) -> Any:
     """Exergy of the heat ``Q`` [W] at ``T_C`` for the dead state ``T0_C`` [°C]: ``Q (T - T0)/T_K`` [W].
 
-    The offset from the dead state is the difference of the two Celsius values
-    in floating point (one rounding), divided by the kelvin value of ``T_C``.
-    Both temperatures are read as floats first, as ``float()`` reads each
-    value: an unsigned integer array does not wrap, and an ``object`` Series
-    of numbers or a ``Fraction`` works as before.  The equal form ``Q (1 - T0_K/T_K)`` from the two rounded kelvin
-    values cancels the leading digits where ``T`` is near ``T0``: at
-    ``T0 = 20`` °C an offset of 1.4e-14 K gave 0 and 1e-9 K a coefficient
-    1.85e-5 too small (relative), at ``T0 = 1e20`` °C an offset of 16,384 K
-    was 32 % off, and in ordinary runs the coefficient was off by up to
-    9.4e-13 (water 0.05 K from the dead state).  Here the result is within
-    about four roundings of the exact value, and its sign is that of
-    ``Q (T - T0)``.  A pandas Series argument keeps its index; scalar
-    arguments give a Python float, as the other snapshot terms are.
+    Both temperatures are read as float64 first, as ``float()`` reads each
+    value: an unsigned integer array does not wrap, an ``object`` Series of
+    numbers or a ``Fraction`` works as before, a ``float16`` or ``float32``
+    temperature keeps its value (``np.float32(-273.15)`` lies 6.1e-6 K above
+    absolute zero, so its kelvin value is not 0), and an integer is the
+    float ``float()`` gives (two integers beyond ``2**53`` that round to the
+    same float have no offset).  The offset from the dead state is then the
+    difference of the two Celsius values (one rounding), divided by the
+    kelvin value of ``T_C``.  The equal form ``Q (1 - T0_K/T_K)`` from the
+    two rounded kelvin values cancels the leading digits where ``T`` is near
+    ``T0``: at ``T0 = 20`` °C an offset of 1.4e-14 K gave 0 and 1e-9 K a
+    coefficient 1.85e-5 too small (relative), at ``T0 = 1e20`` °C an offset
+    of 16,384 K was 32 % off, and in ordinary runs the coefficient was off
+    by up to 9.4e-13 (water 0.05 K from the dead state).  Here the result is
+    within about four roundings of the exact value for the temperatures as
+    read, and for ``T_C`` above absolute zero its sign is that of
+    ``Q (T - T0)``.  A pandas Series argument
+    keeps its index; scalar arguments give a Python float, as the other
+    snapshot terms are.
     """
     T, T0 = _to_float(T_C), _to_float(T0_C)
     exergy = Q * ((T - T0) / cu.C2K(T))
@@ -2914,7 +2920,9 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         logical or / and (flags);
     ``("flow", flow_col)``
         temperature weighted by ``flow_col · dt`` (energy-consistent stream
-        temperature), the last piece's value when nothing flows;
+        temperature); a piece whose flow is zero, negative or missing
+        carries no weight, and a step where nothing flows takes the last
+        piece's value;
     ``"mean"`` (default for numbers)
         time average ``Σ x_k dt_k / Σ dt_k``, exactly the common value when
         all pieces agree;
@@ -2929,14 +2937,29 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     Only the pieces of split steps are read and computed; a step of one
     piece keeps its row as it is, whatever it holds.  The ``"sum"``,
     ``("flow", flow_col)`` and ``"mean"`` rules read each of those pieces'
-    values, and the flow weights of ``("flow", flow_col)``, by ``float()``
-    on the value itself; ``None``, ``pd.NA`` and NaN are missing (NaN, as a
-    nullable ``Float64`` or ``Int64`` column already holds them).  The
-    first value ``float()`` cannot read (a string that is no number, an
-    integer beyond the float range such as ``10**400``, a list, another
-    object, or an object whose ``__float__`` raises) raises ``ValueError``
-    naming the column, the rule, the step, the piece's start time and the
-    value, chained to the error ``float()`` raised.
+    values, and the flow weights of ``("flow", flow_col)``, once, by
+    ``float()`` on the value itself; ``None``, ``pd.NA`` and NaN are missing
+    (NaN, as a nullable ``Float64`` or ``Int64`` column already holds them).
+    Columns are read in their order, a flow-weighted column's values before
+    its weights, and in each the first piece in time order whose value
+    ``float()`` cannot read (a string that is no number, an integer beyond
+    the float range such as ``10**400``, a list, another object, or an
+    object whose ``__float__`` raises) raises ``ValueError`` naming the
+    column, the rule, the step, the piece's start time and the value,
+    chained to the error ``float()`` raised.  Those rules give float64: an
+    integer or Boolean column they compute becomes float64 in every row
+    (an unsplit integer beyond ``2**53`` is then that float), and a float
+    column narrower than float64 (``float16``, ``float32``) becomes float64,
+    so an aggregate is never rounded back to the narrower type.
+
+    The arithmetic is plain float64, so an average or sum of finite pieces
+    can exceed the float range (``x · dt`` of 1e306 W over 300 s); opposite
+    overflows give NaN, not infinity (1e306 W and -1e306 W over 300 s sum
+    ``inf + -inf``).  For a column whose name ends in ``[W]``
+    (:func:`_is_power_column`), a split step whose pieces it read are all
+    finite must give a finite value; otherwise ``ValueError`` names the
+    column, its value and the step, judged on the values read, not read
+    again.
     """
     step = pieces["step [-]"].to_numpy()
     n = len(step)
@@ -2996,24 +3019,36 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         else:
             xf = floats(col, f"by its rule {rule!r}")
             if rule == "sum":
-                vals = np.bincount(group, xf)
+                vals, how = np.bincount(group, xf), "sum"
             elif isinstance(rule, tuple) and rule[0] == "flow":
                 w = floats(rule[1], f"as the flow weight of {col!r}") * dt
                 flows = w > 0
+                w = np.where(flows, w, 0.0)  # a zero, negative or missing flow carries no weight
                 num = np.bincount(group, np.multiply(xf, w, out=np.zeros(len(read)), where=flows))
                 den = np.bincount(group, w)
-                vals = np.divide(num, den, out=xf[last], where=den > 0)
+                vals, how = np.divide(num, den, out=xf[last], where=den > 0), "flow-weighted average"
             elif rule == "mean":
-                vals = xf[first]
+                vals, how = xf[first], "time average"
                 differ = np.maximum.reduceat(xf, first) != np.minimum.reduceat(xf, first)
                 if differ.any():
                     weighted = np.multiply(xf, dt, out=np.zeros(len(read)), where=differ[group])
                     vals = np.divide(np.bincount(group, weighted), dt_sum, out=vals, where=differ)
             else:
                 raise ValueError(f"unknown aggregation rule {rule!r} for column {col!r}")
+            if _is_power_column(col):
+                overflow = np.flatnonzero(np.logical_and.reduceat(np.isfinite(xf), first) & ~np.isfinite(vals))
+                if len(overflow):
+                    i = overflow[0]
+                    raise ValueError(
+                        f"result column {col!r} is {vals[i]} in step {step[starts[rows[i]]]}: the {how} of its "
+                        "finite pieces exceeds the float range"
+                    )
+        vals = np.asarray(vals)
         column = out[col].to_numpy().copy()
-        if column.dtype.kind != np.asarray(vals).dtype.kind and column.dtype.kind in "iub":
-            column = column.astype(np.asarray(vals).dtype)
+        if column.dtype.kind in "iub" and column.dtype.kind != vals.dtype.kind:
+            column = column.astype(vals.dtype)
+        elif column.dtype.kind == "f" == vals.dtype.kind and column.dtype.itemsize < vals.dtype.itemsize:
+            column = column.astype(vals.dtype)  # float16 or float32 holds the float64 aggregate unrounded
         column[rows] = vals
         out[col] = column
     return out
@@ -3029,8 +3064,9 @@ def _value_text(value: Any) -> str:
 
 
 POWER_UNIT = "[W]"
-"""Unit at the end of the names of the power, heat, exergy and destruction columns that :func:`_check_finite_ledger`
-checks (``E_tot [W]``, also ``meter[W]``)."""
+"""Unit at the end of the names of the power, heat, exergy and destruction columns that must stay finite
+(``E_tot [W]``, also ``meter[W]``): :func:`_aggregate_pieces` checks their averages and sums,
+:func:`_check_finite_ledger` the host's rows."""
 
 
 def _is_power_column(name: Any) -> bool:
@@ -3038,94 +3074,47 @@ def _is_power_column(name: Any) -> bool:
     return isinstance(name, str) and name.rstrip().endswith(POWER_UNIT)
 
 
-def _as_floats(frame: pd.DataFrame, names: list) -> np.ndarray:
-    """The columns ``names`` of ``frame`` as a float array, read the way :func:`_aggregate_pieces` reads them.
-
-    The time average converts a column with ``astype(float)``, which calls ``float()`` on each value, so this
-    reads with the same conversion: an ``object`` column of Python floats, ``Fraction`` or ``Decimal`` values (a
-    device that asks for ``"mean"``) and a nullable ``Float64`` column are read as the numbers they hold, and a
-    piece is finite here exactly when the average summed a finite number.  A missing value (``None``, NaN,
-    ``pd.NA``) and a value ``float()`` cannot read are NaN.
-    """
-    return np.column_stack([_floats(frame[name].to_numpy()) for name in names])
-
-
-def _floats(values: np.ndarray) -> np.ndarray:
-    """``values.astype(float)``, with NaN for each value ``float()`` cannot read when that conversion fails."""
-    try:
-        return values.astype(float)
-    except (TypeError, ValueError, OverflowError):
-        return np.array([_float_or_nan(v) for v in values], dtype=float)
-
-
-def _float_or_nan(value: Any) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError, OverflowError):
-        return math.nan
-
-
-def _check_finite_ledger(pieces: pd.DataFrame, steps: pd.DataFrame, columns: _RunColumns, rules: dict) -> None:
-    """Reject a run whose power, heat, exergy or destruction columns [W] are not finite.
+def _check_finite_ledger(frame: pd.DataFrame, columns: _RunColumns, where: Callable[[int], str]) -> None:
+    """Reject a run whose host power, heat, exergy or destruction columns [W] in ``frame`` are not finite.
 
     Why: every term a device reports is checked as finite where it is read,
-    but a sum of finite terms (two devices of 1e308 W each in ``E_tot``) or a
-    time average of finite piece values (``x · dt`` of 1e306 W over 300 s)
-    can still exceed the float range; the arithmetic is unchanged, so such a
-    run is rejected instead of published with a converged solver.
+    but a sum of finite terms (two devices of 1e308 W each in ``E_tot``) can
+    still exceed the float range; the arithmetic is unchanged, so such a run
+    is rejected instead of published with a converged solver.
 
-    Checked: every column whose name ends in ``[W]`` (with or without a
-    space before it), read as numbers (:func:`_as_floats`).  In the piece
-    rows the host's columns (those no subsystem reports, :class:`_RunColumns`
-    ``result`` and ``exergy``) must be finite; in the step rows a ``[W]``
-    column must be finite wherever all pieces of that step were finite.
-    Opposite overflows give NaN, not infinity: 1e306 W and -1e306 W over
-    300 s each sum ``x·dt`` as ``inf + -inf``.  Only a column whose
-    aggregation rule in ``rules`` is ``"ratio"`` may be NaN (a ratio of a
-    split row is NaN by that rule); there only infinity is an overflow.  A column whose name is not a string is
-    not checked.  Columns
-    in other units are not checked here: they are NaN where they are
-    undefined, namely the service temperature ``T_mix_w_out [°C]`` without
-    draw, the collector temperatures (``T_stc [°C]``, ``T_stc_w_in [°C]``,
-    ``T_stc_w_out [°C]``, ``T_stc_pump_w_out [°C]``) while the collector
-    idles, and the efficiencies (``X_eff_sys [-]``, ``cop_grid [-]``,
-    ``ex_eff_sys [-]``) where their denominator vanishes.  A subsystem's
-    own result and exergy columns are its report, not the host's ledger;
-    only their aggregation into step rows is checked.
+    Checked: the host's columns whose name ends in ``[W]`` (with or without
+    a space before it), those no subsystem reports (:class:`_RunColumns`
+    ``result`` and ``exergy``), in every row of ``frame``: the run's piece
+    rows, and its step rows, whose split rows hold totals recomputed from
+    the aggregates (:meth:`StorageTankModel._finalize_steps`).  The host
+    computes these columns as floats.  A subsystem's own result and exergy
+    columns are its report, not the host's ledger, and are not read here;
+    their averages and sums into split rows are checked where they are
+    computed (:func:`_aggregate_pieces`).  A column whose name is not a
+    string is not checked.  Columns in other units are not checked: they
+    are NaN where they are undefined, namely the service temperature
+    ``T_mix_w_out [°C]`` without draw, the collector temperatures
+    (``T_stc [°C]``, ``T_stc_w_in [°C]``, ``T_stc_w_out [°C]``,
+    ``T_stc_pump_w_out [°C]``) while the collector idles, and the
+    efficiencies (``X_eff_sys [-]``, ``cop_grid [-]``, ``ex_eff_sys [-]``)
+    where their denominator vanishes.
 
     Raises
     ------
     ValueError
-        Naming the first offending column, its value and the step (and for
-        a piece row the piece's start time).
+        Naming the first offending column, its value and ``where(row)``
+        (the step, and for a piece row the piece's start time).
     """
-    watts = [c for c in pieces.columns if _is_power_column(c)]
-    if not watts or pieces.empty:
-        return
-    step = pieces["step [-]"].to_numpy()
-    time = pieces["time [s]"].to_numpy()
-    values = _as_floats(pieces, watts)
-    finite = np.isfinite(values)
     device = {*columns.result, *columns.exergy}
-    for j, col in enumerate(watts):
-        if col not in device and not finite[:, j].all():
-            i = int(np.flatnonzero(~finite[:, j])[0])
+    host = [c for c in frame.columns if _is_power_column(c) and c not in device]
+    values = frame[host].to_numpy(dtype=float)
+    for j, col in enumerate(host):
+        bad = np.flatnonzero(~np.isfinite(values[:, j]))
+        if len(bad):
             raise ValueError(
-                f"result column {col!r} is {values[i, j]} in the piece starting at {time[i]} s of step {step[i]}: "
+                f"result column {col!r} is {values[bad[0], j]} in {where(int(bad[0]))}: "
                 "a sum of finite terms exceeds the float range"
             )
-    starts = np.flatnonzero(np.r_[True, step[1:] != step[:-1]])
-    pieces_finite = np.logical_and.reduceat(finite, starts, axis=0)
-    aggregated = _as_floats(steps, watts)
-    ratio = np.array([rules.get(c) == "ratio" for c in watts])
-    overflow = np.where(ratio, np.isinf(aggregated), ~np.isfinite(aggregated))
-    bad = pieces_finite & overflow
-    if bad.any():
-        i, j = (int(k[0]) for k in np.nonzero(bad))
-        raise ValueError(
-            f"result column {watts[j]!r} is {aggregated[i, j]} in step {step[starts[i]]}: "
-            "the time average of its finite pieces exceeds the float range"
-        )
 
 
 class StorageTankModel:
@@ -3615,9 +3604,11 @@ class StorageTankModel:
         Raises as :meth:`validate_configuration` and :meth:`_simulate`,
         ``ValueError`` for a device that fails to supply a column it needs
         or for a power, heat, exergy or destruction column that a sum or
-        time average carried beyond the float range
-        (:func:`_check_finite_ledger`, before the rows are published or the
-        CSV is written), and as :meth:`pandas.DataFrame.to_csv` for the CSV.
+        time average carried beyond the float range (the host's piece rows
+        by :func:`_check_finite_ledger` before the aggregation, averages and
+        sums by :func:`_aggregate_pieces`, the host's step rows after it;
+        all before the rows are published or the CSV is written), and as
+        :meth:`pandas.DataFrame.to_csv` for the CSV.
         """
         saved = self._save_run_state()
         try:
@@ -3626,8 +3617,11 @@ class StorageTankModel:
             self._aggregation_rules(columns)  # host-column and duplicate rules fail before the run
             raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
             pieces = self._ratio_columns(self._postprocess(raw, columns))
+            step, time = pieces["step [-]"].to_numpy(), pieces["time [s]"].to_numpy()
+            _check_finite_ledger(pieces, columns, lambda i: f"the piece starting at {time[i]} s of step {step[i]}")
             steps = self._steps(pieces, float(dt_s), columns)
-            _check_finite_ledger(pieces, steps, columns, self._aggregation_rules(columns, set(pieces.columns)))
+            numbers = step[np.flatnonzero(np.r_[True, step[1:] != step[:-1]])]
+            _check_finite_ledger(steps, columns, lambda i: f"step {numbers[i]}")
             if result_save_csv_path:
                 steps.to_csv(result_save_csv_path, index=False)
         except BaseException:

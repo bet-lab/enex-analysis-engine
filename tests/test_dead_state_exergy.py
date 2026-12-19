@@ -91,6 +91,23 @@ def test_a_scalar_temperature_of_any_real_type_gives_a_python_float(T):
     assert exergy == expected
 
 
+@pytest.mark.parametrize("dtype", ["float16", "float32"])
+def test_a_narrow_float_temperature_keeps_its_value_in_the_kelvin_value(dtype):
+    """10 °C in float16, 100 W, dead state 20 °C: the kelvin value was rounded to float16 (283.25 K) and the
+    exergy was -3.53045 W instead of -3.53170 W."""
+    X = dc.heat_exergy(100.0, pd.Series([10.0], dtype=dtype), 20.0)
+    assert X.tolist() == [dc.heat_exergy(100.0, 10.0, 20.0)]
+
+
+def test_a_float32_temperature_just_above_absolute_zero_has_a_positive_kelvin_value():
+    """``np.float32(-273.15)`` is 6.1e-6 K above absolute zero; in float32 its kelvin value was 0 and the
+    exergy -inf."""
+    T = float(np.float32(-273.15))
+    X = dc.heat_exergy(100.0, np.float32(-273.15), 20.0)
+    assert X == 100.0 * ((T - 20.0) / (T + 273.15))
+    assert math.isfinite(X) and X < 0
+
+
 @pytest.mark.parametrize("Q, T", [(-45.6, 10.0), (45.6, 10.0), (-45.6, 30.0), (45.6, 30.0)], ids=repr)
 def test_the_sign_is_that_of_the_heat_times_the_offset(Q, T):
     """A tank colder than its surroundings at 20 °C gains heat (a negative loss) and its loss exergy is positive."""
