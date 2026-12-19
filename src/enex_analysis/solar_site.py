@@ -159,14 +159,26 @@ _PANDAS_UNIT: dict[str, str] = {
     "as": "ns",
 }
 
-#: The seconds fraction of a date-time string (pandas keeps nine digits and drops the rest).
-_SECONDS_FRACTION = re.compile(r"\d:\d{2}[.,](\d+)")
+#: The seconds fraction of a date-time string, after ``hh:mm[:ss]`` or a basic-format ``Thhmm[ss]`` (or `` hhmmss``).
+_SECONDS_FRACTION = re.compile(r"(?:\d:\d{2}|[Tt ]\d{4}(?:\d{2})?)[.,](\d+)")
 
 #: A string ending in a UTC designator: ``Z`` after a digit, or the word ``UTC`` or ``GMT``.
 _UTC_DESIGNATOR = re.compile(r"(?:(?<=\d)[Zz]|(?<![A-Za-z])(?:UTC|GMT))\s*$")
 
-#: A zone name followed by an offset after the time of day (``03:00 UTC+03:00``), read with the POSIX sign.
-_NAME_WITH_OFFSET = re.compile(r"\d:\d{2}.*?(?<![A-Za-z])[A-Za-z]{2,}\s*[+-]\d")
+#: A zone name followed by an offset that ends the string after the time of day (``03:00 UTC+03:00``), read with
+#: the POSIX sign; ``AM`` and ``PM`` are not zone names (``12:00 AM +00:00`` is an offset after the meridiem).
+_NAME_WITH_OFFSET = re.compile(
+    r"\d:\d{2}.*?(?<![A-Za-z])(?![AaPp][Mm](?![A-Za-z]))[A-Za-z]{2,}\s*[+-]\d{1,2}(?::?\d{2})?\s*$"
+)
+
+#: Units per second of each resolution a pandas.Timestamp can hold.
+_PER_SECOND: dict[str, int] = {"s": 1, "ms": 10**3, "us": 10**6, "ns": 10**9}
+
+
+def _held_fraction_ns(ts: pd.Timestamp) -> int:
+    """The seconds fraction [ns] the Timestamp ``ts`` holds in its own resolution (not the one it displays)."""
+    per = _PER_SECOND[ts.unit]
+    return int(ts.asm8.astype(np.int64)) % per * (10**9 // per)
 
 
 def _exact_datetime64(value: np.datetime64, name: str) -> np.datetime64:
@@ -220,7 +232,11 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
     by an offset (``UTC+03:00``) is rejected: dateutil reads the offset with
     the POSIX sign, as UTC−3.  pandas keeps nine digits of the seconds
     fraction and drops the rest: a nonzero digit beyond the ninth is
-    rejected as finer than the clock's resolution.
+    rejected as finer than the clock's resolution.  A string pandas reads
+    with dateutil (a ``,`` before the fraction, a zone word) keeps at most
+    microseconds, and some of them only whole seconds while displaying the
+    fraction; a fraction that the parsed Timestamp does not hold exactly is
+    rejected.
 
     Raises
     ------
@@ -246,13 +262,19 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
     host_zone = zone.__name__ == "tzlocal" and zone.__module__.startswith("dateutil")  # pandas' host-local zone
     if host_zone and _UTC_DESIGNATOR.search(text):
         # The text names UTC; only a host whose zone shares the name read it (and warned) as the host's zone.
-        return ts.tz_localize(None).tz_localize("UTC")
-    if caught or host_zone:
+        ts = ts.tz_localize(None).tz_localize("UTC")
+    elif caught or host_zone:
         reason = str(caught[0].message).split(". ")[0] if caught else "read in this computer's local time zone"
         raise ValueError(
             f"{name} = {text!r} does not give its time zone as a fixed offset (pandas: {reason}); write the "
             "time zone as an ISO 8601 offset such as '+09:00', or as 'Z' or 'UTC', or give a naive local "
             "standard time"
+        )
+    if fraction is not None and _held_fraction_ns(ts) != int(fraction.group(1)[:9].ljust(9, "0")):
+        raise ValueError(
+            f"{name} = {text!r} gives the seconds fraction {fraction.group(1)!r}, which pandas does not hold "
+            f"exactly (it keeps {_held_fraction_ns(ts):09d} ns); write it as an ISO 8601 date-time with a '.' "
+            "before the fraction"
         )
     return ts
 
@@ -293,6 +315,12 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
             raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {start_time!r}") from err
     if ts is pd.NaT:
         raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {start_time!r}")
+    if ts.microsecond * 1000 + ts.nanosecond != _held_fraction_ns(ts):
+        # pandas 2.2 can build a Timestamp in whole seconds that still displays the parsed microseconds.
+        raise ValueError(
+            f"{name} = {start_time!r} displays a seconds fraction its {ts.unit!r} resolution does not hold; "
+            "give the time as an ISO 8601 string or a datetime"
+        )
     return ts
 
 
