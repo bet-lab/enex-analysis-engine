@@ -3010,29 +3010,34 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     ``np.errstate(all="raise")`` or warnings turned into errors the
     arithmetic still runs, an infinite flow still gives NaN and an overflow
     still raises the ``ValueError`` above.  The time average and the
-    flow-weighted average are plain float64, except in a step where a
-    product of nonzero factors would fall below the normal range (about
-    2.2e-308) or only the quotient would leave the float range: there the
-    average is computed exactly from the floats read and rounded once
-    (:func:`_exact_average`).  That is a step whose entering values are not
-    NaN, whose weights (``dt``, or ``flow_col · dt``) sum to a finite float
-    and whose products ``x · weight`` of finite values and their sum are
-    finite, and where either a product ``flow_col · dt`` or ``x · weight``
-    of nonzero factors rounds below the normal range, to a subnormal or to
-    0, or ``Σ x · weight`` is finite and only the quotient leaves the float
-    range.  So a positive flow times a short ``dt`` keeps its weight however
-    small (5e-324 m³/s over 0.25 s beside a piece without flow gives that
-    piece's value, not the last; an infinite value there gives infinity,
-    not 0), values whose products with their weights fall below the normal
-    range are kept (two values of 5e-324 weighted by 1e-200 m³/s average to
-    5e-324, not 0) and an average whose quotient alone exceeds the float
-    range is finite (the largest float weighted by 0.001 m³/s over 100 s
-    and 500 s averages to the largest float, not infinity).  Other steps
-    keep their plain float64 bits and its rounding: a subnormal
-    ``Σ x · weight`` left by normal products that cancel, or a quotient that
-    alone falls below the normal range, is not recomputed, and neither is a
-    step whose products of finite values or their sum leave the float
-    range, also beside an infinite value, so the judgements above stand.
+    flow-weighted average are plain float64, in which a value counts with
+    its weight however small: an infinite value adds its infinity also
+    where its weight rounds to 0.  The exception is a step where a product
+    of nonzero factors would fall below the normal range (about 2.2e-308)
+    or only the quotient would leave the float range: there the average is
+    computed exactly from the floats read and rounded once
+    (:func:`_exact_average`).  That is a step whose float64 numerator
+    ``Σ x · weight`` and weights (``dt``, or ``flow_col · dt``) sum to
+    finite floats, so its entering values are finite, and where either a
+    product ``flow_col · dt`` or ``x · weight`` of nonzero factors rounds
+    below the normal range, to a subnormal or to 0, or only the quotient
+    leaves the float range.  So a positive flow times a short ``dt`` keeps
+    its weight however small (5e-324 m³/s over 0.25 s beside a piece
+    without flow gives that piece's value, not the last; an infinite value
+    there gives infinity, not 0), values whose products with their weights
+    fall below the normal range are kept (two values of 5e-324 weighted by
+    1e-200 m³/s average to 5e-324, not 0) and an average whose quotient
+    alone exceeds the float range is finite (the largest float weighted by
+    0.001 m³/s over 100 s and 500 s averages to the largest float, not
+    infinity).  Other steps keep plain float64 and its rounding: a
+    subnormal ``Σ x · weight`` left by normal products that cancel, or a
+    quotient that alone falls below the normal range, is not recomputed,
+    and neither is a step with a NaN or infinite value or with products or
+    their sum beyond the float range, so the judgements above stand.  An
+    infinite value gives its infinity, or NaN beside the other infinity or
+    an overflow of the other sign (∞ W at 5e-324 m³/s over 0.25 s beside
+    1e306 W at 1 m³/s over 599.75 s gives ∞; beside -1e306 W,
+    ``inf + -inf`` = NaN).
     Reading the values and weights is the exception: it runs under the
     caller's settings, so a NumPy error a value's ``__float__`` raises
     under them is that column's ``ValueError``, whether the column is read
@@ -3086,29 +3091,31 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         """``Σ x·w / Σ w`` with weights ``w = a·b`` over the read pieces that ``enters`` marks, per split step,
         and the float64 ``Σ w``.  The entering factors are positive: piece widths, and flows that flow.
 
-        Plain float64 arithmetic, except in a step whose entering values are not NaN, whose float64 ``Σ w`` is
-        finite (so are its factors), whose products ``x·w`` of finite values and their float64 sum are finite,
-        and where either some product ``a·b``, or ``x·w`` of a nonzero ``x``, falls below the normal range
-        (rounded to a subnormal or to 0), or ``Σ x·w`` is finite and only the quotient leaves the float range.
-        That step's average is computed exactly from the floats and rounded once (:func:`_exact_average`).
-        Every other step keeps plain float64 and its rounding: a product or sum of finite values that leaves
-        the float range, also beside an infinite value, a subnormal ``Σ x·w`` left by normal products that
-        cancel, or a quotient that alone falls below the normal range.
+        Plain float64 arithmetic, in which an entering infinite value adds its infinity to ``Σ x·w`` also
+        where its weight ``a·b`` rounds to 0, for the weight is positive.  The exception is a step whose float64
+        ``Σ x·w`` and ``Σ w`` are finite (so are its entering values, their products and the factors) and where
+        either some product ``a·b``, or ``x·w`` of a nonzero ``x``, falls below the normal range (rounded to a
+        subnormal or to 0), or only the quotient leaves the float range.  That step's average is computed
+        exactly from the floats and rounded once (:func:`_exact_average`).  Every other step keeps plain
+        float64 and its rounding: one with a NaN or infinite value or with a product or sum that leaves the
+        float range, a subnormal ``Σ x·w`` left by normal products that cancel, or a quotient that alone falls
+        below the normal range.
         """
         a = np.broadcast_to(a, x.shape)
         w = np.where(enters, a * b, 0.0)
         xw = np.multiply(x, w, out=np.zeros(len(x)), where=enters)
+        infinite = enters & np.isinf(x)
+        xw[infinite] = x[infinite]  # its weight is positive, also where a·b rounds to 0: ±∞, not ∞·0 = NaN
         num = np.bincount(group, xw)
         den = np.bincount(group, w)
         mean = num / den
         tiny = np.finfo(float).tiny
         lost = enters & ((w < tiny) | ((x != 0) & (np.abs(xw) < tiny)))
-        finite = np.bincount(group, np.where(np.isinf(x), 0.0, xw))  # Σ x·w but infinite values: NaN beside a NaN
         redo = (
             np.logical_or.reduceat(enters, first)  # a step no piece enters divides 0 by 0, as its caller expects
+            & np.isfinite(num)
             & np.isfinite(den)
-            & np.isfinite(finite)
-            & (np.logical_or.reduceat(lost, first) | (np.isfinite(num) & ~np.isfinite(mean)))
+            & (np.logical_or.reduceat(lost, first) | ~np.isfinite(mean))
         )
         for i in np.flatnonzero(redo):
             j = first[i] + np.flatnonzero(enters[first[i] : last[i] + 1])
@@ -3186,15 +3193,11 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
 
 
 def _exact_average(x: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
-    """``Σ x·a·b / Σ a·b`` of positive finite weight factors ``a``, ``b`` and values ``x`` that are not NaN,
-    computed exactly from the floats and rounded once to float64.
+    """``Σ x·a·b / Σ a·b`` of positive finite weight factors ``a``, ``b`` and finite values ``x``, computed
+    exactly from the floats and rounded once to float64.
 
-    An infinite value makes the average infinite, of its sign; infinite values of both signs make it NaN.  The
-    exact average lies between the values, so its rounding is finite.
+    The exact average lies between the values, so its rounding is finite.
     """
-    infinite = {v > 0 for v in x if math.isinf(v)}
-    if infinite:
-        return math.nan if len(infinite) > 1 else (math.inf if infinite.pop() else -math.inf)
     weights = [Fraction(float(p)) * Fraction(float(q)) for p, q in zip(a, b, strict=True)]
     return float(sum(Fraction(float(v)) * w for v, w in zip(x, weights, strict=True)) / sum(weights))
 

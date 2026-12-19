@@ -309,6 +309,9 @@ def test_flow_weights_that_sum_beyond_the_float_range_are_refused(name):
         ([math.inf, 1.0], [1e306, 1e-320], math.nan),
         ([math.inf, -1e306], [1e-320, 1.0], math.nan),
         ([-math.inf, 1e306], [1e-320, 1.0], math.nan),
+        ([math.inf, 2.0], [0.0, 1.0], 2.0),
+        ([-math.inf, 2.0], [-1.0, 1.0], 2.0),
+        ([math.inf, 2.0], [math.nan, 1.0], 2.0),
     ],
     ids=[
         "no-flow-keeps-the-last-piece",
@@ -317,6 +320,9 @@ def test_flow_weights_that_sum_beyond_the_float_range_are_refused(name):
         "an-infinite-value-of-weights-summing-beyond-the-float-range",
         "an-infinite-value-beside-a-finite-product-that-overflows",
         "a-negative-infinite-value-beside-a-finite-product-that-overflows",
+        "an-infinite-value-without-flow",
+        "a-negative-infinite-value-of-a-negative-flow",
+        "an-infinite-value-of-a-missing-flow",
     ],
 )
 @pytest.mark.filterwarnings("error::RuntimeWarning")
@@ -325,7 +331,8 @@ def test_a_flow_weighted_power_from_pieces_that_are_not_finite_is_kept(values, f
     finite, not an overflow.  Weights summing beyond the float range are plain float64 arithmetic, ∞/∞, also
     beside a weight below the normal range.  So is a finite value whose product with its weight overflows
     beside an infinite value of the other sign, ∞ − ∞ = NaN as before, also when the infinite value's weight is
-    below the normal range: it was the infinity of that value."""
+    below the normal range: it was the infinity of that value.  An infinite value of a piece that does not flow
+    (its flow 0, negative or missing) does not enter the average: the step averages the piece that flows."""
     weights = {"q [m3/s]": [*flows, 1.0, 1.0]}
     device = _Column("meter [W]", [*values, 3.0, 3.0], ("flow", "q [m3/s]"), weights)
     df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
@@ -418,6 +425,10 @@ class _SplitAt(_Column):
         (0.25, [-math.inf, 0.0], [5e-324, 0.001], -math.inf),
         (0.25, [math.inf, -math.inf], [5e-324, 0.001], math.nan),
         (0.25, [math.nan, math.inf], [5e-324, 0.001], math.nan),
+        (0.25, [math.inf, 1e306], [5e-324, 1.0], math.inf),
+        (0.25, [-math.inf, -1e306], [5e-324, 1.0], -math.inf),
+        (0.25, [math.inf, -1e306], [5e-324, 1.0], math.nan),
+        (0.25, [-math.inf, 1e306], [5e-324, 1.0], math.nan),
     ],
     ids=[
         "the-only-flow-in-a-short-piece",
@@ -434,6 +445,10 @@ class _SplitAt(_Column):
         "a-negative-infinite-value-of-a-weight-that-rounds-to-0",
         "infinite-values-of-both-signs",
         "a-missing-value-beside-an-infinite-one",
+        "an-infinite-value-of-a-weight-that-rounds-to-0-beside-a-product-that-overflows",
+        "a-negative-infinite-value-of-a-weight-that-rounds-to-0-beside-a-product-that-overflows",
+        "an-infinite-value-of-a-weight-that-rounds-to-0-beside-an-overflow-of-the-other-sign",
+        "a-negative-infinite-value-of-a-weight-that-rounds-to-0-beside-an-overflow-of-the-other-sign",
     ],
 )
 @pytest.mark.parametrize("strict", ["raise", "warn"])
@@ -446,8 +461,10 @@ def test_a_positive_flow_whose_weight_underflows_still_weighs(cut, values, flows
     one that does not flow.  1e308 W weighted by a quarter of the smallest float beside 0 W gave 0 W, not
     2.06e-16 W, an infinite value in its place 0 W, not infinity of its sign, and a missing one 0 W, not NaN
     (also beside an infinite value; infinite values of both signs give NaN too).  A weight of half the smallest float keeps
-    its value too: 1 W of it beside 0 W averages to 5e-324 W, and an infinite value to infinity.  The NumPy
-    error settings change nothing."""
+    its value too: 1 W of it beside 0 W averages to 5e-324 W, and an infinite value to infinity.  An infinite
+    value of a weight that rounds to 0 stays that infinity beside 1e306 W at 1 m³/s, whose product overflows:
+    ∞ W, or −∞ W beside −1e306 W, and NaN, ∞ − ∞, beside the other sign, as with a weight of 1e-320 m³/s.
+    The float64 product ∞ · 0 made the first two NaN.  The NumPy error settings change nothing."""
 
     def run(csv=None):
         device = _SplitAt(cut, "meter [W]", [*values, 30.0], ("flow", "q [m3/s]"), {"q [m3/s]": [*flows, 1.0]})
@@ -513,7 +530,9 @@ def test_an_average_whose_quotient_alone_leaves_the_float_range_is_finite(
 ):
     """Two values of the largest float weighted by 0.1 and 0.5 m³ (0.001 m³/s over 100 s and 500 s) sum to a
     finite numerator and weight, yet their float64 quotient exceeded the float range: the temperature was saved as inf and the power refused.
-    The average of the largest float is the largest float, also when the weights are below the normal range.
+    Where only the quotient leaves the float range the average is exact, so these steps of the largest float
+    average to the largest float, also when the weights are below the normal range (over 1 s and 599 s the
+    quotient is finite, and float64 rounds it one float below).
     Products of the values and their weights that exceed the float range are still an overflow."""
     for name, expected in (("meter [W]", power), ("supply [°C]", temperature)):
         device = _SplitAt(cut, name, [*values, 30.0], ("flow", "q [m3/s]"), {"q [m3/s]": [*flows, 1.0]})
@@ -530,23 +549,40 @@ def test_an_average_whose_quotient_alone_leaves_the_float_range_is_finite(
 
 
 class _SplitInThree(_Column):
-    """Like ``_Column``, but only the first step is split, at 200 s and 400 s: three pieces, then one."""
+    """Like ``_Column``, but only the first step is split, at the two times ``cuts``: three pieces, then one."""
+
+    def __init__(self, cuts: tuple[float, float], *args: Any) -> None:
+        super().__init__(*args)
+        self.cuts = cuts
 
     def breakpoints(self, t0, t1):
-        return [t for t in (200.0, 400.0) if t0 < t < t1]
+        return [t for t in self.cuts if t0 < t < t1]
 
 
+@pytest.mark.parametrize(
+    "cuts, values, flows, expected",
+    [
+        ((200.0, 400.0), [-7.5e305, -7.5e305, math.inf], [1.0, 1.0, 1e-320], math.nan),
+        ((0.25, 300.0), [math.inf, 4e305, 4e305], [5e-324, 1.0, 1.0], math.inf),
+        ((0.25, 300.0), [math.inf, 4e305, 4e305], [1e-320, 1.0, 1.0], math.inf),
+    ],
+    ids=["of-the-other-sign", "of-the-same-sign-and-a-weight-that-rounds-to-0", "of-the-same-sign"],
+)
 @pytest.mark.parametrize("sign", [1.0, -1.0], ids=["positive-infinity", "negative-infinity"])
 @pytest.mark.filterwarnings("error::RuntimeWarning")
-def test_an_infinite_value_beside_finite_products_summing_beyond_the_float_range_is_float64(sign):
+def test_an_infinite_value_beside_finite_products_summing_beyond_the_float_range_is_float64(
+    cuts, values, flows, expected, sign
+):
     """Two values of ∓7.5e305 W at 1 m³/s over 200 s give finite products of ∓1.5e308 whose sum is not finite,
     beside ±∞ W at 1e-320 m³/s, a weight below the normal range.  A sum of finite values beyond the float range
     is plain float64 also beside an infinite value: ∓∞ ± ∞ is NaN, as before.  It was the infinity of that
-    value."""
-    values = [-sign * 7.5e305, -sign * 7.5e305, sign * math.inf, 3.0]
-    device = _SplitInThree("meter [W]", values, FLOW, {"q [m3/s]": [1.0, 1.0, 1e-320, 1.0]})
+    value.  Beside ±4e305 W at 1 m³/s over 299.75 s and 300 s, finite products whose sum overflows to ±∞, the
+    infinite value gives that infinity, also where its weight (5e-324 m³/s over 0.25 s) rounds to 0: it was
+    NaN, ∞ · 0."""
+    q = {"q [m3/s]": [*flows, 1.0]}
+    device = _SplitInThree(cuts, "meter [W]", [sign * v for v in values] + [3.0], FLOW, q)
     df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
-    assert math.isnan(float(df["meter [W]"].iloc[0]))
+    np.testing.assert_equal(float(df["meter [W]"].iloc[0]), sign * expected)  # NaN equals NaN
 
 
 @pytest.mark.parametrize("strict", ["raise", "warn"])
