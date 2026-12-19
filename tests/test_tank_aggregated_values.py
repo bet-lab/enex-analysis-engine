@@ -5,7 +5,10 @@ on an ``object`` column. Before, a value that ``float()`` cannot read in such a
 column stopped the run inside the aggregation with an unnamed ``TypeError``
 (``pd.NA``), ``ValueError`` (a string) or ``OverflowError`` (``10**400``). Now
 the run raises a ``ValueError`` naming the column, the step, the piece and the
-value. ``None`` and NaN stay missing values, as NumPy reads ``None`` as NaN.
+value. ``None``, ``pd.NA`` and NaN are missing values, as a nullable ``Float64`` or
+``Int64`` column already holds them as NaN. Each value is read by ``float()`` on
+the value itself, and only in the pieces of split steps, so what another step
+holds changes neither the result nor the error.
 """
 
 from __future__ import annotations
@@ -16,11 +19,15 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import pytest
 from test_tank_review_r6 import _boiler
 
 from enex_analysis import dynamic_context as dc
+
+# float() reads a masked element as NaN and NumPy says so; that reading is what these tests check
+pytestmark = pytest.mark.filterwarnings("ignore:Warning. converting a masked element to nan:UserWarning")
 
 
 class _Column:
@@ -29,8 +36,8 @@ class _Column:
     Steps of 600 s are split at 300 s and 900 s, so a 1,200 s run has four pieces, two per step.
     """
 
-    def __init__(self, name: str, values: list, rule: Any, extra: dict | None = None) -> None:
-        self.name, self.values, self.extra = name, values, extra or {}
+    def __init__(self, name: str, values: list, rule: Any, extra: dict | None = None, dtype: Any = object) -> None:
+        self.name, self.values, self.extra, self.dtype = name, values, extra or {}, dtype
         self.aggregation = {name: rule}
 
     def breakpoints(self, t0, t1):
@@ -40,13 +47,27 @@ class _Column:
         return {}
 
     def calc_exergy(self, df, T0_K):
-        columns = {self.name: pd.Series(self.values, index=df.index, dtype=object)}
+        columns = {self.name: pd.Series(self.values, index=df.index, dtype=self.dtype)}
         columns |= {k: pd.Series(v, index=df.index, dtype=object) for k, v in self.extra.items()}
         return dc.SubsystemExergy(columns=columns, Xc=0.0)
 
 
-UNREADABLE = [pd.NA, "oops", 10**400, 10**5000, object()]
-IDS = ["pd.NA", "string", "10**400", "10**5000", "object"]
+class _FloatFails:
+    """A value whose ``__float__`` raises an error of its own."""
+
+    def __float__(self) -> float:
+        raise RuntimeError("no reading")
+
+
+class _Unshowable:
+    """A value ``float()`` cannot read whose ``repr`` fails."""
+
+    def __repr__(self) -> str:
+        raise RuntimeError("no repr")
+
+
+UNREADABLE = ["oops", 10**400, 10**5000, [1.0], object(), _FloatFails()]
+IDS = ["string", "10**400", "10**5000", "list", "object", "float-raises"]
 
 
 @pytest.mark.parametrize("bad", UNREADABLE, ids=IDS)
@@ -80,11 +101,14 @@ def test_an_unreadable_flow_weight_names_the_flow_column(bad):
         ([1.0, 2.0, 3.0, 5.0], [1.5, 4.0]),
         ([Fraction(1), Decimal(2), 3, 5.0], [1.5, 4.0]),
         ([None, 2.0, 3.0, math.nan], [math.nan, math.nan]),
+        ([pd.NA, 2.0, 3.0, 5.0], [math.nan, 4.0]),
+        ([bytearray(b"9"), 2, "3", np.ma.masked], [5.5, math.nan]),
     ],
-    ids=["floats", "exact-numbers", "missing-values"],
+    ids=["floats", "exact-numbers", "missing-values", "pd.NA", "as-float-reads-them"],
 )
 def test_readable_values_are_averaged_as_before(values, expected):
-    """Numbers of any real type are averaged; ``None`` and NaN stay missing (NaN in the step row)."""
+    """Numbers of any real type are averaged; ``None``, ``pd.NA`` and NaN are missing (NaN in the step row);
+    any other value is what ``float()`` reads (a masked element is NaN)."""
     df = _boiler(subsystems={"meter": _Column("count [-]", values, "mean")}).analyze_dynamic(
         1200, 600, 45.0, [], [20.0, 20.0]
     )
@@ -105,12 +129,12 @@ def test_a_value_that_is_not_averaged_is_published_as_it_is():
     [
         ("oops", "'oops' (str)"),
         (10**400, "1" + "0" * 56 + "... (int)"),
-        (10**5000, "a value of type int that cannot be displayed"),
+        (_Unshowable(), "a value of type _Unshowable that cannot be displayed"),
     ],
-    ids=["string", "long-integer-cut", "integer-too-long-to-display"],
+    ids=["string", "long-integer-cut", "value-that-cannot-be-displayed"],
 )
 def test_the_message_shows_the_value_and_its_type(bad, shown):
-    """The value is shown by ``repr`` cut at 60 characters; an integer ``repr`` refuses is named by its type."""
+    """The value is shown by ``repr`` cut at 60 characters; a value whose ``repr`` fails is named by its type."""
     model = _boiler(subsystems={"meter": _Column("count [-]", [1.0, 2.0, bad, 4.0], "mean")})
     with pytest.raises(ValueError, match=re.escape(f"holds {shown}, which float() cannot read")):
         model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
@@ -134,3 +158,67 @@ def test_only_the_pieces_of_split_steps_are_read(first, expected):
     )
     assert df["count [-]"].iloc[0] == pytest.approx(expected, nan_ok=True, abs=0)
     assert df["count [-]"].iloc[1] == "oops"
+
+
+@pytest.mark.parametrize("dtype", [object, "Float64", "Int64"])
+def test_pd_na_is_missing_in_object_and_nullable_columns(dtype):
+    """The same missing value gives the same step row whatever the column's type."""
+    df = _boiler(subsystems={"meter": _Column("count [-]", [1, pd.NA, 3, 5], "mean", dtype=dtype)}).analyze_dynamic(
+        1200, 600, 45.0, [], [20.0, 20.0]
+    )
+    assert df["count [-]"].astype(float).tolist() == pytest.approx([math.nan, 4.0], nan_ok=True, abs=0)
+
+
+@pytest.mark.parametrize("other", [3.0, "oops", _FloatFails()], ids=["number", "string", "float-raises"])
+@pytest.mark.parametrize(
+    "first, expected",
+    [(bytearray(b"9"), 5.5), (np.ma.masked_array([100.0], mask=[True]), math.nan)],
+    ids=["bytearray", "masked"],
+)
+def test_a_split_step_does_not_depend_on_an_unsplit_one(first, expected, other):
+    """The split step's mean is that of its own values, whatever the unsplit step holds."""
+    df = _boiler(subsystems={"meter": _HalfSplit("count [-]", [first, 2, other], "mean")}).analyze_dynamic(
+        1200, 600, 45.0, [], [20.0, 20.0]
+    )
+    assert df["count [-]"].iloc[0] == pytest.approx(expected, nan_ok=True, abs=0)
+    assert df["count [-]"].iloc[1] is other
+
+
+@pytest.mark.parametrize("other", [3.0, "oops"], ids=["number", "string"])
+def test_the_first_unreadable_piece_is_reported_whatever_the_unsplit_step_holds(other):
+    """A list in the first piece is reported at 0 s, before the string at 300 s."""
+    model = _boiler(subsystems={"meter": _HalfSplit("count [-]", [[1.0], "bad", other], "mean")})
+    with pytest.raises(ValueError, match=r"in step 0: the piece starting at 0\.0 s holds \[1\.0\] \(list\)"):
+        model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+
+
+def test_an_error_of_float_is_chained_with_the_piece():
+    """A value whose ``__float__`` raises its own error is reported with its place, the error as the cause."""
+    model = _boiler(subsystems={"meter": _Column("count [-]", [1.0, 2.0, _FloatFails(), 4.0], "mean")})
+    with pytest.raises(ValueError, match=r"in step 1: the piece starting at 600\.0 s holds ") as caught:
+        model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert isinstance(caught.value.__cause__, RuntimeError)
+
+
+@pytest.mark.parametrize(
+    "rule, extra",
+    [("mean", None), ("sum", None), (("flow", "q [m3/s]"), {"q [m3/s]": [1.0, 1.0, _FloatFails()]})],
+    ids=["mean", "sum", "flow-weight"],
+)
+def test_the_pieces_of_an_unsplit_step_are_not_read(rule, extra):
+    """The unsplit step's value and flow weight are never converted: ``__float__`` would raise."""
+    device = _HalfSplit("count [-]", [1.0, 2.0, _FloatFails()], rule, extra)
+    df = _boiler(subsystems={"meter": device}).analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert isinstance(df["count [-]"].iloc[1], _FloatFails)
+
+
+@pytest.mark.parametrize(
+    "values, expected", [([1.0, 2.0, 1e306], 1.5), ([1e306, 1e306, 1e306], 1e306)], ids=["unsplit", "equal-pieces"]
+)
+def test_no_product_is_formed_that_the_row_does_not_use(values, expected):
+    """With overflow raising, a large value of an unsplit step, or the equal pieces of a split one
+    (published as they are), never enter a ``value · dt`` product."""
+    model = _boiler(subsystems={"meter": _HalfSplit("count [-]", values, "mean")})
+    with np.errstate(over="raise"):
+        df = model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0])
+    assert df["count [-]"].iloc[0] == expected

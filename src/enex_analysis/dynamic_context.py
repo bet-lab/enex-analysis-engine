@@ -2913,14 +2913,17 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     Boolean columns default to ``"any"``, other non-numeric columns to
     ``"last"``.  No side effects.
 
-    The ``"sum"``, ``("flow", flow_col)`` and ``"mean"`` rules read the values
-    of the split steps' pieces as ``astype(float)`` does (``float()`` per
-    value; ``None`` and NaN are missing, NaN).  A value that cannot be read
-    that way (``pd.NA``, a string that is no number, an integer beyond the
-    float range such as ``10**400``, another object) raises ``ValueError``
+    Only the pieces of split steps are read and computed; a step of one
+    piece keeps its row as it is, whatever it holds.  The ``"sum"``,
+    ``("flow", flow_col)`` and ``"mean"`` rules read each of those pieces'
+    values, and the flow weights of ``("flow", flow_col)``, by ``float()``
+    on the value itself; ``None``, ``pd.NA`` and NaN are missing (NaN, as a
+    nullable ``Float64`` or ``Int64`` column already holds them).  The
+    first value ``float()`` cannot read (a string that is no number, an
+    integer beyond the float range such as ``10**400``, a list, another
+    object, or an object whose ``__float__`` raises) raises ``ValueError``
     naming the column, the rule, the step, the piece's start time and the
-    value; the flow weights of ``("flow", flow_col)`` are read the same way.
-    Pieces of steps that are not split are not read.
+    value, chained to the error ``float()`` raised.
     """
     step = pieces["step [-]"].to_numpy()
     n = len(step)
@@ -2932,27 +2935,32 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     split = counts > 1
     if not split.any():
         return out
-    dt = pieces["dt [s]"].to_numpy(dtype=float)
-    seg = np.repeat(np.arange(len(starts)), counts)
-    dt_sum = np.bincount(seg, dt)
-    rows = np.flatnonzero(split)
-    read = np.flatnonzero(np.repeat(split, counts))
+    rows = np.flatnonzero(split)  # the split steps
+    read = np.flatnonzero(np.repeat(split, counts))  # their pieces, the only ones read
+    sizes = counts[rows]
+    group = np.repeat(np.arange(len(rows)), sizes)  # split step of each read piece
+    first = np.r_[0, np.cumsum(sizes)[:-1]]  # its first and last piece among the read ones
+    last = first + sizes - 1
+    dt = pieces["dt [s]"].to_numpy(dtype=float)[read]
+    dt_sum = np.bincount(group, dt)
+    time = pieces["time [s]"].to_numpy()
 
     def floats(name: Any, how: str) -> np.ndarray:
-        values = pieces[name].to_numpy()
-        try:
+        values = pieces[name].to_numpy()[read]
+        if values.dtype.kind in "fiub":
             return values.astype(float)
-        except (TypeError, ValueError, OverflowError):
-            pass
-        out = np.full(n, np.nan)  # pieces of unsplit steps are never used
-        for i in read:
+        out = np.empty(len(read))
+        for j, value in enumerate(values):
+            if value is None or value is pd.NA:
+                out[j] = np.nan
+                continue
             try:
-                out[i] = np.asarray([values[i]], dtype=object).astype(float)[0]
-            except (TypeError, ValueError, OverflowError):
+                out[j] = float(value)
+            except Exception as err:
                 raise ValueError(
-                    f"column {name!r} cannot be aggregated {how} in step {step[i]}: the piece starting at "
-                    f"{pieces['time [s]'].iat[i]} s holds {_value_text(values[i])}, which float() cannot read"
-                ) from None
+                    f"column {name!r} cannot be aggregated {how} in step {step[read[j]]}: the piece starting at "
+                    f"{time[read[j]]} s holds {_value_text(value)}, which float() cannot read"
+                ) from err
         return out
 
     for col in out.columns:
@@ -2964,33 +2972,36 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         if rule == "last":
             continue
         if rule == "first":
-            vals = x[starts]
+            vals = x[starts[rows]]
         elif rule == "ratio":
-            vals = np.full(len(starts), np.nan)
+            vals = np.full(len(rows), np.nan)
         elif rule == "step_dt":
-            vals = np.full(len(starts), float(dt_s))
+            vals = np.full(len(rows), float(dt_s))
         elif rule in ("any", "all"):
             func = np.logical_or if rule == "any" else np.logical_and
-            vals = func.reduceat(x.astype(bool), starts)
+            vals = func.reduceat(x[read].astype(bool), first)
         else:
             xf = floats(col, f"by its rule {rule!r}")
             if rule == "sum":
-                vals = np.bincount(seg, xf)
+                vals = np.bincount(group, xf)
             elif isinstance(rule, tuple) and rule[0] == "flow":
                 w = floats(rule[1], f"as the flow weight of {col!r}") * dt
-                num = np.bincount(seg, np.where(w > 0, xf * w, 0.0))
-                den = np.bincount(seg, w)
-                with np.errstate(invalid="ignore", divide="ignore"):
-                    vals = np.where(den > 0, num / np.where(den > 0, den, 1.0), xf[ends])
+                flows = w > 0
+                num = np.bincount(group, np.multiply(xf, w, out=np.zeros(len(read)), where=flows))
+                den = np.bincount(group, w)
+                vals = np.divide(num, den, out=xf[last], where=den > 0)
             elif rule == "mean":
-                same = np.maximum.reduceat(xf, starts) == np.minimum.reduceat(xf, starts)
-                vals = np.where(same, xf[starts], np.bincount(seg, xf * dt) / dt_sum)
+                vals = xf[first]
+                differ = np.maximum.reduceat(xf, first) != np.minimum.reduceat(xf, first)
+                if differ.any():
+                    weighted = np.multiply(xf, dt, out=np.zeros(len(read)), where=differ[group])
+                    vals = np.divide(np.bincount(group, weighted), dt_sum, out=vals, where=differ)
             else:
                 raise ValueError(f"unknown aggregation rule {rule!r} for column {col!r}")
         column = out[col].to_numpy().copy()
         if column.dtype.kind != np.asarray(vals).dtype.kind and column.dtype.kind in "iub":
             column = column.astype(np.asarray(vals).dtype)
-        column[rows] = np.asarray(vals)[rows]
+        column[rows] = vals
         out[col] = column
     return out
 
