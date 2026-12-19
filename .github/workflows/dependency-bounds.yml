@@ -1,0 +1,99 @@
+name: Dependency bounds
+
+# Two checks outside the lock file:
+#
+# - lowest-direct installs every direct dependency at the floor pyproject.toml
+#   declares, so the floors stay true;
+# - highest installs the newest releases the specifiers allow and turns
+#   DeprecationWarning and FutureWarning into errors, so the next deprecation
+#   shows up here before a user meets it. pandas' Pandas4Warning subclasses
+#   DeprecationWarning, so it is covered; the one known unrelated warning
+#   (an OptimizeWarning from a catalog fan curve fit) is not a deprecation and
+#   stays a warning.
+#
+# Both jobs passed on the pull request that added them, so they gate like the
+# scientific contracts (no continue-on-error). A release made after a merge can
+# turn the highest job red without a code change; the weekly run shows that.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || format('{0}-run-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: true
+
+jobs:
+  lowest-direct:
+    name: Lowest direct dependencies (Python 3.11)
+    # Public repository: GitHub-hosted runner (free for public repos).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: "0.12.9"
+          enable-cache: true
+          cache-suffix: lowest-direct
+      - name: Install every direct dependency at its floor
+        # The optional extras resolve at their floors too; the test suite exercises dev and api.
+        run: |
+          uv venv --python 3.11
+          uv pip install --resolution lowest-direct ".[dev,api,notebook,study]"
+          uv pip freeze
+      - name: Verify embedded dependency checkout
+        run: |
+          test "$(git -C src/enex_analysis/tmhp rev-parse HEAD)" = "$(git rev-parse HEAD:src/enex_analysis/tmhp)"
+      - name: Check test code with the oldest tools
+        run: |
+          uv run --no-sync ruff check tests
+          uv run --no-sync ruff format --check tests
+          uv run --no-sync mypy --follow-imports=skip tests
+      - name: Import the optional extras
+        run: uv run --no-sync python -c "import uvicorn, cv2, SALib.analyze.sobol, openpyxl, xlrd, ipykernel, notebook"
+      - name: Run the test suite
+        run: uv run --no-sync pytest -q
+
+  highest:
+    name: Highest releases, deprecations as errors (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 is the oldest supported Python; NumPy 2.5 and SciPy 1.18 need 3.12 or later.
+        python: ["3.11", "3.13"]
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: "0.12.9"
+          enable-cache: true
+          cache-suffix: highest-${{ matrix.python }}
+      - name: Install the newest allowed releases
+        run: |
+          uv venv --python ${{ matrix.python }}
+          uv pip install --resolution highest ".[dev]"
+          uv pip freeze
+      - name: Run the test suite with deprecations as errors
+        run: uv run --no-sync pytest -q -W error::DeprecationWarning -W error::FutureWarning
