@@ -147,7 +147,7 @@ cd enex-analysis-engine
 uv sync
 ```
 
-For an existing checkout, run `git submodule update --init --recursive` before `uv sync`. The submodule is located at `src/enex_analysis/tmhp` and uses its own `src/tmhp` layout; importing `enex_analysis` loads that embedded source as `enex_analysis.tmhp` and makes `tmhp` an alias of it (the source is not added to `sys.path`). Do not substitute an unrelated TMHP revision without checking API compatibility. Dependency installation requires access to the Git source configured for dartwork-mpl.
+For an existing checkout, run `git submodule update --init --recursive` before `uv sync`. The submodule is located at `src/enex_analysis/tmhp` and uses its own `src/tmhp` layout; importing `enex_analysis` loads that embedded source as `enex_analysis.tmhp` and makes `tmhp` an alias of it (the source is not added to `sys.path`). Do not substitute an unrelated TMHP revision without checking API compatibility.
 
 `uv sync` installs the core scientific stack and `requests` (used by the weather and water-temperature loaders). Heavier or optional pieces are extras:
 

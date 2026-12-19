@@ -9,7 +9,9 @@ authors = [
 requires-python = ">=3.11"
 dependencies = [
     "coolprop>=7.2.0",
-    "dartwork-mpl>=0.10.2",
+    # 0.7.1 adds figure_legend (the vendored TMHP plots use it); 0.8.0 removes
+    # make_offset, which the TMHP and enex cycle diagrams call for state labels.
+    "dartwork-mpl>=0.7.1,<0.8",
     "matplotlib>=3.10.0",
     "numpy>=2.2.3",
     "pandas>=2.2.3",

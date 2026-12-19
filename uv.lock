@@ -508,7 +508,7 @@ wheels = [
 
 [[package]]
 name = "dartwork-mpl"
-version = "0.10.2"
+version = "0.7.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cycler" },
@@ -517,9 +517,9 @@ dependencies = [
     { name = "pillow" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1a/84/0bd4d350e4cfa59b6bffd5f0e61f966c8204d9f9e0c2bc89fe7095bc36ae/dartwork_mpl-0.10.2.tar.gz", hash = "sha256:231ec1cda47dc5b439326f466521564bbd8934850abfa6974ec1daed2ad3be87", size = 32885901, upload-time = "2026-11-24T13:23:25.212Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/65/7b/11a6aadccb18d0078836d23841d4a0676544271202faff0407750ad096c1/dartwork_mpl-0.7.1.tar.gz", hash = "sha256:193aae9c13220e77c730a55ad5f4bae7c7d7486c182df24484c03fbd06a2c6f6", size = 72677876, upload-time = "2026-11-14T06:50:31.955Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ac/c5/8ff327a5621f474a294da2eb829c82900b68078d13c61042fa3bca7ef4ab/dartwork_mpl-0.10.2-py3-none-any.whl", hash = "sha256:253a605b71563d8592a2e3eb79649ec5eae9d5478db293a0a23430b270e39660", size = 32942080, upload-time = "2026-11-24T13:23:22.496Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/c5/419730656523f72c564e597da981a2e618e51f148c7619154643dd81c607/dartwork_mpl-0.7.1-py3-none-any.whl", hash = "sha256:945d610938ea146a4879c412b30760774c932e3ac31cab8366af04e373e07822", size = 72363058, upload-time = "2026-11-14T06:50:27.779Z" },
 ]
 
 [[package]]
@@ -637,7 +637,7 @@ study = [
 [package.metadata]
 requires-dist = [
     { name = "coolprop", specifier = ">=7.2.0" },
-    { name = "dartwork-mpl", specifier = ">=0.10.2" },
+    { name = "dartwork-mpl", specifier = ">=0.7.1,<0.8" },
     { name = "fastapi", marker = "extra == 'api'", specifier = ">=0.135.3" },
     { name = "fastapi", marker = "extra == 'dev'", specifier = ">=0.135.3" },
     { name = "fastapi", marker = "extra == 'docs'", specifier = ">=0.135.3" },
