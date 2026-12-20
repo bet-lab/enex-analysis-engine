@@ -186,6 +186,16 @@ def test_starting_at_reads_the_day_as_a_model_reads_start_time(tmp_path):
         w.starting_at("2021-05-31")
 
 
+def test_a_fractional_step_that_divides_the_hour(four_hours):
+    """dt = 2.4 s divides the hour 1,500 times, though 3600 % 2.4 is 1.3e-13 in floating point."""
+    s = four_hours.schedules(dt_s=2.4, simulation_period_sec=4.8)
+    np.testing.assert_array_equal(s["I_DN_schedule"], [100, 100])
+    np.testing.assert_allclose(s["T0_schedule"], [10.0, 10.0])
+    s = four_hours.schedules(dt_s=0.5, simulation_period_sec=7200)
+    assert len(s["T0_schedule"]) == 14400
+    np.testing.assert_allclose(s["T0_schedule"][7199:7201], [10.0, 10.0 + 2.0 * 0.25 / 3600])
+
+
 @pytest.mark.parametrize("dt", [7, 5400, 4000.0, 0, -3600, True, "3600"])
 def test_other_step_widths_are_rejected(four_hours, dt):
     with pytest.raises(ValueError, match="dt_s"):
@@ -217,7 +227,9 @@ def test_a_missing_hour_names_the_record(tmp_path):
     records = day_records(2021, 1, 1, [1.0] * 24)
     del records[5]  # hour 6
     path = write_epw(tmp_path / "w.epw", records)
-    with pytest.raises(EPWCalendarError, match=r"line 14: the record is 01-01 hour 7, .* continues .* 01-01 hour 6"):
+    with pytest.raises(
+        EPWCalendarError, match=r"line 14: the record is 01-01 hour 7, .* continues .* 2021-01-01 hour 6"
+    ):
         read_epw(path)
 
 
@@ -231,7 +243,9 @@ def test_a_leap_first_year_without_29_february_asks_for_a_year(tmp_path):
     """A typical year whose February record comes from 2004 (a leap year) jumps from 28 February to 1 March."""
     records = day_records(2004, 2, 28, [1.0] * 24) + day_records(1999, 3, 1, [2.0] * 24)
     path = write_epw(tmp_path / "w.epw", records)
-    with pytest.raises(EPWCalendarError, match=r"03-01 hour 1, .* 02-29 hour 1; 2004 is a leap year .*non-leap year"):
+    with pytest.raises(
+        EPWCalendarError, match=r"03-01 hour 1, .* 2004-02-29 hour 1; 2004 is a leap year .*non-leap year"
+    ):
         read_epw(path)
     w = read_epw(path, year=2005)
     assert w.start_time == pd.Timestamp("2005-02-28")
@@ -246,7 +260,37 @@ def test_a_file_with_29_february_needs_a_leap_year(tmp_path):
     assert read_epw(path, year=2024).hours == 48
 
 
-@pytest.mark.parametrize("year", [True, 2021.0, "2021", 0, 10000])
+def test_the_leap_hint_names_the_year_the_mismatch_falls_in(tmp_path):
+    """A calendar that starts on 31 December 2023 reaches 29 February in 2024, the leap year to name."""
+    start = pd.Timestamp("2023-12-31")
+    days = [start + pd.Timedelta(days=i) for i in range(60)]  # 2023-12-31 .. 2024-02-28
+    records = [r for d in days for r in day_records(d.year, d.month, d.day, [1.0] * 24)]
+    records += day_records(2024, 3, 1, [1.0])
+    path = write_epw(tmp_path / "w.epw", records)
+    with pytest.raises(EPWCalendarError, match="2024-02-29 hour 1; 2024 is a leap year and the file has no 29 Feb"):
+        read_epw(path)
+
+
+def test_a_missing_hour_on_29_february_is_no_leap_year_mismatch(tmp_path):
+    records = day_records(2024, 2, 29, [1.0] * 3)
+    del records[1]
+    with pytest.raises(EPWCalendarError, match="2024-02-29 hour 2; the records must follow each other hour by hour"):
+        read_epw(write_epw(tmp_path / "w.epw", records))
+
+
+def test_a_first_record_on_29_february_of_a_common_year_asks_for_a_leap_year(tmp_path):
+    path = write_epw(tmp_path / "w.epw", day_records(2021, 2, 29, [1.0]))
+    with pytest.raises(EPWCalendarError, match="02-29, is no date of 2021 .*year=<a leap year>"):
+        read_epw(path)
+
+
+def test_records_past_the_year_9999_are_a_calendar_error(tmp_path):
+    records = day_records(2021, 12, 31, [1.0] * 24) + day_records(2022, 1, 1, [1.0])
+    with pytest.raises(EPWCalendarError, match="line 33: the records run past the end of the year 9999"):
+        read_epw(write_epw(tmp_path / "w.epw", records), year=9999)
+
+
+@pytest.mark.parametrize("year", [True, np.bool_(True), np.timedelta64(2021, "D"), 2021.0, "2021", 0, 10000])
 def test_year_must_be_an_integer(tmp_path, year):
     path = write_epw(tmp_path / "w.epw", day_records(2021, 1, 1, [1.0]))
     with pytest.raises(ValueError, match="year must be an integer from 1 to 9999"):
@@ -368,7 +412,7 @@ def test_a_collector_on_a_clear_sky_file_sees_no_dark_beam(tmp_path):
 
 
 def test_a_file_whose_time_zone_is_off_by_an_hour_is_caught(tmp_path):
-    """The same weather written as UTC+8: the model's sun runs an hour late, so the evening beam meets a set sun.
+    """The same weather written as UTC+8: the model's sun reaches noon and sunset an hour earlier on the clock, so the evening beam meets a set sun.
 
     The PV peak moves an hour early as well (the step before the one at solar
     noon); the test fails if the reader ignored the file's time zone.

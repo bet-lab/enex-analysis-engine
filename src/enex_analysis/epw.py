@@ -6,11 +6,15 @@ model parameter::
 
     from enex_analysis.epw import read_epw
 
-    weather = read_epw("seoul.epw").starting_at("2026-06-01")
-    model = EB_PV_ESS(pv=PhotovoltaicSystem(), site=weather.site, start_time=weather.start_time, ...)
+    weather = read_epw("seoul.epw", year=2026).starting_at("2026-06-01")
+    model = EB_PV_ESS(pv=PhotovoltaicSystem(), site=weather.site, start_time=weather.start_time, **tank)
     df = model.analyze_dynamic(
-        7 * 86400, 600, 45.0, draws, **weather.schedules(dt_s=600, simulation_period_sec=7 * 86400)
+        7 * 86400, 3600, 45.0, draws, **weather.schedules(dt_s=3600, simulation_period_sec=7 * 86400)
     )
+
+(``tank`` holds the electric-boiler parameters and ``draws`` the service-water
+schedule; ``year=2026`` places a typical year, whose first record may come from
+another year, on the calendar of 2026.)
 
 ``site``
     a :class:`~enex_analysis.solar_site.Site` from the ``LOCATION`` line:
@@ -92,7 +96,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .dynamic_context import period_and_step, real_number
+from .dynamic_context import TEMPORAL_TYPES, period_and_step, real_number
 from .solar_site import Site, local_midnight
 
 __all__ = ["EPWCalendarError", "EPWFormatError", "EPWMissingValueError", "EPWWeather", "read_epw"]
@@ -103,7 +107,8 @@ HOUR_S: int = 3600
 #: Header lines before the data records: LOCATION ... DATA PERIODS (EnergyPlus Auxiliary Programs, EPW format).
 HEADER_LINES: int = 8
 
-# Fields of a data record, counted from 0 (EPW data dictionary: N1 year ... N9 direct normal, N10 diffuse horizontal).
+# Fields of a data record, counted from 0 (EPW data dictionary: N1 year ... N6 dry bulb, N14 direct normal and N15
+# diffuse horizontal radiation; the data source flags A1 are the sixth field).
 _YEAR, _MONTH, _DAY, _HOUR = 0, 1, 2, 3
 _DRY_BULB, _DNI, _DHI = 6, 14, 15
 
@@ -235,10 +240,7 @@ class EPWWeather:
         dt = real_number("dt_s", dt_s)
         if not (math.isfinite(dt) and dt > 0):
             raise ValueError(f"dt_s must be finite and positive, got {dt_s!r}")
-        if HOUR_S % dt != 0 and dt % HOUR_S != 0:
-            raise ValueError(
-                f"dt_s = {dt_s!r} s must divide 3600 s or be a whole multiple of it: the EPW records are hourly"
-            )
+        per_hour, k = _steps_per_hour(dt, dt_s)
         available = self.hours * HOUR_S
         if simulation_period_sec is None:
             if available % dt != 0:
@@ -255,19 +257,17 @@ class EPWWeather:
             )
         n_steps = len(np.arange(0, period, dt, dtype=float))  # the models' own step count
         first, T0, I_DN, I_dH = self._first, self._T0, self._I_DN, self._I_dH
-        if HOUR_S % dt == 0:
-            per_hour = round(HOUR_S / dt)
-            hour = first + np.arange(n_steps) // per_hour
+        if k == 1:
+            hour: np.ndarray = first + np.arange(n_steps) // per_hour
             I_DN_steps, I_dH_steps = I_DN[hour], I_dH[hour]
             n_hours = -(-n_steps // per_hour)
         else:
-            k = round(dt / HOUR_S)
             n_hours = n_steps * k
             I_DN_steps = I_DN[first : first + n_hours].reshape(n_steps, k).mean(axis=1)
             I_dH_steps = I_dH[first : first + n_hours].reshape(n_steps, k).mean(axis=1)
         # Temperature line through the record instants 0, 3600, ... s: knot 0 is the record before start_time.
         knots = np.concatenate(([T0[first - 1] if first > 0 else T0[first]], T0[first : first + n_hours]))
-        if HOUR_S % dt == 0:
+        if k == 1:
             mid = (np.arange(n_steps) + 0.5) * dt
             T0_steps = np.interp(mid, np.arange(n_hours + 1) * float(HOUR_S), knots)
         else:
@@ -278,6 +278,33 @@ class EPWWeather:
             "I_DN_schedule": np.array(I_DN_steps, dtype=float),
             "I_dH_schedule": np.array(I_dH_steps, dtype=float),
         }
+
+
+#: Relative tolerance of "``dt_s`` divides 3600 s" in floating point: ``3600 % 2.4`` is 1.3e-13, not 0.
+_STEP_RTOL = 1e-12
+
+
+def _steps_per_hour(dt: float, dt_s: Any) -> tuple[int, int]:
+    """``(steps per hour, hours per step)`` of the step ``dt`` [s]; one of the two is 1.
+
+    ``dt`` divides 3600 s, or is a whole multiple of it, when the quotient is
+    an integer to :data:`_STEP_RTOL` (so a step of 2.4 s, 1,500 per hour, is
+    accepted; the models check the period against the step themselves).
+
+    Raises
+    ------
+    ValueError
+        If ``dt`` does neither (the message names ``dt_s``).
+    """
+    if dt <= HOUR_S:
+        n = round(HOUR_S / dt)
+        if n >= 1 and math.isclose(n * dt, HOUR_S, rel_tol=_STEP_RTOL, abs_tol=0.0):
+            return n, 1
+    else:
+        k = round(dt / HOUR_S)
+        if math.isclose(k * HOUR_S, dt, rel_tol=_STEP_RTOL, abs_tol=0.0):
+            return 1, k
+    raise ValueError(f"dt_s = {dt_s!r} s must divide 3600 s or be a whole multiple of it: the EPW records are hourly")
 
 
 def _number(text: str) -> float | None:
@@ -333,22 +360,35 @@ def _start(year: int, month: int, day: int, hour: int, where: str) -> datetime:
     try:
         return datetime(year, month, day)
     except ValueError as err:
+        hint = ": pass read_epw(..., year=<a leap year>)" if (month, day) == (2, 29) else ""
         raise EPWCalendarError(
-            f"{where}: the first record, {month:02d}-{day:02d}, is no date of {year} ({err})"
+            f"{where}: the first record, {month:02d}-{day:02d}, is no date of {year} ({err}){hint}"
         ) from err
 
 
 def _calendar_error(where: str, got: tuple[int, int, int], expected: datetime, year: int) -> EPWCalendarError:
-    """The error for a record ``got = (month, day, hour)`` where the calendar of ``year`` continues at ``expected``."""
+    """The error for a record ``got = (month, day, hour)`` where the calendar from ``year`` continues at ``expected``.
+
+    The leap-year hint is given only where the record and the calendar part
+    at 29 February: the record is 1 March where the calendar has 29
+    February, or the reverse, at the same hour.
+    """
     month, day, hour = got
     text = (
-        f"{where}: the record is {month:02d}-{day:02d} hour {hour}, but the calendar of {year} continues from the "
-        f"previous record with {expected.month:02d}-{expected.day:02d} hour {expected.hour + 1}"
+        f"{where}: the record is {month:02d}-{day:02d} hour {hour}, but the calendar that starts in {year} continues "
+        f"from the previous record with {expected.year}-{expected.month:02d}-{expected.day:02d} hour {expected.hour + 1}"
     )
-    if (expected.month, expected.day) == (2, 29):
-        hint = f"{year} is a leap year and the file has no 29 February: pass read_epw(..., year=<a non-leap year>)"
-    elif (month, day) == (2, 29):
-        hint = f"the file has 29 February, which {year} does not: pass read_epw(..., year=<a leap year>)"
+    at_hour = hour == expected.hour + 1
+    if at_hour and (expected.month, expected.day) == (2, 29) and (month, day) == (3, 1):
+        hint = (
+            f"{expected.year} is a leap year and the file has no 29 February: pass read_epw(..., year=...) so that "
+            "this February falls in a non-leap year"
+        )
+    elif at_hour and (expected.month, expected.day) == (3, 1) and (month, day) == (2, 29):
+        hint = (
+            f"the file has 29 February, which {expected.year} does not: pass read_epw(..., year=...) so that this "
+            "February falls in a leap year"
+        )
     else:
         hint = "the records must follow each other hour by hour"
     return EPWCalendarError(f"{text}; {hint}")
@@ -382,7 +422,11 @@ def read_epw(path: str | os.PathLike[str], *, year: int | None = None) -> EPWWea
     OSError
         If the file cannot be opened or read.
     """
-    if year is not None and (not isinstance(year, numbers.Integral) or isinstance(year, bool) or not 1 <= year <= 9999):
+    if year is not None and (
+        not isinstance(year, numbers.Integral)
+        or isinstance(year, (bool, np.bool_, *TEMPORAL_TYPES))
+        or not 1 <= year <= 9999
+    ):
         raise ValueError(f"year must be an integer from 1 to 9999, got {year!r}")
     name = os.fspath(path)
     T0: list[float] = []
@@ -422,7 +466,10 @@ def read_epw(path: str | os.PathLike[str], *, year: int | None = None) -> EPWWea
                 if not 1 <= calendar_year <= 9999:
                     raise EPWCalendarError(f"{where}: the first record's year {calendar_year} is not from 1 to 9999")
                 start = _start(calendar_year, month, day, hour, where)
-            expected = start + timedelta(hours=len(T0))  # the start of this record's hour
+            try:
+                expected = start + timedelta(hours=len(T0))  # the start of this record's hour
+            except OverflowError:
+                raise EPWCalendarError(f"{where}: the records run past the end of the year 9999") from None
             if (month, day, hour) != (expected.month, expected.day, expected.hour + 1):
                 raise _calendar_error(where, (month, day, hour), expected, calendar_year)
             values = []
