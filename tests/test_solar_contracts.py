@@ -8,11 +8,15 @@ unrestricted run the case must equal.
 from __future__ import annotations
 
 import contextlib
+import copy
 import datetime
+import io
 import itertools
 import math
 import os
+import pickle
 import re
+import struct
 import sys
 import time
 import warnings
@@ -2255,6 +2259,50 @@ def test_a_collector_clock_a_nanosecond_after_the_model_midnight_is_no_midnight(
     ):
         with pytest.raises(ValueError, match=message):
             build()
+
+
+def zone_read_from_a_stream() -> datetime.tzinfo:
+    """UTC as a ``ZoneInfo`` read from a file stream (a minimal TZif file), which cannot be pickled or deep-copied."""
+    header = b"TZif" + bytes(16) + struct.pack(">6l", 0, 0, 0, 0, 1, 4)
+    return ZoneInfo.from_file(io.BytesIO(header + struct.pack(">lBB", 0, 0, 0) + b"UTC\x00"))
+
+
+def test_a_device_clock_whose_zone_cannot_be_deep_copied_runs_as_a_device_without_one():
+    """The checks and placement copy the device, never its clock: a zone that cannot be deep-copied is no error.
+
+    June 30 at 14:00 UTC is July 1 midnight at UTC+10.  Both placements and
+    the helper run as a collector without a clock, and ``EB_PV_ESS`` as a PV
+    array without one, bit for bit.
+    """
+    from enex_analysis.solar_site import Site
+
+    zone = zone_read_from_a_stream()
+    with pytest.raises(pickle.PicklingError):
+        copy.deepcopy(zone)
+    site = Site(0.0, -30.0, 10.0)  # 180° from the offset's meridian: the sun is near solar noon at local midnight
+    stamp = datetime.datetime(2026, 6, 30, 14, tzinfo=zone)
+    start = "2026-07-01 00:00"
+    for mode in ("tank_circuit", "mains_preheat"):
+        clock = {"site": site, "start_time": start, "stc_mode": mode, "dV_mix_w_out_max": 1e-4}
+        reference = gas_sunny_hour(GasBoilerTank(stc=SolarThermalCollector(), **clock))
+        live = SolarThermalCollector(start_time=stamp)
+        pd.testing.assert_frame_equal(gas_sunny_hour(GasBoilerTank(stc=live, **clock)), reference, check_exact=True)
+
+    def helper(collector: Any) -> dict:
+        row: dict = calc_stc_performance(
+            800.0, 100.0, 313.0, 293.15, collector=collector, time_s=0.0, site=site, start_time=start
+        )
+        return row
+
+    assert same_row(helper(SolarThermalCollector(start_time=stamp)), helper(SolarThermalCollector()))
+
+    def pv_run(pv: PhotovoltaicSystem) -> pd.DataFrame:
+        model = EB_PV_ESS(pv=pv, **(BASE | {"site": site, "start_time": start}))
+        return model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0], I_dH_schedule=[100.0])
+
+    pd.testing.assert_frame_equal(
+        pv_run(PhotovoltaicSystem(start_time=stamp)), pv_run(PhotovoltaicSystem()), check_exact=True
+    )
 
 
 @pytest.mark.parametrize(
