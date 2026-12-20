@@ -57,7 +57,10 @@ bash .github/ci/contracts.sh "$minor" -W error::DeprecationWarning -W error::Fut
   Support requires a separate review of the test matrix and numerical results.
   An independent Python 3.14 job checks out TMHP `main` in place of the submodule,
   logs its commit, resolves both projects together and verifies the loaded source.
-  It checks a steady solve, COP against delivered heat and power, and cycle rendering.
+  The steady solve and cycle fixture explicitly use R134a because the
+  `/cycle-diagram` route draws R134a even when the upstream default changes.
+  The probe checks COP against delivered heat and power and verifies cycle
+  rendering. It makes no assumption that COP stays equal across TMHP revisions.
   Probe failures are visible outside PR checks. Investigate the failing dependency
   or upstream commit before proposing a pin change.
 - Review [monthly grouped Dependabot updates](../.github/dependabot.yml) to

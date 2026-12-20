@@ -78,7 +78,10 @@ jobs:
           source = Path("src/enex_analysis/tmhp/src/tmhp/air_source_heat_pump_boiler.py")
           print(boiler.__file__)
           assert source.samefile(boiler.__file__)
-          row = boiler.AirSourceHeatPumpBoiler().analyze_steady(T_tank_w=50.0, T0=7.0, Q_ref_tank=4000.0)
+          model = boiler.AirSourceHeatPumpBoiler(ref="R134a")
+          print("Cycle diagram refrigerant", model.ref)
+          assert model.ref == "R134a"
+          row = model.analyze_steady(T_tank_w=50.0, T0=7.0, Q_ref_tank=4000.0)
           assert row["converged"] and row["hp_is_on"]
           for key in ("cop_sys [-]", "E_tot [W]", "Q_ref_tank [W]"):
               print(key, row[key])
