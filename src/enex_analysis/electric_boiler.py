@@ -116,7 +116,9 @@ class ElectricBoiler(StorageTankModel):
         subsystem name.  The same checks run again at every
         ``analyze_dynamic`` and ``analyze_steady`` call.
     MissingSolarClockError
-        If a device needs the sun and ``site`` or ``start_time`` is missing.
+        If a device needs the sun and ``site`` or ``start_time`` is missing; a
+        timezone-aware ``start_time`` without ``site`` is a ``ValueError``
+        instead, since its local standard time needs the site's offset.
     """
 
     _progress_desc = "ElectricBoiler Simulating"

@@ -50,7 +50,9 @@ class EB_STC_tank(ElectricBoiler):
     TypeError
         If ``stc`` is not a TMHP ``SolarThermalCollector``.
     MissingSolarClockError
-        If ``site`` or ``start_time`` is ``None``.
+        If ``site`` or ``start_time`` is ``None``; a timezone-aware
+        ``start_time`` without ``site`` is a ``ValueError`` instead, since its
+        local standard time needs the site's offset.
     ValueError
         If ``subsystems`` already contains ``"stc"``, for an invalid collector
         value or start time, or for any :class:`ElectricBoiler` error.

@@ -57,7 +57,10 @@ class SolarAssistedGasBoiler(GasBoilerTank):
     ValueError
         For an unsupported ``stc_mode`` or any :class:`GasBoilerTank` error.
     MissingSolarClockError
-        If a collector is configured and ``site`` or ``start_time`` is missing.
+        If a collector is configured and ``site`` or ``start_time`` is
+        missing; a timezone-aware ``start_time`` without ``site`` is a
+        ``ValueError`` instead, since its local standard time needs the site's
+        offset.
     """
 
     _progress_desc = "SolarAssistedGasBoiler Simulating"

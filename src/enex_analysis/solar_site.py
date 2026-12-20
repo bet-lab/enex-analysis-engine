@@ -62,7 +62,9 @@ There is no default.  ``EB_STC_tank``, ``EB_STC_preheat`` and ``EB_PV_ESS``
 take both as required keywords, so leaving one out there is Python's own
 ``TypeError`` for a missing argument; passing ``None`` to them, or building
 any other model with a collector or PV array but without one of them, raises
-:class:`MissingSolarClockError` (a ``TypeError``) at construction.  The step
+:class:`MissingSolarClockError` (a ``TypeError``) at construction.  A
+timezone-aware ``start_time`` given without ``site`` is a ``ValueError``
+before that, since its local standard time needs the site's offset.  The step
 starting at simulation time ``t`` [s] sees the sun of ``start_time + t``; the
 devices average the plane irradiance over the step (TMHP
 ``plane_irradiance`` with the step width).  The model's ``site`` and
@@ -732,7 +734,8 @@ def _midnight(ts: pd.Timestamp, start_time: Any, utc_offset_h: float | None, nam
     if aware and utc_offset_h is None:
         raise ValueError(
             f"{name} = {_shown(start_time)} carries a time zone, and its local standard time is read at the site's "
-            "utc_offset_h: give the model site= as well, or pass a naive local standard time"
+            "utc_offset_h: give the model site=, which a model with a collector or PV array needs in any case; a "
+            "model without one may take a naive local standard time instead"
         )
     if (ts.hour, ts.minute, ts.second, ts.microsecond, ts.nanosecond) != (0, 0, 0, 0, 0):
         at = "local standard time" if utc_offset_h is None else f"at utc_offset_h = {utc_offset_h:g} h"

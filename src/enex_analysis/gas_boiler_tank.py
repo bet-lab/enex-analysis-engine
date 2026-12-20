@@ -133,7 +133,10 @@ class GasBoilerTank(StorageTankModel):
         makeup ``T_tank_w_in_K`` colder than the mains while the valve can mix
         (checked again at every run and snapshot).
     MissingSolarClockError
-        If a collector is configured and ``site`` or ``start_time`` is missing.
+        If a collector is configured and ``site`` or ``start_time`` is
+        missing; a timezone-aware ``start_time`` without ``site`` is a
+        ``ValueError`` instead, since its local standard time needs the site's
+        offset.
     """
 
     _progress_desc = "GasBoilerTank Simulating"

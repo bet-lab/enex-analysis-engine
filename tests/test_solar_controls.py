@@ -93,6 +93,29 @@ def test_a_missing_site_or_start_time_is_a_named_error_at_construction(make, giv
         make(given)
 
 
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda start: EB_STC_tank(stc=SolarThermalCollector(), **(BASE | {"site": None, "start_time": start})),
+        lambda start: EB_STC_preheat(stc=SolarThermalCollector(), **(BASE | {"site": None, "start_time": start})),
+        lambda start: EB_PV_ESS(pv=PhotovoltaicSystem(), **(BASE | {"site": None, "start_time": start})),
+        lambda start: GasBoilerTank(stc=SolarThermalCollector(), dV_mix_w_out_max=1e-4, start_time=start),
+        lambda start: SolarAssistedGasBoiler(stc=SolarThermalCollector(), dV_mix_w_out_max=1e-4, start_time=start),
+        lambda start: ElectricBoiler(
+            subsystems={"stc": dc.SolarCollectorTankLoop(SolarThermalCollector())}, **NO_CLOCK, start_time=start
+        ),
+    ],
+    ids=["eb-loop", "eb-preheat", "pv", "gas-loop", "solar-gas", "subsystem"],
+)
+def test_a_solar_model_without_a_site_reports_the_site_or_the_aware_time_it_cannot_read(make):
+    """No site: a naive start time leaves the site to be reported missing; an aware one is rejected first, as its
+    local standard time needs the site's offset."""
+    with pytest.raises(MissingSolarClockError, match="needs the model's site"):
+        make(MIDNIGHT)
+    with pytest.raises(ValueError, match="carries a time zone.*give the model site=, which a model with a collector"):
+        make(pd.Timestamp("2026-06-21 00:00", tz="UTC"))
+
+
 def test_a_model_without_a_collector_needs_no_site():
     """Non-solar models run as before without a site or start time."""
     df = ElectricBoiler(**NO_CLOCK).analyze_dynamic(120, 60, 45.0, [], [20.0, 20.0])
