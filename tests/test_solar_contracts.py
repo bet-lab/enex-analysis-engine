@@ -2238,13 +2238,28 @@ def test_a_zone_name_beside_an_offset_is_a_named_value_error_on_every_host(text)
 
 @pytest.mark.parametrize(
     "text",
-    ["2026-06-21 -00:00", "21 Jun 2026 -00:00", "2026-06-21 -0000", "2026-06-21 - 00:00", "2026-06-21T-00:00"],
+    [
+        "2026-06-21 -00:00",
+        "21 Jun 2026 -00:00",
+        "June 21, 2026, -00:00",
+        "2026-06-21 -0000",
+        "2026-06-21 - 00:00",
+        "2026-06-21T-00:00",
+        "2026-06-21-00:00",
+        "2026/06/21-00:00",
+        "2026-06-21,-00:00",
+        "2026-06-21 -0:00",
+        "2026-06-21 -0:0",
+        "2026-06-21 -00:00:00.0",
+        "2026-06-21 -00:00 Sunday",
+    ],
 )
 def test_an_offset_with_no_time_of_day_before_it_is_a_named_value_error_on_every_host(text):
     """pandas reads an offset after a bare date as the time of day, dropping the sign and the zone.
 
     Each of these gives midnight UTC, which is 09:00 at UTC+9, yet pandas
-    returns a naive midnight, which the model would take as local midnight.
+    returns a naive midnight, which the model would take as local midnight;
+    the offset may stand right after the date and need not be ``hh:mm``.
     """
     from enex_analysis.solar_site import local_midnight
 
@@ -2258,6 +2273,32 @@ def test_an_offset_with_no_time_of_day_before_it_is_a_named_value_error_on_every
     with pytest.raises(ValueError, match="an offset with no time of day before it"):
         solar_model("EB_STC_tank", text)
     assert local_midnight("2026-06-21 00:00 -00:00", 0.0) == pd.Timestamp("2026-06-21")
+
+
+@pytest.mark.parametrize(
+    ("text", "date"),
+    [
+        ("2026 - 06 - 21", "2026-06-21"),
+        ("2026 -06-21", "2026-06-21"),
+        ("21 -06-2026", "2026-06-21"),
+        ("Jun 21 -2026", "2026-06-21"),
+        ("2026-01-01", "2026-01-01"),
+        ("2026 -01-01", "2026-01-01"),
+        ("2026-01-01T00:00", "2026-01-01"),
+    ],
+)
+def test_a_sign_inside_a_whole_date_is_no_offset(text, date):
+    """A ``-`` between the parts of a date leaves the date as it is: there is no whole date before it.
+
+    ``-01`` ends ``2026-01-01`` as its day, and ``-2026`` ends
+    ``Jun 21 -2026`` as its year; pandas reads each as midnight of ``date``.
+    """
+    from enex_analysis.solar_site import local_midnight
+
+    assert pd.Timestamp(text) == pd.Timestamp(date)
+    for host in ["UTC", "Asia/Seoul"]:
+        with host_time_zone(host):
+            assert local_midnight(text, 0.0) == pd.Timestamp(date)
 
 
 def test_a_utc_designator_anywhere_in_the_string_is_utc_on_every_host():

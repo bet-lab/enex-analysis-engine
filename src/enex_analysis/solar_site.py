@@ -322,11 +322,48 @@ _NAME_WITH_OFFSET = re.compile(
     r"[A-Za-z]{2,}\s*[+-]\d"
 )
 
-#: A sign after a space or ``T`` before an hour, ``hh:mm`` or ``hhmm`` that is no part of a date (``-03:00``,
-#: ``- 0300``, ``-03``; not ``-2026`` in ``21-Jun-2026``).  pandas reads such an offset with no time of day before
-#: it as the time of day (``'2026-06-21 -03:00'`` is 03:00, naive, to it), so a naive result of a string that has
-#: one dropped the offset.
-_SIGNED_TIME = re.compile(r"(?:^|(?<=[\sTt]))[+-]\s*\d{2}(?::?\d{2}){0,2}(?![\d:.,/-])")
+#: A signed time: a sign, an hour, up to a minute and a second (``:`` between them or not) and a fraction, with no
+#: more date after it (``-03:00``, ``- 0300``, ``-0:0``, ``-00:00:00.0``; not ``-06`` in ``2026-06-21``).
+_SIGNED_TIME = re.compile(r"[+-]\s*\d{1,2}(?::?\d{1,2}){0,2}(?:[.,]\d+)?(?![-/\d])")
+
+#: What may stand between a date and a signed time after it.
+_SIGN_GAP = " \t\n,/_"
+
+
+def _offset_read_as_time(text: str, ts: pd.Timestamp) -> bool:
+    """Whether pandas read an offset after a whole date as the time of day of the naive ``ts``.
+
+    pandas does so for a signed time after a date with no time of day
+    between them (``'2026-06-21 -03:00'`` and ``'2026-06-21-00:00'`` are
+    03:00 and midnight, naive, to it).  Such a sign is found by the text
+    before it: a whole date, with nothing but blanks, ``,``, ``/``, ``_``
+    or a ``T`` after it, that pandas reads as the date of ``ts``.  A sign
+    inside a date has no whole date before it (``'2026 - 06 - 21'``,
+    ``'Jun 21 -2026'``), and ``YYYY-MM`` counts as one only when something
+    parts it from the sign (``-01`` is the day of ``'2026-01-01'``).
+    """
+    if ts.tzinfo is not None:
+        return False
+    for sign in re.finditer(r"[+-]", text):
+        if _SIGNED_TIME.match(text, sign.start()) is None:
+            continue
+        before = text[: sign.start()].rstrip(_SIGN_GAP)
+        if before[-1:] in ("T", "t") and before[-2:-1].isdigit():
+            before = before[:-1].rstrip(_SIGN_GAP)
+        if not before or (before == text[: sign.start()] and _reduced_iso_date(before) is not None):
+            continue
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                date = pd.Timestamp(before)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if date is pd.NaT or date.tzinfo is not None or date != ts.normalize():
+            continue
+        if _missing_date(before, date) is None:
+            return True
+    return False
+
 
 #: Units per second of each resolution a pandas.Timestamp can hold.
 _PER_SECOND: dict[str, int] = {"s": 1, "ms": 10**3, "us": 10**6, "ns": 10**9}
@@ -440,7 +477,7 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
         raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {text!r}")
     if unknown:
         raise _zone_error(name, text, f"{unknown[0]!r} is no ISO 8601 offset, and pandas reads the string without it")
-    if ts.tzinfo is None and _SIGNED_TIME.search(text):
+    if _offset_read_as_time(text, ts):
         raise ValueError(
             f"{name} = {text!r} gives an offset with no time of day before it, which pandas reads as the time of "
             "day; write the time before the offset, such as '2026-06-21 00:00-03:00'"
