@@ -102,6 +102,7 @@ from .tmhp._stc_scenarios import (
     TANK_LIMIT_RESTART_K,
     WATER_FREEZE_K,
 )
+from .tmhp._validation import validate_ctor
 from .tmhp.constants import c_w, rho_w
 from .tmhp.subsystems import SolarThermalCollector, UVLamp
 
@@ -2315,27 +2316,30 @@ def check_live_collector(
     reading the PV array's clock gets in placement), then ``check`` (the
     caller's own checks on the converted values) and ``placement`` (on the
     converted copy) run; last, TMHP's constructor checks (and a subclass's
-    own ``__post_init__``) run on that copy.
+    own ``__post_init__``) run on a further copy of it, which is dropped.
 
-    The copy's clock is that Timestamp as TMHP reads it at the collector's
-    own ``utc_offset_h`` (its checked float), computed exactly
+    That last copy is the collector as configured, at its own site and
+    clock: TMHP's range checks first (``validate_ctor``, as its constructor
+    does, so an offset out of its range is reported as such), then its
+    constructor with the clock as TMHP reads it at the collector's own
+    ``utc_offset_h`` (its checked float), computed exactly
     (:func:`~enex_analysis.solar_site.device_clock`): a naive time as it is,
     an aware one as its naive local standard time there, which TMHP reads
-    without adding the offset again.  So the placement hook, TMHP's checks
-    and a subclass's ``__post_init__`` see the collector's clock in TMHP's
-    own terms, as the placed copy carries the model's local midnight; and
-    TMHP does not add the offset in pandas, which overflowed for a valid
-    instant near an end of a unit's range (``2262-04-11 15:00Z`` held in
-    nanoseconds at UTC+9) and refused an offset of another real type (a
-    ``Fraction``).  Placement compares the clock as given with the model's,
-    at the site's offset (callers pass it to :meth:`SolarClock.place`).
+    without adding the offset in pandas (that addition overflowed for a
+    valid instant near an end of a unit's range, ``2262-04-11 15:00Z`` held
+    in nanoseconds at UTC+9, and refused an offset of another real type,
+    a ``Fraction``).  Nothing that constructor or a subclass's
+    ``__post_init__`` sets there reaches a run: placement starts from the
+    returned copy and initializes the collector at the model's site and
+    clock (:meth:`SolarClock.place`).
 
     Result: a shallow copy of ``collector`` whose numbers are the checked
     Python floats (:func:`store_real_numbers` with ``device`` on the copy:
     a plain Python ``float`` or ``int`` is kept) and whose ``start_time`` is
-    that reading; callers place and compute with it, passing the given
-    ``start_time`` to :meth:`SolarClock.place`.  ``collector`` itself is not
-    changed.
+    the checked Timestamp; callers place and compute with it, passing the
+    given ``start_time`` to :meth:`SolarClock.place`, which compares it
+    with the model's clock at the site's offset.  ``collector`` itself is
+    not changed.
 
     Raises
     ------
@@ -2375,11 +2379,15 @@ def check_live_collector(
     timestamp = None if start_time is None else calendar_time(start_time, "collector start_time")
     checked = copy.copy(collector)
     if timestamp is not None:
-        checked.start_time = device_clock(timestamp, site["utc_offset_h"], start_time, "collector start_time")
+        checked.start_time = timestamp
     store_real_numbers(checked, fields, optional=COLLECTOR_OPTIONAL, check=check_values, device=True)
     if placement is not None:
         placement(checked)
-    checked.__post_init__()
+    configured = copy.copy(checked)  # dropped: placement initializes its own copy at the model's site and clock
+    validate_ctor("STC", vars(configured))  # TMHP's constructor's first check: its range errors come first
+    if timestamp is not None:
+        configured.start_time = device_clock(timestamp, site["utc_offset_h"], start_time, "collector start_time")
+    configured.__post_init__()
     return checked
 
 
@@ -2608,9 +2616,10 @@ class _SolarCollectorAdapter:
         are checked as given (real numbers; the optional ones may be
         ``None``) and converted to Python floats on a copy of the collector
         (:func:`check_live_collector`); the collector itself is not changed.
-        TMHP's range checks then run on that copy, independently of any
-        placement; the host places the copy once per run, at its current
-        site and clock (:meth:`bind_clock`).
+        TMHP's range checks and constructor then run on a further copy, at
+        the collector's own site and clock, which is dropped; the host places
+        the checked copy once per run, at its current site and clock
+        (:meth:`bind_clock`), where TMHP's constructor runs again.
 
         Raises
         ------
@@ -3122,7 +3131,7 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
       each edge rounded to the nearest microsecond
       (:func:`hour_window_schedule`), the step split by the float
       comparisons of :data:`BREAKPOINT_TOL_S`, each piece's midpoint
-      compared in seconds with the checked copy's Python-float hours;
+      compared in seconds with the placed copy's Python-float hours;
       ``is_preheat_on`` compares the midpoint hour with the hours stored on
       the device, so the two can differ near an edge or with NumPy hours of
       lower precision);
@@ -3168,12 +3177,17 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         window follows TMHP's ``SolarThermalCollector.is_preheat_on``: the ordered
         half-open interval ``start <= hour < end``, so a pair with
         ``start >= end`` (18–06 h) is never open, and its breakpoints are
-        those of ``(start, end)`` only when ``start < end``.  Like every
+        those of ``(start, end)`` only when ``start < end``; they are the
+        hours of the placed collector, so the window is known once the model
+        has bound its clock (:attr:`placed`).  Like every
         window each edge is rounded to the nearest microsecond
         (:func:`hour_window_schedule`), a step is split only by the float
         comparisons of :data:`BREAKPOINT_TOL_S`, and each piece is read at its
         midpoint, compared in seconds with the rounded edges of these
-        Python-float hours of the checked copy.  TMHP's ``is_preheat_on``
+        Python-float hours of the placed copy (:meth:`_place` checks them
+        there: the hours are those of the collector placed at the model's
+        site and clock, as TMHP's constructor and a subclass's
+        ``__post_init__`` leave them).  TMHP's ``is_preheat_on``
         compares the midpoint in hours with the hours as stored on the device:
         the two can differ, in either direction, for a midpoint at an edge or
         within its rounding, and more widely when the device's hours are NumPy
@@ -3181,8 +3195,8 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         """
         if self.schedule is not None:
             return self.schedule
-        checked = self.checked
-        start, end = checked.preheat_start_hour, checked.preheat_end_hour
+        placed = self.placed
+        start, end = placed.preheat_start_hour, placed.preheat_end_hour
         return [(start, end)] if start < end else []
 
     def _check_placement_settings(self, collector: Any) -> None:
@@ -3205,9 +3219,29 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
                 )
 
     def _place(self, clock: SolarClock) -> Any:
-        """The collector placed at ``clock`` with no pump: the mains pressure drives it (TMHP's ``STCPreheat``)."""
+        """The collector placed at ``clock`` with no pump: the mains pressure drives it (TMHP's ``STCPreheat``).
+
+        Without ``schedule`` the placed copy's ``preheat_start_hour`` and
+        ``preheat_end_hour`` are the window (:meth:`_windows`); they are
+        checked there, as :meth:`check_ratings` checks the collector's own,
+        and kept as Python floats.
+
+        Raises
+        ------
+        ValueError
+            As :meth:`SolarClock.place`, or for a window hour of the placed
+            copy that is not a finite real number (the message names it).
+        """
         placed = clock.place(self.checked, "collector", self._given_start_time)
         placed.E_stc_pump = 0.0
+        if self.schedule is None:
+            hours = {name: f"collector {name}" for name in ("preheat_start_hour", "preheat_end_hour")}
+
+            def check(values: dict[str, float]) -> None:
+                window = (values["preheat_start_hour"], values["preheat_end_hour"])
+                check_hour_windows("collector preheat_start_hour/preheat_end_hour", [window])
+
+            store_real_numbers(placed, hours, check=check, device=True)
         return placed
 
     def _in_line(self, ctx: StepContext, plane: dict, T_mains_K: float, dV_in: float) -> tuple[float, float, dict]:

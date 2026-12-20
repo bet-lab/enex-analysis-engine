@@ -157,8 +157,9 @@ splits the step :math:`[t_0, t_1)` only when, compared in float arithmetic,
 :math:`t` exceeds the previous kept edge by more than :math:`10^{-6}` s; each
 piece then takes the window's value at its midpoint. For the implicit window
 enex thus compares each piece midpoint in seconds with the rounded edges of the
-Python-float hours of its checked copy of the collector, while TMHP's
-``is_preheat_on`` compares the midpoint in hours with the hours as stored on
+Python-float hours of the collector as placed at the model's site and clock
+(after TMHP's constructor and a subclass's own initialization ran there), while
+TMHP's ``is_preheat_on`` compares the midpoint in hours with the hours as stored on
 the device. The two can differ, in either direction, for a midpoint at an edge
 or within its rounding (with a 55 µs opening and 2 µs steps the 54–56 µs
 piece's midpoint lies just below 55 µs, so the piece is off, but divides by

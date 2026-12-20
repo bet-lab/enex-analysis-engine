@@ -843,9 +843,9 @@ def device_clock(timestamp: pd.Timestamp, utc_offset_h: float, start_time: Any, 
     past the microsecond range); the sum is then taken in integer
     nanoseconds and held in the coarsest of s, ms, us and ns that holds it
     exactly, the unit with the widest range.  ``utc_offset_h`` is the
-    device's checked Python float; an offset that is not finite or that no
-    ``Timedelta`` holds is left to TMHP's own range check, which rejects it
-    before reading the clock, and ``timestamp`` is returned as it is.
+    device's checked Python float, which TMHP's range check has accepted
+    (finite, within 14 h of UTC): callers run that check first, as TMHP's
+    constructor does, so an offset out of its range is reported as such.
 
     Raises
     ------
@@ -854,12 +854,9 @@ def device_clock(timestamp: pd.Timestamp, utc_offset_h: float, start_time: Any, 
         needs a unit (nanoseconds, say) whose range it lies outside (the
         message names ``name`` and shows ``start_time``).
     """
-    if timestamp.tzinfo is None or not math.isfinite(utc_offset_h):
+    if timestamp.tzinfo is None:
         return timestamp
-    try:
-        shift = pd.Timedelta(hours=utc_offset_h)
-    except (OverflowError, ValueError):
-        return timestamp
+    shift = pd.Timedelta(hours=utc_offset_h)
     utc = timestamp.tz_convert("UTC").tz_localize(None)
     try:
         return utc + shift
@@ -875,7 +872,7 @@ def device_clock(timestamp: pd.Timestamp, utc_offset_h: float, start_time: Any, 
         if local is not pd.NaT:  # NumPy's NaT is the int64 minimum: that count holds no time
             return local
     raise ValueError(
-        f"{name} = {_shown(start_time)} is a local standard time at utc_offset_h = {utc_offset_h:g} h, where "
+        f"{name} = {_shown(start_time)} is a local standard time at utc_offset_h = {utc_offset_h!r} h, where "
         f"TMHP reads it, that needs {_UNIT_WORDS[unit]} and lies outside the dates a pandas.Timestamp holds in "
         f"{_UNIT_WORDS[unit]}; leave it unset, as the model's start_time places the device"
     )
@@ -947,8 +944,7 @@ class SolarClock:
         itself is not changed.  The device's own ``start_time`` is read with
         :func:`calendar_time`; ``given_start_time``, when passed, is the value
         the caller gave for it, read and shown in its place (a checked copy
-        carries TMHP's reading of that value at the device's own
-        ``utc_offset_h``,
+        carries its reading, a Timestamp, and is shown as given,
         :func:`~enex_analysis.dynamic_context.check_live_collector`).
 
         Raises
