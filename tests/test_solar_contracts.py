@@ -2236,6 +2236,30 @@ def test_a_zone_name_beside_an_offset_is_a_named_value_error_on_every_host(text)
             local_midnight(text, 0.0)
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["2026-06-21 -00:00", "21 Jun 2026 -00:00", "2026-06-21 -0000", "2026-06-21 - 00:00", "2026-06-21T-00:00"],
+)
+def test_an_offset_with_no_time_of_day_before_it_is_a_named_value_error_on_every_host(text):
+    """pandas reads an offset after a bare date as the time of day, dropping the sign and the zone.
+
+    Each of these gives midnight UTC, which is 09:00 at UTC+9, yet pandas
+    returns a naive midnight, which the model would take as local midnight.
+    """
+    from enex_analysis.solar_site import local_midnight
+
+    assert pd.Timestamp(text) == pd.Timestamp("2026-06-21")  # naive: the offset was read as 00:00
+    for host in ["UTC", "Europe/London", "Asia/Seoul", "America/New_York"]:
+        with (
+            host_time_zone(host),
+            pytest.raises(ValueError, match=re.escape(f"start_time = {text!r} gives an offset with no time")),
+        ):
+            local_midnight(text, 9.0)
+    with pytest.raises(ValueError, match="an offset with no time of day before it"):
+        solar_model("EB_STC_tank", text)
+    assert local_midnight("2026-06-21 00:00 -00:00", 0.0) == pd.Timestamp("2026-06-21")
+
+
 def test_a_utc_designator_anywhere_in_the_string_is_utc_on_every_host():
     """``UTC`` before the date is UTC on a host set to UTC as on any other."""
     from enex_analysis.solar_site import local_midnight

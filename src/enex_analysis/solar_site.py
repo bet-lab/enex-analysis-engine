@@ -322,6 +322,12 @@ _NAME_WITH_OFFSET = re.compile(
     r"[A-Za-z]{2,}\s*[+-]\d"
 )
 
+#: A sign after a space or ``T`` before an hour, ``hh:mm`` or ``hhmm`` that is no part of a date (``-03:00``,
+#: ``- 0300``, ``-03``; not ``-2026`` in ``21-Jun-2026``).  pandas reads such an offset with no time of day before
+#: it as the time of day (``'2026-06-21 -03:00'`` is 03:00, naive, to it), so a naive result of a string that has
+#: one dropped the offset.
+_SIGNED_TIME = re.compile(r"(?:^|(?<=[\sTt]))[+-]\s*\d{2}(?::?\d{2}){0,2}(?![\d:.,/-])")
+
 #: Units per second of each resolution a pandas.Timestamp can hold.
 _PER_SECOND: dict[str, int] = {"s": 1, "ms": 10**3, "us": 10**6, "ns": 10**9}
 
@@ -399,6 +405,8 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
       an offset, which pandas drops (``'00:00 KST 20260621 -00:00'`` is
       midnight UTC to it); a zone name on its own pandas rejects itself,
       and its error is given the same message;
+    * an offset with no time of day before it, which pandas reads as the
+      time of day (``'2026-06-21 -00:00'`` is local midnight to it, naive);
     * a nonzero digit past the ninth of the seconds fraction, which pandas
       drops (``'2026-06-21T00:00:00.000000000001'`` is midnight to it);
     * a date without its year, month or day, or with a two-digit year,
@@ -432,6 +440,11 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
         raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {text!r}")
     if unknown:
         raise _zone_error(name, text, f"{unknown[0]!r} is no ISO 8601 offset, and pandas reads the string without it")
+    if ts.tzinfo is None and _SIGNED_TIME.search(text):
+        raise ValueError(
+            f"{name} = {text!r} gives an offset with no time of day before it, which pandas reads as the time of "
+            "day; write the time before the offset, such as '2026-06-21 00:00-03:00'"
+        )
     missing = _missing_date(text, ts)
     if missing is not None:
         raise ValueError(
