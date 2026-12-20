@@ -315,6 +315,28 @@ def annual_route_error(monkeypatch, path: Path) -> HTTPException:
     return caught.value
 
 
+def test_annual_file_in_inaccessible_directory_is_422(monkeypatch, tmp_path):
+    """A directory that denies traversal must not make an existing file look absent."""
+    parent = tmp_path / "private"
+    parent.mkdir()
+    path = parent / "annual_results.csv"
+    path.write_text("time_h,E_tot [W]\n0,1000\n1,1000\n")
+    try:
+        parent.chmod(0)
+        try:
+            path.stat()
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("directory permissions do not stop this user from inspecting the file")
+        error = annual_route_error(monkeypatch, path)
+    finally:
+        parent.chmod(0o700)
+    assert error.status_code == 422
+    assert path.name in error.detail and "PermissionError" in error.detail
+    assert parent.name not in error.detail and str(tmp_path) not in error.detail
+
+
 def test_annual_file_without_read_permission_is_422(monkeypatch, tmp_path):
     """An annual file that exists but cannot be opened is 422 naming only its base name."""
     path = tmp_path / "annual_results.csv"
