@@ -72,6 +72,7 @@ import copy
 import dataclasses
 import math
 import numbers
+import weakref
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
@@ -3513,18 +3514,22 @@ class UVLampAdapter:
 def is_adapter(sub: Any, kind: type | tuple[type, ...] = ()) -> bool:
     """Whether ``sub`` is one of this module's device adapters (``kind``, default both).
 
-    The own type ``type(sub)`` decides first; otherwise ``isinstance``, as
-    before, so a weak proxy to an adapter is still one (its ratings are
-    checked and its clock bound).  A value whose ``__class__`` lookup raises
-    (a custom device with a raising ``__class__``, an expired proxy) is no
-    adapter: the models use it as a custom device, as given.
+    An object's own type ``type(sub)`` decides, so a custom device is never
+    taken for an adapter by the ``__class__`` it claims, nor stopped by one
+    that raises.  A weak proxy hides its referent's type, so a proxy is
+    asked with ``isinstance``: a live proxy to an adapter is one (its
+    ratings are checked and its clock bound); an expired one, or one whose
+    referent's ``__class__`` raises, is not.
     """
     kinds = kind or (_SolarCollectorAdapter, UVLampAdapter)
-    if issubclass(type(sub), kinds):
+    own = type(sub)
+    if issubclass(own, kinds):
         return True
+    if own is not weakref.ProxyType and own is not weakref.CallableProxyType:  # by identity: no metaclass __eq__
+        return False
     try:
         return isinstance(sub, kinds)
-    except Exception:  # the lookup of a claimed __class__ failed
+    except Exception:  # an expired proxy, or a referent whose __class__ raises
         return False
 
 

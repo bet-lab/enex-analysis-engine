@@ -2621,6 +2621,57 @@ def test_an_adapter_behind_a_live_proxy_is_still_an_adapter(make):
     pd.testing.assert_frame_equal(run(weakref.proxy), run(lambda adapter: adapter), check_exact=True)
 
 
+class AdapterClaiming(Idle):
+    """A custom subsystem whose ``__class__`` claims the models' collector adapter."""
+
+    __class__ = property(lambda self: SolarCollectorTankLoop)  # type: ignore[assignment]
+
+
+def test_a_custom_subsystem_claiming_an_adapter_class_runs_as_given():
+    """An object's own type decides: a custom device claiming an adapter's class is not checked as one."""
+    from enex_analysis.dynamic_context import is_adapter
+
+    assert not is_adapter(AdapterClaiming())
+
+    def run(make: Callable[[], Any]) -> pd.DataFrame:
+        frame: pd.DataFrame = ElectricBoiler(subsystems={"own": make()}, **BASE).analyze_dynamic(
+            600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0]
+        )
+        return frame
+
+    pd.testing.assert_frame_equal(run(AdapterClaiming), run(Idle), check_exact=True)
+
+
+class LoudEq(type):
+    """A metaclass whose class comparison raises."""
+
+    def __eq__(cls, other: object) -> bool:
+        raise RuntimeError("class eq ran")
+
+    __hash__ = type.__hash__
+
+
+class EqIdle(Idle, metaclass=LoudEq):
+    """A custom subsystem whose class cannot be compared with ``==``."""
+
+
+def test_a_custom_subsystem_whose_class_cannot_be_compared_runs_as_given():
+    """The routing compares types by identity, never with a metaclass ``__eq__``."""
+    from enex_analysis.dynamic_context import adapt_subsystem, is_adapter
+
+    device = EqIdle()
+    assert adapt_subsystem(device) is device
+    assert not is_adapter(device)
+
+    def run(make: Callable[[], Any]) -> pd.DataFrame:
+        frame: pd.DataFrame = ElectricBoiler(subsystems={"own": make()}, **BASE).analyze_dynamic(
+            600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0]
+        )
+        return frame
+
+    pd.testing.assert_frame_equal(run(EqIdle), run(Idle), check_exact=True)
+
+
 class LoudMeta(type):
     """A metaclass whose class repr raises."""
 
