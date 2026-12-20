@@ -2349,8 +2349,8 @@ def check_live_collector(
         real_number(f"collector {name}", getattr(collector, name))
     start_time = getattr(collector, "start_time", None)
     # Read before TMHP's constructor checks hand it to pandas (a float16 overflows there, a timedelta64 escapes
-    # as a TypeError, a 15m datetime64 reads as another date); placement compares it with the model's clock
-    # at the site's offset (SolarClock.place).
+    # as a TypeError, and pandas 3.1, so the TMHP constructor, rejects a 15m datetime64, which calendar_time
+    # reads exactly); placement compares it with the model's clock at the site's offset (SolarClock.place).
     timestamp = None if start_time is None else calendar_time(start_time, "collector start_time")
     checked = copy.copy(collector)
     if timestamp is not None:

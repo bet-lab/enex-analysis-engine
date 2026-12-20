@@ -1841,6 +1841,124 @@ def test_a_picosecond_datetime64_at_midnight_is_accepted_and_one_picosecond_afte
         local_midnight(midnight + np.timedelta64(1, "ps"), 9.0)
 
 
+#: Multiplied units below a nanosecond whose tick is exactly one nanosecond.
+NANOSECOND_TICKS = ["1000ps", "1000000fs", "1000000000as"]
+
+
+@pytest.mark.parametrize("unit", NANOSECOND_TICKS)
+def test_a_nanosecond_tick_below_a_nanosecond_holds_a_2026_midnight_exactly(unit):
+    """2026-06-21 in a tick of 1 ns written in ps, fs or as is that midnight, for the helper, the clock and a model.
+
+    NumPy stores the nanosecond count itself and casts it back to
+    nanoseconds exactly; only its own conversion through the bare unit
+    overflows, so the model reads the count times the multiplier.
+    """
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.solar_site import SolarClock, calendar_time, local_midnight
+
+    ns = np.datetime64("2026-06-21", "ns")
+    value = ns.astype(f"datetime64[{unit}]")
+    assert int(value.astype(np.int64)) == int(ns.astype(np.int64)) == 1_782_000_000_000_000_000
+    assert value.astype("datetime64[ns]") == ns
+    midnight = pd.Timestamp(year=2026, month=6, day=21)
+    assert calendar_time(value) == midnight
+    assert local_midnight(value, 9.0) == midnight
+    assert SolarClock.require(BASE["site"], value, "test").timestamp == midnight
+
+    def helper(start_time: Any) -> dict:
+        result: dict = calc_stc_performance(
+            800.0,
+            100.0,
+            313.0,
+            293.15,
+            collector=SolarThermalCollector(),
+            time_s=0.0,
+            site=BASE["site"],
+            start_time=start_time,
+        )
+        return result
+
+    assert same_row(helper(value), helper(ns))
+    pd.testing.assert_frame_equal(
+        one_sunny_minute(solar_model("EB_STC_tank", value)),
+        one_sunny_minute(solar_model("EB_STC_tank", "2026-06-21")),
+        check_exact=True,
+    )
+
+
+@pytest.mark.parametrize("unit", ["1000fs", "1000000as"])
+def test_a_picosecond_tick_written_in_fs_or_as_is_read_exactly(unit):
+    """A 1 ps tick written in fs or as holds 1970-01-02 midnight exactly; one tick after is finer than the clock."""
+    from enex_analysis.solar_site import local_midnight
+
+    value = np.datetime64("1970-01-02", "ns").astype(f"datetime64[{unit}]")
+    assert int(value.astype(np.int64)) == 86_400 * 10**12
+    assert local_midnight(value, 9.0) == pd.Timestamp(year=1970, month=1, day=2)
+    after = np.datetime64(86_400 * 10**12 + 1, unit)
+    with pytest.raises(ValueError) as err:
+        local_midnight(after, 9.0)
+    assert str(err.value) == (
+        f"start_time = np.datetime64({86_400 * 10**12 + 1}, '{unit}') is finer than one nanosecond, "
+        "the clock's resolution"
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (
+            np.int64(2**62).astype("datetime64[2D]"),
+            "start_time = np.datetime64(4611686018427387904, '2D') lies outside the range numpy.datetime64 can hold "
+            "in its unit 'D'",
+        ),
+        (
+            np.int64(2**62).astype("datetime64[4000ps]"),
+            "start_time = np.datetime64(4611686018427387904, '4000ps') lies outside the range numpy.datetime64 can "
+            "hold in nanoseconds",
+        ),
+    ],
+    ids=["2D", "4000ps"],
+)
+def test_a_multiplied_datetime64_out_of_range_is_named_from_its_stored_count(value, message):
+    """The message shows the stored count and unit: NumPy's own repr of such a value overflows from NumPy 2.5."""
+    from enex_analysis.solar_site import local_midnight
+
+    for call in [partial(local_midnight, value, 9.0), partial(solar_model, "EB_STC_tank", value)]:
+        with pytest.raises(ValueError) as err:
+            call()
+        assert type(err.value) is ValueError and str(err.value) == message
+
+
+def test_a_multiplied_datetime64_off_midnight_is_shown_from_its_stored_count():
+    """The midnight message shows a 1000 ps value as stored, not through NumPy's overflowing repr."""
+    from enex_analysis.solar_site import local_midnight
+
+    value = np.datetime64("2026-06-21T01:00", "ns").astype("datetime64[1000ps]")
+    with pytest.raises(ValueError) as err:
+        local_midnight(value, 9.0)
+    assert str(err.value).startswith(
+        "start_time must be local standard midnight (00:00:00 at utc_offset_h = 9 h), got "
+        "np.datetime64(1782003600000000000, '1000ps'), which is 01:00:00 local standard time"
+    )
+
+
+@pytest.mark.parametrize(
+    "value", [pd.Timestamp.min, np.datetime64(-(2**63) + 1, "ns")], ids=["Timestamp.min", "datetime64-min"]
+)
+def test_the_earliest_instant_is_named_as_off_midnight(value):
+    """The earliest instant pandas holds, 1677-09-21 00:12:43.145224193, is no midnight; rounding it down overflows."""
+    from enex_analysis.solar_site import SolarClock, local_midnight
+
+    assert pd.Timestamp(value) == pd.Timestamp.min
+    match = r"must be local standard midnight .*, which is 00:12:43\.145224193 local standard time"
+    with pytest.raises(ValueError, match=match):
+        local_midnight(value, 9.0)
+    with pytest.raises(ValueError, match=match):
+        SolarClock.require(BASE["site"], value, "test")
+    with pytest.raises(ValueError, match=match):
+        solar_model("EB_STC_tank", value)
+
+
 @pytest.mark.parametrize(
     ("value", "match"),
     [
@@ -1865,7 +1983,8 @@ def test_a_datetime64_that_is_no_time_or_beyond_the_seconds_range_is_a_named_val
         solar_model("EB_STC_tank", value)
 
 
-ZONE_ADVICE = r"; write the time zone as an ISO 8601 offset such as '\+09:00', or as 'Z' or 'UTC'"
+#: Host time zones the string cases run under: the results must not depend on them.
+HOSTS = ["UTC", "Asia/Seoul", "Europe/London", "America/New_York"]
 
 
 @contextlib.contextmanager
@@ -1884,7 +2003,346 @@ def host_time_zone(name: str):
         time.tzset()
 
 
-def zone_errors(text: str, mode: Literal["always", "error"]) -> list[str]:
+def offset(hours: int, minutes: int = 0) -> datetime.timezone:
+    """The fixed offset ``hours:minutes`` from UTC (both carry the sign)."""
+    return datetime.timezone(datetime.timedelta(hours=hours, minutes=minutes))
+
+
+UTC = datetime.UTC
+
+
+def at(
+    year: int,
+    month: int,
+    day: int,
+    hour: int = 0,
+    minute: int = 0,
+    second: int = 0,
+    ns: int = 0,
+    tz: datetime.tzinfo | None = None,
+) -> pd.Timestamp:
+    """The Timestamp of these literal components (``ns`` the seconds fraction in nanoseconds), never parsed."""
+    return pd.Timestamp(
+        year=year,
+        month=month,
+        day=day,
+        hour=hour,
+        minute=minute,
+        second=second,
+        microsecond=ns // 1000,
+        nanosecond=ns % 1000,
+        tz=tz,
+    )
+
+
+#: Every accepted form with the instant it names.
+ACCEPTED = [
+    # date forms
+    ("2026-06-21", at(2026, 6, 21)),
+    ("20260621", at(2026, 6, 21)),
+    ("2026/06/21", at(2026, 6, 21)),
+    ("2026.06.21", at(2026, 6, 21)),
+    ("21.06.2026", at(2026, 6, 21)),
+    ("1.6.2026", at(2026, 6, 1)),
+    ("21 Jun 2026", at(2026, 6, 21)),
+    ("21 June 2026", at(2026, 6, 21)),
+    ("21-Jun-2026", at(2026, 6, 21)),
+    ("21-June-2026", at(2026, 6, 21)),
+    ("June 21, 2026", at(2026, 6, 21)),
+    ("Jun 21 2026", at(2026, 6, 21)),
+    ("Sep 1, 2026", at(2026, 9, 1)),
+    ("2026-06", at(2026, 6, 1)),
+    ("2026", at(2026, 1, 1)),
+    ("2028-02-29", at(2028, 2, 29)),
+    ("29 Feb 2028 00:00", at(2028, 2, 29)),
+    ("00:00 31 Dec 2026", at(2026, 12, 31)),
+    # ordinal suffixes
+    ("June 21st, 2026", at(2026, 6, 21)),
+    ("1st Jun 2026", at(2026, 6, 1)),
+    ("2nd June 2026", at(2026, 6, 2)),
+    ("3rd-Jun-2026", at(2026, 6, 3)),
+    ("Jun 4th 2026", at(2026, 6, 4)),
+    ("11th Jun 2026", at(2026, 6, 11)),
+    ("22nd Jun 2026", at(2026, 6, 22)),
+    # a leading weekday
+    ("Sunday, 21 June 2026", at(2026, 6, 21)),
+    ("Sun 21 Jun 2026", at(2026, 6, 21)),
+    ("Sunday June 21st, 2026", at(2026, 6, 21)),
+    ("Sun, 2026-06-21T13:45", at(2026, 6, 21, 13, 45)),
+    ("13:45 Sunday, 21 June 2026", at(2026, 6, 21, 13, 45)),
+    # mixed case
+    ("SUNDAY, 21 JUNE 2026", at(2026, 6, 21)),
+    ("sun 21 jun 2026", at(2026, 6, 21)),
+    ("jUnE 21ST, 2026 12 aM", at(2026, 6, 21)),
+    ("2026-06-21 00:00 uTc", at(2026, 6, 21, tz=UTC)),
+    # 24-hour times
+    ("2026-06-21 13:45", at(2026, 6, 21, 13, 45)),
+    ("2026-06-21 13:45:30", at(2026, 6, 21, 13, 45, 30)),
+    ("2026-06-21 13:45:30.5", at(2026, 6, 21, 13, 45, 30, 500_000_000)),
+    ("2026-06-21T13:45:30.123456789", at(2026, 6, 21, 13, 45, 30, 123_456_789)),
+    ("2026-06-21T13:45:30,5", at(2026, 6, 21, 13, 45, 30, 500_000_000)),
+    ("2026-06-21T13:45:30,000000001", at(2026, 6, 21, 13, 45, 30, 1)),
+    ("2026-06-21 1345", at(2026, 6, 21, 13, 45)),
+    ("2026-06-21 134530", at(2026, 6, 21, 13, 45, 30)),
+    ("20260621T134530.000000001", at(2026, 6, 21, 13, 45, 30, 1)),
+    ("20260621T134530,9", at(2026, 6, 21, 13, 45, 30, 900_000_000)),
+    ("2026-06-21T0000", at(2026, 6, 21)),
+    ("21 Jun 2026 000000.000000000", at(2026, 6, 21)),
+    # 12-hour times
+    ("2026-06-21 12 AM", at(2026, 6, 21)),
+    ("2026-06-21 12 PM", at(2026, 6, 21, 12)),
+    ("2026-06-21 12:30 am", at(2026, 6, 21, 0, 30)),
+    ("2026-06-21 1:05pm", at(2026, 6, 21, 13, 5)),
+    ("2026-06-21 11:59:59 PM", at(2026, 6, 21, 23, 59, 59)),
+    ("2026-06-21 7PM", at(2026, 6, 21, 19)),
+    # time before the date, and ', ' between them
+    ("00:00 2026-06-21", at(2026, 6, 21)),
+    ("13:45, 21 Jun 2026", at(2026, 6, 21, 13, 45)),
+    ("12 AM 21.06.2026", at(2026, 6, 21)),
+    ("0000 June 21, 2026", at(2026, 6, 21)),
+    ("15:00 UTC 2026-06-20", at(2026, 6, 20, 15, tz=UTC)),
+    ("21.06.2026, 00:00", at(2026, 6, 21)),
+    ("21.06.2026 00:00", at(2026, 6, 21)),
+    ("June 21, 2026, 13:45", at(2026, 6, 21, 13, 45)),
+    # zones
+    ("2026-06-21 00:00Z", at(2026, 6, 21, tz=UTC)),
+    ("2026-06-21T00:00:00,0z", at(2026, 6, 21, tz=UTC)),
+    ("2026-06-21 03:00 UTC", at(2026, 6, 21, 3, tz=UTC)),
+    ("2026-06-21 03:00 GMT", at(2026, 6, 21, 3, tz=UTC)),
+    ("2026-06-21 03:00 gmt", at(2026, 6, 21, 3, tz=UTC)),
+    ("2026-06-21 00:00+12", at(2026, 6, 21, tz=offset(12))),
+    ("2026-06-21 00:00 -12", at(2026, 6, 21, tz=offset(-12))),
+    ("2026-06-21 00:00+1200", at(2026, 6, 21, tz=offset(12))),
+    ("2026-06-21 00:00 -1200", at(2026, 6, 21, tz=offset(-12))),
+    ("2026-06-21 00:00+12:00", at(2026, 6, 21, tz=offset(12))),
+    ("2026-06-21 00:00 -12:00", at(2026, 6, 21, tz=offset(-12))),
+    ("2026-06-21 00:00 +14", at(2026, 6, 21, tz=offset(14))),
+    ("2026-06-21 00:00-14", at(2026, 6, 21, tz=offset(-14))),
+    ("2026-06-21 00:00 +1400", at(2026, 6, 21, tz=offset(14))),
+    ("2026-06-21 00:00-1400", at(2026, 6, 21, tz=offset(-14))),
+    ("2026-06-21 00:00+14:00", at(2026, 6, 21, tz=offset(14))),
+    ("2026-06-21 00:00 -14:00", at(2026, 6, 21, tz=offset(-14))),
+    ("2026-06-21 00:00+05:30", at(2026, 6, 21, tz=offset(5, 30))),
+    ("2026-06-21 00:00-0330", at(2026, 6, 21, tz=offset(-3, -30))),
+    ("2026-06-21 00:00-00:00", at(2026, 6, 21, tz=UTC)),
+    ("2026-06-21 12:00 AM -03:00", at(2026, 6, 21, tz=offset(-3))),
+    ("2026-06-21 12 AMZ", at(2026, 6, 21, tz=UTC)),
+    ("12:30 amutc, 21 Jun 2026", at(2026, 6, 21, 0, 30, tz=UTC)),
+    ("7PM+09:00 2026-06-21", at(2026, 6, 21, 19, tz=offset(9))),
+    ("2026-06-21T00:00:00.000000001Z", at(2026, 6, 21, ns=1, tz=UTC)),
+    # whitespace
+    ("  2026-06-21   00:00  ", at(2026, 6, 21)),
+    ("2026-06-21\t00:00\n", at(2026, 6, 21)),
+    # the review's controls
+    ("2026-03-01", at(2026, 3, 1)),
+    ("2026-03-02", at(2026, 3, 2)),
+    ("2026-03-01 0000+12:00", at(2026, 3, 1, tz=offset(12))),
+    ("2026-03-01 0000 +12:00", at(2026, 3, 1, tz=offset(12))),
+    ("20260621T000000+1200", at(2026, 6, 21, tz=offset(12))),
+]
+
+#: Forms the grammar rejects, with the start of the reason each is given.
+NOT_IN_A_FORM = "is not in any of the accepted forms"
+AMBIGUOUS_SIGN = "gives a zone name followed by an offset, whose sign is ambiguous"
+ZONE_NAME = "names a time zone, which is not a fixed offset"
+NO_TIME = "gives a time zone that does not follow a time of day"
+MIXED = "joins its day, month name and year with both a space and '-'"
+FOUR_DIGITS = "gives a year that does not have four digits"
+SLASHED = "gives a slashed date that is not year first, whose day and month order is ambiguous"
+NO_DATE = "gives no date"
+NO_YEAR = "gives no year"
+NO_DAY = "gives no day (only YYYY or YYYY-MM alone may leave it out, as the first)"
+WORDS = "gives words that are no part of a date, time or zone"
+TOO_FINE = "gives a seconds fraction of more than nine digits, finer than one nanosecond"
+PAST_MIDNIGHT = "gives a time of day past 23:59:59"
+REJECTED = [
+    # slashed dates that are not year first
+    ("06/21/2026", SLASHED),
+    ("21/06/2026", SLASHED),
+    ("06/21/2026 00:00", SLASHED),
+    # years of two, three or five digits
+    ("06/21/26", FOUR_DIGITS),
+    ("202-06-21", FOUR_DIGITS),
+    ("02026-06-21", FOUR_DIGITS),
+    ("21-Jun-026", FOUR_DIGITS),
+    ("21.06.26", FOUR_DIGITS),
+    ("June 21, 26", FOUR_DIGITS),
+    # a date left without its year, month or day
+    ("00:00", NO_DATE),
+    ("00:00Z", NO_DATE),
+    ("12:00 AM", NO_DATE),
+    ("21 Jun", NO_YEAR),
+    ("June 21", NO_YEAR),
+    ("00:00 June 21", NO_YEAR),
+    ("21.06", NO_YEAR),
+    ("June 2026", NO_DAY),
+    ("00:00 June 2026", NO_DAY),
+    ("Feb2028", NO_DAY),
+    ("2026/06", NO_DAY),
+    ("2026-6", NO_DAY),
+    ("2026 06", NO_DAY),
+    ("2026 00:00", NO_DAY),
+    ("00:00 2026", NO_DAY),
+    ("2026-06 00:00", NO_DAY),
+    ("2026-06T00:00", NO_DAY),
+    # no calendar date, no time of day
+    ("2026-02-30", "gives year 2026, month 2, day 30, which is no calendar date"),
+    ("2027-02-29", "gives year 2027, month 2, day 29, which is no calendar date"),
+    ("2026-13", "gives year 2026, month 13, day 1, which is no calendar date"),
+    ("0000-01-01", "gives year 0, month 1, day 1, which is no calendar date"),
+    ("31.06.2026", "gives year 2026, month 6, day 31, which is no calendar date"),
+    ("2026-06-21 24:00", PAST_MIDNIGHT),
+    ("2026-06-21 00:60", PAST_MIDNIGHT),
+    ("2026-06-21 00:00:60", PAST_MIDNIGHT),
+    ("2026-06-21 2400", PAST_MIDNIGHT),
+    ("2026-06-21 13 PM", "gives the 12-hour clock hour 13, which must be 1 to 12"),
+    ("2026-06-21 0 AM", "gives the 12-hour clock hour 0, which must be 1 to 12"),
+    # more than nine fraction digits, zeros included
+    ("2026-06-21T00:00:00.0000000001", TOO_FINE),
+    ("2026-06-21T00:00:00,000000000000", TOO_FINE),
+    ("20260621T000000.0000000000", TOO_FINE),
+    # a zone with no time of day
+    ("2026-06-21Z", NO_TIME),
+    ("2026-06-21 UTC", NO_TIME),
+    ("2026-06-21 -03:00", NO_TIME),
+    ("2026-06-21 -00:00", NO_TIME),
+    ("2026-06-21 -0000", NO_TIME),
+    ("2026-06-21T-00:00", NO_TIME),
+    ("2026-06-21-00:00", NO_TIME),
+    ("2026-06-21,-00:00", NO_TIME),
+    ("21 Jun 2026 -00:00", NO_TIME),
+    ("June 21, 2026, -00:00", NO_TIME),
+    # a zone name with an offset, and other zone names
+    ("2026-06-21 00:00 UTC+12:00", AMBIGUOUS_SIGN),
+    ("2026-06-21 03:00 UTC+03:00", AMBIGUOUS_SIGN),
+    ("2026-06-21 00:00 GMT-3", AMBIGUOUS_SIGN),
+    ("2026-06-21 00:00 Z+12:00", AMBIGUOUS_SIGN),
+    ("2026-06-21 00:00 KST+9", AMBIGUOUS_SIGN),
+    ("2026-06-21 00:00 X+12:00", AMBIGUOUS_SIGN),
+    ("2026-06-21 12:00 AM UTC+03:00", AMBIGUOUS_SIGN),
+    ("00:00 UTC+03:00 2026-06-21", AMBIGUOUS_SIGN),
+    ("2026-06-21 00:00 KST", ZONE_NAME),
+    ("2026-06-21 00:00 XYZ", ZONE_NAME),
+    ("2026-06-21 00:00 Asia/Seoul", ZONE_NAME),
+    ("00:00 KST 2026-06-21", ZONE_NAME),
+    ("00:00 KST 20260621 -00:00", ZONE_NAME),
+    ("00:00KST20260621-00:00", ZONE_NAME),
+    ("15:00BST12:00 AM21.06.2026+00:00", ZONE_NAME),
+    # an offset of 24 h or more
+    ("2026-06-21 00:00+24:00", "gives an offset of 24 h or more, or past 59 minutes"),
+    ("2026-06-21 00:00-1260", "gives an offset of 24 h or more, or past 59 minutes"),
+    # a weekday or ordinal suffix that does not fit
+    ("Monday, 21 June 2026", "names a 'Monday', while 2026-06-21 is a Sunday"),
+    ("sat 2026-06-21", "names a 'sat', while 2026-06-21 is a Sunday"),
+    ("21nd June 2026", "gives the day 21 the ordinal suffix 'nd'"),
+    ("June 11st, 2026", "gives the day 11 the ordinal suffix 'st'"),
+    # free text, and strings in no form
+    ("June 21, 2026 at 00:00", WORDS),
+    ("bad_date", WORDS),
+    ("NaT", WORDS),
+    ("nat", WORDS),
+    ("", "is empty"),
+    ("  ", "is empty"),
+    ("00:00 JUNE-21-2026", NOT_IN_A_FORM),
+    ("00:00 Jun-21-2026", NOT_IN_A_FORM),
+    ("2026-6-21", NOT_IN_A_FORM),
+    ("2026-06-21 0:00", NOT_IN_A_FORM),
+    ("2026-06-21t00:00", NOT_IN_A_FORM),
+    ("21 Jun 2026T00:00", NOT_IN_A_FORM),
+    ("2026-06-21 12:00 a.m. -03:00", WORDS),
+    ("2026-06-21 00:00 Sunday -0300", NOT_IN_A_FORM),
+    ("2026-06-21 -0000/Sunday", NOT_IN_A_FORM),
+    ("2026-06-21 00:00+12:00 (UTC)", NOT_IN_A_FORM),
+    ("2026 - 06 - 21", NOT_IN_A_FORM),
+    ("Jun 21 -2026", NOT_IN_A_FORM),
+    ("2026-06 -1", NOT_IN_A_FORM),
+    ("2262-04-12 00:00:00.000000001", "lies outside the range pandas.Timestamp holds at its resolution"),
+    # a named-month date joined by both a space and '-'
+    ("21 JUNE-2026", MIXED),
+    ("21-Jun 2026", MIXED),
+    ("Sunday, 21-June 2026 13:45", MIXED),
+    # a zone after the date, with the time before it
+    ("00:00 21 Jun 2026 UTC", NO_TIME),
+    ("00:00 2026-06-21Z", NO_TIME),
+    # a word after AM/PM that is no zone
+    ("2026-06-21 7PMX", ZONE_NAME),
+]
+
+
+def string_result(text: str) -> pd.Timestamp | str:
+    """What ``calendar_time`` gives for ``text`` on each host: the Timestamp, or the error; the same on every host."""
+    from enex_analysis.solar_site import calendar_time
+
+    results: list[pd.Timestamp | str] = []
+    for host in HOSTS:
+        with host_time_zone(host), warnings.catch_warnings():
+            warnings.simplefilter("error")
+            try:
+                results.append(calendar_time(text))
+            except ValueError as err:
+                results.append(str(err))
+    assert all(type(r) is type(results[0]) and r == results[0] for r in results), results
+    if isinstance(results[0], pd.Timestamp):
+        assert all(r.tzinfo == results[0].tzinfo for r in results)  # type: ignore[union-attr]
+    return results[0]
+
+
+@pytest.mark.parametrize(("text", "expected"), ACCEPTED, ids=[text for text, _ in ACCEPTED])
+def test_a_start_time_string_in_an_accepted_form_is_the_instant_of_its_fields(text, expected):
+    """The Timestamp equals the one built from the written fields, with the same zone, on every host."""
+    read = string_result(text)
+    assert isinstance(read, pd.Timestamp) and read == expected
+    assert read.tzinfo == expected.tzinfo and read.utcoffset() == expected.utcoffset()
+    assert (read.year, read.month, read.day, read.hour, read.minute, read.second) == (
+        expected.year,
+        expected.month,
+        expected.day,
+        expected.hour,
+        expected.minute,
+        expected.second,
+    )
+    assert (read.microsecond, read.nanosecond) == (expected.microsecond, expected.nanosecond)
+
+
+@pytest.mark.parametrize(("text", "reason"), REJECTED, ids=[text or "empty" for text, _ in REJECTED])
+def test_a_start_time_string_in_no_accepted_form_is_a_named_value_error(text, reason):
+    """The message names the field, shows the value, says why and lists the forms, the same on every host."""
+    from enex_analysis.solar_site import START_TIME_FORMS
+
+    message = string_result(text)
+    assert isinstance(message, str)
+    assert message.startswith(f"start_time = {text!r} {reason}")
+    assert message.endswith(f"; a start_time string is {START_TIME_FORMS}")
+
+
+def test_the_listed_forms_name_every_date_time_and_zone_form():
+    """The forms the message lists are those the grammar reads."""
+    from enex_analysis.solar_site import START_TIME_FORMS
+
+    for form in ["YYYY-MM-DD", "YYYYMMDD", "YYYY/MM/DD", "YYYY.MM.DD", "DD.MM.YYYY", "'21 Jun 2026'"]:
+        assert form in START_TIME_FORMS
+    for form in ["'21-Jun-2026'", "'June 21, 2026'", "HH:MM[:SS[.f]]", "HHMM[SS[.f]]", "h[:MM[:SS]] AM/PM"]:
+        assert form in START_TIME_FORMS
+    for form in ["Z, UTC, GMT", "+HH:MM", "+HHMM", "+HH"]:
+        assert form in START_TIME_FORMS
+
+
+@pytest.mark.parametrize("value", [pd.NaT, None], ids=["pd.NaT", "None"])
+def test_a_value_pandas_reads_as_not_a_time_is_a_named_value_error(value):
+    """``pandas.NaT`` and ``None`` are no calendar time, for the helper and (``pandas.NaT``) a model."""
+    from enex_analysis.solar_site import calendar_time, local_midnight
+
+    match = re.escape(f"start_time must be a calendar time pandas.Timestamp can read, got {value!r}")
+    with pytest.raises(ValueError, match=match):
+        calendar_time(value)
+    with pytest.raises(ValueError, match=match):
+        local_midnight(value, 9.0)
+    if value is not None:  # a model without start_time reports it missing instead
+        with pytest.raises(ValueError, match=match):
+            solar_model("EB_STC_tank", value)
+
+
+def string_errors(text: str, mode: Literal["always", "error"]) -> list[str]:
     """The messages for ``text`` as a model clock, as a live collector clock and without a site; no warning escapes."""
     from enex_analysis.solar_site import local_midnight
 
@@ -1908,41 +2366,105 @@ def zone_errors(text: str, mode: Literal["always", "error"]) -> list[str]:
 
 
 @pytest.mark.parametrize("mode", ["always", "error"])
-@pytest.mark.parametrize("text", ["2026-06-21 00:00 KST", "2026-06-21 00:00 XYZ"])
-def test_a_zone_name_in_a_start_time_string_is_a_named_value_error_whatever_the_host_zone(text, mode):
-    """A zone name, which pandas rejects, is rejected by name with pandas' reason, and no warning escapes.
-
-    The message is the same on both hosts except for the reason pandas
-    gives (on a KST host it names ``KST`` the host's local zone).
-    """
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("2026-06-21 00:00 KST", ZONE_NAME),
+        ("2026-06-21 00:00 XYZ", ZONE_NAME),
+        ("2026-06-21 03:00 UTC+03:00", AMBIGUOUS_SIGN),
+        ("2026-03-01 0000 UTC+12:00", AMBIGUOUS_SIGN),
+    ],
+)
+def test_a_rejected_string_is_the_same_error_for_a_model_a_live_collector_and_the_helper(text, reason, mode):
+    """A model, a collector clock set after construction and ``local_midnight`` give one message on every host."""
     by_host = {}
-    for zone in ["UTC", "Asia/Seoul"]:
-        with host_time_zone(zone):
-            assert time.tzname[0] == ("UTC" if zone == "UTC" else "KST")
-            messages = zone_errors(text, mode)
+    for host in HOSTS:
+        with host_time_zone(host):
+            messages = string_errors(text, mode)
         for message in messages:
-            assert re.search(re.escape(f"= {text!r} does not give its time zone as a fixed offset (pandas: "), message)
-            assert re.search(ZONE_ADVICE, message)
-        by_host[zone] = [re.sub(r"\(pandas: .*\);", "(pandas: …);", m) for m in messages]
-    assert by_host["UTC"] == by_host["Asia/Seoul"]
+            assert f"= {text!r} {reason}" in message
+        by_host[host] = [message.split(" = ", 1)[1] for message in messages]
+    assert all(messages == by_host["UTC"] for messages in by_host.values())
 
 
-@pytest.mark.parametrize("text", ["bad_date", "2026-06-21 00:00 Asia/Seoul"])
-def test_a_string_pandas_cannot_read_for_another_reason_is_no_zone_name(text):
-    """Only pandas' own time-zone error is reported as a zone name; any other unreadable string keeps the plain message."""
-    from enex_analysis.solar_site import local_midnight
-
-    for host in ["UTC", "Asia/Seoul"]:
-        with host_time_zone(host), pytest.raises(ValueError) as err:
-            local_midnight(text, 9.0)
-        assert str(err.value) == f"start_time must be a calendar time pandas.Timestamp can read, got {text!r}"
+#: A site at UTC+12, where a run starting 24 h off is still at midnight (Auckland's longitude).
+UTC_PLUS_12 = (-36.85, 174.76, 12.0)
 
 
-#: Hosts whose zone shares a name with a UTC designator (UTC; GMT, which is GMT+1 in a London summer) and one that does not.
-HOST_ZONES = ["UTC", "Europe/London", "Asia/Seoul"]
+def utc_plus_12_run(start_time: str) -> tuple[float, float, float]:
+    """Day of year, the helper's noon plane irradiance and a tank run's 12-13 h plane irradiance [W/m²] at UTC+12."""
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.solar_site import Site, SolarClock
+
+    site = Site(*UTC_PLUS_12)
+    clock = SolarClock.require(site, start_time, "stc")
+    model = EB_STC_tank(stc=SolarThermalCollector(), **(BASE | {"site": site, "start_time": start_time}))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        row = model.analyze_dynamic(
+            13 * HOUR,
+            HOUR,
+            45.0,
+            [("12:00", "13:00", 0.4)],
+            [20.0] * 13,
+            I_DN_schedule=[0.0] * 12 + [800.0],
+            I_dH_schedule=[0.0] * 12 + [100.0],
+        ).iloc[-1]
+    helper = calc_stc_performance(
+        800.0,
+        100.0,
+        313.0,
+        293.15,
+        collector=SolarThermalCollector(),
+        site=site,
+        start_time=start_time,
+        time_s=12 * HOUR,
+    )
+    return clock.day_of_year, float(helper["I_sol_stc"]), float(row["I_sol_stc [W/m2]"])
 
 
-@pytest.mark.parametrize("host", HOST_ZONES)
+@pytest.mark.parametrize("text", ["2026-03-01 00:00+12:00", "2026-03-01 0000 +12:00"])
+def test_a_midnight_offset_at_utc_plus_12_runs_the_local_day_it_names(text):
+    """Midnight +12:00 at a UTC+12 site is local March 1 (day 60), the run of the naive local date.
+
+    The review's controls are 442.44600 W/m² for the noon helper and
+    444.18868 W/m² for the 12-13 h tank step on March 1, 437.51849 and
+    439.24452 W/m² on March 2.
+    """
+    day, helper, tank = utc_plus_12_run(text)
+    assert day == 60.0
+    assert (round(helper, 5), round(tank, 5)) == (442.44600, 444.18868)
+    assert (day, helper, tank) == utc_plus_12_run("2026-03-01")
+    next_day, next_helper, next_tank = utc_plus_12_run("2026-03-02")
+    assert (next_day, round(next_helper, 5), round(next_tank, 5)) == (61.0, 437.51849, 439.24452)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["2026-03-01 00:00 UTC+12:00", "2026-03-01 0000 UTC+12:00", "2026-03-01 12 AM GMT+12", "2026-03-01 00:00 Z+12:00"],
+)
+def test_a_zone_name_with_an_offset_at_utc_plus_12_is_rejected_by_the_model_and_the_helper(text):
+    """pandas would read the sign the POSIX way and start the run on March 2; the model and the helper reject it."""
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.solar_site import Site
+
+    with pytest.raises(ValueError, match=re.escape(f"start_time = {text!r} {AMBIGUOUS_SIGN}")):
+        utc_plus_12_run(text)
+    with pytest.raises(ValueError, match=re.escape(f"start_time = {text!r} {AMBIGUOUS_SIGN}")):
+        calc_stc_performance(
+            800.0,
+            100.0,
+            313.0,
+            293.15,
+            collector=SolarThermalCollector(),
+            site=Site(*UTC_PLUS_12),
+            start_time=text,
+            time_s=12 * HOUR,
+        )
+
+
+@pytest.mark.parametrize("host", HOSTS)
 @pytest.mark.parametrize(
     "start_time",
     [
@@ -1952,16 +2474,29 @@ HOST_ZONES = ["UTC", "Europe/London", "Asia/Seoul"]
         "2026-06-21 03:00 GMT",
         "2026-06-21T00:00:00-03:00",
         "2026-06-21 12:00 AM -03:00",
+        "03:00 UTC 2026-06-21",
         datetime.datetime(2026, 6, 21, 3, tzinfo=ZoneInfo("UTC")),
         datetime.datetime(2026, 6, 21, tzinfo=ZoneInfo("America/Sao_Paulo")),
         pd.Timestamp("2026-06-21 12:00", tz="Asia/Seoul"),
     ],
-    ids=["Z", "Z-comma", "UTC", "GMT", "offset", "AM-offset", "ZoneInfo-UTC", "ZoneInfo-Sao-Paulo", "Timestamp-Seoul"],
+    ids=[
+        "Z",
+        "Z-comma",
+        "UTC",
+        "GMT",
+        "offset",
+        "AM-offset",
+        "UTC-before-date",
+        "ZoneInfo-UTC",
+        "ZoneInfo-Sao-Paulo",
+        "Timestamp-Seoul",
+    ],
 )
 def test_a_start_time_with_a_fixed_offset_or_an_aware_zone_still_gives_the_naive_local_run(start_time, host):
-    """``Z``, ``UTC``, a numeric offset and an aware value at the instant of 00:00 UTC−3 run the naive frame.
+    """``Z``, ``UTC``, ``GMT``, a numeric offset and an aware value at 00:00 UTC−3 run the naive frame.
 
-    On every host, those whose zone is named ``UTC`` or ``GMT`` included.
+    On every host, those whose zone is named ``UTC`` or ``GMT`` (London in
+    winter) included: ``GMT`` is a UTC designator, never the host's zone.
     """
     with host_time_zone(host), warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -1981,352 +2516,16 @@ def test_one_nanosecond_after_midnight_is_shown_to_the_nanosecond():
         solar_model("EB_STC_tank", "2026-06-21T03:00:00.000000001Z")
 
 
-@pytest.mark.parametrize("separator", [".", ","])
-def test_a_start_time_string_is_read_to_the_nanosecond_and_finer_digits_must_be_zero(separator):
-    """A nonzero digit past the ninth fraction digit is rejected; trailing zeros are the same midnight."""
-    from enex_analysis.solar_site import local_midnight
-
-    finer = f"2026-06-21T00:00:00{separator}000000000001"
-    with pytest.raises(ValueError, match=re.escape(f"start_time = {finer!r} gives seconds finer than one nanosecond")):
-        local_midnight(finer, 9.0)
-    assert local_midnight(f"2026-06-21T00:00:00{separator}000000000000", 9.0) == pd.Timestamp("2026-06-21")
-    for host in HOST_ZONES:
-        with host_time_zone(host):
-            assert local_midnight(f"2026-06-20T15:00:00{separator}000000000000Z", 9.0) == pd.Timestamp("2026-06-21")
-
-
-@pytest.mark.parametrize("host", HOST_ZONES)
-@pytest.mark.parametrize("text", ["2026-06-21 03:00 UTC+03:00", "2026-06-21 00:00 GMT-3", "2026-06-21 00:00 KST+9"])
-def test_a_zone_name_followed_by_an_offset_is_a_named_value_error(text, host):
-    """pandas reads the offset after a name with the POSIX sign (``UTC+03:00`` is UTC−3), so the form is rejected."""
-    from enex_analysis.solar_site import local_midnight
-
-    assert pd.Timestamp("2026-06-21 03:00 UTC+03:00").utcoffset() == datetime.timedelta(hours=-3)
-    with host_time_zone(host):
-        with pytest.raises(
-            ValueError, match=re.escape(f"start_time = {text!r} gives its time zone as a name with an offset")
-        ):
-            local_midnight(text, -3.0)
-        with pytest.raises(
-            ValueError, match=re.escape(f"start_time = {text!r} gives its time zone as a name with an offset")
-        ):
-            solar_model("EB_STC_tank", text)
-
-
-@pytest.mark.parametrize(
-    ("text", "match"),
-    [
-        ("20260621T000000.0000000001", r"gives seconds finer than one nanosecond"),
-        (
-            "2026-06-21 00:00:00,000000001Z",
-            r"gives the seconds fraction '000000001', which pandas does not hold exactly",
-        ),
-        (
-            "2026-06-21T00:00:00,000000001",
-            r"gives the seconds fraction '000000001', which pandas does not hold exactly",
-        ),
-        ("2026-06-21 00:00:00,5Z", r"must be local standard midnight .*, which is 00:00:00\.5"),
-        ("20260621T000000.000000001", r"which is 00:00:00\.000000001 local standard time"),
-        ("2026-06-21 00:00:00,000001Z", r"which is 00:00:00\.000001 local standard time"),
-        ("21 Jun 2026 000000.000000001", r"gives the seconds fraction '000000001', which pandas does not hold exactly"),
-        ("21 Jun 2026 000000.0000000001", r"gives seconds finer than one nanosecond"),
-    ],
-    ids=[
-        "basic-10-digits",
-        "comma-ns-Z",
-        "comma-ns",
-        "comma-half-Z",
-        "basic-1ns",
-        "comma-1us-Z",
-        "month-name-basic-1ns",
-        "month-name-basic-10-digits",
-    ],
-)
-def test_a_basic_format_or_comma_fraction_is_held_exactly_or_rejected(text, match):
-    """The fraction check covers ``Thhmmss`` and the strings pandas reads with dateutil, on every host.
-
-    After a ``,`` pandas keeps microseconds at most, so a nanosecond there
-    would be lost and the string taken for midnight; ``,5Z`` is held, and is
-    half a second after midnight.
-    """
-    from enex_analysis.solar_site import local_midnight
-
-    for host in HOST_ZONES:
-        with host_time_zone(host), pytest.raises(ValueError, match=match):
-            local_midnight(text, 0.0)
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "20260621T000000.000000000",
-        "2026-06-21 00:00:00,000Z",
-        "2026-06-21 00:00:00,0Z",
-        "21.06.2026",
-        "2026.06.21",
-        " 2026.06.21",
-        "21 Jun 2026 00:00 +0000",
-        "00:00 Jun-21-2026",
-        "21 Jun 2026 000000.000000000",
-        "21.06.2026 00:00:00.000000000",
-    ],
-)
-def test_a_zero_fraction_or_a_dotted_date_is_still_midnight(text):
-    """Zeros after a basic-format or comma time and the dots of a date are no seconds fraction to reject.
-
-    Nor is a month name before a hyphen a zone name with an offset, or a
-    zero offset a zone the host decides.
-    """
-    from enex_analysis.solar_site import local_midnight
-
-    for host in HOST_ZONES:
-        with host_time_zone(host), warnings.catch_warnings():
-            warnings.simplefilter("error")
-            assert local_midnight(text, 0.0) == pd.Timestamp("2026-06-21")
-
-
 def test_a_timestamp_half_a_second_after_midnight_is_no_midnight():
-    """pandas holds the fraction after a ``,``, so the Timestamp is not midnight, for the helper or a model."""
+    """A Timestamp half a second after midnight is not midnight, for the helper or a model; so is its string."""
     from enex_analysis.solar_site import local_midnight
 
-    shown = pd.Timestamp("2026-06-21 03:00:00,5Z")
+    shown = at(2026, 6, 21, 3, ns=500_000_000, tz=UTC)
     assert shown.tz_convert("UTC").tz_localize(None).asm8 == np.datetime64("2026-06-21T03:00:00.5")
     match = r"must be local standard midnight .*, which is 00:00:00\.5"
     with pytest.raises(ValueError, match=match):
         local_midnight(shown, -3.0)
     with pytest.raises(ValueError, match=match):
         solar_model("EB_STC_tank", shown)
-
-
-@pytest.mark.parametrize(
-    ("text", "offset"),
-    [("2026-06-21 12:00 AM +09:00", 9.0), ("2026-06-21 12:00 am -03:00", -3.0), ("2026-06-21 12:00 AM +00:00", 0.0)],
-)
-def test_a_meridiem_before_an_offset_is_no_zone_name(text, offset):
-    """``AM`` before ``+09:00`` is the 12-hour clock, which pandas reads with that offset: midnight at the site."""
-    from enex_analysis.solar_site import local_midnight
-
-    for host in HOST_ZONES:
-        with host_time_zone(host), warnings.catch_warnings():
-            warnings.simplefilter("error")
-            assert local_midnight(text, offset) == pd.Timestamp("2026-06-21")
-    for named in ["2026-06-21 12:00 AM UTC+03:00", "00:00 UTC+03:00 2026-06-21"]:
-        with pytest.raises(ValueError, match="gives its time zone as a name with an offset"):
-            local_midnight(named, -3.0)
-
-
-@pytest.mark.parametrize(
-    "value", ["", "NaT", "nat", "  ", pd.NaT, None], ids=["empty", "NaT", "nat", "blank", "pd.NaT", "None"]
-)
-def test_a_start_time_pandas_reads_as_not_a_time_is_a_named_value_error(value):
-    """An empty or ``NaT`` string, ``pandas.NaT`` and ``None`` are no calendar time, for the helper and a model."""
-    from enex_analysis.solar_site import calendar_time, local_midnight
-
-    match = re.escape(f"start_time must be a calendar time pandas.Timestamp can read, got {value!r}")
     with pytest.raises(ValueError, match=match):
-        calendar_time(value)
-    with pytest.raises(ValueError, match=match):
-        local_midnight(value, 9.0)
-    if value is not None:  # a model without start_time reports it missing instead
-        with pytest.raises(ValueError, match=match):
-            solar_model("EB_STC_tank", value)
-
-
-@pytest.mark.parametrize(
-    ("text", "match"),
-    [
-        ("00:00", "gives no year"),
-        ("00:00Z", "gives no year"),
-        ("12:00 AM", "gives no year"),
-        ("00:00 June", "gives no year"),
-        ("21 Jun", "gives no year"),
-        ("00:00 29", "gives no year"),
-        ("00:00 30", "gives no year"),
-        ("00:00 31", "gives no year"),
-        ("00:00 2026", "gives no month or day"),
-        ("June 2026", "gives no month or day"),
-        ("00:00 June 2026", "gives no month or day"),
-        ("2026 00:00", "gives no month or day"),
-        ("Feb2028", "gives no month or day"),
-        ("2026/06", "gives no month or day"),
-        ("2026 06", "gives no month or day"),
-        ("2026-6", "gives no month or day"),
-        (" 2026", "gives no month or day"),
-        ("2026-06 ", "gives no month or day"),
-        ("06/21/26", "gives a two-digit year"),
-    ],
-)
-def test_a_start_time_string_without_its_whole_date_is_a_named_value_error(text, match):
-    """pandas fills a missing year, month or day in from today's date (or as year 1), on every host.
-
-    ``'00:00'`` was midnight of the day the code ran, in the host's zone;
-    dateutil takes the century of a two-digit year from today's date.  A
-    bare day of the month past the 28th (``'00:00 31'``) was the 31st of
-    the current month, as the check could not read it under a February
-    default and let it through.  A date without its day was let through
-    whenever pandas returned the first, which ``'00:00 June 2026'`` does on
-    the first of a month only; only ``YYYY`` and ``YYYY-MM`` may leave a
-    part out (``'2026/06'`` and ``'2026-6'`` are June to pandas, but no
-    ISO 8601 date).
-    """
-    from enex_analysis.solar_site import local_midnight
-
-    for host in HOST_ZONES:
-        with host_time_zone(host), pytest.raises(ValueError, match=re.escape(f"start_time = {text!r} {match}")):
-            local_midnight(text, 0.0)
-
-
-@pytest.mark.parametrize(
-    ("text", "filled_in"),
-    [("00:00 June 2026", "2026-06-01"), ("00:00 2026", "2026-01-01"), ("00:00 Feb 2028", "2028-02-01")],
-)
-def test_a_date_pandas_completes_on_the_first_of_a_month_is_still_missing_its_day(text, filled_in):
-    """The check reads the text, not the date pandas returns from today's.
-
-    ``filled_in`` is what pandas returns for ``text`` when it runs on the
-    first of a month (of January for the year alone): the day it fills in
-    happens to be the first, as an ISO 8601 date left at its month would be,
-    but the next day it is the second.
-    """
-    from enex_analysis.solar_site import _missing_date
-
-    assert _missing_date(text, pd.Timestamp(filled_in)) == "no month or day"
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [("2026", "2026-01-01"), ("2026-06", "2026-06-01")],
-)
-def test_a_year_with_its_month_or_day_left_out_is_the_first_as_iso_8601_has_it(text, expected):
-    """An ISO 8601 date left at its year or month is read as the first, which does not depend on today."""
-    from enex_analysis.solar_site import local_midnight
-
-    for host in HOST_ZONES:
-        with host_time_zone(host), warnings.catch_warnings():
-            warnings.simplefilter("error")
-            assert local_midnight(text, 0.0) == pd.Timestamp(expected)
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [("29 Feb 2028 00:00", "2028-02-29"), ("00:00 31 Dec 2026", "2026-12-31"), ("2026-03-31", "2026-03-31")],
-)
-def test_a_whole_date_on_a_late_day_of_the_month_is_that_day(text, expected):
-    """A whole date on 29 February or the 31st is read as written, on every host."""
-    from enex_analysis.solar_site import local_midnight
-
-    for host in HOST_ZONES:
-        with host_time_zone(host), warnings.catch_warnings():
-            warnings.simplefilter("error")
-            assert local_midnight(text, 0.0) == pd.Timestamp(expected)
-
-
-@pytest.mark.parametrize(
-    "text", ["00:00 KST 20260621 -00:00", "00:00KST20260621-00:00", "15:00BST12:00 AM21.06.2026+00:00"]
-)
-def test_a_zone_name_beside_an_offset_is_a_named_value_error_on_every_host(text):
-    """pandas drops a zone name it finds beside an offset without an error, on every host.
-
-    Each of these is midnight UTC to pandas, the name left out.
-    """
-    from enex_analysis.solar_site import local_midnight
-
-    for host in ["UTC", "Europe/London", "Asia/Seoul", "America/New_York"]:
-        with host_time_zone(host), pytest.raises(ValueError, match="does not give its time zone as a fixed offset"):
-            local_midnight(text, 0.0)
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "2026-06-21 -00:00",
-        "21 Jun 2026 -00:00",
-        "June 21, 2026, -00:00",
-        "2026-06-21 -0000",
-        "2026-06-21 - 00:00",
-        "2026-06-21T-00:00",
-        "2026-06-21-00:00",
-        "2026/06/21-00:00",
-        "2026-06-21,-00:00",
-        "2026-06-21 -0:00",
-        "2026-06-21 -0:0",
-        "2026-06-21 -00:00:00.0",
-        "2026-06-21 -00:00 Sunday",
-    ],
-)
-def test_an_offset_with_no_time_of_day_before_it_is_a_named_value_error_on_every_host(text):
-    """pandas reads an offset after a bare date as the time of day, dropping the sign and the zone.
-
-    Each of these gives midnight UTC, which is 09:00 at UTC+9, yet pandas
-    returns a naive midnight, which the model would take as local midnight;
-    the offset may stand right after the date and need not be ``hh:mm``.
-    """
-    from enex_analysis.solar_site import local_midnight
-
-    assert pd.Timestamp(text) == pd.Timestamp("2026-06-21")  # naive: the offset was read as 00:00
-    for host in ["UTC", "Europe/London", "Asia/Seoul", "America/New_York"]:
-        with (
-            host_time_zone(host),
-            pytest.raises(ValueError, match=re.escape(f"start_time = {text!r} gives an offset with no time")),
-        ):
-            local_midnight(text, 9.0)
-    with pytest.raises(ValueError, match="an offset with no time of day before it"):
-        solar_model("EB_STC_tank", text)
-    assert local_midnight("2026-06-21 00:00 -00:00", 0.0) == pd.Timestamp("2026-06-21")
-
-
-@pytest.mark.parametrize("text", ["2026-06 -00:00", "2026-06T-00:00", "2026-06,-0:00", "2026 -00:00"])
-def test_an_offset_after_a_year_or_month_leaves_the_day_out(text):
-    """pandas reads ``YYYY-MM -00:00`` as the first of the month, naive; the offset stands where the day would."""
-    from enex_analysis.solar_site import local_midnight
-
-    stamp = pd.Timestamp(text)
-    assert stamp.tzinfo is None and stamp.day == 1  # the offset is dropped
-    for host in ["UTC", "Asia/Seoul"]:
-        with (
-            host_time_zone(host),
-            pytest.raises(ValueError, match=re.escape(f"start_time = {text!r} gives no month or day")),
-        ):
-            local_midnight(text, 0.0)
-
-
-@pytest.mark.parametrize(
-    ("text", "date"),
-    [
-        ("2026 - 06 - 21", "2026-06-21"),
-        ("2026 -06-21", "2026-06-21"),
-        ("21 -06-2026", "2026-06-21"),
-        ("Jun 21 -2026", "2026-06-21"),
-        ("2026-01-01", "2026-01-01"),
-        ("2026 -01-01", "2026-01-01"),
-        ("2026-01-01T00:00", "2026-01-01"),
-        ("2026-06 -1", "2026-06-01"),
-        ("2026-06 -01", "2026-06-01"),
-        ("2026-06 -2", "2026-06-02"),
-        ("2026-01 -1", "2026-01-01"),
-    ],
-)
-def test_a_sign_inside_a_whole_date_is_no_offset(text, date):
-    """A ``-`` between the parts of a date leaves the date as it is: there is no whole date before it.
-
-    ``-01`` ends ``2026-01-01`` as its day, ``-2026`` ends ``Jun 21 -2026``
-    as its year, and ``-1`` ends ``2026-06 -1`` as its day although June 1
-    is also the day pandas reads ``2026-06`` as; pandas reads each as
-    midnight of ``date``.
-    """
-    from enex_analysis.solar_site import local_midnight
-
-    assert pd.Timestamp(text) == pd.Timestamp(date)
-    for host in ["UTC", "Asia/Seoul"]:
-        with host_time_zone(host):
-            assert local_midnight(text, 0.0) == pd.Timestamp(date)
-
-
-def test_a_utc_designator_anywhere_in_the_string_is_utc_on_every_host():
-    """``UTC`` before the date is UTC on a host set to UTC as on any other."""
-    from enex_analysis.solar_site import local_midnight
-
-    for host in HOST_ZONES:
-        with host_time_zone(host), warnings.catch_warnings():
-            warnings.simplefilter("error")
-            assert local_midnight("15:00 UTC 2026-06-20", 9.0) == pd.Timestamp("2026-06-21")
+        local_midnight("2026-06-21 03:00:00,5Z", -3.0)
