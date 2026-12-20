@@ -8,11 +8,11 @@ authors = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-    # CoolProp 8 changes property values (R-32 viscosity by up to 7.5 %, specific
-    # heats and the P,H / P,S flashes by up to 7e-9 relative) and so the TMHP
-    # heat-pump outputs (by up to 6e-7 relative); held below 8 until the owner
-    # decides to accept those changes.
-    "coolprop>=7.2.0,<8",
+    # 8.1.0 replaces the R-32 viscosity correlation, moves specific heats and the
+    # P,H / P,S flashes by up to 7e-9 relative (TMHP heat-pump outputs by up to
+    # 6e-7) and rejects water states below the melting line; the floor keeps every
+    # install on that one set of property values.
+    "coolprop>=8.1.0",
     # 0.8.0 removes make_offset, which the vendored TMHP and the enex cycle
     # diagrams call for state labels. 0.7.1 adds figure_legend, which upstream
     # TMHP (the next submodule pin) uses; the pinned TMHP does not.
