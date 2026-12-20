@@ -2376,7 +2376,7 @@ COLLECTOR_PATHS = {
         "stc",
     ),
     "solar-gas": (lambda stc: SolarAssistedGasBoiler(stc=stc, dV_mix_w_out_max=1e-4, **noon_sun_clock()), "stc"),
-    "subsystem": (lambda stc: ElectricBoiler(subsystems={"solar": stc}, **BASE), "stc"),
+    "subsystem": (lambda stc: ElectricBoiler(subsystems={"solar": stc}, **BASE), "subsystem 'solar'"),
     "tank-loop-adapter": (lambda stc: SolarCollectorTankLoop(stc), "stc"),
     "preheat-adapter": (lambda stc: SolarCollectorMainsPreheat(stc), "stc"),
     "helper": (
@@ -2441,16 +2441,17 @@ def test_a_collector_subclass_is_named_as_one_whatever_its_step_or_claimed_class
     """Its own type routes a collector subclass to the placement, which names it: never a lamp or a custom device.
 
     The subsystem mapping is checked at construction and again at the run
-    after an entry is replaced; the gas model names its ``stc`` the same way.
+    after an entry is replaced, naming the entry by its key; the gas model
+    names its ``stc`` the same way.
     """
-    message = subclass_message("stc", "SolarThermalCollector", kind.__name__)
+    message = subclass_message("subsystem 'solar'", "SolarThermalCollector", kind.__name__)
     with pytest.raises(TypeError, match=message):
         ElectricBoiler(subsystems={"solar": kind()}, **BASE)
     model = ElectricBoiler(subsystems={"solar": SolarThermalCollector()}, **BASE)
     model.subsystems["solar"] = kind()
     with pytest.raises(TypeError, match=message):
         model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0])
-    with pytest.raises(TypeError, match=message):
+    with pytest.raises(TypeError, match=subclass_message("stc", "SolarThermalCollector", kind.__name__)):
         GasBoilerTank(stc=kind(), dV_mix_w_out_max=1e-4, **noon_sun_clock())
 
 
@@ -2522,6 +2523,85 @@ def test_a_custom_subsystem_behind_a_live_proxy_is_used_as_given():
     device = Custom()
     proxy = weakref.proxy(device)
     assert adapt_subsystem(proxy) is proxy
+
+
+def test_a_collector_subclass_in_a_subsystem_mapping_is_named_by_its_key():
+    """A subclass given beside a valid collector, or as a gas model's ``uv``, names its own entry."""
+    for make in (EB_STC_tank, EB_STC_preheat):
+        with pytest.raises(
+            TypeError, match=subclass_message("subsystem 'roof'", "SolarThermalCollector", "OwnCollector")
+        ):
+            make(stc=SolarThermalCollector(), subsystems={"roof": OwnCollector()}, **BASE)
+    for gas in (GasBoilerTank, SolarAssistedGasBoiler):
+        with pytest.raises(
+            TypeError, match=subclass_message("subsystem 'uv'", "SolarThermalCollector", "OwnCollector")
+        ):
+            gas(uv=OwnCollector(), dV_mix_w_out_max=1e-4, **noon_sun_clock())
+
+
+class Key(str):
+    """A valid subsystem name whose own repr raises."""
+
+    def __repr__(self) -> str:
+        raise RuntimeError("key repr ran")
+
+
+class Idle:
+    """A custom subsystem that reports nothing."""
+
+    def step(self, *args: Any) -> dict:
+        return {}
+
+
+def idle_lamp() -> UVLamp:
+    """A TMHP UV lamp switched on for the first minute of every hour."""
+    return UVLamp(lamp_watts=100.0, exposure_sec=60.0, num_switching=1, period_sec=3600.0)
+
+
+@pytest.mark.parametrize("make", [Idle, idle_lamp, SolarThermalCollector], ids=["custom", "lamp", "collector"])
+def test_a_string_key_whose_repr_raises_names_nothing_on_a_working_run(make):
+    """A ``str`` subclass key runs its device as a plain key does, at construction and after replacement."""
+
+    def run(key: str) -> pd.DataFrame:
+        model = ElectricBoiler(subsystems={key: make()}, **BASE)
+        first = model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0])
+        model.subsystems = {key: make()}
+        again = model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0])
+        pd.testing.assert_frame_equal(again, first, check_exact=True)
+        return first
+
+    pd.testing.assert_frame_equal(run(Key("roof")), run("roof"), check_exact=True)
+
+
+class StepCollector(SolarThermalCollector):
+    """A collector subclass with its own callable step: a custom subsystem, used as given."""
+
+    def step(self, *args: Any) -> dict:
+        return {}
+
+
+class ClasslessStepCollector(StepCollector):
+    """The same, with a ``__class__`` that raises."""
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> type:  # type: ignore[override]
+        raise RuntimeError("class lookup failed")
+
+
+def test_a_custom_subsystem_whose_class_cannot_be_looked_up_runs_as_given():
+    """The models read their own adapters by type, never a custom device's ``__class__``."""
+    from enex_analysis.dynamic_context import adapt_subsystem
+
+    device = ClasslessStepCollector()
+    assert adapt_subsystem(device) is device
+
+    def run(make: Callable[[], Any]) -> pd.DataFrame:
+        model = ElectricBoiler(subsystems={"own": make()}, **BASE)
+        model.subsystems = {"own": make()}
+        frame: pd.DataFrame = model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0])
+        return frame
+
+    pd.testing.assert_frame_equal(run(ClasslessStepCollector), run(StepCollector), check_exact=True)
 
 
 class LoudMeta(type):

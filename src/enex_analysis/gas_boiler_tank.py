@@ -82,10 +82,13 @@ class GasBoilerTank(StorageTankModel):
         :mod:`enex_analysis.dynamic_context`), so the burner is offered only
         for the part of the step inside it.
     stc : SolarThermalCollector, optional
-        TMHP's collector, placed according to ``stc_mode``.  It must be
-        TMHP's ``SolarThermalCollector`` itself: an instance of a subclass is
-        a ``TypeError``.  An object with its own callable ``step`` is used as
-        a custom subsystem instead (:func:`~enex_analysis.dynamic_context.adapt_subsystem`).
+        TMHP's collector, placed according to ``stc_mode``; ``None`` (the
+        default) runs without one.  A value that is, or claims to be, a
+        ``SolarThermalCollector`` is placed whatever ``step`` it has: it must
+        be TMHP's class itself, and an instance of a subclass is a
+        ``TypeError``.  Any other value is adapted as a subsystem
+        (:func:`~enex_analysis.dynamic_context.adapt_subsystem`): a TMHP
+        ``UVLamp``, or an object with a callable ``step`` used as given.
     uv : UVLamp, optional
         TMHP UV lamp; its ``heat_to_water_fraction`` of the electricity heats the tank water.
     stc_mode : str
@@ -140,9 +143,10 @@ class GasBoilerTank(StorageTankModel):
     TypeError
         If ``site`` is neither ``None`` nor a
         :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``),
-        or if ``stc`` is neither TMHP's ``SolarThermalCollector`` itself nor
-        an object with a callable ``step`` (an instance of a subclass of the
-        collector is rejected by name; checked again at every run).
+        or if ``stc`` is not ``None`` and is neither TMHP's
+        ``SolarThermalCollector`` itself nor a lamp or an object with a
+        callable ``step`` (a collector subclass is rejected by name even with
+        its own ``step``; checked again at every run).
     MissingSolarClockError
         If a collector is configured and ``site`` or ``start_time`` is
         missing, after a given ``site`` and ``start_time`` pass their own checks: a

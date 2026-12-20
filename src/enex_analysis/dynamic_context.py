@@ -2597,11 +2597,15 @@ class _SolarCollectorAdapter:
     )
     """Result columns the collector owns (declared at run start, see :func:`_declared_columns`)."""
 
-    def __init__(self, collector: Any, schedule: Sequence[tuple[float, float]] | None = None) -> None:
+    def __init__(
+        self, collector: Any, schedule: Sequence[tuple[float, float]] | None = None, *, name: str = "stc"
+    ) -> None:
         """Wrap ``collector``; ``schedule`` (hour windows) restricts when it may run (see subclasses).
 
-        The model binds its site and clock with :meth:`bind_clock` before a
-        run; an adapter used without one raises
+        ``name`` is what the type check calls the collector here and at every
+        run (the model's argument, or ``subsystem 'key'`` for an entry of a
+        subsystem mapping).  The model binds its site and clock with
+        :meth:`bind_clock` before a run; an adapter used without one raises
         :class:`~enex_analysis.solar_site.MissingSolarClockError`.
 
         Raises
@@ -2612,7 +2616,8 @@ class _SolarCollectorAdapter:
         ValueError
             As :meth:`check_ratings`.
         """
-        check_solar_collector("stc", collector)
+        check_solar_collector(name, collector)
+        self.name = name
         self.collector = collector
         self.schedule = list(schedule) if schedule is not None else None
         self._checked: Any = None
@@ -2650,7 +2655,7 @@ class _SolarCollectorAdapter:
             value TMHP rejects (the message names it).
         """
         collector = self.collector
-        check_solar_collector("stc", collector)
+        check_solar_collector(self.name, collector)
 
         def check(values: dict[str, float]) -> None:
             if self.schedule is not None:
@@ -3351,9 +3356,9 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
 
 def make_solar_subsystem(
-    collector: Any, mode: str, schedule: Sequence[tuple[float, float]] | None = None
+    collector: Any, mode: str, schedule: Sequence[tuple[float, float]] | None = None, name: str = "stc"
 ) -> SolarCollectorTankLoop | SolarCollectorMainsPreheat:
-    """Wrap a TMHP collector for the given placement.
+    """Wrap a TMHP collector for the given placement; ``name`` is what its type check calls it.
 
     Raises
     ------
@@ -3365,9 +3370,9 @@ def make_solar_subsystem(
         subclass is rejected too, :func:`check_solar_collector`).
     """
     if mode == "tank_circuit":
-        return SolarCollectorTankLoop(collector, schedule)
+        return SolarCollectorTankLoop(collector, schedule, name=name)
     if mode == "mains_preheat":
-        return SolarCollectorMainsPreheat(collector, schedule)
+        return SolarCollectorMainsPreheat(collector, schedule, name=name)
     raise ValueError(f"stc_mode must be one of {STC_MODES}, got {mode!r}")
 
 
@@ -3505,20 +3510,41 @@ class UVLampAdapter:
 # ------------------------------------------------------------------
 
 
+def is_adapter(sub: Any, kind: type | tuple[type, ...] = ()) -> bool:
+    """Whether ``sub``'s own type is one of this module's device adapters (``kind``, default both).
+
+    Read from ``type(sub)``, so a custom subsystem's ``__class__`` is never
+    looked up: a custom device whose ``__class__`` raises still runs.
+    """
+    return issubclass(type(sub), kind or (_SolarCollectorAdapter, UVLampAdapter))
+
+
 def _subsystem_kind(sub: Any) -> str | None:
     """Kind of a known subsystem whose result columns have fixed names, else ``None``."""
-    if isinstance(sub, _SolarCollectorAdapter):
+    if is_adapter(sub, _SolarCollectorAdapter):
         return "solar collector"
-    if isinstance(sub, UVLampAdapter):
+    if is_adapter(sub, UVLampAdapter):
         return "UV lamp"
     return None
 
 
 def _declared_columns(sub: Any) -> tuple[str, ...]:
     """Result columns a built-in device owns by its type (empty for a custom device)."""
-    if isinstance(sub, (_SolarCollectorAdapter, UVLampAdapter)):
+    if is_adapter(sub):
         return sub.RESULT_COLUMNS
     return ()
+
+
+def subsystem_label(key: object) -> str:
+    """``subsystem 'key'``, the name errors give an entry of a subsystem mapping.
+
+    A string key is shown by ``str``'s own repr and any other key by its
+    type's name, so neither runs the key's code (a ``__repr__`` of a ``str``
+    subclass).
+    """
+    if issubclass(type(key), str):
+        return f"subsystem {str.__repr__(key)}"  # type: ignore[arg-type]
+    return f"subsystem key of type {tdma._type_name(type(key))}"
 
 
 def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit", name: str = "subsystem") -> Any:
@@ -3560,7 +3586,7 @@ def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit", name: str = "subsy
     if callable(step):
         return sub
     if collector:
-        return make_solar_subsystem(sub, stc_mode)
+        return make_solar_subsystem(sub, stc_mode, name=name)
     raise TypeError(f"{name} of type {tdma._type_name(own)} does not implement step()")
 
 
@@ -4534,14 +4560,15 @@ class StorageTankModel:
         """
         built: dict = {}
         for name, device in self._configured_subsystems().items():
+            label = subsystem_label(name)
             try:
-                sub = adapt_subsystem(device, name=f"subsystem {name!r}")
-                if isinstance(sub, (_SolarCollectorAdapter, UVLampAdapter)):
+                sub = adapt_subsystem(device, name=label)
+                if is_adapter(sub):
                     sub.check_ratings()
-                if isinstance(sub, _SolarCollectorAdapter):
-                    sub.bind_clock(self._solar_clock(f"subsystem {name!r} (a solar collector)"))
+                if is_adapter(sub, _SolarCollectorAdapter):
+                    sub.bind_clock(self._solar_clock(f"{label} (a solar collector)"))
             except ValueError as err:
-                raise ValueError(f"subsystem {name!r}: {err}") from None
+                raise ValueError(f"{label}: {err}") from None
             built[name] = sub
         return register_subsystems(built)
 
@@ -4561,7 +4588,7 @@ class StorageTankModel:
 
     def _beam_logs(self) -> list[BeamLog]:
         """The dropped-beam logs of the run's solar devices (subclasses add their own)."""
-        return [sub.beam_log for sub in self._subsystems.values() if isinstance(sub, _SolarCollectorAdapter)]
+        return [sub.beam_log for sub in self._subsystems.values() if is_adapter(sub, _SolarCollectorAdapter)]
 
     @staticmethod
     def _check_steady_inputs(T_tank_w: float, T0: float, Q_heat_target: float) -> tuple[float, float, float]:
@@ -5078,7 +5105,7 @@ class StorageTankModel:
         w_use_frac = draw.step_average(time, float(dt_s))
         self._reset_run_state()
         for sub in self._subsystems.values():
-            if isinstance(sub, _SolarCollectorAdapter):
+            if is_adapter(sub, _SolarCollectorAdapter):
                 sub.reset()
 
         T = float(cu.C2K(T_tank_w_init_C))

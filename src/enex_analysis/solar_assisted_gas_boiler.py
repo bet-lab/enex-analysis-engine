@@ -60,9 +60,10 @@ class SolarAssistedGasBoiler(GasBoilerTank):
     TypeError
         If ``site`` is neither ``None`` nor a
         :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``),
-        or if ``stc`` is neither TMHP's ``SolarThermalCollector`` itself nor
-        an object with a callable ``step`` (an instance of a subclass of the
-        collector is rejected by name; checked again at every run).
+        or if ``stc`` is not ``None`` and is neither TMHP's
+        ``SolarThermalCollector`` itself nor a lamp or an object with a
+        callable ``step`` (a collector subclass is rejected by name even with
+        its own ``step``; checked again at every run).
     MissingSolarClockError
         If a collector is configured and ``site`` or ``start_time`` is
         missing, after a given ``site`` and ``start_time`` pass their own checks: a
