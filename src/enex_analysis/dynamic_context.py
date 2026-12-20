@@ -72,11 +72,12 @@ import copy
 import dataclasses
 import math
 import numbers
+import threading
 import weakref
 from collections.abc import Mapping
-from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
@@ -2515,30 +2516,73 @@ def _run_share(value_C: float, limit_C: float) -> float:
     return float(min(1.0, max(0.0, 1.0 - (value_C - limit_C) / TANK_LIMIT_RAMP_K)))
 
 
-_MODEL_CHECK: ContextVar[tuple[object, str, Any] | None] = ContextVar("_MODEL_CHECK", default=None)
-"""``(subsystem as given, entry name, collector)`` while a model checks a collector adapter it was given.
+class _ModelCheck:
+    """A model's check of a collector adapter it was given, for one build.
 
-``collector`` is the model's one read of the adapter's ``collector`` for
-this build, already type-checked under the entry name.  Set by
-:meth:`StorageTankModel._build_subsystems` around the adapter's
-:meth:`~_SolarCollectorAdapter.check_ratings` only (see :func:`_collector_to_check`).
-"""
-
-
-def _collector_to_check(adapter: _SolarCollectorAdapter) -> tuple[str, Any]:
-    """The name and the collector ``adapter``'s :meth:`~_SolarCollectorAdapter.check_ratings` checks.
-
-    While a model checks this adapter, given directly or behind a weak proxy
-    (:data:`_MODEL_CHECK`), the model's own argument or key and the
-    collector the model read; otherwise the name the adapter was built with
-    and one read of its ``collector``.
+    ``given`` is the adapter as the model holds it (the adapter, or a weak
+    proxy to it), ``name`` the model's argument or key, ``collector`` the
+    model's one read of the adapter's ``collector``, already type-checked
+    under ``name``.  Once :meth:`_SolarCollectorAdapter.check_ratings` has
+    checked that object, ``checked`` and ``start_time`` hold its result and
+    ``done`` is true.  ``clock`` is the model's clock once the model places
+    the adapter, and ``placed`` the collector that
+    :meth:`_SolarCollectorAdapter.bind_clock` last placed at that very clock
+    from that result.  The model keeps the record in :data:`_MODEL_CHECKS`
+    only while it calls ``check_ratings`` and ``bind_clock``
+    (:func:`_check_and_place_given_collector`), never on the adapter.
     """
-    entry = _MODEL_CHECK.get()
-    if entry is not None:
-        given, name, collector = entry
-        if given is adapter or any(ref is given for ref in weakref.getweakrefs(adapter)):
-            return name, collector
-    return adapter._collector_name, adapter.collector
+
+    __slots__ = ("checked", "clock", "collector", "done", "given", "name", "placed", "start_time")
+
+    def __init__(self, given: Any, name: str, collector: Any) -> None:
+        self.given = given
+        self.name = name
+        self.collector = collector
+        self.checked: Any = None
+        self.start_time: Any = None
+        self.done = False
+        self.clock: Any = None
+        self.placed: Any = None
+
+    def holds(self, adapter: Any) -> bool:
+        """Whether ``adapter`` holds this check's result, as checked and as placed at the model's clock.
+
+        Its checked copy must be ``checked`` and its placement ``placed``
+        (compared by identity), so an adapter left with a placement at
+        another clock, or with an earlier copy or placement put back, does
+        not hold it.
+        """
+        return (
+            self.placed is not None
+            and getattr(adapter, "_placed", None) is self.placed
+            and getattr(adapter, "_checked", None) is self.checked
+        )
+
+
+class _ModelChecks(threading.local):
+    """The model checks in progress in the current thread, innermost last."""
+
+    def __init__(self) -> None:
+        self.stack: list[_ModelCheck] = []
+
+
+_MODEL_CHECKS = _ModelChecks()
+"""Model checks in progress, per thread (:func:`_check_and_place_given_collector`)."""
+
+
+def _model_check_of(adapter: Any) -> _ModelCheck | None:
+    """The innermost model check in progress in this thread of ``adapter`` itself, else ``None``.
+
+    A check is of ``adapter`` if the model holds this very object, or a
+    weak proxy that is one of its weak references
+    (:func:`weakref.getweakrefs`, compared by identity).  A copy of the
+    adapter, the same adapter in another thread, or a call after the
+    model's call has returned finds none.
+    """
+    for check in reversed(_MODEL_CHECKS.stack):
+        if check.given is adapter or any(ref is check.given for ref in weakref.getweakrefs(adapter)):
+            return check
+    return None
 
 
 class _SolarCollectorAdapter:
@@ -2588,6 +2632,10 @@ class _SolarCollectorAdapter:
     ``None`` leaves the window to the placement's default.  A step row
     aggregates its pieces (duty and rates averaged, temperatures weighted by
     ``dV_stc``, flags true if any piece set them).
+
+    An adapter holds the state of the run it is in (its checked and placed
+    collector, the controller and the beam log), so one adapter is not run
+    by two models at the same time.
     """
 
     mode: str = ""
@@ -2636,7 +2684,7 @@ class _SolarCollectorAdapter:
         attribute.  A model given this adapter reads its ``collector`` once at
         every run, checks its type under the model's own argument or key,
         and has :meth:`check_ratings` check and place that same object under
-        that name (:func:`_collector_to_check`,
+        that name (:class:`_ModelCheck`,
         :meth:`StorageTankModel._build_subsystems`).  The model
         binds its site and clock with :meth:`bind_clock` before a run; an
         adapter used without one raises
@@ -2682,7 +2730,7 @@ class _SolarCollectorAdapter:
             If the collector is no longer TMHP's ``SolarThermalCollector``
             itself (:func:`check_solar_collector`), named as the adapter was
             built or, while a model checks the adapter, by the model's own
-            argument or key (:func:`_collector_to_check`).
+            argument or key (:class:`_ModelCheck`).
         ValueError
             For a value that is not a real number, a parameter of the former
             lumped model (:data:`COLLECTOR_REMOVED`) set on the collector, a
@@ -2693,7 +2741,11 @@ class _SolarCollectorAdapter:
             TMHP's default on a mains-preheat collector, or a
             value TMHP rejects (the message names it).
         """
-        name, collector = _collector_to_check(self)
+        model_check = _model_check_of(self)
+        if model_check is not None:
+            name, collector = model_check.name, model_check.collector
+        else:
+            name, collector = self._collector_name, self.collector
         check_solar_collector(name, collector)
 
         def check(values: dict[str, float]) -> None:
@@ -2705,8 +2757,11 @@ class _SolarCollectorAdapter:
                     [(values["preheat_start_hour"], values["preheat_end_hour"])],
                 )
 
-        self._checked = check_live_collector(collector, check=check, placement=self._check_placement_settings)
-        self._given_start_time = getattr(collector, "start_time", None)
+        checked = check_live_collector(collector, check=check, placement=self._check_placement_settings)
+        start_time = getattr(collector, "start_time", None)
+        self._checked, self._given_start_time = checked, start_time
+        if model_check is not None:
+            model_check.checked, model_check.start_time, model_check.done = checked, start_time, True
 
     uses_preheat_hours: bool = False
     """Whether the collector's ``preheat_start_hour``/``preheat_end_hour`` are the window without ``schedule``."""
@@ -2721,19 +2776,32 @@ class _SolarCollectorAdapter:
     def _check_placement_settings(self, collector: Any) -> None:
         """Reject a setting of the checked ``collector`` the placement does not use (subclass hook; default none)."""
 
-    def _place(self, clock: SolarClock) -> Any:
-        """The checked collector placed at ``clock`` (subclass hook; default :meth:`SolarClock.place`)."""
-        return clock.place(self.checked, "collector", self._given_start_time)
+    def _place(self, clock: SolarClock, checked: Any, start_time: Any) -> Any:
+        """The checked collector ``checked`` placed at ``clock`` (subclass hook; default :meth:`SolarClock.place`)."""
+        return clock.place(checked, "collector", start_time)
 
     def bind_clock(self, clock: SolarClock) -> None:
         """Place the collector at the model's site and clock (called by the host at every run).
+
+        The checked copy placed is that of the last :meth:`check_ratings`,
+        or, while a model checks and places this adapter, the result of the
+        model's own check (:class:`_ModelCheck`), which then becomes the
+        adapter's checked copy too.
 
         Raises
         ------
         ValueError
             As :meth:`SolarClock.place`.
         """
-        self._placed = self._place(clock)
+        model_check = _model_check_of(self)
+        if model_check is not None and model_check.done:
+            checked, start_time = model_check.checked, model_check.start_time
+            placed = self._place(clock, checked, start_time)
+            self._checked, self._given_start_time, self._placed = checked, start_time, placed
+            if clock is model_check.clock:
+                model_check.placed = placed
+            return
+        self._placed = self._place(clock, self.checked, self._given_start_time)
 
     @property
     def placed(self) -> Any:
@@ -3270,9 +3338,9 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
                     "collector in the tank circuit"
                 )
 
-    def _place(self, clock: SolarClock) -> Any:
-        """The collector placed at ``clock`` with no pump: the mains pressure drives it (TMHP's ``STCPreheat``)."""
-        placed = clock.place(self.checked, "collector", self._given_start_time)
+    def _place(self, clock: SolarClock, checked: Any, start_time: Any) -> Any:
+        """``checked`` placed at ``clock`` with no pump: the mains pressure drives it (TMHP's ``STCPreheat``)."""
+        placed = clock.place(checked, "collector", start_time)
         placed.E_stc_pump = 0.0
         return placed
 
@@ -3686,6 +3754,54 @@ def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit", name: str = "subsy
     if collector:
         return make_solar_subsystem(sub, stc_mode, name=name)
     raise TypeError(f"{name} of type {tdma._type_name(own)} does not implement step()")
+
+
+def _check_and_place_given_collector(sub: Any, label: str, clock: Callable[[], SolarClock]) -> None:
+    """Check collector adapter ``sub``, given to a model as entry ``label``, and place it, on one read of its collector.
+
+    The model reads ``sub.collector`` once and checks that this object is
+    TMHP's class itself under ``label``, whatever the adapter's
+    ``check_ratings`` does.  It then calls ``check_ratings`` and
+    ``bind_clock(clock())`` with a :class:`_ModelCheck` in progress for
+    ``sub`` in this thread (:data:`_MODEL_CHECKS`), so the base check of
+    this adapter validates and prepares that same object under ``label``
+    and the base placement places that result, whatever else checks the
+    adapter meanwhile.  If the check call (an override) did not run the base
+    check on this record, the base check runs here.  If, after the
+    placement call, the adapter does not hold this check's result as placed
+    by the base placement at this model's clock (:meth:`_ModelCheck.holds`:
+    an override skipped it, placed at another clock, or put an earlier copy
+    or placement back), the base placement runs here at this clock.  So the
+    run never uses ratings checked or a clock bound at an earlier build or
+    by another check.  The record is kept only while these calls run, in
+    this thread, and is found only by this adapter itself
+    (:func:`_model_check_of`), so a copy made meanwhile, another thread, or
+    a callback queued meanwhile and run later checks its current collector
+    under its own name.
+
+    Raises
+    ------
+    TypeError
+        If the collector read is not TMHP's ``SolarThermalCollector``
+        itself, named by ``label``.
+    ValueError
+        As :meth:`_SolarCollectorAdapter.check_ratings` and
+        :meth:`_SolarCollectorAdapter.bind_clock`.
+    """
+    collector = sub.collector
+    check_solar_collector(label, collector)
+    model_check = _ModelCheck(sub, label, collector)
+    _MODEL_CHECKS.stack.append(model_check)
+    try:
+        sub.check_ratings()
+        if not model_check.done:  # an override skipped the base check of this build's collector
+            _SolarCollectorAdapter.check_ratings(sub)
+        model_check.clock = bound = clock()
+        sub.bind_clock(bound)
+        if not model_check.holds(sub):  # an override left another placement than this build's at this clock
+            _SolarCollectorAdapter.bind_clock(sub, bound)
+    finally:
+        _MODEL_CHECKS.stack.remove(model_check)
 
 
 def subsystem_columns(name: str) -> tuple[str, str]:
@@ -4662,13 +4778,11 @@ class StorageTankModel:
 
         A raw TMHP collector or lamp is wrapped anew, so its current ratings
         apply; an adapter of this module re-checks the ratings of the device
-        it wraps (``check_ratings``).  For a collector adapter the model reads
-        its ``collector`` once, checks that the object is TMHP's class itself
-        under the entry's own key (whatever ``check_ratings`` does), and has
-        ``check_ratings`` check and place that same object under that key
-        (:func:`_collector_to_check`), not under the name the adapter was
-        built with.  An adapter is known by its own class, also behind a
-        live weak proxy (:func:`_own_type`).
+        it wraps (``check_ratings``); a collector adapter's ratings are
+        checked, and its collector placed, from one read of its ``collector``
+        under the entry's own key, whatever an override of ``check_ratings``
+        does (:func:`_check_and_place_given_collector`).  An adapter is known by its
+        own class, also behind a live weak proxy (:func:`_own_type`).
 
         Raises
         ------
@@ -4692,14 +4806,9 @@ class StorageTankModel:
                 sub = adapt_subsystem(device, name=label)
                 own = _identified_type(sub, label)
                 if issubclass(own, _SolarCollectorAdapter):
-                    collector = sub.collector  # this build's one read
-                    check_solar_collector(label, collector)
-                    entry = _MODEL_CHECK.set((sub, label, collector))
-                    try:
-                        sub.check_ratings()
-                    finally:
-                        _MODEL_CHECK.reset(entry)
-                    sub.bind_clock(self._solar_clock(f"{label} (a solar collector)"))
+                    _check_and_place_given_collector(
+                        sub, label, partial(self._solar_clock, f"{label} (a solar collector)")
+                    )
                 elif issubclass(own, UVLampAdapter):
                     sub.check_ratings()
             except ValueError as err:
