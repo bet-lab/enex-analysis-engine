@@ -2490,6 +2490,27 @@ def test_a_value_whose_class_cannot_be_looked_up_is_named_by_its_key():
         gas_sunny_hour(model)
 
 
+class Unshowable:
+    """No device: its ``step`` cannot be called and its repr raises."""
+
+    step = None
+
+    def __repr__(self) -> str:
+        raise RuntimeError("repr failed")
+
+
+def test_a_value_without_a_callable_step_is_named_by_its_type_without_its_repr():
+    """The ``does not implement step()`` TypeError names the key and the type, never running the value's repr."""
+    from enex_analysis.dynamic_context import adapt_subsystem
+
+    with pytest.raises(TypeError, match=re.escape("subsystem of type Unshowable does not implement step()")):
+        adapt_subsystem(Unshowable())
+    with pytest.raises(TypeError, match=re.escape("subsystem 'odd' of type Unshowable does not implement step()")):
+        ElectricBoiler(subsystems={"odd": Unshowable()}, **BASE)
+    with pytest.raises(TypeError, match=re.escape("subsystem 'stc' of type Unshowable does not implement step()")):
+        GasBoilerTank(stc=Unshowable(), dV_mix_w_out_max=1e-4, **noon_sun_clock())
+
+
 def test_a_custom_subsystem_behind_a_live_proxy_is_used_as_given():
     """A live proxy to an object with a callable ``step`` stays a custom subsystem."""
     from enex_analysis.dynamic_context import adapt_subsystem

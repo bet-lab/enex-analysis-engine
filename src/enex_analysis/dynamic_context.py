@@ -3539,7 +3539,9 @@ def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit", name: str = "subsy
         If ``sub`` implements neither interface, is a raw collector that is
         not TMHP's class itself, or cannot be identified because looking up
         its class or ``step`` fails (an expired weak proxy, a ``__class__``
-        that raises); the message names ``name`` and the type of ``sub``.
+        that raises); the message names ``name`` and the type of ``sub``
+        by its class's own name, running none of the object's code (its
+        ``__repr__``).
     ValueError
         For an unsupported ``stc_mode`` of a raw collector or invalid ratings.
     """
@@ -3559,7 +3561,7 @@ def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit", name: str = "subsy
         return sub
     if collector:
         return make_solar_subsystem(sub, stc_mode)
-    raise TypeError(f"{name} {sub!r} does not implement step()")
+    raise TypeError(f"{name} of type {tdma._type_name(own)} does not implement step()")
 
 
 def subsystem_columns(name: str) -> tuple[str, str]:
