@@ -306,10 +306,18 @@ class ElectricBoiler(StorageTankModel):
 
         Raises
         ------
+        TypeError
+            As ``validate_configuration``, which the snapshot calls first: for a
+            ``site`` that is neither ``None`` nor a
+            :class:`~enex_analysis.solar_site.Site`, or a device that
+            implements no supported interface; and
+            :class:`~enex_analysis.solar_site.MissingSolarClockError` (a
+            ``TypeError``) for a device that needs the sun while ``site`` or
+            ``start_time`` is ``None``.
         ValueError
-            If the configuration is invalid (see ``validate_configuration``),
-            ``T_tank_w`` or ``T0`` is not finite and above 0 K, or
-            ``Q_heat_target`` is not finite.
+            If a configuration value is invalid (see
+            ``validate_configuration``), ``T_tank_w`` or ``T0`` is not finite
+            and above 0 K, or ``Q_heat_target`` is not finite.
         """
         self.validate_configuration()
         T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
@@ -415,8 +423,17 @@ class ElectricBoiler(StorageTankModel):
 
         Raises
         ------
+        TypeError
+            As ``validate_configuration``, which the run calls first: for a
+            ``site`` that is neither ``None`` nor a
+            :class:`~enex_analysis.solar_site.Site`, or a device that
+            implements no supported interface; and
+            :class:`~enex_analysis.solar_site.MissingSolarClockError` (a
+            ``TypeError``) for a device that needs the sun while ``site`` or
+            ``start_time`` is ``None``.
         ValueError
-            For invalid inputs.
+            For an invalid configuration value (``validate_configuration``)
+            or an invalid input.
         RuntimeError
             If a step cannot be solved within tolerance.
         """

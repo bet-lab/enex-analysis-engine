@@ -631,9 +631,13 @@ def calc_stc_performance(
     Raises
     ------
     MissingSolarClockError
-        If ``site`` or ``start_time`` is ``None``.
+        If ``site`` or ``start_time`` is ``None``: checked after the
+        arguments and the collector below, and before the type of ``site``.
     TypeError
-        If ``collector`` is not a TMHP ``SolarThermalCollector``.
+        If ``collector`` is not a TMHP ``SolarThermalCollector`` (checked
+        first), or if ``site``'s own type is not
+        :class:`~enex_analysis.solar_site.Site` or a subclass of it (a
+        :func:`weakref.proxy` to a ``Site`` included).
     ValueError
         Checked before either branch, each message naming the argument:
         if ``T0_K`` or ``T_stc_w_in_K`` is not a finite real number above

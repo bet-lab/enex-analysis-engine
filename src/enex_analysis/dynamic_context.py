@@ -83,7 +83,15 @@ from scipy.optimize import brentq
 from tqdm import tqdm
 
 from . import tdma
-from .solar_site import SITE_FIELDS, BeamLog, MissingSolarClockError, Site, SolarClock, calendar_time, local_midnight
+from .solar_site import (
+    SITE_FIELDS,
+    BeamLog,
+    MissingSolarClockError,
+    SolarClock,
+    _check_site,
+    calendar_time,
+    local_midnight,
+)
 from .tmhp import calc_util as cu
 from .tmhp._stc_scenarios import (
     SINK_LIMIT_TOL_K,
@@ -4359,10 +4367,17 @@ class StorageTankModel:
         ------
         ValueError
             For a number that is not a real number (``bool``, ``str``,
-            ``None``, complex, NumPy time spans; the message names it) or any
-            value outside its documented range.
+            ``None``, complex, NumPy time spans; the message names it), any
+            value outside its documented range, or a ``start_time`` that is
+            not local standard midnight, or is timezone-aware while ``site``
+            is ``None`` (:meth:`_check_clock`).
         TypeError
-            For a device that implements no supported interface.
+            For a ``site`` that is neither ``None`` nor a
+            :class:`~enex_analysis.solar_site.Site` (:meth:`_check_clock`),
+            or a device that implements no supported interface.
+        MissingSolarClockError
+            A ``TypeError``: for a device that needs the sun (a collector or
+            PV array) while ``site`` or ``start_time`` is ``None``.
         """
         store_real_numbers(self, self._number_fields(), optional=("dV_tank_w_in_refill",))
         self.tank_properties()
@@ -4389,15 +4404,17 @@ class StorageTankModel:
         Raises
         ------
         TypeError
-            If ``site`` is neither ``None`` nor a
-            :class:`~enex_analysis.solar_site.Site`.
+            If ``site`` is neither ``None`` nor of a type that is
+            :class:`~enex_analysis.solar_site.Site` or a subclass of it (a
+            :func:`weakref.proxy` to a ``Site`` is not one), checked before
+            ``start_time`` is read.
         ValueError
             If ``start_time`` is not local standard midnight, or is
             timezone-aware while ``site`` is ``None``.
         """
         site = getattr(self, "site", None)
-        if site is not None and not isinstance(site, Site):
-            raise TypeError(f"site must be an enex_analysis.solar_site.Site, got {type(site).__name__}")
+        if site is not None:
+            _check_site(site)
         start_time = getattr(self, "start_time", None)
         if start_time is None:
             return

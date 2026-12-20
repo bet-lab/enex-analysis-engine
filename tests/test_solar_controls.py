@@ -9,6 +9,10 @@ each protection set by the user changes what the collector does.
 
 from __future__ import annotations
 
+import dataclasses
+import weakref
+from typing import Any
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -141,6 +145,132 @@ def test_a_site_reassigned_to_another_type_is_rejected_at_the_next_run():
     model.site = "Seoul"
     with pytest.raises(TypeError, match="^site must be an enex_analysis.solar_site.Site, got str$"):
         model.analyze_dynamic(120, 60, 45.0, [], [20.0, 20.0])
+
+
+#: A Site kept alive for the live proxy below.
+KEPT_SITE = Site(*dataclasses.astuple(BASE["site"]))
+
+
+class ClassRaises:
+    """An object whose ``__class__`` raises when read."""
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> Any:  # type: ignore[override]
+        raise RuntimeError("class read")
+
+
+class PretendSite:
+    """An object that reports ``Site`` as its class and carries a Site's fields."""
+
+    latitude, longitude, utc_offset_h = dataclasses.astuple(BASE["site"])
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> Any:  # type: ignore[override]
+        return Site
+
+
+class NameRaises(type):
+    """A metaclass whose classes raise when their ``__name__`` is read."""
+
+    @property
+    def __name__(cls) -> str:  # type: ignore[override]
+        raise RuntimeError("name read")
+
+
+class Nameless(metaclass=NameRaises):
+    """An object of a class whose name raises when read."""
+
+
+def expired_proxy() -> Any:
+    """A :func:`weakref.proxy` to a Site that no longer exists."""
+    site = Site(*dataclasses.astuple(BASE["site"]))
+    proxy = weakref.proxy(site)
+    del site
+    return proxy
+
+
+#: Objects that are no Site by their own type, and the type name the error gives for each.
+NO_SITES = {
+    "live-proxy": (lambda: weakref.proxy(KEPT_SITE), weakref.ProxyType.__name__),
+    "expired-proxy": (expired_proxy, weakref.ProxyType.__name__),
+    "class-raises": (ClassRaises, "ClassRaises"),
+    "pretend-site": (PretendSite, "PretendSite"),
+    "name-raises": (Nameless, "Nameless"),
+}
+
+
+@pytest.mark.parametrize("odd", list(NO_SITES), ids=list(NO_SITES))
+@pytest.mark.parametrize("start", [MIDNIGHT, None], ids=["midnight", "no-start"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda site, start: EB_STC_tank(stc=SolarThermalCollector(), **(BASE | {"site": site, "start_time": start})),
+        lambda site, start: GasBoilerTank(stc=SolarThermalCollector(), site=site, start_time=start),
+        lambda site, start: GasBoilerTank(site=site, start_time=start),
+        lambda site, start: ElectricBoiler(**NO_CLOCK, site=site, start_time=start),
+    ],
+    ids=["eb-loop", "gas-loop", "gas", "electric"],
+)
+def test_a_site_is_judged_by_its_own_type_without_running_its_code(make, start, odd):
+    """A proxy (live or expired), an object whose ``__class__`` raises or claims Site, and a class whose name raises:
+    each is the plain TypeError naming its own type, before the start time is read or reported missing."""
+    factory, name = NO_SITES[odd]
+    with pytest.raises(TypeError, match=f"^site must be an enex_analysis.solar_site.Site, got {name}$") as caught:
+        make(factory(), start)
+    assert type(caught.value) is TypeError
+
+
+@pytest.mark.parametrize("odd", list(NO_SITES), ids=list(NO_SITES))
+def test_the_clock_and_the_helper_judge_a_site_by_its_own_type_after_a_missing_input(odd):
+    """``SolarClock.require`` and ``calc_stc_performance`` report a missing input first, then the site's own type."""
+    from enex_analysis.enex_functions import calc_stc_performance
+
+    factory, name = NO_SITES[odd]
+    message = f"^site must be an enex_analysis.solar_site.Site, got {name}$"
+    with pytest.raises(MissingSolarClockError, match="needs the model's start_time"):
+        SolarClock.require(factory(), None, "test")
+    with pytest.raises(TypeError, match=message) as caught:
+        SolarClock.require(factory(), MIDNIGHT, "test")
+    assert type(caught.value) is TypeError
+    with pytest.raises(TypeError, match=message) as caught:
+        calc_stc_performance(
+            800.0,
+            100.0,
+            313.0,
+            293.15,
+            collector=SolarThermalCollector(),
+            time_s=0.0,
+            site=factory(),
+            start_time=MIDNIGHT,
+        )
+    assert type(caught.value) is TypeError
+
+
+@pytest.mark.parametrize("call", ["steady", "dynamic"])
+def test_a_site_reassigned_to_a_proxy_is_rejected_at_the_next_snapshot_or_run(call):
+    model = GasBoilerTank(site=KEPT_SITE)
+    model.site = weakref.proxy(KEPT_SITE)
+    with pytest.raises(
+        TypeError, match=f"^site must be an enex_analysis.solar_site.Site, got {weakref.ProxyType.__name__}$"
+    ):
+        if call == "steady":
+            model.analyze_steady(45.0, 20.0, 1000.0)
+        else:
+            model.analyze_dynamic(120, 60, 45.0, [], [20.0, 20.0])
+
+
+class LocalSite(Site):
+    """A subclass of Site, which is a Site."""
+
+
+def test_a_subclass_of_site_is_a_site():
+    """A Site subclass runs the frame of the Site with the same values, bit for bit."""
+
+    def run(site: Site) -> pd.DataFrame:
+        model = EB_STC_tank(stc=SolarThermalCollector(), **(BASE | {"site": site}))
+        return model.analyze_dynamic(600, 600, 45.0, [], [20.0], I_DN_schedule=[800.0], I_dH_schedule=[100.0])
+
+    pd.testing.assert_frame_equal(run(LocalSite(*dataclasses.astuple(BASE["site"]))), run(BASE["site"]))
 
 
 def test_a_model_without_a_collector_needs_no_site():

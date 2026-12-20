@@ -1726,7 +1726,7 @@ def test_a_datetime64_start_time_of_any_unit_is_read_as_the_instant_numpy_writes
     read = calendar_time(value, "start_time")
     assert type(read) is pd.Timestamp and read == expected
     clock = SolarClock.require(BASE["site"], value, "test")
-    assert clock.timestamp == expected and clock.start_time is value
+    assert clock.midnight == expected and clock.start_time is value
     assert clock.day_of_year == datetime.date.fromisoformat(iso[:10]).timetuple().tm_yday
     assert clock.day_of_year == (171 if unit == "2D" else 172)
 
@@ -1802,7 +1802,7 @@ def test_a_device_whose_own_start_time_is_a_datetime64_agrees_with_the_iso_model
 
 @pytest.mark.parametrize("unit", PLAIN_DATETIME64_UNITS + DATETIME64_UNITS)
 @pytest.mark.parametrize("kind", ["collector", "pv"])
-def test_a_placed_device_carries_the_checked_timestamp_of_the_model_clock(kind, unit):
+def test_a_placed_device_carries_the_local_midnight_of_the_model_clock(kind, unit):
     """The copies a model checks and places hold a ``pandas.Timestamp``, never the ``datetime64`` as given.
 
     TMHP converts ``start_time`` with ``pandas.Timestamp`` at every plane
@@ -1867,7 +1867,7 @@ def test_a_nanosecond_tick_below_a_nanosecond_holds_a_2026_midnight_exactly(unit
     midnight = pd.Timestamp(year=2026, month=6, day=21)
     assert calendar_time(value) == midnight
     assert local_midnight(value, 9.0) == midnight
-    assert SolarClock.require(BASE["site"], value, "test").timestamp == midnight
+    assert SolarClock.require(BASE["site"], value, "test").midnight == midnight
 
     def helper(start_time: Any) -> dict:
         result: dict = calc_stc_performance(
@@ -1962,7 +1962,7 @@ def solar_paths(start_time: Any) -> tuple[pd.Timestamp, pd.DataFrame, dict]:
     from enex_analysis.enex_functions import calc_stc_performance
     from enex_analysis.solar_site import SolarClock
 
-    clock = SolarClock.require(BASE["site"], start_time, "test").timestamp
+    clock = SolarClock.require(BASE["site"], start_time, "test").midnight
     frame = one_sunny_minute(solar_model("EB_STC_tank", start_time))
     noon: dict = calc_stc_performance(
         800.0,
@@ -1998,6 +1998,97 @@ def test_a_microsecond_tick_holds_a_midnight_beyond_the_nanosecond_range_exactly
     assert iso_clock == expected
     pd.testing.assert_frame_equal(frame, iso_frame, check_exact=True)
     assert same_row(noon, iso_noon)
+
+
+#: UTC instants inside the nanosecond range whose local standard midnight lies past one of its ends:
+#: ``(instant, site args, local midnight, day of year)``; each site's longitude is 180° from its offset's
+#: meridian, so the sun is near solar noon at local midnight.
+NANOSECOND_EDGE_MIDNIGHTS = [
+    ("2262-04-11 15:00Z", (0.0, -45.0, 9.0), (2262, 4, 12), 102),
+    ("1677-09-21 09:00Z", (0.0, 45.0, -9.0), (1677, 9, 21), 264),
+]
+
+
+def edge_paths(site_args: tuple, start_time: Any) -> tuple[Any, pd.DataFrame, dict]:
+    """The model clock, a tank model's sunny minute and the helper's noon row at ``site_args`` from ``start_time``."""
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.solar_site import Site, SolarClock
+
+    site = Site(*site_args)
+    clock = SolarClock.require(site, start_time, "test")
+    model = EB_STC_tank(stc=SolarThermalCollector(), **(BASE | {"site": site, "start_time": start_time}))
+    noon: dict = calc_stc_performance(
+        800.0,
+        100.0,
+        313.0,
+        293.15,
+        collector=SolarThermalCollector(),
+        time_s=0.0,
+        site=site,
+        start_time=start_time,
+    )
+    return clock, one_sunny_minute(model), noon
+
+
+@pytest.mark.parametrize(("instant", "site_args", "ymd", "day"), NANOSECOND_EDGE_MIDNIGHTS, ids=["upper", "lower"])
+def test_an_aware_midnight_past_the_nanosecond_range_is_read_in_any_unit_that_holds_the_instant(
+    instant, site_args, ymd, day
+):
+    """The same instant in nanoseconds, in microseconds and as text is one clock for the check, TMHP and the models.
+
+    pandas adds the site's offset in the unit of the input, so the
+    nanosecond Timestamp overflowed although both its instant and the
+    local midnight it gives are valid: 2262-04-11 15:00Z is 2262-04-12
+    00:00 at UTC+9.  The placed device carries that midnight, naive, so
+    TMHP never adds the offset again.
+    """
+    from enex_analysis.solar_site import local_midnight
+
+    stamp = pd.Timestamp(instant)
+    expected = at(*ymd)
+    runs = []
+    for value in (stamp.as_unit("ns"), stamp.as_unit("us"), instant):
+        assert local_midnight(value, site_args[2]) == expected
+        clock, frame, noon = edge_paths(site_args, value)
+        assert clock.midnight == expected and clock.midnight.tzinfo is None and clock.day_of_year == day
+        placed = clock.place(SolarThermalCollector(), "collector")
+        assert placed.start_time == expected and placed.start_time.tzinfo is None
+        runs.append((frame, noon))
+    assert runs[0][1]["G_stc_beam"] > 0
+    for frame, noon in runs[1:]:
+        pd.testing.assert_frame_equal(frame, runs[0][0], check_exact=True)
+        assert same_row(noon, runs[0][1])
+
+
+@pytest.mark.parametrize(
+    ("instant", "shown"),
+    [("2262-04-11 15:00:00.000000001Z", "00:00:00.000000001"), ("2262-04-11 16:00Z", "01:00:00")],
+    ids=["one-nanosecond-after", "one-hour-after"],
+)
+def test_an_aware_time_past_the_nanosecond_range_at_another_hour_is_no_midnight(instant, shown):
+    """The exact local time is shown, as for any time that is not midnight, not a failure to read the input."""
+    from enex_analysis.solar_site import local_midnight
+
+    with pytest.raises(ValueError, match=rf"must be local standard midnight .* which is {re.escape(shown)} local"):
+        local_midnight(pd.Timestamp(instant).as_unit("ns"), 9.0)
+
+
+def test_a_device_clock_in_nanoseconds_is_compared_at_a_midnight_past_the_nanosecond_range():
+    """A collector built with its own clock in nanoseconds agrees with the model clock at the site's offset.
+
+    At TMHP's default offset (+9) the device's instant is 18:00 on
+    1677-09-21; at the site's (-9) it is midnight, before the nanosecond
+    range begins, and the run equals the one whose device has no clock.
+    """
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+    from enex_analysis.solar_site import Site
+
+    site_args = NANOSECOND_EDGE_MIDNIGHTS[1][1]
+    instant = pd.Timestamp(NANOSECOND_EDGE_MIDNIGHTS[1][0]).as_unit("ns")
+    clock = BASE | {"site": Site(*site_args), "start_time": instant}
+    own = one_sunny_minute(EB_STC_tank(stc=SolarThermalCollector(start_time=instant), **clock))
+    pd.testing.assert_frame_equal(own, one_sunny_minute(EB_STC_tank(stc=SolarThermalCollector(), **clock)))
 
 
 @pytest.mark.parametrize(
