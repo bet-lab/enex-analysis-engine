@@ -18,6 +18,7 @@ import time
 import warnings
 import weakref
 from collections.abc import Callable
+from fractions import Fraction
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
@@ -2181,6 +2182,153 @@ def test_a_collector_clock_set_in_nanoseconds_after_construction_is_compared_at_
     after.start_time = stamp + pd.Timedelta(days=-1 if site_args[2] > 0 else 1)  # a day inside the range
     with pytest.raises(ValueError, match="collector start_time = .* differs from the model's start_time"):
         one_sunny_minute(model)
+
+
+#: A collector clock set after construction whose instant pandas cannot shift by the collector's own offset, in
+#: the unit it adds in: ``(UTC instant, site and collector utc_offset_h, local date)``.  Each site's longitude is
+#: 180° from its offset's meridian, so the sun is near solar noon at local midnight.
+LIVE_CLOCK_EDGES = [
+    (pd.Timestamp("2262-04-11 14:51:25.714285715Z"), 9 + 1 / 7, "2262-04-12"),  # nanoseconds and offset
+    (pd.Timestamp("1677-09-21 09:08:34.285714285Z"), -9 - 1 / 7, "1677-09-21"),
+    (pd.Timestamp("2262-04-11 14:59:59.99999999Z"), 9.000000000002778, "2262-04-12"),  # a 10 ns offset part
+    (pd.Timestamp(np.datetime64("309999-12-31T15", "s")).tz_localize("UTC"), 9.0, "310000-01-01"),  # s past us
+]
+
+
+def gas_sunny_hour(model: Any) -> pd.DataFrame:
+    """One hour of a gas tank with a draw, 800 W/m² direct-normal and 100 W/m² diffuse; the whole frame."""
+    return model.analyze_dynamic(
+        HOUR, HOUR, 45.0, [("00:00", "01:00", 0.5)], [20.0], I_DN_schedule=[800.0], I_dH_schedule=[100.0]
+    )
+
+
+@pytest.mark.parametrize(("stamp", "offset", "day"), LIVE_CLOCK_EDGES, ids=["upper", "lower", "offset-ns", "seconds"])
+def test_a_live_collector_clock_is_handed_to_tmhp_as_its_local_midnight_where_pandas_cannot_shift_it(
+    stamp, offset, day
+):
+    """A matching clock set on a built collector runs both placements and the helper as a collector without one.
+
+    TMHP reads an aware clock by adding the collector's offset in pandas, in
+    the finer unit of the two, which overflows for these valid midnights
+    (nanoseconds past 2262-04-11 23:47:16.854775807 or before 1677-09-21
+    00:12:43.145224193, seconds past the microsecond range).  The checked
+    copy carries the local midnight, naive, which TMHP reads without adding
+    the offset; the frames and the helper's row are those of a collector
+    without a clock, bit for bit, and the collector keeps its value.
+    """
+    from enex_analysis.dynamic_context import check_live_collector
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.solar_site import Site
+
+    site = Site(0.0, 15.0 * offset - math.copysign(180.0, offset), offset)
+
+    def helper(collector: Any) -> dict:
+        row: dict = calc_stc_performance(
+            800.0, 100.0, 313.0, 293.15, collector=collector, time_s=0.0, site=site, start_time=stamp
+        )
+        return row
+
+    live = SolarThermalCollector(utc_offset_h=offset)
+    for mode in ("tank_circuit", "mains_preheat"):
+        clock = {"site": site, "start_time": stamp, "stc_mode": mode, "dV_mix_w_out_max": 1e-4}
+        reference = gas_sunny_hour(GasBoilerTank(stc=SolarThermalCollector(), **clock))
+        model = GasBoilerTank(stc=live, **clock)
+        live.start_time = stamp
+        model.validate_configuration()
+        pd.testing.assert_frame_equal(gas_sunny_hour(model), reference, check_exact=True)
+        live.start_time = None
+    live.start_time = stamp
+    checked = check_live_collector(live).start_time
+    assert checked == pd.Timestamp(np.datetime64(day, "s")) and checked.tzinfo is None
+    assert same_row(helper(live), helper(SolarThermalCollector()))
+    assert live.start_time is stamp and live.utc_offset_h == offset
+
+
+def test_a_live_collector_clock_no_timestamp_holds_at_the_collectors_own_offset_is_a_named_error():
+    """1 ns after a local midnight past the nanosecond range: TMHP's reading of it needs nanoseconds there.
+
+    The same holds at TMHP's default offset for a clock that is midnight at
+    a site with another one; leaving the collector's clock unset runs.
+    """
+    from enex_analysis.dynamic_context import check_live_collector
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.solar_site import Site
+
+    message = (
+        r"collector start_time = Timestamp\('2262-04-11 1[45]:[^)]*\) is a local standard time at utc_offset_h = 9 h, "
+        r"where TMHP reads it, that needs nanoseconds and lies outside the dates a pandas.Timestamp holds in "
+        r"nanoseconds; leave it unset, as the model's start_time places the device"
+    )
+    off = SolarThermalCollector()
+    off.start_time = pd.Timestamp("2262-04-11 15:00:00.000000001Z")
+    with pytest.raises(ValueError, match=message):
+        check_live_collector(off)
+    stamp, offset, _ = LIVE_CLOCK_EDGES[0]
+    site = Site(0.0, 15.0 * offset - 180.0, offset)
+    other = SolarThermalCollector()  # TMHP's default utc_offset_h, 9 h
+    other.start_time = stamp
+    for build in (
+        lambda: GasBoilerTank(stc=other, site=site, start_time=stamp, dV_mix_w_out_max=1e-4),
+        lambda: calc_stc_performance(
+            800.0, 100.0, 313.0, 293.15, collector=other, time_s=0.0, site=site, start_time=stamp
+        ),
+    ):
+        with pytest.raises(ValueError, match=message):
+            build()
+    other.start_time = None
+    GasBoilerTank(stc=other, site=site, start_time=stamp, dV_mix_w_out_max=1e-4)
+
+
+def test_a_live_collector_clock_read_at_the_int64_minimum_is_no_time():
+    """One nanosecond below pandas' first instant is the count NumPy writes NaT with: a named error, never NaT.
+
+    The instant one nanosecond later, pandas' first, is read exactly.
+    """
+    from enex_analysis.dynamic_context import check_live_collector
+
+    first = SolarThermalCollector(utc_offset_h=-1.0)
+    first.start_time = pd.Timestamp("1677-09-21 01:12:43.145224193Z")
+    assert check_live_collector(first).start_time == pd.Timestamp.min.as_unit("ns")
+    before = SolarThermalCollector(utc_offset_h=-1.0)
+    before.start_time = pd.Timestamp("1677-09-21 01:12:43.145224192Z")
+    with pytest.raises(ValueError, match="at utc_offset_h = -1 h, where TMHP reads it, that needs nanoseconds"):
+        check_live_collector(before)
+
+
+@pytest.mark.parametrize("offset", [Fraction(9), 9, 9.0, np.float32(9.0)], ids=["Fraction", "int", "float", "float32"])
+def test_a_collector_offset_of_any_real_type_reads_a_live_clock_and_is_shown_as_given(offset):
+    """The checked float of the collector's offset reads its clock; a conflicting one is shown as the user gave it.
+
+    pandas takes no ``Fraction`` as hours, so TMHP could not add it to an
+    aware clock; the copy carries the clock's local standard time instead.
+    """
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.solar_site import Site
+
+    site = Site(0.0, -45.0, 9.0)  # 180° from the offset's meridian: the sun is near solar noon at local midnight
+    stamp = pd.Timestamp("2026-06-20 15:00Z")
+
+    def helper(collector: Any) -> dict:
+        row: dict = calc_stc_performance(
+            800.0, 100.0, 313.0, 293.15, collector=collector, time_s=0.0, site=site, start_time=stamp
+        )
+        return row
+
+    live = SolarThermalCollector(utc_offset_h=offset)
+    for mode in ("tank_circuit", "mains_preheat"):
+        clock = {"site": site, "start_time": stamp, "stc_mode": mode, "dV_mix_w_out_max": 1e-4}
+        reference = gas_sunny_hour(GasBoilerTank(stc=SolarThermalCollector(), **clock))
+        model = GasBoilerTank(stc=live, **clock)
+        live.start_time = stamp
+        pd.testing.assert_frame_equal(gas_sunny_hour(model), reference, check_exact=True)
+        live.start_time = None
+    live.start_time = stamp
+    assert same_row(helper(live), helper(SolarThermalCollector()))
+    assert live.utc_offset_h is offset
+    live.utc_offset_h = offset - 1
+    shown = re.escape(f"collector utc_offset_h = {offset - 1!r} differs from the model's site.utc_offset_h = 9.0")
+    with pytest.raises(ValueError, match=shown):
+        helper(live)
 
 
 @pytest.mark.parametrize(

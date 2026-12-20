@@ -60,15 +60,19 @@ two required inputs:
 
 There is no default.  ``EB_STC_tank``, ``EB_STC_preheat`` and ``EB_PV_ESS``
 take both as required keywords, so leaving one out there is Python's own
-``TypeError`` for a missing argument; passing ``None`` to them, or building
-any other model with a collector or PV array but without one of them, raises
-:class:`MissingSolarClockError` (a ``TypeError``) at construction.  A
-timezone-aware ``start_time`` given without ``site`` is a ``ValueError``
-before that, since its local standard time needs the site's offset.  A
-``site`` other than ``None`` whose own type is not :class:`Site` or a
-subclass of it (a :func:`weakref.proxy` to a ``Site`` included) is a
-``TypeError`` in every model, raised before ``start_time`` is read; a model
-without a collector or PV array accepts ``site=None``.  The step
+``TypeError`` for a missing argument.  Every model then checks the clock in
+this order, at construction and at every run: a ``site`` other than ``None``
+whose own type is not :class:`Site` or a subclass of it (a
+:func:`weakref.proxy` to a ``Site`` included) is a ``TypeError``; then a
+given ``start_time`` that is not a calendar time at local standard
+midnight, or a timezone-aware one without ``site`` (its local standard time
+needs the site's offset), is a ``ValueError``; only then does a model with a
+collector or PV array raise :class:`MissingSolarClockError` (a
+``TypeError``) for a ``site`` or ``start_time`` that is ``None`` or not
+given.  A model without a collector or PV array accepts ``site=None``.
+:func:`~enex_analysis.enex_functions.calc_stc_performance` checks its
+collector and numbers first, then reports a missing ``site`` or
+``start_time`` before checking either.  The step
 starting at simulation time ``t`` [s] sees the sun of ``start_time + t``; the
 devices average the plane irradiance over the step (TMHP
 ``plane_irradiance`` with the step width).  The model's ``site`` and
@@ -810,15 +814,75 @@ def _local_standard(ts: pd.Timestamp, utc_offset_h: float) -> tuple[pd.Timestamp
         pass
     else:
         return local, _time_of_day(local)
-    count = int(utc.to_datetime64().astype(np.int64)) * _UNIT_NS[utc.unit]
-    count += int(shift.to_timedelta64().astype(np.int64)) * _UNIT_NS[shift.unit]
-    day, time_of_day = divmod(count, _DAY_NS)
+    day, time_of_day = divmod(_shifted_count(utc, shift), _DAY_NS)
     if time_of_day:
         return None, time_of_day
     try:
         return pd.Timestamp(np.datetime64(day * 86_400, "s")), 0
     except (OverflowError, pd.errors.OutOfBoundsDatetime):
         return None, 0
+
+
+def _shifted_count(utc: pd.Timestamp, shift: pd.Timedelta) -> int:
+    """``utc + shift`` in integer nanoseconds after the epoch, exactly (no pandas arithmetic)."""
+    count = int(utc.to_datetime64().astype(np.int64)) * _UNIT_NS[utc.unit]
+    return count + int(shift.to_timedelta64().astype(np.int64)) * _UNIT_NS[shift.unit]
+
+
+def device_clock(timestamp: pd.Timestamp, utc_offset_h: float, start_time: Any, name: str) -> pd.Timestamp:
+    """The checked ``timestamp`` (read from a device's own ``start_time``) as TMHP reads it at ``utc_offset_h``.
+
+    TMHP reads a naive time as local standard time at the device's
+    ``utc_offset_h``, so a naive ``timestamp`` is returned as it is.  An
+    aware one is returned as its local standard time at ``utc_offset_h``,
+    naive: TMHP's own reading of it (``start_day_of_year`` converts it to
+    UTC and adds ``pandas.Timedelta(hours=utc_offset_h)``), computed here
+    exactly.  pandas adds in the finer unit of the two and overflows where
+    the sum does not fit that unit although a coarser one holds it
+    (``2262-04-11 15:00Z`` in nanoseconds at UTC+9, or a time in seconds
+    past the microsecond range); the sum is then taken in integer
+    nanoseconds and held in the coarsest of s, ms, us and ns that holds it
+    exactly, the unit with the widest range.  ``utc_offset_h`` is the
+    device's checked Python float; an offset that is not finite or that no
+    ``Timedelta`` holds is left to TMHP's own range check, which rejects it
+    before reading the clock, and ``timestamp`` is returned as it is.
+
+    Raises
+    ------
+    ValueError
+        If no :class:`pandas.Timestamp` holds that local standard time: it
+        needs a unit (nanoseconds, say) whose range it lies outside (the
+        message names ``name`` and shows ``start_time``).
+    """
+    if timestamp.tzinfo is None or not math.isfinite(utc_offset_h):
+        return timestamp
+    try:
+        shift = pd.Timedelta(hours=utc_offset_h)
+    except (OverflowError, ValueError):
+        return timestamp
+    utc = timestamp.tz_convert("UTC").tz_localize(None)
+    try:
+        return utc + shift
+    except (OverflowError, pd.errors.OutOfBoundsDatetime):
+        pass
+    count = _shifted_count(utc, shift)
+    unit = next(unit for unit in ("s", "ms", "us", "ns") if count % _UNIT_NS[unit] == 0)
+    try:
+        local = pd.Timestamp(np.datetime64(count // _UNIT_NS[unit], unit))
+    except (OverflowError, pd.errors.OutOfBoundsDatetime):
+        pass
+    else:
+        if local is not pd.NaT:  # NumPy's NaT is the int64 minimum: that count holds no time
+            return local
+    raise ValueError(
+        f"{name} = {_shown(start_time)} is a local standard time at utc_offset_h = {utc_offset_h:g} h, where "
+        f"TMHP reads it, that needs {_UNIT_WORDS[unit]} and lies outside the dates a pandas.Timestamp holds in "
+        f"{_UNIT_WORDS[unit]}; leave it unset, as the model's start_time places the device"
+    )
+
+
+#: The unit names of :data:`_UNIT_NS` in messages.
+_UNIT_WORDS = {"s": "seconds", "ms": "milliseconds", "us": "microseconds", "ns": "nanoseconds"}
 
 
 #: Default of :meth:`SolarClock.place`'s ``given_start_time``: show the device's ``start_time`` as stored.
@@ -882,8 +946,10 @@ class SolarClock:
         again.  The device
         itself is not changed.  The device's own ``start_time`` is read with
         :func:`calendar_time`; ``given_start_time``, when passed, is the value
-        the caller gave for it, shown in messages instead (a checked copy
-        carries its Timestamp, :func:`~enex_analysis.dynamic_context.check_live_collector`).
+        the caller gave for it, read and shown in its place (a checked copy
+        carries TMHP's reading of that value at the device's own
+        ``utc_offset_h``,
+        :func:`~enex_analysis.dynamic_context.check_live_collector`).
 
         Raises
         ------
@@ -910,16 +976,15 @@ class SolarClock:
                     f"{name} {field} = {_shown(given)} differs from the model's site.{field} = {wanted!r}; "
                     "give the site once, as the model's site"
                 )
-        own_start = getattr(device, "start_time", None)
+        own_start = getattr(device, "start_time", None) if given_start_time is _AS_STORED else given_start_time
         if own_start is not None:
-            shown = own_start if given_start_time is _AS_STORED else given_start_time
             offset = self.site.utc_offset_h
             field = f"{name} start_time"
             # Both read in the site's local standard time (full calendar timestamps, year included).
-            own_local = _midnight(calendar_time(own_start, field), shown, offset, field)
+            own_local = _midnight(calendar_time(own_start, field), own_start, offset, field)
             if own_local != self.midnight:
                 raise ValueError(
-                    f"{name} start_time = {_shown(shown)} differs from the model's start_time = "
+                    f"{name} start_time = {_shown(own_start)} differs from the model's start_time = "
                     f"{_shown(self.start_time)}; give the clock once, as the model's start_time"
                 )
         placed = copy.copy(device)

@@ -90,6 +90,7 @@ from .solar_site import (
     SolarClock,
     _check_site,
     calendar_time,
+    device_clock,
     local_midnight,
 )
 from .tmhp import calc_util as cu
@@ -2311,26 +2312,30 @@ def check_live_collector(
     stored: placement compares them with the site and replaces them on its
     own copy, :meth:`SolarClock.place`) and a ``start_time`` that is not
     ``None`` is read as a checked Timestamp (:func:`calendar_time`, the
-    reading the PV array's clock gets in placement; placement compares it
-    with the model's clock), then ``check`` (the caller's own
-    checks on the converted values) and ``placement`` (on the converted
-    copy) run; last, TMHP's constructor checks (and a subclass's own
-    ``__post_init__``) run on that copy.  The copy's clock is the checked
-    Timestamp, held in microseconds when it is in nanoseconds with no
-    sub-microsecond part (the same instant): TMHP reads its day of year at
-    the collector's own ``utc_offset_h``, adding the offset in the
-    Timestamp's unit, which in nanoseconds overflows for a valid instant
-    near an end of that range (``2262-04-11 15:00Z`` at +9).  A clock TMHP
-    cannot shift even so (one with nanoseconds, or a collector offset with
-    a sub-microsecond part, within hours of an end of the nanosecond range)
-    is TMHP's error.
+    reading the PV array's clock gets in placement), then ``check`` (the
+    caller's own checks on the converted values) and ``placement`` (on the
+    converted copy) run; last, TMHP's constructor checks (and a subclass's
+    own ``__post_init__``) run on that copy.
+
+    The copy's clock is that Timestamp as TMHP reads it at the collector's
+    own ``utc_offset_h`` (its checked float), computed exactly
+    (:func:`~enex_analysis.solar_site.device_clock`): a naive time as it is,
+    an aware one as its naive local standard time there, which TMHP reads
+    without adding the offset again.  So the placement hook, TMHP's checks
+    and a subclass's ``__post_init__`` see the collector's clock in TMHP's
+    own terms, as the placed copy carries the model's local midnight; and
+    TMHP does not add the offset in pandas, which overflowed for a valid
+    instant near an end of a unit's range (``2262-04-11 15:00Z`` held in
+    nanoseconds at UTC+9) and refused an offset of another real type (a
+    ``Fraction``).  Placement compares the clock as given with the model's,
+    at the site's offset (callers pass it to :meth:`SolarClock.place`).
 
     Result: a shallow copy of ``collector`` whose numbers are the checked
     Python floats (:func:`store_real_numbers` with ``device`` on the copy:
     a plain Python ``float`` or ``int`` is kept) and whose ``start_time`` is
-    that Timestamp; callers place and compute with it (passing the given
-    ``start_time`` to :meth:`SolarClock.place` for its messages).
-    ``collector`` itself is not changed.
+    that reading; callers place and compute with it, passing the given
+    ``start_time`` to :meth:`SolarClock.place`.  ``collector`` itself is not
+    changed.
 
     Raises
     ------
@@ -2360,20 +2365,17 @@ def check_live_collector(
         if check is not None:
             check(values)
 
-    for name in SITE_FIELDS:
-        # Checked before TMHP's constructor checks on the copy, whose float() of an integer beyond float64
-        # escapes as an unnamed OverflowError; placement compares them with the site (SolarClock.place).
-        real_number(f"collector {name}", getattr(collector, name))
+    # Checked before TMHP's constructor checks on the copy, whose float() of an integer beyond float64
+    # escapes as an unnamed OverflowError; placement compares them with the site (SolarClock.place).
+    site = {name: real_number(f"collector {name}", getattr(collector, name)) for name in SITE_FIELDS}
     start_time = getattr(collector, "start_time", None)
     # Read before TMHP's constructor checks hand it to pandas (a float16 overflows there, a timedelta64 escapes
     # as a TypeError, and pandas 3.1, so the TMHP constructor, rejects a 15m datetime64, which calendar_time
     # reads exactly); placement compares it with the model's clock at the site's offset (SolarClock.place).
     timestamp = None if start_time is None else calendar_time(start_time, "collector start_time")
-    if timestamp is not None and timestamp.unit == "ns" and timestamp.nanosecond == 0:
-        timestamp = timestamp.as_unit("us")  # the same instant, which TMHP can shift by the collector's offset
     checked = copy.copy(collector)
     if timestamp is not None:
-        checked.start_time = timestamp
+        checked.start_time = device_clock(timestamp, site["utc_offset_h"], start_time, "collector start_time")
     store_real_numbers(checked, fields, optional=COLLECTOR_OPTIONAL, check=check_values, device=True)
     if placement is not None:
         placement(checked)

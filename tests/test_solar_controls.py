@@ -278,7 +278,7 @@ def test_a_site_reassigned_to_a_proxy_is_rejected_at_the_next_snapshot_or_run(ca
 )
 def test_a_cleared_site_reports_an_aware_start_time_before_the_missing_site(make, call):
     """The clock order of every check: with ``site=None`` an aware start time is the ValueError (its local time needs
-    the site's offset); a naive one leaves the device to report the missing site."""
+    the site's offset); a naive midnight leaves the device to report the missing site."""
     model = make()
     model.site = None
 
@@ -480,7 +480,7 @@ def test_a_model_without_a_solar_device_accepts_midnight_or_no_start_time(make):
 
 
 def test_an_aware_start_time_without_a_site_cannot_be_read_in_local_standard_time():
-    """Without site there is no utc_offset_h to read an aware start time in: it is rejected, a naive one is not."""
+    """Without site there is no utc_offset_h to read an aware start time in: it is rejected, a naive midnight is not."""
     with pytest.raises(ValueError, match="start_time = .* carries a time zone.*give the model site="):
         ElectricBoiler(**NO_CLOCK, start_time=pd.Timestamp("2026-06-21 00:00", tz="UTC"))
 
