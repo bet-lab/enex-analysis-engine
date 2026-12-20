@@ -3154,6 +3154,182 @@ def test_the_base_check_through_any_alias_takes_the_innermost_models_result(adap
     assert (built.checked.eta0_stc, built.placed.eta0_stc) == (0.8, 0.8)
 
 
+def rated_window(eta: float, start_hour: float) -> SolarThermalCollector:
+    """A collector of efficiency ``eta`` whose preheat window opens at ``start_hour`` and closes at 20 h."""
+    return SolarThermalCollector(eta0_stc=eta, preheat_start_hour=start_hour, preheat_end_hour=20.0)
+
+
+def midnight_draw(model: ElectricBoiler) -> pd.DataFrame:
+    """One 600 s step from midnight with a draw, so a window open at 0 h puts the collector in line."""
+    frame: pd.DataFrame = model.analyze_dynamic(
+        600, 600, 45.0, [("00:00", "24:00", 0.5)], [20.0], I_DN_schedule=[900.0], I_dH_schedule=[100.0]
+    )
+    return frame
+
+
+@pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_a_run_reads_the_models_placement_whatever_releasing_the_checks_copy_runs(adapter, wrap):
+    """A finalizer of the copy the base check took in the model's call, run when the model lets go of it, checks a
+    new collector; the run still uses the model's own check and placement alone."""
+    ran: list[bool] = []
+
+    class Finalizing(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose armed ``check_ratings`` checks a new collector when the copy it was handed is freed."""
+
+        armed = False
+        collector: Any
+        checked: Any
+
+        def check_ratings(self) -> None:
+            super().check_ratings()
+            if type(self).armed:
+                type(self).armed = False
+                weakref.finalize(self.checked, self.refresh)
+
+        def refresh(self) -> None:
+            self.collector = rated_window(0.6, 0.0)
+            self.check_ratings()
+            ran.append(True)
+
+    built = Finalizing(rated_window(0.8, 7.0))
+    model = ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
+    Finalizing.armed = True
+    got = midnight_draw(model)
+    assert ran == [True]
+    assert (built.placed.eta0_stc, built.placed.preheat_start_hour) == (0.8, 7.0)
+    fresh = ElectricBoiler(subsystems={"east": adapter(rated_window(0.8, 7.0))}, **BASE)
+    pd.testing.assert_frame_equal(got, midnight_draw(fresh), check_exact=True)
+
+
+@pytest.mark.parametrize("before", ["unplaced", "placed"])
+@pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_a_build_the_adapters_check_rejects_leaves_its_check_and_placement_as_they_were(adapter, wrap, before):
+    """An override that raises after the base check in a model's call fails the build and leaves the adapter's
+    checked copy, given start time and placement as they were: an unplaced adapter stays unplaced, a placed one
+    keeps its own placement."""
+    from enex_analysis.solar_site import MissingSolarClockError, SolarClock
+
+    class Rejecting(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose armed ``check_ratings`` rejects the collector after the base check."""
+
+        armed = False
+        placed: Any
+
+        def check_ratings(self) -> None:
+            super().check_ratings()
+            if type(self).armed:
+                type(self).armed = False
+                raise ValueError("rejected by the adapter's own rule")
+
+    built = Rejecting(SolarThermalCollector(eta0_stc=0.6))
+    if before == "placed":
+        built.bind_clock(SolarClock.require(DAY["site"], DAY["start_time"], "test"))
+    state = (built._checked, built._given_start_time, built._placed)
+    built.collector = SolarThermalCollector(eta0_stc=0.8)
+    Rejecting.armed = True
+    with pytest.raises(ValueError, match="rejected by the adapter's own rule"):
+        ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
+    after = (built._checked, built._given_start_time, built._placed)
+    assert all(now is then for now, then in zip(after, state, strict=True))
+    if before == "placed":
+        assert (built.checked.eta0_stc, built.placed.eta0_stc) == (0.6, 0.6)
+        assert built.placed.utc_offset_h == DAY["site"].utc_offset_h
+    else:
+        with pytest.raises(MissingSolarClockError):
+            _ = built.placed
+
+
+@pytest.mark.parametrize("hook", ["placement-settings", "place"])
+@pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_a_run_keeps_the_models_copies_whatever_the_placement_hooks_retain(adapter, wrap, hook):
+    """Objects a placement hook was handed and kept, changed in place in the model's call, change no copy the
+    model keeps: the run uses the model's own check and placement."""
+
+    class Retaining(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose placement hook keeps what it is handed, changed in place by an armed check."""
+
+        armed = False
+        kept: list[Any]
+        checked: Any
+        placed: Any
+
+        def _check_placement_settings(self, collector: Any) -> None:
+            super()._check_placement_settings(collector)
+            if hook == "placement-settings":
+                self.kept = [collector]
+
+        def _place(self, clock: Any, checked: Any, start_time: Any) -> Any:
+            placed = super()._place(clock, checked, start_time)
+            if hook == "place":
+                self.kept = [checked, placed]
+            return placed
+
+        def check_ratings(self) -> None:
+            super().check_ratings()
+            if type(self).armed:
+                type(self).armed = False
+                for device in self.kept:
+                    device.eta0_stc = 0.6
+                    device.preheat_start_hour = 0.0
+
+    built = Retaining(rated_window(0.8, 7.0))
+    model = ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
+    Retaining.armed = True
+    got = midnight_draw(model)
+    assert all(device.eta0_stc == 0.6 for device in built.kept)
+    for device in (built.checked, built.placed):
+        assert (device.eta0_stc, device.preheat_start_hour) == (0.8, 7.0)
+    fresh = ElectricBoiler(subsystems={"east": adapter(rated_window(0.8, 7.0))}, **BASE)
+    pd.testing.assert_frame_equal(got, midnight_draw(fresh), check_exact=True)
+
+
+@pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_an_adapter_that_is_a_weak_reference_to_the_checked_one_checks_its_own_collector(adapter, wrap):
+    """A ``weakref.ref`` subclass that is an adapter too is its own object: checked in a model's call of the
+    adapter it refers to, it checks its own collector (a valid one is taken, an invalid one is rejected)."""
+
+    class Observer(weakref.ref, adapter):  # type: ignore[valid-type, misc]
+        """A weak reference to another adapter, and an adapter of its own collector."""
+
+        def __new__(cls, referent: Any, collector: Any) -> Any:
+            return weakref.ref.__new__(cls, referent)
+
+        def __init__(self, referent: Any, collector: Any) -> None:
+            adapter.__init__(self, collector, name="south")
+
+    class Primary(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose ``check_ratings`` also checks its observer."""
+
+        observer: Any = None
+
+        def check_ratings(self) -> None:
+            super().check_ratings()
+            if self.observer is not None:
+                self.observer.check_ratings()
+
+    primary = Primary(SolarThermalCollector(eta0_stc=0.8))
+    observer = Observer(primary, SolarThermalCollector(eta0_stc=0.6))
+    assert observer() is primary
+    primary.observer = observer
+    ElectricBoiler(subsystems={"east": wrap(primary)}, **BASE)
+    assert (observer.checked.eta0_stc, primary.checked.eta0_stc) == (0.6, 0.8)
+    observer.collector.eta0_stc = 2.0
+    with pytest.raises(ValueError, match="eta0_stc"):
+        ElectricBoiler(subsystems={"east": wrap(primary)}, **BASE)
+
+
 @pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
 @pytest.mark.parametrize(
     "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]

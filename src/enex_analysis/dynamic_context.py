@@ -2520,20 +2520,21 @@ class _ModelCheck:
     """A model's finished check of a collector adapter it was given, for one build.
 
     ``adapter`` is the adapter itself (also when the model was given a weak
-    proxy to it, :func:`_identified_object`); ``checked`` and
-    ``start_time`` are the result of the model's check of its one read of
-    the adapter's ``collector``.  The model keeps the record in
-    :data:`_MODEL_CHECKS` only while it calls the adapter's
-    ``check_ratings`` (:func:`_check_and_place_given_collector`), never on
-    the adapter.
+    proxy to it, :func:`_identified_object`); ``checked``, ``start_time``
+    and ``placed`` are the result of the model's check of its one read of
+    the adapter's ``collector`` and its placement at the model's clock.  The
+    model keeps the record in :data:`_MODEL_CHECKS` only while it calls the
+    adapter's ``check_ratings`` (:func:`_check_and_place_given_collector`),
+    never on the adapter.
     """
 
-    __slots__ = ("adapter", "checked", "start_time")
+    __slots__ = ("adapter", "checked", "start_time", "placed")
 
-    def __init__(self, adapter: Any, checked: Any, start_time: Any) -> None:
+    def __init__(self, adapter: Any, checked: Any, start_time: Any, placed: Any) -> None:
         self.adapter = adapter
         self.checked = checked
         self.start_time = start_time
+        self.placed = placed
 
 
 class _ModelChecks(threading.local):
@@ -2550,15 +2551,19 @@ _MODEL_CHECKS = _ModelChecks()
 def _model_check_of(receiver: Any) -> _ModelCheck | None:
     """The innermost model check in progress in this thread of the adapter ``receiver`` is, else ``None``.
 
-    ``receiver`` is that adapter if it is the adapter itself or one of its
-    weak references (:func:`weakref.getweakrefs` of the adapter, compared
-    by identity), so the adapter, the proxy the model was given and any
-    other proxy to it all find the record.  A copy of the adapter, the
-    same adapter in another thread, or a call after the model's call has
-    returned finds none.
+    ``receiver`` is that adapter if it is the adapter itself or a weak
+    proxy among its weak references (:func:`weakref.getweakrefs` of the
+    adapter, compared by identity), so the adapter, the proxy the model was
+    given and any other proxy to it all find the record.  Any other object
+    finds none: a copy of the adapter, the same adapter in another thread, a
+    call after the model's call has returned, or a weak reference that is
+    not a proxy (a ``weakref.ref`` subclass is its own object, even when it
+    is an adapter too).  Only the receiver's type is read, by
+    :func:`type`, so no code of the receiver runs.
     """
+    proxy = _is_weak_proxy(type(receiver))
     for check in reversed(_MODEL_CHECKS.stack):
-        if check.adapter is receiver or any(ref is receiver for ref in weakref.getweakrefs(check.adapter)):
+        if check.adapter is receiver or (proxy and any(ref is receiver for ref in weakref.getweakrefs(check.adapter))):
             return check
     return None
 
@@ -2613,7 +2618,10 @@ class _SolarCollectorAdapter:
 
     An adapter holds the state of the run it is in (its checked and placed
     collector, the controller and the beam log), so one adapter is not run
-    by two models at the same time.
+    by two models at the same time, nor placed again (:meth:`bind_clock`)
+    while a model runs it.  A run reads the placement alone, so checking
+    the adapter again meanwhile (:meth:`check_ratings`) changes its checked
+    copy but not the run.
     """
 
     mode: str = ""
@@ -2700,10 +2708,12 @@ class _SolarCollectorAdapter:
 
         A model given this adapter checks and places the collector itself at
         the start of every run and then calls this method: while it does,
-        the method reads nothing and takes a copy of the model's checked
-        copy (:class:`_ModelCheck`), so an override that calls it, through
-        the adapter or any weak proxy to it, sees the model's result but
-        cannot change the copy and placement the model then sets.
+        the method reads nothing and takes copies of the model's checked
+        copy and placement (:class:`_ModelCheck`), so an override that calls
+        it, through the adapter or any weak proxy to it, sees the model's
+        result but cannot change the copies the model then sets.  Outside a
+        model's call it does not change the placement: a run reads the
+        placement alone (:attr:`placed`).
 
         Raises
         ------
@@ -2723,7 +2733,11 @@ class _SolarCollectorAdapter:
         """
         model_check = _model_check_of(self)
         if model_check is not None:
-            self._checked, self._given_start_time = copy.copy(model_check.checked), model_check.start_time
+            self._checked, self._given_start_time, self._placed = (
+                copy.copy(model_check.checked),
+                model_check.start_time,
+                copy.copy(model_check.placed),
+            )
             return
         collector = self.collector
         check_solar_collector(self._collector_name, collector)
@@ -2783,7 +2797,7 @@ class _SolarCollectorAdapter:
 
     @property
     def placed(self) -> Any:
-        """The collector placed at the model's site and clock.
+        """The collector placed at the model's site and clock; a run reads it alone (hours and performance).
 
         Raises
         ------
@@ -3285,7 +3299,9 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         (:func:`hour_window_schedule`), a step is split only by the float
         comparisons of :data:`BREAKPOINT_TOL_S`, and each piece is read at its
         midpoint, compared in seconds with the rounded edges of these
-        Python-float hours of the checked copy.  TMHP's ``is_preheat_on``
+        Python-float hours of the placed copy (:attr:`placed`, which a run
+        reads alone; before any placement, of the checked copy, whose hours
+        the placement copies).  TMHP's ``is_preheat_on``
         compares the midpoint in hours with the hours as stored on the device:
         the two can differ, in either direction, for a midpoint at an edge or
         within its rounding, and more widely when the device's hours are NumPy
@@ -3293,8 +3309,8 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         """
         if self.schedule is not None:
             return self.schedule
-        checked = self.checked
-        start, end = checked.preheat_start_hour, checked.preheat_end_hour
+        device = self.checked if self._placed is None else self._placed
+        start, end = device.preheat_start_hour, device.preheat_end_hour
         return [(start, end)] if start < end else []
 
     def _check_placement_settings(self, collector: Any) -> None:
@@ -3758,17 +3774,22 @@ def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[
     ``collector`` once, checks that this object is TMHP's class itself
     under ``label``, checks its numbers into a checked copy
     (:meth:`_SolarCollectorAdapter._checked_copy`) and places that copy at
-    ``clock()`` (the placement's ``_place``).  Only then does it call the
+    ``clock()`` (the placement's ``_place``).  It then copies the checked
+    copy and the placement, so that no code of the adapter (its placement
+    hooks included) holds the objects it keeps.  Only then does it call the
     adapter's ``check_ratings``, with this result in progress for the
     adapter in this thread (:data:`_MODEL_CHECKS`), so the base method
-    reads nothing and takes a copy of the result; afterwards the model
-    sets the adapter's checked copy and placement to its own objects, which
-    the call was never handed, whatever the call did.  The run so uses the
-    ratings and the clock of this build only, from one validated copy.  The record is kept only while the call runs,
-    in this thread, and is found only by this adapter
-    (:func:`_model_check_of`), so a copy made meanwhile, another thread, or
-    a callback queued meanwhile and run later checks its current collector
-    under its own name.
+    reads nothing and takes further copies of the result; afterwards the
+    model sets the adapter's checked copy, given start time and placement
+    to its own (:func:`_set_collector_state`), whatever the call did.  If
+    the call raises, the model sets back the three the adapter had before
+    it, so a build the adapter rejects leaves no check or placement behind
+    (an adapter never placed stays unplaced).  A run reads the placement
+    alone, so it uses the ratings and the clock of this build only, from one
+    validated copy.  The record is kept only while the call runs, in this
+    thread, and is found only by this adapter (:func:`_model_check_of`), so
+    a copy made meanwhile, another thread, or a callback queued meanwhile
+    and run later checks its current collector under its own name.
 
     Raises
     ------
@@ -3783,13 +3804,32 @@ def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[
     check_solar_collector(label, collector)
     checked, start_time = adapter._checked_copy(collector)
     placed = adapter._place(clock(), checked, start_time)
-    model_check = _ModelCheck(adapter, checked, start_time)
+    # Copies made after the placement hooks returned: no code of the adapter has been handed these.
+    checked, placed = copy.copy(checked), copy.copy(placed)
+    model_check = _ModelCheck(adapter, checked, start_time, placed)
+    before = adapter._checked, adapter._given_start_time, adapter._placed
     _MODEL_CHECKS.stack.append(model_check)
     try:
-        adapter.check_ratings()
-    finally:
-        _MODEL_CHECKS.stack.remove(model_check)
-    adapter._checked, adapter._given_start_time, adapter._placed = checked, start_time, placed
+        try:
+            adapter.check_ratings()
+        finally:
+            _MODEL_CHECKS.stack.remove(model_check)
+    except BaseException:
+        _set_collector_state(adapter, before)  # a build the call rejects leaves the adapter as it was
+        raise
+    _set_collector_state(adapter, (checked, start_time, placed))
+
+
+def _set_collector_state(adapter: Any, state: tuple[Any, Any, Any]) -> None:
+    """Set collector adapter ``adapter``'s checked copy, given start time and placement to ``state``.
+
+    All three are set before the adapter's earlier ones are let go of:
+    letting go of an object may run code (a finalizer), which then sees
+    the new state whole.
+    """
+    previous = adapter._checked, adapter._given_start_time, adapter._placed
+    adapter._checked, adapter._given_start_time, adapter._placed = state
+    del previous
 
 
 def subsystem_columns(name: str) -> tuple[str, str]:
