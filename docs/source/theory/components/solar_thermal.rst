@@ -24,9 +24,18 @@ inputs of the models, with no default:
   midnight (``t % 86400``, as in TMHP) while the sun is placed from
   ``start_time``; any other time of day raises a ``ValueError``. A
   timezone-aware value is converted to the site's standard time first, so
-  daylight saving time does not move it. A ``numpy.datetime64`` of any unit
-  is read exactly, a string gives a time zone only as ``Z``, ``UTC`` or a
-  numeric offset, and the resolution is 1 ns.
+  daylight saving time does not move it. A string may be in any format
+  pandas reads, with a four-digit year and the whole date (only ``YYYY`` and
+  ``YYYY-MM`` may leave a part out), a time zone only as ``Z``, ``UTC`` or a
+  numeric offset, and a resolution of 1 ns; the rejected strings are those
+  pandas reads but not as written (a zone name it drops beside an offset, a
+  name with an offset it reads with the POSIX sign, an offset with no time of
+  day before it that it reads as the time of day, a date it completes from
+  today, digits past the ninth it drops). A ``numpy.datetime64`` of any
+  unit is read exactly, a multiplied one such as ``15m`` included, although
+  pandas rejects a multiplied unit. Leave the collector at TMHP's default
+  clock: TMHP reads a device's own ``start_time`` with pandas when it is
+  built, so a multiplied unit there is TMHP's error.
 
 At each step the collector places the sun at the midpoints of equal sub-samples
 across the step, :math:`n = \min(12, \lceil \Delta t / 600\,\text{s} \rceil)` of
