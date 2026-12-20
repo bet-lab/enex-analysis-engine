@@ -82,6 +82,7 @@ import pandas as pd
 from scipy.optimize import brentq
 from tqdm import tqdm
 
+from . import tdma
 from .solar_site import SITE_FIELDS, BeamLog, MissingSolarClockError, Site, SolarClock, calendar_time, local_midnight
 from .tmhp import calc_util as cu
 from .tmhp._stc_scenarios import (
@@ -3621,13 +3622,24 @@ def real_number(name: str, value: Any) -> float:
         complex, NumPy time spans and dates and other objects are rejected;
         ``int``, ``float`` and the NumPy integer and floating types are
         accepted), or is an integer beyond the float range (``10**400``).
+        The value is shown by :func:`~enex_analysis.tdma._shown`, which
+        describes one it cannot write (an integer beyond Python's digit
+        limit, a generic-unit ``datetime64``, an object whose ``__repr__``
+        raises) instead of raising; a type check that raises (``isinstance``
+        on an expired :func:`weakref.proxy`) gives this error, chained.
     """
-    if not is_real_number(value):
-        raise ValueError(f"{name} must be a real number, got {value!r} ({type(value).__name__})")
+    try:
+        real = is_real_number(value)
+    except Exception as err:
+        raise ValueError(
+            f"{name} must be a real number, got {tdma._shown(value)} ({tdma._type_name(type(value))})"
+        ) from err
+    if not real:
+        raise ValueError(f"{name} must be a real number, got {tdma._shown(value)} ({tdma._type_name(type(value))})")
     try:
         return float(value)
     except OverflowError:
-        raise ValueError(f"{name} must be a real number within the float range, got {value!r}") from None
+        raise ValueError(f"{name} must be a real number within the float range, got {tdma._shown(value)}") from None
 
 
 def finite_number(name: str, value: Any) -> float:

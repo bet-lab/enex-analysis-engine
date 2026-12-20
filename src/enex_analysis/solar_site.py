@@ -14,8 +14,9 @@ two required inputs:
     hours);
 ``start_time``
     the local standard time of simulation second 0: a date-time string
-    (``"2026-06-01"``), a ``datetime``, :class:`pandas.Timestamp` or
-    :class:`numpy.datetime64`; a timezone-aware value is converted to
+    (``"2026-06-01"``), a :class:`datetime.datetime`, :class:`datetime.date`,
+    :class:`pandas.Timestamp` or :class:`numpy.datetime64` (any other type is
+    a ``ValueError``); a timezone-aware value is converted to
     ``utc_offset_h``, as TMHP reads it for the day of year.  A string is
     read with this module's own grammar, in one of these forms
     (:data:`START_TIME_FORMS`):
@@ -38,10 +39,12 @@ two required inputs:
     common near misses (a zone name with an offset, a two-digit year, a
     slashed date that is not year first, a space inside a date, a date
     without its year or day, ``YYYY`` or ``YYYY-MM`` with a time or zone,
-    a zone without a time).  A ``datetime64`` of any unit is read exactly,
-    a multiplied one such as ``15m`` included, which is held in the finest
-    resolution that keeps it exact (``2262-04-12`` in ``1000ns``, beyond
-    the nanosecond range, in microseconds; :func:`calendar_time`).  It must
+    a zone without a time), each only where it is sure to hold of the string;
+    any other is said to be in none of the forms.  A ``datetime64`` of any
+    unit is read exactly, a multiplied one such as ``15m`` included, which
+    is held in the finest resolution that keeps it exact (``2262-04-12`` in
+    ``1000ns``, beyond the nanosecond range, in microseconds;
+    :func:`calendar_time`).  It must
     be local standard midnight: 00:00:00 exactly at ``utc_offset_h``
     (``ValueError`` otherwise).
 
@@ -133,7 +136,7 @@ def _site_number(name: str, value: Any, low: float, high: float) -> float:
 
     number = real_number(f"site {name}", value)
     if not (math.isfinite(number) and low <= number <= high):
-        raise ValueError(f"site {name} must be finite and in [{low:g}, {high:g}], got {value!r}")
+        raise ValueError(f"site {name} must be finite and in [{low:g}, {high:g}], got {_shown(value)}")
     return number
 
 
@@ -253,15 +256,15 @@ def _shown(value: Any) -> str:
     it, writing a year count of ``2**63 - 1`` as a negative year).  Any
     other value is written by
     :func:`~enex_analysis.tdma._shown`, which describes one it cannot write,
-    such as an integer beyond Python's digit limit, instead of raising.
+    such as an integer beyond Python's digit limit, instead of raising.  The
+    type checks are guarded too: ``isinstance`` on an expired
+    :func:`weakref.proxy` raises ``ReferenceError``.
     """
     from .tdma import _shown as written  # imported here: the formatter of every named error of the package
 
     text: str = written(value)
-    if not isinstance(value, np.datetime64):
-        return text
     try:
-        if np.isnat(value):
+        if not isinstance(value, np.datetime64) or np.isnat(value):
             return text
         count, unit, multiplier = _stored(value)
         if unit not in _PANDAS_UNIT:
@@ -418,16 +421,27 @@ _YEAR_OR_MONTH = r"\d{4}(?:-\d{2})?"
 _ANY_WEEKDAY = _plain(_names(_WEEKDAYS))
 #: The two separators between the parts of a numeric date, at least one with a space beside it.
 _SPACED_PARTS = r"(?:(?: [-/.] ?|[-/.] )\d{1,2} ?[-/.] ?|[-/.]\d{1,2}(?: [-/.] ?|[-/.] ))"
-#: A zone as it may be mistyped: a name or a sign with any digits and colons.
-_ANY_ZONE = r"(?:(?i:z|utc|gmt)(?![A-Za-z])|[+-] ?\d[\d:]*)"
+#: A zone with no time before it, as it may be mistyped: a name, or a sign with any digits, colons and fraction
+#: marks, then perhaps a weekday; and what may join it to the date before it: 'T' (perhaps with a space), a space or
+#: a comma.  The full date and the reduced date (YYYY, YYYY-MM) share both.
+_ZONE_TAIL = rf"(?:(?i:z|utc|gmt)(?![A-Za-z])|[+-] ?\d[\d:.,]*)(?:,? {_ANY_WEEKDAY})?"
+_ZONE_JOIN = r"(?:T ?| |, ?)"
+#: A time of day in which no year can hide: one with a colon, or a 12-hour one (an HHMM time may be a year).
+_COLON_CLOCK = _plain(rf"(?:\d{{2}}:\d{{2}}(?::\d{{2}}(?:[.,]\d+)?)?|{_TIME_12}){_ZONE}")
+#: Where a word starts: the letter after a 'T' joined to a digit (the ISO separator, no part of the word), or the
+#: first letter of a run that is not such a 'T'.
+_WORD_START = r"(?:(?<=\d)[Tt]|(?<![A-Za-z])(?!(?<=\d)[Tt]))"
 
 #: Common near misses and the reason each is given, tried in this order when the string is in no form: a pattern
-#: of ``"search"`` may stand anywhere in the string, one of ``"full"`` must be the whole of it.
+#: of ``"search"`` may stand anywhere in the string, one of ``"full"`` must be the whole of it.  A pattern matches
+#: only strings its reason is true of; where it cannot be sure (a lone 'T' is the ISO separator, never a zone name
+#: or a stray word; an HHMM time may be the year), the string falls through to "is not in any of the accepted
+#: forms", whose advice cannot send the user back to the same input.
 _NEAR_MISSES = [
     ("full", "", "is empty"),
     (
         "full",
-        rf"(?:{_ANY_CLOCK}(?: |, ))?{_ANY_DATE}(?:T| |, ?)?(?:(?i:z|utc|gmt)|[+-] ?\d[\d:.,]*)(?:,? {_ANY_WEEKDAY})?",
+        rf"(?:{_ANY_CLOCK}(?: |, ))?{_ANY_DATE}{_ZONE_JOIN}?{_ZONE_TAIL}",
         "gives a time zone that does not follow a time of day; write the zone right after the time, such as "
         "'2026-06-21 00:00-03:00'",
     ),
@@ -439,28 +453,29 @@ _NEAR_MISSES = [
     ),
     (
         "full",
-        rf"{_YEAR_OR_MONTH}(?:T(?:{_ANY_CLOCK}|{_ANY_ZONE})?|(?: |, ?){_ANY_CLOCK})"
-        rf"|\d{{4}}-\d{{2}}(?:(?:T| |, ?)?(?i:z|utc|gmt)(?![A-Za-z])|(?: |, ?)[+-] ?\d[\d:]*)",
+        rf"{_YEAR_OR_MONTH}(?:T ?(?:{_ANY_CLOCK}|{_ZONE_TAIL})?|(?: |, ?){_ANY_CLOCK})"
+        rf"|\d{{4}}-\d{{2}}(?!-){_ZONE_JOIN}?{_ZONE_TAIL}",
         "gives YYYY or YYYY-MM with a time or a zone: YYYY and YYYY-MM stand alone only (as the first day), and a "
         "time or zone needs the whole date, such as '2026-06-21 00:00'",
     ),
     (
         "search",
-        rf"(?<![A-Za-z])(?!(?i:t)\d|{_plain(_MONTH)}|{_plain(_names(_WEEKDAYS))}|(?i:am|pm)(?![A-Za-z]))"
-        r"[A-Za-z]+ ?[+-]\d",
+        rf"{_WORD_START}(?!{_plain(_MONTH)}|{_ANY_WEEKDAY}|(?i:am|pm)(?![A-Za-z]))(?:[A-Za-z]{{2,}}|[Zz]) ?[+-]\d",
         "gives a zone name followed by an offset, whose sign is ambiguous (pandas reads 'UTC+03:00' with the "
         "POSIX sign, as UTC-3); write the offset alone, such as '+03:00'",
     ),
     (
         "search",
-        rf"(?<![A-Za-z_/])(?!{_WORDS})(?:[A-Z]{{2,5}}|[A-Za-z_]+(?:/[A-Za-z_]+)+)(?![A-Za-z_/])",
+        rf"(?:(?<=\d)[Tt]|(?<![A-Za-z_/])(?!(?<=\d)[Tt]))(?!{_WORDS}|(?i:am|pm)(?i:z|utc|gmt)(?![A-Za-z]))"
+        r"(?:[A-Z]{2,5}|[A-Z][A-Za-z_]+(?:/[A-Z][A-Za-z_]+)+)"
+        r"(?![A-Za-z_/])",
         "names a time zone, which is not a fixed offset; write the zone as Z, UTC, GMT or an offset such as '+09:00'",
     ),
     (
         "search",
         rf"(?<![\d.,:])(?:{_SHORT_YEAR}[-/.]\d{{1,2}}[-/.]\d{{1,2}}|\d{{1,2}}[-/.]\d{{1,2}}[-/.]{_SHORT_YEAR})"
         rf"(?![\d.:])|(?<![\d.,:])(?:\d{{1,2}}{_SUFFIX}?[ -]{_MONTH}[ -]|{_MONTH} \d{{1,2}}{_SUFFIX}?,? )"
-        rf"{_SHORT_YEAR}(?![\d:/.-])",
+        rf"{_SHORT_YEAR}(?![\d:/.-]|{_SUFFIX}| \d{{4}}(?!\d))",
         "gives a year that does not have four digits; write the year with four digits",
     ),
     (
@@ -480,8 +495,8 @@ _NEAR_MISSES = [
     ),
     (
         "full",
-        rf"(?:{_ANY_CLOCK}(?: |, ))?{_plain(_WEEKDAY)}(?:\d{{1,2}}{_SUFFIX}?[ -]{_MONTH}"
-        rf"|{_MONTH} \d{{1,2}}{_SUFFIX}?|\d{{1,2}}[-./]\d{{1,2}})(?:(?: |, ){_ANY_CLOCK})?",
+        rf"(?:{_COLON_CLOCK}(?: |, ))?{_plain(_WEEKDAY)}(?:\d{{1,2}}{_SUFFIX}?[ -]{_MONTH}"
+        rf"|{_MONTH} \d{{1,2}}{_SUFFIX}?|\d{{1,2}}[-./]\d{{1,2}})(?:(?: |, ){_COLON_CLOCK})?",
         "gives no year; write the whole date with a four-digit year, such as '2026-06-21 00:00'",
     ),
     (
@@ -493,13 +508,12 @@ _NEAR_MISSES = [
     ),
     (
         "full",
-        rf"(?!\d{{4}}\b){_ANY_CLOCK}(?: |, )(?:{_MONTH}|\d{{1,2}}{_SUFFIX}?)"
-        rf"|(?:{_MONTH}|\d{{1,2}}{_SUFFIX}?)(?: |, )(?!\d{{4}}\b){_ANY_CLOCK}",
+        rf"{_COLON_CLOCK}(?: |, )(?:{_MONTH}|\d{{1,2}}{_SUFFIX}?)|(?:{_MONTH}|\d{{1,2}}{_SUFFIX}?)(?: |, ){_COLON_CLOCK}",
         "gives no year; write the whole date with a four-digit year, such as '2026-06-21 00:00'",
     ),
     (
         "search",
-        rf"(?<![A-Za-z])(?!{_WORDS}|(?i:t)(?=\d))[A-Za-z]+",
+        rf"(?<![A-Za-z])(?![Tt](?![A-Za-z])|(?<=\d)[Tt]{_WORDS}|{_WORDS}|(?i:am|pm)(?i:z|utc|gmt)(?![A-Za-z]))[A-Za-z]+",
         "gives words that are no part of a date, time or zone",
     ),
 ]
@@ -509,8 +523,12 @@ _ORDINAL = {1: "st", 2: "nd", 3: "rd", 21: "st", 22: "nd", 23: "rd", 31: "st"}
 
 
 def _string_error(name: str, text: str, reason: str) -> ValueError:
-    """The error for the ``start_time`` string ``text``, with ``reason`` and the accepted forms."""
-    return ValueError(f"{name} = {text!r} {reason}; a start_time string is {START_TIME_FORMS}")
+    """The error for the ``start_time`` string ``text``, with ``reason`` and the accepted forms.
+
+    ``text`` is shown by :func:`_shown`: a ``str`` subclass whose ``__repr__``
+    raises still gives this error.
+    """
+    return ValueError(f"{name} = {_shown(text)} {reason}; a start_time string is {START_TIME_FORMS}")
 
 
 def _parse_text(text: str, name: str) -> pd.Timestamp:
@@ -533,7 +551,7 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
         of more than nine digits, an ordinal suffix that does not fit the
         day, or a weekday that is not that of the date.
     """
-    spaced = " ".join(text.split())
+    spaced = " ".join(str.__str__(text).split())  # read as an exact str: a subclass's own methods are not called
     reduced = _REDUCED_DATE.fullmatch(spaced)
     found = reduced or next((m for form in _GRAMMAR if (m := form.fullmatch(spaced))), None)
     if found is None:
@@ -604,6 +622,13 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
         raise _string_error(name, text, _NANOSECOND_RANGE) from err
 
 
+#: The types :func:`calendar_time` reads, as its error for any other type names them.
+_CALENDAR_TYPES = (
+    "a calendar time: a str, datetime.datetime, datetime.date, numpy.datetime64 or pandas.Timestamp "
+    "(e.g. '2026-06-01 00:00')"
+)
+
+
 def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
     """``start_time`` as a checked :class:`pandas.Timestamp` (the first check of :func:`local_midnight`).
 
@@ -613,33 +638,49 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
     :data:`START_TIME_FORMS` and is read with this module's own grammar
     (:func:`_parse_text`); a :class:`numpy.datetime64` of any unit is read
     exactly, a multiplied one such as ``15m`` included
-    (:func:`_exact_datetime64`).  Neither the time of day nor the time zone is
-    checked here: whether it is local standard midnight depends on the
-    site's ``utc_offset_h`` (:func:`local_midnight`).
+    (:func:`_exact_datetime64`); a :class:`datetime.datetime` (a
+    :class:`pandas.Timestamp` included) or :class:`datetime.date` is read by
+    :class:`pandas.Timestamp`.  Subclasses of these types are read as them.
+    Any other type, such as a NumPy array (0-d or of objects), a list or a
+    :func:`weakref.proxy`, is rejected before pandas sees it.  Neither the
+    time of day nor the time zone is checked here: whether it is local
+    standard midnight depends on the site's ``utc_offset_h``
+    (:func:`local_midnight`).
 
     Raises
     ------
     ValueError
         If ``start_time`` is a number (Python or NumPy, Boolean and
         :class:`numpy.timedelta64` included: :class:`pandas.Timestamp` would
-        read it as nanoseconds after 1970), a datetime64 or string the rules
-        above reject, or another value :class:`pandas.Timestamp` cannot read
-        as a time (the message names ``name`` and shows the value).
+        read it as nanoseconds after 1970), of any type other than those
+        above, a datetime64 or string the rules above reject, or a date
+        :class:`pandas.Timestamp` cannot read as a time (the message names
+        ``name`` and shows the value).  An exception raised while the value
+        is inspected or converted becomes this error, chained from it.
     """
-    if isinstance(start_time, (numbers.Number, np.bool_)):
+    try:
+        number = isinstance(start_time, (numbers.Number, np.bool_))
+        text = isinstance(start_time, str)
+        stamp = isinstance(start_time, np.datetime64)
+        date = isinstance(start_time, datetime.date)  # datetime.datetime and pandas.Timestamp included
+    except Exception as err:  # an expired weakref.proxy raises ReferenceError
+        raise ValueError(f"{name} must be {_CALENDAR_TYPES}, got {_shown(start_time)}") from err
+    if number:
         # pandas reads a number as nanoseconds after 1970: a count is not a calendar time.
         raise ValueError(f"{name} must be a calendar time (e.g. '2026-06-01 00:00'), got {_shown(start_time)}")
-    if isinstance(start_time, str):
-        ts = _parse_text(start_time, name)
-    elif isinstance(start_time, np.datetime64):
-        ts = _exact_datetime64(start_time, name)
-    else:
-        try:
+    if not (text or stamp or date):
+        raise ValueError(f"{name} must be {_CALENDAR_TYPES}, got {_shown(start_time)}")
+    try:
+        if text:
+            ts = _parse_text(start_time, name)
+        elif stamp:
+            ts = _exact_datetime64(start_time, name)
+        else:
             ts = pd.Timestamp(start_time)
-        except (TypeError, ValueError, OverflowError) as err:
-            raise ValueError(
-                f"{name} must be a calendar time pandas.Timestamp can read, got {_shown(start_time)}"
-            ) from err
+    except Exception as err:
+        if (text or stamp) and type(err) is ValueError:
+            raise  # the named error of the string or datetime64 reader
+        raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {_shown(start_time)}") from err
     if ts is pd.NaT:
         raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {_shown(start_time)}")
     return ts
@@ -802,7 +843,7 @@ class SolarClock:
             own = real_number(f"{name} {field}", given)
             if own != float(defaults[field]) and own != wanted:
                 raise ValueError(
-                    f"{name} {field} = {given!r} differs from the model's site.{field} = {wanted!r}; "
+                    f"{name} {field} = {_shown(given)} differs from the model's site.{field} = {wanted!r}; "
                     "give the site once, as the model's site"
                 )
         own_start = getattr(device, "start_time", None)
