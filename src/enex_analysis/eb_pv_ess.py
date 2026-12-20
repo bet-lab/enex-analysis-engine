@@ -306,7 +306,7 @@ class EB_PV_ESS(ElectricBoiler):
         ------
         TypeError
             If ``pv`` is not TMHP's ``PhotovoltaicSystem`` itself (a
-            subclass included) or ``ess`` not an ``EnergyStorageSystem``.
+            subclass is rejected too) or ``ess`` not an ``EnergyStorageSystem``.
         MissingSolarClockError
             If ``site`` or ``start_time`` is ``None``.
         ValueError

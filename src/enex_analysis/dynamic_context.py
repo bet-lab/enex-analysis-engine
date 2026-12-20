@@ -2603,7 +2603,7 @@ class _SolarCollectorAdapter:
         ------
         TypeError
             If ``collector`` is not TMHP's ``SolarThermalCollector`` itself
-            (a subclass included, :func:`check_solar_collector`).
+            (a subclass is rejected too, :func:`check_solar_collector`).
         ValueError
             As :meth:`check_ratings`.
         """
