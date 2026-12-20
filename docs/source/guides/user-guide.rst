@@ -122,12 +122,17 @@ Renewable and Storage Components
   ``EnergyStorageSystem`` (battery) and ``SolarThermalCollector`` (ISO 9806
   collector with its controller and protections)
 
-A model that evaluates a collector or a PV array needs the place and the clock of
-the sun: ``site=enex_analysis.solar_site.Site(latitude, longitude, utc_offset_h)``
-and ``start_time`` (the local standard time of simulation second 0, which must be
-local standard midnight because the schedules count the hour of day from second
-0). They have no default; a missing one raises ``MissingSolarClockError`` when
-the model is built.
+A model that evaluates a collector or a PV array needs the place and the clock
+of the sun: ``site=enex_analysis.solar_site.Site(latitude, longitude,
+utc_offset_h)`` and ``start_time`` (the local standard time of simulation second
+0, which must be local standard midnight because the schedules count the hour of
+day from second 0). They have no default. ``EB_STC_tank``, ``EB_STC_preheat``
+and ``EB_PV_ESS`` take both as required keywords, so leaving one out is Python's
+``TypeError``. A timezone-aware ``start_time`` given without ``site`` is a
+``ValueError``, since its local standard time needs the site's offset. Otherwise
+a missing one (``None``, or not given to a model whose clock keywords are
+optional) raises ``MissingSolarClockError``, a ``TypeError``, when the model is
+built.
 
 Dynamic Systems and Components
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
