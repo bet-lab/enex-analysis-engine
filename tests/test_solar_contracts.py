@@ -2667,12 +2667,39 @@ class HiddenLamp(UVLampAdapter):
     __class__ = property(lambda self: object)  # type: ignore[assignment]
 
 
-def test_an_adapter_hiding_its_class_behind_a_live_proxy_is_checked_placed_and_reset():
+def unbind(device: Any, base: type[SolarCollectorTankLoop] | type[UVLampAdapter]) -> None:
+    """Replace ``device``'s ``check_ratings`` and ``step`` by partials of ``base``'s: no method bound to it."""
+    device.check_ratings = partial(base.check_ratings, device)
+    device.step = partial(base.step, device)
+
+
+class PartialLoop(HiddenLoop):
+    """The hidden collector adapter whose ``check_ratings`` and ``step`` are not bound methods."""
+
+    def __init__(self, collector: Any) -> None:
+        super().__init__(collector)
+        unbind(self, SolarCollectorTankLoop)
+
+
+class PartialLamp(HiddenLamp):
+    """The hidden lamp adapter whose ``check_ratings`` and ``step`` are not bound methods."""
+
+    def __init__(self, lamp: Any) -> None:
+        super().__init__(lamp)
+        unbind(self, UVLampAdapter)
+
+
+@pytest.mark.parametrize(
+    ("loop", "lamp_adapter"),
+    [(HiddenLoop, HiddenLamp), (PartialLoop, PartialLamp)],
+    ids=["hidden-class", "hidden-class-unbound-methods"],
+)
+def test_an_adapter_hiding_its_class_behind_a_live_proxy_is_checked_placed_and_reset(loop, lamp_adapter):
     """A proxy's adapter is known by its own class: placed at the model's clock, its values checked at every run."""
     from enex_analysis.dynamic_context import is_adapter
     from enex_analysis.solar_site import BeamBelowHorizonWarning, MissingSolarClockError
 
-    adapter = HiddenLoop(SolarThermalCollector())
+    adapter = loop(SolarThermalCollector())
     proxy = weakref.proxy(adapter)
     assert is_adapter(proxy)
     assert short_run(adapter)["E_stc_pump [W]"].iloc[0] > 0.0  # placed under the noon sun
@@ -2690,13 +2717,13 @@ def test_an_adapter_hiding_its_class_behind_a_live_proxy_is_checked_placed_and_r
         short_run(proxy)
 
     lamp = steady_lamp()
-    lamp_adapter = HiddenLamp(lamp)
-    lamp_proxy = weakref.proxy(lamp_adapter)
-    short_run(lamp_adapter)
+    wrapped = lamp_adapter(lamp)
+    lamp_proxy = weakref.proxy(wrapped)
+    short_run(wrapped)
     lamp.exposure_sec = 30.0
     through_proxy = short_run(lamp_proxy)
     assert through_proxy["E_uv [W]"].iloc[0] == 50.0
-    pd.testing.assert_frame_equal(through_proxy, short_run(lamp_adapter), check_exact=True)
+    pd.testing.assert_frame_equal(through_proxy, short_run(wrapped), check_exact=True)
     lamp.exposure_sec = -30.0
     with pytest.raises(ValueError, match=re.escape("subsystem 'dev': UV lamp")):
         short_run(lamp_proxy)
@@ -2722,10 +2749,17 @@ class BorrowingAdapterClaiming(AdapterClaiming):
         self.check_ratings = SolarCollectorTankLoop(SolarThermalCollector()).check_ratings
 
 
+class UnboundAdapterClaiming:
+    """The same claim by a custom subsystem whose ``step`` is no bound method."""
+
+    step = staticmethod(lambda *args: {})
+    __class__ = property(lambda self: SolarCollectorTankLoop)  # type: ignore[assignment]
+
+
 @pytest.mark.parametrize(
     "make",
-    [AdapterClaiming, LampAdapterClaiming, CallableAdapterClaiming, BorrowingAdapterClaiming],
-    ids=["collector-claim", "lamp-claim", "callable", "borrowed-check"],
+    [AdapterClaiming, LampAdapterClaiming, CallableAdapterClaiming, BorrowingAdapterClaiming, UnboundAdapterClaiming],
+    ids=["collector-claim", "lamp-claim", "callable", "borrowed-check", "unbound-step"],
 )
 def test_a_custom_subsystem_claiming_an_adapter_class_behind_a_live_proxy_runs_as_given(make):
     """Behind a proxy too, the object's own class decides, never a claim or another object's bound method."""
@@ -2737,18 +2771,21 @@ def test_a_custom_subsystem_claiming_an_adapter_class_behind_a_live_proxy_runs_a
     pd.testing.assert_frame_equal(short_run(proxy), short_run(Idle()), check_exact=True)
 
 
-class UnboundAdapterClaiming:
-    """A custom subsystem claiming the collector adapter's class, whose ``step`` is no bound method."""
+class Unidentifiable(Idle):
+    """A custom subsystem that hands back every method the models could identify it by unbound."""
 
-    step = staticmethod(lambda *args: {})
-    __class__ = property(lambda self: SolarCollectorTankLoop)  # type: ignore[assignment]
+    def __getattribute__(self, name: str) -> Any:
+        value = object.__getattribute__(self, name)
+        if name in ("__sizeof__", "__reduce_ex__", "step", "check_ratings"):
+            return partial(value)
+        return value
 
 
-def test_a_proxy_claiming_an_adapter_class_whose_object_cannot_be_established_is_named():
-    """Given directly, the device runs as given; behind a proxy that hides it, it is a named TypeError."""
-    device = UnboundAdapterClaiming()
+def test_a_proxy_whose_object_cannot_be_established_is_named():
+    """Given directly, the device runs as given; behind a proxy that hides what it refers to, a named TypeError."""
+    device = Unidentifiable()
     pd.testing.assert_frame_equal(short_run(device), short_run(Idle()), check_exact=True)
-    with pytest.raises(TypeError, match=re.escape("subsystem 'dev' is a weak proxy that reports an adapter class")):
+    with pytest.raises(TypeError, match=re.escape("subsystem 'dev' is a weak proxy whose object hands back none")):
         short_run(weakref.proxy(device))
 
 

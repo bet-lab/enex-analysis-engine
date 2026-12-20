@@ -3529,16 +3529,19 @@ def _own_type(sub: Any) -> type:
 
     A weak proxy hides its referent, and the ``__class__`` it reports is
     whatever the referent claims.  The referent is taken as the ``__self__``
-    of its bound ``check_ratings`` or ``step`` and accepted only if the proxy
-    is one of its weak references (:func:`weakref.getweakrefs`, compared by
-    identity), so no claimed class decides.  A proxy whose referent cannot
-    be established that way (an expired proxy, or a referent with neither
-    method bound) gives the proxy's own type.
+    of a method the proxy hands back bound to it: first ``__sizeof__`` and
+    ``__reduce_ex__``, which every object inherits and whose lookup runs no
+    code of an ordinary object, then ``step`` and ``check_ratings``.  A
+    candidate is accepted only if the proxy is one of its weak references
+    (:func:`weakref.getweakrefs`, compared by identity), so neither a
+    claimed class nor a method bound to another object decides.  A proxy
+    whose referent cannot be established that way (an expired proxy, or a
+    referent that hides itself from all four) gives the proxy's own type.
     """
     own = type(sub)
     if not _is_weak_proxy(own):
         return own
-    for method in ("check_ratings", "step"):
+    for method in ("__sizeof__", "__reduce_ex__", "step", "check_ratings"):
         try:
             referent = getattr(sub, method).__self__
         except Exception:  # an expired proxy, no such bound method, or a lookup that raises
@@ -3560,26 +3563,20 @@ def is_adapter(sub: Any, kind: type | tuple[type, ...] = ()) -> bool:
 
 
 def _check_identified(sub: Any, name: str) -> None:
-    """Reject a weak proxy ``sub`` that reports an adapter class while its own class cannot be established.
+    """Reject a weak proxy ``sub`` whose referent's own class cannot be established (:func:`_own_type`).
 
-    Such a proxy could be an adapter the model would neither check, place
-    nor reset (:func:`_own_type`), so it is not stepped.
+    Whatever class such a proxy reports, it could be an adapter the model
+    would neither check, place nor reset, so it is not stepped.
 
     Raises
     ------
     TypeError
         Naming ``name``, if ``sub`` is such a proxy.
     """
-    if not _is_weak_proxy(_own_type(sub)):
-        return
-    try:
-        claims = isinstance(sub, _ADAPTERS)
-    except Exception:  # an expired proxy, or a __class__ that raises: it claims nothing
-        return
-    if claims:
+    if _is_weak_proxy(_own_type(sub)):
         raise TypeError(
-            f"{name} is a weak proxy that reports an adapter class, but the object it refers to has no bound "
-            "check_ratings() or step() to establish its own class: pass the adapter itself"
+            f"{name} is a weak proxy whose object hands back none of __sizeof__, __reduce_ex__, step or "
+            "check_ratings bound to itself, so its own class cannot be established: pass the device itself"
         )
 
 
@@ -4625,8 +4622,8 @@ class StorageTankModel:
             a value whose class cannot be looked up
             (:func:`adapt_subsystem`); for a collector adapter whose
             collector is not TMHP's class itself, named by the entry's key;
-            or for a weak proxy that reports an adapter class while its own
-            class cannot be established (:func:`_check_identified`).
+            or for a live weak proxy whose referent's own class cannot be
+            established (:func:`_check_identified`).
         """
         built: dict = {}
         for name, device in self._configured_subsystems().items():
