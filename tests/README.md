@@ -55,6 +55,12 @@ bash .github/ci/contracts.sh "$minor" -W error::DeprecationWarning -W error::Fut
 - Run [Compatibility probes](../.github/workflows/compatibility-probes.yml)
   manually or inspect the Monday run. Python 3.15 checks installation only.
   Support requires a separate review of the test matrix and numerical results.
+  The install probe alone uses uv 0.14.0 to obtain managed CPython 3.15.3.
+  On a fresh Ubuntu runner, uv 0.12.9 with `--python 3.15` selected 3.15.0rc2.
+  When refreshing the pins, confirm the uv version provides the intended final
+  CPython patch on a fresh Ubuntu runner. Update the interpreter request and
+  version check together, then verify the logged version before dependency
+  installation and check that the install and `uv pip check` pass.
   An independent Python 3.14 job checks out TMHP `main` in place of the submodule,
   logs its commit, resolves both projects together and verifies the loaded source.
   The steady solve and cycle fixture explicitly use R134a because the

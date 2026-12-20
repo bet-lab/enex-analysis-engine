@@ -20,13 +20,21 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
-          version: "0.12.9"
+          version: "0.14.0"
           enable-cache: false
+      - name: Verify managed CPython 3.15.3
+        run: |
+          uv venv --managed-python --python cpython@3.15.3
+          .venv/bin/python -VV
+          .venv/bin/python - <<'PY'
+          import sys
+
+          if sys.implementation.name != "cpython" or sys.version_info != (3, 15, 3, "final", 0):
+              raise SystemExit(f"Expected final CPython 3.15.3, got {sys.implementation.name} {sys.version_info}")
+          PY
       - name: Check stable dependency availability
         run: |
           test "$(git -C src/enex_analysis/tmhp rev-parse HEAD)" = "$(git rev-parse HEAD:src/enex_analysis/tmhp)"
-          uv venv --python 3.15
-          .venv/bin/python -VV
           uv pip install --refresh --resolution highest --prerelease disallow ".[dev,api]"
           uv pip freeze
           uv pip check
