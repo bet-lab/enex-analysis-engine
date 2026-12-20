@@ -209,12 +209,16 @@ class EB_PV_ESS(ElectricBoiler):
         ``None`` nor a :class:`~enex_analysis.solar_site.Site` (checked before
         ``start_time``).
     MissingSolarClockError
-        If ``site`` or ``start_time`` is ``None``; a timezone-aware
-        ``start_time`` without ``site`` is a ``ValueError`` instead, since its
-        local standard time needs the site's offset.
+        If ``site`` or ``start_time`` is ``None``, after a given ``site`` and
+        ``start_time`` pass their own checks: a ``start_time`` that is not
+        local standard midnight (or no calendar time), or a timezone-aware
+        one without ``site``, whose local standard time needs the site's
+        offset, is the ``ValueError`` first.
     ValueError
         For an invalid PV or battery rating, an infeasible initial state of
-        charge, inverter efficiency or inverter temperature.
+        charge, inverter efficiency or inverter temperature, a ``start_time``
+        that is not local standard midnight, or an invalid value
+        :class:`ElectricBoiler` checks.
 
     Notes
     -----

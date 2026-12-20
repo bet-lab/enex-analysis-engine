@@ -2091,6 +2091,57 @@ def test_a_device_clock_in_nanoseconds_is_compared_at_a_midnight_past_the_nanose
     pd.testing.assert_frame_equal(own, one_sunny_minute(EB_STC_tank(stc=SolarThermalCollector(), **clock)))
 
 
+class DatedCollector(SolarThermalCollector):
+    """A collector subclass whose own initialization needs its clock: without one it falls back to a lower rating."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.start_time is None:
+            self.eta0_stc = 0.55
+
+
+@pytest.mark.parametrize("mode", ["tank_circuit", "mains_preheat"])
+def test_a_collector_subclass_is_initialized_with_its_own_clock_in_both_placements_and_the_helper(mode):
+    """The subclass runs the frame and the helper row of the same collector without a subclass, bit for bit.
+
+    Its own ``__post_init__`` sees the clock it carries at every check, so
+    it keeps its rating; the live check's placement hook sees that clock
+    too.
+    """
+    from enex_analysis.dynamic_context import check_live_collector
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.solar_site import Site
+
+    start = pd.Timestamp("2026-06-21")
+    site = Site(37.57, 126.98, 9.0)
+
+    def results(collector: SolarThermalCollector) -> tuple[pd.DataFrame, dict]:
+        model = GasBoilerTank(stc=collector, stc_mode=mode, site=site, start_time=start, dV_mix_w_out_max=1e-4)
+        frame = model.analyze_dynamic(
+            13 * HOUR,
+            HOUR,
+            45.0,
+            [("12:00", "13:00", 0.5)],
+            [20.0] * 13,
+            I_DN_schedule=[0.0] * 12 + [800.0],
+            I_dH_schedule=[0.0] * 12 + [100.0],
+        )
+        row: dict = calc_stc_performance(
+            800.0, 100.0, 313.0, 293.15, collector=collector, time_s=12.0 * HOUR, site=site, start_time=start
+        )
+        return frame, row
+
+    dated = DatedCollector(start_time=start, eta0_stc=0.8)
+    seen: list[Any] = []
+    assert check_live_collector(dated, placement=lambda copy: seen.append(copy.start_time)).eta0_stc == 0.8
+    assert seen == [start]
+    frame, row = results(dated)
+    stock_frame, stock_row = results(SolarThermalCollector(start_time=start, eta0_stc=0.8))
+    pd.testing.assert_frame_equal(frame, stock_frame, check_exact=True)
+    assert same_row(row, stock_row)
+    assert dated.eta0_stc == 0.8 and dated.start_time is start
+
+
 @pytest.mark.parametrize(("instant", "site_args", "ymd", "day"), NANOSECOND_EDGE_MIDNIGHTS, ids=["upper", "lower"])
 def test_a_collector_clock_set_in_nanoseconds_after_construction_is_compared_at_the_site_offset(
     instant, site_args, ymd, day

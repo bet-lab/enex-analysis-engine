@@ -127,7 +127,9 @@ class GasBoilerTank(StorageTankModel):
     Raises
     ------
     ValueError
-        For an invalid efficiency, capacity, makeup policy, tank description,
+        For a ``start_time`` that is not local standard midnight, or is
+        timezone-aware while ``site`` is ``None``, an invalid efficiency,
+        capacity, makeup policy, tank description,
         ``stc_mode``, or a temperature (exhaust, mains, service target,
         thermostat bounds) that is not finite and above 0 K, or an explicit
         makeup ``T_tank_w_in_K`` colder than the mains while the valve can mix
@@ -137,9 +139,10 @@ class GasBoilerTank(StorageTankModel):
         :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``).
     MissingSolarClockError
         If a collector is configured and ``site`` or ``start_time`` is
-        missing; a timezone-aware ``start_time`` without ``site`` is a
-        ``ValueError`` instead, since its local standard time needs the site's
-        offset.
+        missing, after a given ``site`` and ``start_time`` pass their own checks: a
+        ``start_time`` that is not local standard midnight (or no calendar
+        time), or a timezone-aware one without ``site``, whose local standard
+        time needs the site's offset, is the ``ValueError`` first.
     """
 
     _progress_desc = "GasBoilerTank Simulating"

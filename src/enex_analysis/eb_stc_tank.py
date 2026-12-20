@@ -52,9 +52,11 @@ class EB_STC_tank(ElectricBoiler):
         neither ``None`` nor a :class:`~enex_analysis.solar_site.Site`
         (checked before ``start_time``).
     MissingSolarClockError
-        If ``site`` or ``start_time`` is ``None``; a timezone-aware
-        ``start_time`` without ``site`` is a ``ValueError`` instead, since its
-        local standard time needs the site's offset.
+        If ``site`` or ``start_time`` is ``None``, after a given ``site`` and
+        ``start_time`` pass their own checks: a ``start_time`` that is not
+        local standard midnight (or no calendar time), or a timezone-aware
+        one without ``site``, whose local standard time needs the site's
+        offset, is the ``ValueError`` first.
     ValueError
         If ``subsystems`` already contains ``"stc"``, for an invalid collector
         value or start time, or for an invalid value :class:`ElectricBoiler`

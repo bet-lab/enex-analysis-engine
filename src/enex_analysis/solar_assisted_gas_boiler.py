@@ -62,9 +62,10 @@ class SolarAssistedGasBoiler(GasBoilerTank):
         :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``).
     MissingSolarClockError
         If a collector is configured and ``site`` or ``start_time`` is
-        missing; a timezone-aware ``start_time`` without ``site`` is a
-        ``ValueError`` instead, since its local standard time needs the site's
-        offset.
+        missing, after a given ``site`` and ``start_time`` pass their own checks: a
+        ``start_time`` that is not local standard midnight (or no calendar
+        time), or a timezone-aware one without ``site``, whose local standard
+        time needs the site's offset, is the ``ValueError`` first.
     """
 
     _progress_desc = "SolarAssistedGasBoiler Simulating"

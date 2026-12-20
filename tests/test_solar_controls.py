@@ -112,12 +112,14 @@ def test_a_missing_site_or_start_time_is_a_named_error_at_construction(make, giv
     ids=["eb-loop", "eb-preheat", "pv", "gas-loop", "solar-gas", "subsystem"],
 )
 def test_a_solar_model_without_a_site_reports_the_site_or_the_aware_time_it_cannot_read(make):
-    """No site: a naive start time leaves the site to be reported missing; an aware one is rejected first, as its
-    local standard time needs the site's offset."""
+    """No site: a naive midnight leaves the site to be reported missing; an aware time (its local standard time needs
+    the site's offset) or a naive time that is not midnight is rejected first."""
     with pytest.raises(MissingSolarClockError, match="needs the model's site"):
         make(MIDNIGHT)
     with pytest.raises(ValueError, match="carries a time zone.*give the model site=, which a model with a collector"):
         make(pd.Timestamp("2026-06-21 00:00", tz="UTC"))
+    with pytest.raises(ValueError, match="must be local standard midnight"):
+        make("2026-06-21 12:00")
 
 
 @pytest.mark.parametrize(

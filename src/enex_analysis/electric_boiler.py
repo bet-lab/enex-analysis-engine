@@ -109,7 +109,9 @@ class ElectricBoiler(StorageTankModel):
     Raises
     ------
     ValueError
-        For an inconsistent makeup policy, tank description or wall input,
+        For a ``start_time`` that is not local standard midnight, or is
+        timezone-aware while ``site`` is ``None``, an inconsistent makeup
+        policy, tank description or wall input,
         a temperature that is not finite and above 0 K (or a lower thermostat
         bound above the upper one), makeup colder than the valve bypass while
         the valve can mix, two subsystems of the same kind or a reserved
@@ -119,9 +121,11 @@ class ElectricBoiler(StorageTankModel):
         If ``site`` is neither ``None`` nor a
         :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``).
     MissingSolarClockError
-        If a device needs the sun and ``site`` or ``start_time`` is missing; a
-        timezone-aware ``start_time`` without ``site`` is a ``ValueError``
-        instead, since its local standard time needs the site's offset.
+        If a device needs the sun and ``site`` or ``start_time`` is missing,
+        after a given ``site`` and ``start_time`` pass their own checks: a
+        ``start_time`` that is not local standard midnight (or no calendar
+        time), or a timezone-aware one without ``site``, whose local standard
+        time needs the site's offset, is the ``ValueError`` first.
     """
 
     _progress_desc = "ElectricBoiler Simulating"
