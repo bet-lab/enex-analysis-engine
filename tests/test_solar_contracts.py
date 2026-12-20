@@ -3040,6 +3040,73 @@ def test_an_expired_proxy_start_time_is_chained_from_its_reference_error():
     assert isinstance(err.value.__cause__, ReferenceError)
 
 
+class ForeignValueError(ValueError):
+    """A ``ValueError`` raised inside a reader by something other than its own checks."""
+
+
+class RefusingPattern:
+    """A stand-in for a compiled pattern whose match raises :class:`ForeignValueError`."""
+
+    def fullmatch(self, text: str) -> None:
+        raise ForeignValueError("pattern refused")
+
+
+@pytest.mark.parametrize(
+    ("start_time", "target", "replacement"),
+    [
+        ("2026-06-21", "_REDUCED_DATE", RefusingPattern()),
+        (np.datetime64("2026-06-21", "D"), "_stored", ForeignValueError("stored count refused")),
+    ],
+    ids=["string reader", "datetime64 reader"],
+)
+def test_a_value_error_raised_inside_a_reader_is_wrapped_in_the_named_error_not_passed_on(
+    monkeypatch, start_time, target, replacement
+):
+    """Only a reader's own rejection is raised with its message; any other ``ValueError`` is wrapped and chained."""
+    from enex_analysis import solar_site
+
+    if isinstance(replacement, Exception):
+
+        def refuse(*args: Any) -> None:
+            raise replacement
+
+        monkeypatch.setattr(solar_site, target, refuse)
+    else:
+        monkeypatch.setattr(solar_site, target, replacement)
+    with pytest.raises(ValueError) as err:
+        solar_site.calendar_time(start_time, "collector start_time")
+    assert type(err.value) is ValueError
+    assert str(err.value).startswith("collector start_time must be a calendar time this module can read, got ")
+    assert isinstance(err.value.__cause__, ForeignValueError)
+
+
+@pytest.mark.parametrize(
+    ("start_time", "cause"),
+    [
+        ("2026-06-21 00:00 UTC+09:00", None),
+        ("2263-01-01 00:00:00.000000001", (OverflowError, ValueError)),
+        (np.datetime64("NaT", "D"), None),
+    ],
+    ids=["near miss", "past the nanosecond range", "NaT datetime64"],
+)
+def test_a_readers_own_rejection_is_a_plain_value_error_keeping_its_chain(start_time, cause):
+    """A reader's rejection reaches the caller as exactly ``ValueError``, chained as the reader chained it.
+
+    Its traceback still ends in the reader that rejected the value.
+    """
+    from enex_analysis.solar_site import calendar_time
+
+    with pytest.raises(ValueError) as err:
+        calendar_time(start_time, "collector start_time")
+    assert type(err.value) is ValueError and str(err.value).startswith("collector start_time ")
+    assert err.traceback[-1].name in {"_parse_text", "_exact_datetime64"}
+    if cause is None:
+        assert err.value.__cause__ is None
+        assert err.value.__suppress_context__ or err.value.__context__ is None  # no internal exception is shown
+    else:
+        assert isinstance(err.value.__cause__, cause)
+
+
 @pytest.mark.parametrize(
     "start_time",
     [np.array("2026-06-21"), np.array(np.datetime64("2026-06-21")), datetime.time(0, 0), ("2026-06-21",)],

@@ -276,6 +276,15 @@ def _shown(value: Any) -> str:
         return text
 
 
+class _Rejected(Exception):  # noqa: N818 - a rejection, not an error of this module
+    """A start_time reader's own named rejection, which :func:`calendar_time` raises as a ``ValueError``.
+
+    Its own class tells the readers' rejections apart from any other
+    exception raised inside them, which :func:`calendar_time` wraps in its
+    named error instead of passing it on.
+    """
+
+
 def _exact_datetime64(value: np.datetime64, name: str) -> pd.Timestamp:
     """The :class:`pandas.Timestamp` of ``value``, read exactly from its stored count (a multiplier such as ``15m`` included).
 
@@ -293,20 +302,20 @@ def _exact_datetime64(value: np.datetime64, name: str) -> pd.Timestamp:
 
     Raises
     ------
-    ValueError
+    _Rejected
         If ``value`` is NaT, has no unit, is finer than one nanosecond, or
         lies outside the range every resolution that holds it exactly can
         reach (the message names ``name`` and says why).
     """
     if np.isnat(value):
-        raise ValueError(f"{name} must be a calendar time, got {_shown(value)} (NaT, not a time)")
+        raise _Rejected(f"{name} must be a calendar time, got {_shown(value)} (NaT, not a time)")
     count, unit, multiplier = _stored(value)
     if unit not in _PANDAS_UNIT:
-        raise ValueError(f"{name} must be a calendar time, got {_shown(value)}")
+        raise _Rejected(f"{name} must be a calendar time, got {_shown(value)}")
     shown = _shown(value)
     nanoseconds, rest = divmod(_attoseconds(count * multiplier, unit), 10**9)
     if rest:
-        raise ValueError(f"{name} = {shown} is finer than one nanosecond, the clock's resolution")
+        raise _Rejected(f"{name} = {shown} is finer than one nanosecond, the clock's resolution")
     resolutions = list(_RESOLUTIONS)
     if multiplier == 1:
         resolutions = resolutions[resolutions.index(_PANDAS_UNIT[unit]) :]
@@ -322,9 +331,9 @@ def _exact_datetime64(value: np.datetime64, name: str) -> pd.Timestamp:
             except (OverflowError, ValueError):
                 continue
     if exact == ["ns"]:
-        raise ValueError(f"{name} = {shown} {_NANOSECOND_RANGE}")
+        raise _Rejected(f"{name} = {shown} {_NANOSECOND_RANGE}")
     coarsest = {"ns": "nanoseconds", "us": "microseconds", "ms": "milliseconds", "s": "seconds"}[exact[-1]]
-    raise ValueError(f"{name} = {shown} lies outside the range pandas.Timestamp holds, even in {coarsest}")
+    raise _Rejected(f"{name} = {shown} lies outside the range pandas.Timestamp holds, even in {coarsest}")
 
 
 #: The ``start_time`` string forms, as the error for any other string lists them.
@@ -522,13 +531,13 @@ _NEAR_MISS_PATTERNS = [(mode, re.compile(pattern, re.ASCII), reason) for mode, p
 _ORDINAL = {1: "st", 2: "nd", 3: "rd", 21: "st", 22: "nd", 23: "rd", 31: "st"}
 
 
-def _string_error(name: str, text: str, reason: str) -> ValueError:
+def _string_error(name: str, text: str, reason: str) -> _Rejected:
     """The error for the ``start_time`` string ``text``, with ``reason`` and the accepted forms.
 
     ``text`` is shown by :func:`_shown`: a ``str`` subclass whose ``__repr__``
     raises still gives this error.
     """
-    return ValueError(f"{name} = {_shown(text)} {reason}; a start_time string is {START_TIME_FORMS}")
+    return _Rejected(f"{name} = {_shown(text)} {reason}; a start_time string is {START_TIME_FORMS}")
 
 
 def _parse_text(text: str, name: str) -> pd.Timestamp:
@@ -542,7 +551,7 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
 
     Raises
     ------
-    ValueError
+    _Rejected
         For any other string (the message names ``name``, shows the value,
         lists the accepted forms and, for a common near miss such as a
         zone name with an offset, a two-digit year or a date left without
@@ -640,7 +649,12 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
     exactly, a multiplied one such as ``15m`` included
     (:func:`_exact_datetime64`); a :class:`datetime.datetime` (a
     :class:`pandas.Timestamp` included) or :class:`datetime.date` is read by
-    :class:`pandas.Timestamp`.  Subclasses of these types are read as them.
+    :class:`pandas.Timestamp`.  Subclasses of these types are read as them:
+    the string and datetime64 readers are handed an exact ``str`` or
+    ``numpy.datetime64`` copy, so no method of a subclass runs inside them.
+    Their own rejections (:class:`_Rejected`) are raised as this
+    ``ValueError`` with their message; any other exception raised inside
+    them, a ``ValueError`` included, is wrapped in the named error below.
     Any other type, such as a NumPy array (0-d or of objects), a list or a
     :func:`weakref.proxy`, is rejected before pandas sees it.  Neither the
     time of day nor the time zone is checked here: whether it is local
@@ -670,17 +684,21 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
         raise ValueError(f"{name} must be a calendar time (e.g. '2026-06-01 00:00'), got {_shown(start_time)}")
     if not (text or stamp or date):
         raise ValueError(f"{name} must be {_CALENDAR_TYPES}, got {_shown(start_time)}")
+    try:  # the readers see an exact str or numpy.datetime64 copy: no method of a subclass runs inside them
+        exact = str.__str__(start_time) if text else np.array(start_time)[()] if stamp else None
+    except Exception as err:
+        raise ValueError(f"{name} must be {_CALENDAR_TYPES}, got {_shown(start_time)}") from err
     try:
         if text:
-            ts = _parse_text(start_time, name)
-        elif stamp:
-            ts = _exact_datetime64(start_time, name)
-        else:
-            ts = pd.Timestamp(start_time)
-    except Exception as err:
-        if (text or stamp) and type(err) is ValueError:
-            raise  # the named error of the string or datetime64 reader
-        raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {_shown(start_time)}") from err
+            return _parse_text(exact, name)
+        if stamp:
+            return _exact_datetime64(exact, name)
+        ts = pd.Timestamp(start_time)
+    except _Rejected as err:  # a reader's own rejection, raised where and as it chained
+        raise ValueError(*err.args).with_traceback(err.__traceback__) from err.__cause__
+    except Exception as err:  # anything else raised while the value is read, a ValueError included
+        reader = "this module" if text or stamp else "pandas.Timestamp"
+        raise ValueError(f"{name} must be a calendar time {reader} can read, got {_shown(start_time)}") from err
     if ts is pd.NaT:
         raise ValueError(f"{name} must be a calendar time pandas.Timestamp can read, got {_shown(start_time)}")
     return ts
