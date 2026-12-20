@@ -3273,6 +3273,99 @@ def test_a_build_the_adapter_rejects_leaves_its_check_and_placement_as_they_were
             _ = built.placed
 
 
+@pytest.mark.parametrize("fails", ["next-device", "second-collector", "same-adapter-twice"])
+@pytest.mark.parametrize("before", ["unplaced", "placed"])
+@pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_a_build_that_fails_after_a_collector_leaves_every_collector_as_it_was(adapter, wrap, before, fails):
+    """A model's build that fails after checking a collector adapter, at a later device or at the registration of
+    its names (a second collector, or the same adapter given twice), leaves the checked copy, given start time and
+    placement of every collector adapter it checked as they were: an unplaced adapter stays unplaced, a placed one
+    keeps its own placement."""
+    from enex_analysis.solar_site import MissingSolarClockError, SolarClock
+
+    day = SolarClock.require(DAY["site"], DAY["start_time"], "test")
+    built = adapter(SolarThermalCollector(eta0_stc=0.6))
+    if before == "placed":
+        built.bind_clock(day)
+    state = (built._checked, built._given_start_time, built._placed)
+    built.collector = SolarThermalCollector(eta0_stc=0.8)
+    other = adapter(SolarThermalCollector(eta0_stc=0.7))
+    later = {"next-device": object(), "second-collector": wrap(other), "same-adapter-twice": wrap(built)}[fails]
+    error, match = (TypeError, "subsystem 'west'") if fails == "next-device" else (ValueError, "are both a")
+    with pytest.raises(error, match=match):
+        ElectricBoiler(subsystems={"east": wrap(built), "west": later}, **BASE)
+    after = (built._checked, built._given_start_time, built._placed)
+    assert all(now is then for now, then in zip(after, state, strict=True))
+    if before == "placed":
+        assert (built.checked.eta0_stc, built.placed.eta0_stc) == (0.6, 0.6)
+        assert built.placed.utc_offset_h == DAY["site"].utc_offset_h
+    else:
+        with pytest.raises(MissingSolarClockError):
+            _ = built.placed
+    assert other.checked.eta0_stc == 0.7
+    with pytest.raises(MissingSolarClockError):
+        _ = other.placed
+
+
+@pytest.mark.parametrize("fails", ["registration", "second-check"])
+@pytest.mark.parametrize("before", ["unplaced", "placed"])
+@pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_an_adapter_given_twice_to_a_failed_build_is_set_back_whatever_its_first_checks_copy_runs(
+    adapter, wrap, before, fails
+):
+    """An adapter given twice to one model is checked twice, and the build fails: the registration rejects the
+    second entry, or the adapter's own code rejects its second check.  A finalizer of the copy its first check took,
+    which checks a new collector and places the adapter when let go of, comes before the model sets the adapter
+    back: it keeps its three objects from before the build."""
+    import gc
+
+    from enex_analysis.solar_site import SolarClock
+
+    day = SolarClock.require(DAY["site"], DAY["start_time"], "test")
+    ran: list[bool] = []
+
+    class Finalizing(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose armed check sets a finalizer on the copy it was handed."""
+
+        armed = 0
+        collector: Any
+        checked: Any
+
+        def check_ratings(self) -> None:
+            super().check_ratings()
+            if type(self).armed == 2:
+                type(self).armed = 1 if fails == "second-check" else 0
+                weakref.finalize(self.checked, self.refresh)
+            elif type(self).armed == 1:
+                type(self).armed = 0
+                raise ValueError("rejected by the adapter's own rule")
+
+        def refresh(self) -> None:
+            self.collector = SolarThermalCollector(eta0_stc=0.6)
+            self.check_ratings()
+            self.bind_clock(day)
+            ran.append(True)
+
+    built = Finalizing(SolarThermalCollector(eta0_stc=0.6))
+    if before == "placed":
+        built.bind_clock(day)
+    state = (built._checked, built._given_start_time, built._placed)
+    built.collector = SolarThermalCollector(eta0_stc=0.8)
+    Finalizing.armed = 2
+    with pytest.raises(ValueError, match="are both a" if fails == "registration" else "the adapter's own rule"):
+        ElectricBoiler(subsystems={"east": wrap(built), "west": wrap(built)}, **BASE)
+    gc.collect()
+    assert ran == [True]
+    after = (built._checked, built._given_start_time, built._placed)
+    assert all(now is then for now, then in zip(after, state, strict=True))
+
+
 @pytest.mark.parametrize("change", ["hour", "hour-and-efficiency"])
 @pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
 @pytest.mark.parametrize(

@@ -3787,7 +3787,9 @@ def _placed_collector(adapter_type: type, clock: SolarClock, checked: Any, start
     return placed
 
 
-def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[], SolarClock]) -> None:
+def _check_and_place_given_collector(
+    adapter: Any, label: str, clock: Callable[[], SolarClock]
+) -> tuple[tuple[Any, Any, Any], tuple[Any, Any, Any]]:
     """Check and place collector adapter ``adapter``, given to a model as entry ``label``, on one read of its collector.
 
     ``adapter`` is the adapter itself (:func:`_identified_object`, also
@@ -3801,17 +3803,20 @@ def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[
     adapter holds the objects it keeps or its clock.  Only then does it call
     the adapter's ``check_ratings``, with this result in progress for the
     adapter in this thread (:data:`_MODEL_CHECKS`), so the base method
-    reads nothing and takes further copies of the result; afterwards the
-    model sets the adapter's checked copy, given start time and placement
-    to its own (:func:`_set_collector_state`), whatever the call did.  If
-    the build fails at any point, the model sets back the three the
-    adapter had before the build, so a rejected build leaves no check or
-    placement behind (an adapter never placed stays unplaced).  Either way
-    the adapter's earlier three are let go of before the model sets its
-    three (:func:`_set_collector_state`), so code that letting go of them
-    runs (a finalizer) comes before the state the model sets.  A run reads
-    the placement alone, so it uses the ratings and the clock of this build
-    only, from one validated copy.  The record is kept only while the call
+    reads nothing and takes further copies of the result.  If this check
+    fails at any point, it sets back the adapter's checked copy, given
+    start time and placement from before it, so a rejected check leaves no
+    check or placement behind (an adapter never placed stays unplaced).
+
+    Result: ``(before, result)``, the adapter's three from before this
+    check and the model's own three.  The model's build sets ``result`` on
+    the adapter once every device of the build has passed, whatever the
+    call did, and sets ``before`` back if a later device or the
+    registration fails (``_build_subsystems``), both with
+    :func:`_set_collector_states`, which lets go of the adapter's current
+    three first, so code that this runs (a finalizer) comes before the
+    state the model sets.  A run reads the placement alone, so it uses the
+    ratings and the clock of this build only, from one validated copy.  The record is kept only while the call
     runs, in this thread, and is found only by this adapter
     (:func:`_model_check_of`), so a copy made meanwhile, another thread, or
     a callback queued meanwhile and run later checks its current collector
@@ -3841,21 +3846,27 @@ def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[
         finally:
             _MODEL_CHECKS.stack.remove(model_check)
     except BaseException:
-        _set_collector_state(adapter, before)  # a build that fails leaves the adapter as it was
+        _set_collector_states([(adapter, before)])  # a check that fails leaves the adapter as it was
+        # The traceback keeps this frame: hold no object the model's build may set back after this.
+        del before
         raise
-    del before
-    _set_collector_state(adapter, (checked, start_time, placed))
+    return before, (checked, start_time, placed)
 
 
-def _set_collector_state(adapter: Any, state: tuple[Any, Any, Any]) -> None:
-    """Set collector adapter ``adapter``'s checked copy, given start time and placement to ``state``.
+def _set_collector_states(states: Sequence[tuple[Any, tuple[Any, Any, Any]]]) -> None:
+    """Set each collector adapter's checked copy, given start time and placement to its state.
 
-    The adapter's earlier three are let go of first, and ``state`` is set
-    after: letting go of an object may run code (a finalizer, which may
-    check or place the adapter), and the state set here comes after it.
+    ``states`` holds ``(adapter, (checked, given start time, placed))``,
+    each adapter once.  Every adapter's earlier three are let go of first,
+    and the states are set after: letting go of an object may run code (a
+    finalizer, which may check or place an adapter), and the states set
+    here come after it.  The caller lets go of any other object of the
+    adapters it holds before calling.
     """
-    adapter._checked = adapter._given_start_time = adapter._placed = None
-    adapter._checked, adapter._given_start_time, adapter._placed = state
+    for adapter, _ in states:
+        adapter._checked = adapter._given_start_time = adapter._placed = None
+    for adapter, (checked, start_time, placed) in states:
+        adapter._checked, adapter._given_start_time, adapter._placed = checked, start_time, placed
 
 
 def subsystem_columns(name: str) -> tuple[str, str]:
@@ -4717,8 +4728,11 @@ class StorageTankModel:
         ``float`` or ``int`` by its float (:func:`store_real_numbers`), and,
         when every check passes, sets ``_subsystems`` to the devices
         compiled from the current public attributes and ``_subsystem_types``
-        to their own classes (:func:`_identified_type`).  Nothing is put back
-        when a later check fails: a rejected configuration may leave numbers
+        to their own classes (:func:`_identified_type`).  A failed build of
+        the devices sets every collector adapter it checked back to its
+        checked copy, given start time and placement from before the build
+        (:meth:`_build_subsystems`).  Nothing else is put back when a later
+        check fails: a rejected configuration may leave numbers
         it had already accepted converted in place to ``float(value)`` (the
         same value for every NumPy or Python float and for integers up to
         2**53; :func:`store_real_numbers`), and a lamp adapter's
@@ -4837,7 +4851,13 @@ class StorageTankModel:
         ``collector`` under the entry's own key, whatever an override of
         ``check_ratings`` does (:func:`_check_and_place_given_collector`).
         An adapter is known by its own class, also behind a live weak proxy
-        (:func:`_own_object`).
+        (:func:`_own_object`).  The model's results are set on the collector
+        adapters once every device has passed and the names are registered;
+        if anything fails, every collector adapter checked in this build is
+        set back to its checked copy, given start time and placement from
+        before the build (for an adapter given twice, from before its first
+        check), after the objects of the build are let go of
+        (:func:`_set_collector_states`).
 
         Raises
         ------
@@ -4855,23 +4875,35 @@ class StorageTankModel:
         """
         built: dict = {}
         types: dict = {}
-        for name, device in self._configured_subsystems().items():
-            label = subsystem_label(name)
-            try:
-                sub = adapt_subsystem(device, name=label)
-                itself = _identified_object(sub, label)
-                own = type(itself)
-                if issubclass(own, _SolarCollectorAdapter):
-                    _check_and_place_given_collector(
-                        itself, label, partial(self._solar_clock, f"{label} (a solar collector)")
-                    )
-                elif issubclass(own, UVLampAdapter):
-                    sub.check_ratings()
-            except ValueError as err:
-                raise ValueError(f"{label}: {err}") from None
-            built[name] = sub
-            types[name] = own
-        return _register(built, lambda name, sub: types[name]), types
+        collectors: list[tuple[Any, tuple[Any, Any, Any], tuple[Any, Any, Any]]] = []  # (adapter, before, result)
+        try:
+            for name, device in self._configured_subsystems().items():
+                label = subsystem_label(name)
+                try:
+                    sub = adapt_subsystem(device, name=label)
+                    itself = _identified_object(sub, label)
+                    own = type(itself)
+                    if issubclass(own, _SolarCollectorAdapter):
+                        clock = partial(self._solar_clock, f"{label} (a solar collector)")
+                        collectors.append((itself, *_check_and_place_given_collector(itself, label, clock)))
+                    elif issubclass(own, UVLampAdapter):
+                        sub.check_ratings()
+                except ValueError as err:
+                    raise ValueError(f"{label}: {err}") from None
+                built[name] = sub
+                types[name] = own
+            registered = _register(built, lambda name, sub: types[name])
+        except BaseException:
+            # Each adapter's three from before its first check in this build (an adapter given twice was checked
+            # twice); the objects of its later checks are let go of first, so a finalizer they run comes before.
+            earliest = {id(adapter): (adapter, before) for adapter, before, _ in reversed(collectors)}
+            collectors.clear()
+            _set_collector_states(list(earliest.values()))
+            raise
+        results = [(adapter, result) for adapter, _, result in collectors]
+        del collectors  # the adapters' earlier objects are let go of before their new state is set
+        _set_collector_states(results)
+        return registered, types
 
     def _solar_clock(self, what: str) -> SolarClock:
         """The model's ``site`` and ``start_time``, checked, for ``what`` (a device that needs the sun).
