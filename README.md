@@ -191,7 +191,7 @@ This is a synthetic interface example, not a validated operating point or annual
 
 ### Requirements
 
-- Python >= 3.11
+- Python >= 3.12
 - `uv` package manager
 
 ### Checkout and install

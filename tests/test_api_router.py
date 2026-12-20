@@ -161,7 +161,7 @@ def test_temperature_is_the_mean_over_each_step_not_a_point_sample(monkeypatch, 
 
 def per_second_step_means(per_minute: np.ndarray, dt_s: int, n_steps: int) -> np.ndarray:
     """Independent oracle: expand to one value per second, repeat daily, and average each step."""
-    per_second = np.repeat(np.asarray(per_minute, dtype=float), 60)
+    per_second: np.ndarray = np.repeat(np.asarray(per_minute, dtype=float), 60)
     covered: np.ndarray = np.resize(per_second, n_steps * dt_s)
     means: np.ndarray = covered.reshape(n_steps, dt_s).mean(axis=1)
     return means
@@ -313,6 +313,28 @@ def annual_route_error(monkeypatch, path: Path) -> HTTPException:
     with pytest.raises(HTTPException) as caught:
         router_mod.get_annual_data()
     return caught.value
+
+
+def test_annual_file_in_inaccessible_directory_is_422(monkeypatch, tmp_path):
+    """A directory that denies traversal must not make an existing file look absent."""
+    parent = tmp_path / "private"
+    parent.mkdir()
+    path = parent / "annual_results.csv"
+    path.write_text("time_h,E_tot [W]\n0,1000\n1,1000\n")
+    try:
+        parent.chmod(0)
+        try:
+            path.stat()
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("directory permissions do not stop this user from inspecting the file")
+        error = annual_route_error(monkeypatch, path)
+    finally:
+        parent.chmod(0o700)
+    assert error.status_code == 422
+    assert path.name in error.detail and "PermissionError" in error.detail
+    assert parent.name not in error.detail and str(tmp_path) not in error.detail
 
 
 def test_annual_file_without_read_permission_is_422(monkeypatch, tmp_path):

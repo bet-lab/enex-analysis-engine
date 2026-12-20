@@ -6,19 +6,30 @@ readme = "README.md"
 authors = [
     { name = "Habin Jo", email = "habinjo0608@gmail.com" }
 ]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
-    "coolprop>=7.2.0",
+    # 8.1.0 replaces the R-32 viscosity correlation, moves specific heats and the
+    # P,H / P,S flashes (at most about 7e-9 relative in the sampled states; TMHP
+    # heat-pump fan power, compressor power and COP at most about 2e-6 in the
+    # sampled operating points) and rejects water states below the melting line;
+    # the floor keeps installs off the pre-8.1 values.
+    "coolprop>=8.1.0",
     # 0.8.0 removes make_offset, which the vendored TMHP and the enex cycle
     # diagrams call for state labels. 0.7.1 adds figure_legend, which upstream
     # TMHP (the next submodule pin) uses; the pinned TMHP does not.
     "dartwork-mpl>=0.7.1,<0.8",
-    "matplotlib>=3.10.0",
-    "numpy>=2.2.3",
-    "pandas>=2.2.3",
+    "matplotlib>=3.11.2",
+    # 2.3.5 fixes the spurious matmul RuntimeWarnings of macOS arm64 builds
+    # (NumPy 2.2.3-2.3.0) that upstream TMHP's quadrature G_FLS raises
+    # (bet-lab/TMHP#365); the pinned TMHP's G_FLS does not use matmul.
+    "numpy>=2.3.5",
+    # 3.1.0 is the first release that rejects datetime64 units with a multiplier
+    # in to_datetime (3.0 read datetime64[15m] as 1973) and reads CSV floats
+    # exactly by default; unknown time-zone names raise from 3.0.0.
+    "pandas>=3.1.0",
     "pvlib>=0.15.0",
     "pygfunction>=2.3.1",
-    "requests>=2.32.0",
+    "requests>=2.32.2",
     "scipy>=1.15.2",
     "tqdm>=4.67.1",
 ]
@@ -69,16 +80,18 @@ api = [
 ]
 # Sensitivity-study and spreadsheet/image tooling used by research scripts.
 study = [
-    "opencv-python>=4.12.0.88",
+    # 4.12 requires numpy<2.3, below the numpy floor.
+    "opencv-python>=4.13.0.90",
     "openpyxl>=3.1.5",
-    "salib>=1.5.1",
+    # 1.5.1 passes a list to pandas.unique, which pandas 3 rejects (sobol.analyze fails).
+    "salib>=1.6.0",
     "xlrd>=2.0.2",
 ]
 # The contract tests exercise enex_analysis.api route functions directly, so the
 # API libraries (not the uvicorn server) are part of the test environment.
 dev = [
     "fastapi>=0.135.3",
-    "hypothesis==6.155.7",
+    "hypothesis==6.177.1",
     "mypy>=1.19.1",
     "pydantic>=2.12.5",
     "pytest>=9.0.2",
@@ -89,8 +102,8 @@ dev = [
 docs = [
     "fastapi>=0.135.3",
     "pydantic>=2.12.5",
-    "sphinx>=7.0.0",
-    "shibuya>=2024.5.2",
+    "sphinx>=7.0.1",
+    "shibuya>=2024.5.10",
     "sphinx-autodoc-typehints>=1.24.0",
     "sphinx-design>=0.5.0",
     "sphinx-copybutton>=0.5.2",
@@ -104,7 +117,7 @@ docs = [
 # ---------------------------------------------------------------------------
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py312"
 line-length = 120
 src = ["src"]
 
@@ -135,7 +148,7 @@ pythonpath = ["src"]
 filterwarnings = ["error::enex_analysis.solar_site.BeamBelowHorizonWarning"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"
 warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true
