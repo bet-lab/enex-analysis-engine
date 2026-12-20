@@ -19,7 +19,8 @@ dependencies = [
     "dartwork-mpl>=0.7.1,<0.8",
     "matplotlib>=3.11.2",
     # 2.3.5 fixes the spurious matmul RuntimeWarnings of macOS arm64 builds
-    # (NumPy 2.2.3-2.3.0) that the vendored TMHP's G_FLS raised (bet-lab/TMHP#365).
+    # (NumPy 2.2.3-2.3.0) that upstream TMHP's quadrature G_FLS raises
+    # (bet-lab/TMHP#365); the pinned TMHP's G_FLS does not use matmul.
     "numpy>=2.3.5",
     # 3.1.0 is the first release that rejects datetime64 units with a multiplier
     # in to_datetime (3.0 read datetime64[15m] as 1973) and reads CSV floats
