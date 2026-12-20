@@ -645,8 +645,9 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
     ------
     ValueError
         If ``start_time`` is a number (Python or NumPy, Boolean and
-        :class:`numpy.timedelta64` included: :class:`pandas.Timestamp` would
-        read it as nanoseconds after 1970), of any type other than those
+        :class:`numpy.timedelta64` included: a count is no calendar time, and
+        :class:`pandas.Timestamp` would read an integer as nanoseconds after
+        1970), of any type other than those
         above, a datetime64 or string the rules above reject, or a date
         :class:`pandas.Timestamp` cannot read as a time (the message names
         ``name`` and shows the value).  An exception raised while the value
@@ -662,7 +663,7 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
     except Exception as err:
         raise ValueError(f"{name} must be {_CALENDAR_TYPES}, got {_shown(start_time)}") from err
     if number:
-        # pandas reads a number as nanoseconds after 1970: a count is not a calendar time.
+        # a count is not a calendar time: pandas would read an integer as nanoseconds after 1970.
         raise ValueError(f"{name} must be a calendar time (e.g. '2026-06-01 00:00'), got {_shown(start_time)}")
     if not (text or stamp or date):
         raise ValueError(f"{name} must be {_CALENDAR_TYPES}, got {_shown(start_time)}")
@@ -758,8 +759,9 @@ def _day_of_year(name: str, start_time: Any, utc_offset_h: float) -> tuple[pd.Ti
     Raises
     ------
     ValueError
-        If ``start_time`` is not a time :class:`pandas.Timestamp` can read, or
-        is not local standard midnight.
+        If :func:`calendar_time` rejects ``start_time``, if it is not local
+        standard midnight (:func:`local_midnight`), or if TMHP cannot compute
+        the day of year of the checked Timestamp.
     """
     ts = calendar_time(start_time, name)
     _midnight(ts, start_time, utc_offset_h, name)

@@ -4371,25 +4371,37 @@ class StorageTankModel:
         if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
             raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
         check_hour_windows("on_schedule", self._source_windows())
-        self._check_start_time()
+        self._check_clock()
         self._validate_parameters()
         self._subsystems = self._build_subsystems()
 
-    def _check_start_time(self) -> None:
-        """A given ``start_time`` must be local standard midnight, with or without a device that needs the sun.
+    def _check_clock(self) -> None:
+        """A given ``site`` must be a Site and a given ``start_time`` local standard midnight, with or without a device
+        that needs the sun.
 
-        The rule holds for every model that takes ``start_time``
-        (:func:`~enex_analysis.solar_site.local_midnight`), so the value has one
-        meaning everywhere: read at the ``utc_offset_h`` of ``site`` when the
-        model has a :class:`~enex_analysis.solar_site.Site`, else as a naive
-        local standard time.  ``None`` is not checked here; a device that needs
-        the sun reports it missing (:meth:`_solar_clock`).
+        The rules hold for every model that takes them
+        (:func:`~enex_analysis.solar_site.local_midnight`), so the values have
+        one meaning everywhere: ``start_time`` is read at the ``utc_offset_h``
+        of ``site`` when the model has one, else as a naive local standard
+        time.  ``None`` is not checked here; a device that needs the sun reports
+        it missing (:meth:`_solar_clock`).
+
+        Raises
+        ------
+        TypeError
+            If ``site`` is neither ``None`` nor a
+            :class:`~enex_analysis.solar_site.Site`.
+        ValueError
+            If ``start_time`` is not local standard midnight, or is
+            timezone-aware while ``site`` is ``None``.
         """
+        site = getattr(self, "site", None)
+        if site is not None and not isinstance(site, Site):
+            raise TypeError(f"site must be an enex_analysis.solar_site.Site, got {type(site).__name__}")
         start_time = getattr(self, "start_time", None)
         if start_time is None:
             return
-        site = getattr(self, "site", None)
-        local_midnight(start_time, site.utc_offset_h if isinstance(site, Site) else None)
+        local_midnight(start_time, site.utc_offset_h if site is not None else None)
 
     def _number_fields(self) -> dict[str, str]:
         """``{attribute: name in messages}`` of the model's numbers checked and stored as floats.

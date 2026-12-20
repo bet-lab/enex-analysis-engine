@@ -115,6 +115,9 @@ class ElectricBoiler(StorageTankModel):
         the valve can mix, two subsystems of the same kind or a reserved
         subsystem name.  The same checks run again at every
         ``analyze_dynamic`` and ``analyze_steady`` call.
+    TypeError
+        If ``site`` is neither ``None`` nor a
+        :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``).
     MissingSolarClockError
         If a device needs the sun and ``site`` or ``start_time`` is missing; a
         timezone-aware ``start_time`` without ``site`` is a ``ValueError``

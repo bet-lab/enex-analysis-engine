@@ -116,6 +116,33 @@ def test_a_solar_model_without_a_site_reports_the_site_or_the_aware_time_it_cann
         make(pd.Timestamp("2026-06-21 00:00", tz="UTC"))
 
 
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda site, start: EB_STC_tank(stc=SolarThermalCollector(), **(BASE | {"site": site, "start_time": start})),
+        lambda site, start: EB_PV_ESS(pv=PhotovoltaicSystem(), **(BASE | {"site": site, "start_time": start})),
+        lambda site, start: GasBoilerTank(stc=SolarThermalCollector(), site=site, start_time=start),
+        lambda site, start: GasBoilerTank(site=site, start_time=start),
+        lambda site, start: ElectricBoiler(**NO_CLOCK, site=site, start_time=start),
+    ],
+    ids=["eb-loop", "pv", "gas-loop", "gas", "electric"],
+)
+@pytest.mark.parametrize("start", [MIDNIGHT, pd.Timestamp("2026-06-21 00:00", tz="UTC")], ids=["naive", "aware"])
+def test_a_site_that_is_no_site_is_a_type_error_before_the_start_time_is_read(make, start):
+    """With or without a device that needs the sun, and whatever the start time, a site of another type is rejected
+    first, as a plain TypeError (not the missing-input subclass)."""
+    with pytest.raises(TypeError, match="^site must be an enex_analysis.solar_site.Site, got str$") as caught:
+        make("Seoul", start)
+    assert type(caught.value) is TypeError
+
+
+def test_a_site_reassigned_to_another_type_is_rejected_at_the_next_run():
+    model = ElectricBoiler(**NO_CLOCK)
+    model.site = "Seoul"
+    with pytest.raises(TypeError, match="^site must be an enex_analysis.solar_site.Site, got str$"):
+        model.analyze_dynamic(120, 60, 45.0, [], [20.0, 20.0])
+
+
 def test_a_model_without_a_collector_needs_no_site():
     """Non-solar models run as before without a site or start time."""
     df = ElectricBoiler(**NO_CLOCK).analyze_dynamic(120, 60, 45.0, [], [20.0, 20.0])

@@ -55,7 +55,11 @@ class SolarAssistedGasBoiler(GasBoilerTank):
     Raises
     ------
     ValueError
-        For an unsupported ``stc_mode`` or any :class:`GasBoilerTank` error.
+        For an unsupported ``stc_mode`` or an invalid value
+        :class:`GasBoilerTank` checks.
+    TypeError
+        If ``site`` is neither ``None`` nor a
+        :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``).
     MissingSolarClockError
         If a collector is configured and ``site`` or ``start_time`` is
         missing; a timezone-aware ``start_time`` without ``site`` is a

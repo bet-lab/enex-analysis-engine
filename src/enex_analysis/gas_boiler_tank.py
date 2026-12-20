@@ -132,6 +132,9 @@ class GasBoilerTank(StorageTankModel):
         thermostat bounds) that is not finite and above 0 K, or an explicit
         makeup ``T_tank_w_in_K`` colder than the mains while the valve can mix
         (checked again at every run and snapshot).
+    TypeError
+        If ``site`` is neither ``None`` nor a
+        :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``).
     MissingSolarClockError
         If a collector is configured and ``site`` or ``start_time`` is
         missing; a timezone-aware ``start_time`` without ``site`` is a

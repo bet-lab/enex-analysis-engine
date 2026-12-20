@@ -205,7 +205,9 @@ class EB_PV_ESS(ElectricBoiler):
     Raises
     ------
     TypeError
-        If ``pv`` is not a ``PhotovoltaicSystem``.
+        If ``pv`` is not a ``PhotovoltaicSystem``, or if ``site`` is neither
+        ``None`` nor a :class:`~enex_analysis.solar_site.Site` (checked before
+        ``start_time``).
     MissingSolarClockError
         If ``site`` or ``start_time`` is ``None``; a timezone-aware
         ``start_time`` without ``site`` is a ``ValueError`` instead, since its

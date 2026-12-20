@@ -74,14 +74,17 @@ class EB_STC_preheat(ElectricBoiler):
     Raises
     ------
     TypeError
-        If ``stc`` is not a TMHP ``SolarThermalCollector``.
+        If ``stc`` is not a TMHP ``SolarThermalCollector``, or if ``site`` is
+        neither ``None`` nor a :class:`~enex_analysis.solar_site.Site`
+        (checked before ``start_time``).
     MissingSolarClockError
         If ``site`` or ``start_time`` is ``None``; a timezone-aware
         ``start_time`` without ``site`` is a ``ValueError`` instead, since its
         local standard time needs the site's offset.
     ValueError
         If ``subsystems`` already contains ``"stc"``, for an invalid collector
-        value or start time, or for any :class:`ElectricBoiler` error.
+        value or start time, or for an invalid value :class:`ElectricBoiler`
+        checks.
     """
 
     def __init__(self, *, stc: Any, site: Site | None, start_time: Any, **kwargs: Any) -> None:
