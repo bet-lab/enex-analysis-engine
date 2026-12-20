@@ -259,6 +259,42 @@ def test_a_site_reassigned_to_a_proxy_is_rejected_at_the_next_snapshot_or_run(ca
             model.analyze_dynamic(120, 60, 45.0, [], [20.0, 20.0])
 
 
+@pytest.mark.parametrize("call", ["validate", "steady", "dynamic"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: EB_STC_tank(stc=SolarThermalCollector(), **BASE),
+        lambda: EB_PV_ESS(pv=PhotovoltaicSystem(), **BASE),
+        lambda: GasBoilerTank(
+            stc=SolarThermalCollector(), dV_mix_w_out_max=1e-4, site=BASE["site"], start_time=MIDNIGHT
+        ),
+        lambda: SolarAssistedGasBoiler(
+            stc=SolarThermalCollector(), dV_mix_w_out_max=1e-4, site=BASE["site"], start_time=MIDNIGHT
+        ),
+    ],
+    ids=["eb-loop", "pv", "gas-loop", "solar-gas"],
+)
+def test_a_cleared_site_reports_an_aware_start_time_before_the_missing_site(make, call):
+    """The clock order of every check: with ``site=None`` an aware start time is the ValueError (its local time needs
+    the site's offset); a naive one leaves the device to report the missing site."""
+    model = make()
+    model.site = None
+
+    def run() -> object:
+        if call == "validate":
+            return model.validate_configuration()
+        if call == "steady":
+            return model.analyze_steady(45.0, 20.0, 1000.0)
+        return model.analyze_dynamic(120, 60, 45.0, [], [20.0, 20.0])
+
+    model.start_time = pd.Timestamp("2026-06-21 03:00", tz="UTC")
+    with pytest.raises(ValueError, match="carries a time zone"):
+        run()
+    model.start_time = MIDNIGHT
+    with pytest.raises(MissingSolarClockError, match="needs the model's site"):
+        run()
+
+
 class LocalSite(Site):
     """A subclass of Site, which is a Site."""
 

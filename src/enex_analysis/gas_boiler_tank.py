@@ -374,11 +374,14 @@ class GasBoilerTank(StorageTankModel):
             implements no supported interface; and
             :class:`~enex_analysis.solar_site.MissingSolarClockError` (a
             ``TypeError``) for a device that needs the sun while ``site`` or
-            ``start_time`` is ``None``.
+            ``start_time`` is ``None``, after the ``start_time`` checks below
+            (the clock order of ``validate_configuration``).
         ValueError
             If a configuration value is invalid (see
-            ``validate_configuration``), ``T_tank_w`` or ``T0`` is not finite
-            and above 0 K, or ``Q_heat_target`` is not finite.
+            ``validate_configuration``: a ``start_time`` that is not local
+            standard midnight, or is timezone-aware while ``site`` is
+            ``None``, included), ``T_tank_w`` or ``T0`` is not finite and
+            above 0 K, or ``Q_heat_target`` is not finite.
         """
         self.validate_configuration()
         T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
@@ -486,10 +489,13 @@ class GasBoilerTank(StorageTankModel):
             implements no supported interface; and
             :class:`~enex_analysis.solar_site.MissingSolarClockError` (a
             ``TypeError``) for a device that needs the sun while ``site`` or
-            ``start_time`` is ``None``.
+            ``start_time`` is ``None``, after the ``start_time`` checks below
+            (the clock order of ``validate_configuration``).
         ValueError
-            For an invalid configuration value (``validate_configuration``)
-            or an invalid input.
+            For an invalid configuration value (``validate_configuration``: a
+            ``start_time`` that is not local standard midnight, or is
+            timezone-aware while ``site`` is ``None``, included) or an
+            invalid input.
         RuntimeError
             If a step cannot be solved within tolerance.
         """

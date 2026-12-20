@@ -2314,13 +2314,19 @@ def check_live_collector(
     reading the PV array's clock gets in placement; placement compares it
     with the model's clock), then ``check`` (the caller's own
     checks on the converted values) and ``placement`` (on the converted
-    copy) run; last, TMHP's constructor checks run on that copy.
+    copy) run; last, TMHP's constructor checks run on that copy with its
+    ``start_time`` cleared and then restored.  TMHP's check of a clock
+    only reads its day of year at the device's own ``utc_offset_h``, adding
+    the offset in the Timestamp's unit, which overflows for a valid
+    nanosecond instant near an end of that range (``2262-04-11 15:00Z`` at
+    +9); the clock is read by :func:`calendar_time` here and compared at the
+    site's offset, exactly, in placement.
 
     Result: a shallow copy of ``collector`` whose numbers are the checked
     Python floats (:func:`store_real_numbers` with ``device`` on the copy:
     a plain Python ``float`` or ``int`` is kept) and whose ``start_time`` is
-    the checked Timestamp, so TMHP's constructor checks never read the value
-    as given; callers place and compute with it (passing the given
+    the checked Timestamp, which TMHP's constructor checks do not read;
+    callers place and compute with it (passing the given
     ``start_time`` to :meth:`SolarClock.place` for its messages).
     ``collector`` itself is not changed.
 
@@ -2357,17 +2363,17 @@ def check_live_collector(
         # escapes as an unnamed OverflowError; placement compares them with the site (SolarClock.place).
         real_number(f"collector {name}", getattr(collector, name))
     start_time = getattr(collector, "start_time", None)
-    # Read before TMHP's constructor checks hand it to pandas (a float16 overflows there, a timedelta64 escapes
-    # as a TypeError, and pandas 3.1, so the TMHP constructor, rejects a 15m datetime64, which calendar_time
-    # reads exactly); placement compares it with the model's clock at the site's offset (SolarClock.place).
+    # Read here, never by pandas through TMHP (a float16 overflows there, a timedelta64 escapes as a TypeError,
+    # and pandas 3.1 rejects a 15m datetime64, which calendar_time reads exactly); placement compares it with
+    # the model's clock at the site's offset (SolarClock.place).
     timestamp = None if start_time is None else calendar_time(start_time, "collector start_time")
     checked = copy.copy(collector)
-    if timestamp is not None:
-        checked.start_time = timestamp
+    checked.start_time = None  # restored below: TMHP's clock check would shift it at the device's own offset
     store_real_numbers(checked, fields, optional=COLLECTOR_OPTIONAL, check=check_values, device=True)
     if placement is not None:
         placement(checked)
     checked.__post_init__()
+    checked.start_time = timestamp
     return checked
 
 
@@ -4363,21 +4369,31 @@ class StorageTankModel:
         switching schedule rebuilt from the lamp's current values
         (:meth:`UVLampAdapter.check_ratings`); every run validates again.
 
+        The clock is checked in this order (:meth:`_check_clock`, then the
+        devices): a ``site`` that is neither ``None`` nor a
+        :class:`~enex_analysis.solar_site.Site` is a ``TypeError``; then a
+        ``start_time`` that is not local standard midnight, or is
+        timezone-aware while ``site`` is ``None``, is a ``ValueError``; only
+        then does a device that needs the sun (a collector or PV array)
+        report a ``site`` or ``start_time`` that is ``None``
+        (:class:`~enex_analysis.solar_site.MissingSolarClockError`).
+
         Raises
         ------
         ValueError
             For a number that is not a real number (``bool``, ``str``,
             ``None``, complex, NumPy time spans; the message names it), any
-            value outside its documented range, or a ``start_time`` that is
-            not local standard midnight, or is timezone-aware while ``site``
-            is ``None`` (:meth:`_check_clock`).
+            value outside its documented range, or a ``start_time`` the
+            clock order above rejects.
         TypeError
             For a ``site`` that is neither ``None`` nor a
-            :class:`~enex_analysis.solar_site.Site` (:meth:`_check_clock`),
-            or a device that implements no supported interface.
+            :class:`~enex_analysis.solar_site.Site`, or a device that
+            implements no supported interface.
         MissingSolarClockError
-            A ``TypeError``: for a device that needs the sun (a collector or
-            PV array) while ``site`` or ``start_time`` is ``None``.
+            A ``TypeError``: for a device that needs the sun while ``site``
+            or ``start_time`` is ``None``, after the ``start_time`` checks
+            (so an aware ``start_time`` without ``site`` is the
+            ``ValueError``).
         """
         store_real_numbers(self, self._number_fields(), optional=("dV_tank_w_in_refill",))
         self.tank_properties()

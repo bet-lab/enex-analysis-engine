@@ -65,9 +65,10 @@ any other model with a collector or PV array but without one of them, raises
 :class:`MissingSolarClockError` (a ``TypeError``) at construction.  A
 timezone-aware ``start_time`` given without ``site`` is a ``ValueError``
 before that, since its local standard time needs the site's offset.  A
-``site`` whose own type is not :class:`Site` or a subclass of it (a
-:func:`weakref.proxy` to a ``Site`` included) is a ``TypeError`` in every
-model, raised before ``start_time`` is read.  The step
+``site`` other than ``None`` whose own type is not :class:`Site` or a
+subclass of it (a :func:`weakref.proxy` to a ``Site`` included) is a
+``TypeError`` in every model, raised before ``start_time`` is read; a model
+without a collector or PV array accepts ``site=None``.  The step
 starting at simulation time ``t`` [s] sees the sun of ``start_time + t``; the
 devices average the plane irradiance over the step (TMHP
 ``plane_irradiance`` with the step width).  The model's ``site`` and

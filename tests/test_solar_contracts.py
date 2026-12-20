@@ -2091,6 +2091,47 @@ def test_a_device_clock_in_nanoseconds_is_compared_at_a_midnight_past_the_nanose
     pd.testing.assert_frame_equal(own, one_sunny_minute(EB_STC_tank(stc=SolarThermalCollector(), **clock)))
 
 
+@pytest.mark.parametrize(("instant", "site_args", "ymd", "day"), NANOSECOND_EDGE_MIDNIGHTS, ids=["upper", "lower"])
+def test_a_collector_clock_set_in_nanoseconds_after_construction_is_compared_at_the_site_offset(
+    instant, site_args, ymd, day
+):
+    """A clock set on a built collector is checked by the model, at every run and by the helper, at the site's offset.
+
+    TMHP's own clock check reads the day of year at the collector's offset
+    (here the site's), adding it in nanoseconds, which overflowed for these
+    valid instants.  The matching clock runs the frame of a collector
+    without one, bit for bit, set before the model is built or after; a
+    clock a day off is still a conflict; the collector keeps its value.
+    """
+    from enex_analysis.eb_stc_tank import EB_STC_tank
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.solar_site import Site
+
+    site = Site(*site_args)
+    stamp = pd.Timestamp(instant).as_unit("ns")
+    clock = BASE | {"site": site, "start_time": instant}
+
+    def helper(collector: Any) -> dict:
+        row: dict = calc_stc_performance(
+            800.0, 100.0, 313.0, 293.15, collector=collector, time_s=0.0, site=site, start_time=instant
+        )
+        return row
+
+    reference = one_sunny_minute(EB_STC_tank(stc=SolarThermalCollector(), **clock))
+    before = SolarThermalCollector(utc_offset_h=site_args[2])
+    before.start_time = stamp
+    pd.testing.assert_frame_equal(one_sunny_minute(EB_STC_tank(stc=before, **clock)), reference, check_exact=True)
+    assert same_row(helper(before), helper(SolarThermalCollector()))
+    after = SolarThermalCollector(utc_offset_h=site_args[2])
+    model = EB_STC_tank(stc=after, **clock)
+    after.start_time = stamp
+    pd.testing.assert_frame_equal(one_sunny_minute(model), reference, check_exact=True)
+    assert after.start_time is stamp
+    after.start_time = stamp + pd.Timedelta(days=-1 if site_args[2] > 0 else 1)  # a day inside the range
+    with pytest.raises(ValueError, match="collector start_time = .* differs from the model's start_time"):
+        one_sunny_minute(model)
+
+
 @pytest.mark.parametrize(
     ("count", "unit", "message"),
     [
