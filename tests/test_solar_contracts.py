@@ -2621,6 +2621,13 @@ def test_an_adapter_behind_a_live_proxy_is_still_an_adapter(make):
     pd.testing.assert_frame_equal(run(weakref.proxy), run(lambda adapter: adapter), check_exact=True)
 
 
+def is_adapter(value: Any) -> bool:
+    """Whether the models take ``value`` for one of their adapters: by its own class, also behind a weak proxy."""
+    from enex_analysis.dynamic_context import _ADAPTERS, _own_type
+
+    return issubclass(_own_type(value), _ADAPTERS)
+
+
 class AdapterClaiming(Idle):
     """A custom subsystem whose ``__class__`` claims the models' collector adapter."""
 
@@ -2629,8 +2636,6 @@ class AdapterClaiming(Idle):
 
 def test_a_custom_subsystem_claiming_an_adapter_class_runs_as_given():
     """An object's own type decides: a custom device claiming an adapter's class is not checked as one."""
-    from enex_analysis.dynamic_context import is_adapter
-
     assert not is_adapter(AdapterClaiming())
 
     def run(make: Callable[[], Any]) -> pd.DataFrame:
@@ -2696,7 +2701,6 @@ class PartialLamp(HiddenLamp):
 )
 def test_an_adapter_hiding_its_class_behind_a_live_proxy_is_checked_placed_and_reset(loop, lamp_adapter):
     """A proxy's adapter is known by its own class: placed at the model's clock, its values checked at every run."""
-    from enex_analysis.dynamic_context import is_adapter
     from enex_analysis.solar_site import BeamBelowHorizonWarning, MissingSolarClockError
 
     adapter = loop(SolarThermalCollector())
@@ -2727,6 +2731,42 @@ def test_an_adapter_hiding_its_class_behind_a_live_proxy_is_checked_placed_and_r
     lamp.exposure_sec = -30.0
     with pytest.raises(ValueError, match=re.escape("subsystem 'dev': UV lamp")):
         short_run(lamp_proxy)
+
+
+class Flickering(HiddenLoop):
+    """The hidden collector adapter that its proxy finds only as many times as :meth:`reveal` allows."""
+
+    def reveal(self, times: int) -> None:
+        """Hand back ``__sizeof__`` bound to the adapter on the next ``times`` lookups, then hide again."""
+        self.shown = times
+
+    def __getattribute__(self, name: str) -> Any:
+        value = object.__getattribute__(self, name)
+        if name not in ("__sizeof__", "__reduce_ex__", "step", "check_ratings"):
+            return value
+        state = object.__getattribute__(self, "__dict__")
+        if name == "__sizeof__" and state.get("shown", 0) > 0:
+            state["shown"] -= 1
+            return value
+        return partial(value)
+
+
+def test_a_proxy_is_identified_once_per_build_and_every_decision_of_the_run_uses_it():
+    """One lookup per build decides checks, placement, registration and reset, so an answer cannot change midway."""
+    from enex_analysis.solar_site import BeamBelowHorizonWarning
+
+    adapter = Flickering(SolarThermalCollector())
+    proxy = weakref.proxy(adapter)
+    short_run(adapter)  # placed under the noon sun
+    dark = solar_clock()
+    adapter.reveal(2)  # one lookup for the model's construction, one for its run
+    with pytest.warns(BeamBelowHorizonWarning):
+        through_proxy = short_run(proxy, **dark)
+    with pytest.warns(BeamBelowHorizonWarning):
+        direct = short_run(adapter, **dark)
+    pd.testing.assert_frame_equal(through_proxy, direct, check_exact=True)
+    with pytest.raises(TypeError, match=re.escape("subsystem 'dev' is a weak proxy whose object hands back none")):
+        short_run(proxy, **dark)  # hidden from every lookup now
 
 
 class LampAdapterClaiming(Idle):
@@ -2763,8 +2803,6 @@ class UnboundAdapterClaiming:
 )
 def test_a_custom_subsystem_claiming_an_adapter_class_behind_a_live_proxy_runs_as_given(make):
     """Behind a proxy too, the object's own class decides, never a claim or another object's bound method."""
-    from enex_analysis.dynamic_context import is_adapter
-
     device = make()
     proxy = weakref.proxy(device)
     assert not is_adapter(proxy)
@@ -2863,7 +2901,7 @@ class EqIdle(Idle, metaclass=LoudEq):
 
 def test_a_custom_subsystem_whose_class_cannot_be_compared_runs_as_given():
     """The routing compares types by identity, never with a metaclass ``__eq__``."""
-    from enex_analysis.dynamic_context import adapt_subsystem, is_adapter
+    from enex_analysis.dynamic_context import adapt_subsystem
 
     device = EqIdle()
     assert adapt_subsystem(device) is device

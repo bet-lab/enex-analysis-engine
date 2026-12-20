@@ -3551,47 +3551,44 @@ def _own_type(sub: Any) -> type:
     return own
 
 
-def is_adapter(sub: Any, kind: type | tuple[type, ...] = ()) -> bool:
-    """Whether ``sub`` is one of this module's device adapters (``kind``, default :data:`_ADAPTERS`).
+def _identified_type(sub: Any, name: str) -> type:
+    """The own class of subsystem ``sub`` (:func:`_own_type`), looked up once for a model's build and run.
 
-    The object's own class decides (:func:`_own_type`), also behind a live
-    weak proxy, so a custom device is never taken for an adapter by the
-    ``__class__`` it claims, nor an adapter missed for one it hides, and a
-    ``__class__`` that raises stops nothing.
-    """
-    return issubclass(_own_type(sub), kind or _ADAPTERS)
-
-
-def _check_identified(sub: Any, name: str) -> None:
-    """Reject a weak proxy ``sub`` whose referent's own class cannot be established (:func:`_own_type`).
-
-    Whatever class such a proxy reports, it could be an adapter the model
-    would neither check, place nor reset, so it is not stepped.
+    A model reads this class once per :meth:`StorageTankModel.validate_configuration`
+    and uses it for every later decision of that build and of the run
+    (checks, placement, registration, declared columns, reset), so an object
+    that answers the lookups of a proxy differently each time cannot be an
+    adapter for one decision and a custom device for another.
 
     Raises
     ------
     TypeError
-        Naming ``name``, if ``sub`` is such a proxy.
+        Naming ``name``, if ``sub`` is a live weak proxy whose referent's
+        own class cannot be established: whatever class it reports, it
+        could be an adapter the model would neither check, place nor reset,
+        so it is not stepped.
     """
-    if _is_weak_proxy(_own_type(sub)):
+    own = _own_type(sub)
+    if _is_weak_proxy(own):
         raise TypeError(
             f"{name} is a weak proxy whose object hands back none of __sizeof__, __reduce_ex__, step or "
             "check_ratings bound to itself, so its own class cannot be established: pass the device itself"
         )
+    return own
 
 
-def _subsystem_kind(sub: Any) -> str | None:
-    """Kind of a known subsystem whose result columns have fixed names, else ``None``."""
-    if is_adapter(sub, _SolarCollectorAdapter):
+def _subsystem_kind(own: type) -> str | None:
+    """Kind of a subsystem of own class ``own`` whose result columns have fixed names, else ``None``."""
+    if issubclass(own, _SolarCollectorAdapter):
         return "solar collector"
-    if is_adapter(sub, UVLampAdapter):
+    if issubclass(own, UVLampAdapter):
         return "UV lamp"
     return None
 
 
-def _declared_columns(sub: Any) -> tuple[str, ...]:
-    """Result columns a built-in device owns by its type (empty for a custom device)."""
-    if is_adapter(sub):
+def _declared_columns(sub: Any, own: type) -> tuple[str, ...]:
+    """Result columns a built-in device ``sub`` of own class ``own`` owns (empty for a custom device)."""
+    if issubclass(own, _ADAPTERS):
         return sub.RESULT_COLUMNS
     return ()
 
@@ -3659,7 +3656,9 @@ def subsystem_columns(name: str) -> tuple[str, str]:
 def register_subsystems(subsystems: dict) -> dict:
     """Validate a ``{name: subsystem}`` mapping of already adapted subsystems.
 
-    Result: the mapping unchanged.
+    Result: the mapping unchanged.  A subsystem's kind is its own class
+    (:func:`_own_type`, looked up once per subsystem), never the
+    ``__class__`` it reports.
 
     Raises
     ------
@@ -3672,14 +3671,19 @@ def register_subsystems(subsystems: dict) -> dict:
         ``E_uv [W]``, collector exergy columns …) carry fixed names and would
         overwrite each other, so only one of each kind is supported.
     """
+    return _register(subsystems, {name: _own_type(sub) for name, sub in subsystems.items()})
+
+
+def _register(subsystems: dict, types: dict) -> dict:
+    """:func:`register_subsystems` with each subsystem's own class ``types[name]`` already looked up."""
     seen: dict[str, str] = {}
-    for name, sub in subsystems.items():
+    for name in subsystems:
         if not (isinstance(name, str) and name):
             raise ValueError(f"subsystem names must be non-empty strings, got {name!r}")
         shadow = [c for c in subsystem_columns(name) if c in CORE_ROW_COLUMNS]
         if shadow:
             raise ValueError(f"subsystem name {name!r} is reserved: its column {shadow[0]!r} is a core result column")
-        kind = _subsystem_kind(sub)
+        kind = _subsystem_kind(types[name])
         if kind is None:
             continue
         if kind in seen:
@@ -4444,6 +4448,8 @@ class StorageTankModel:
     """Column that receives the sum of the subsystems' declared destructions (``None``: not published)."""
     _subsystems: dict
     """Devices compiled from the public configuration by the last :meth:`validate_configuration`."""
+    _subsystem_types: dict
+    """``{name: own class}`` of ``_subsystems``, looked up once by the same call (:func:`_identified_type`)."""
     site: Any = None
     """:class:`~enex_analysis.solar_site.Site` of the run; required when the model evaluates a solar collector
     or PV array (read at every run, see :mod:`enex_analysis.solar_site`)."""
@@ -4497,7 +4503,8 @@ class StorageTankModel:
         Python floats, and a device number that is not a plain Python
         ``float`` or ``int`` by its float (:func:`store_real_numbers`), and,
         when every check passes, sets ``_subsystems`` to the devices
-        compiled from the current public attributes.  Nothing is put back
+        compiled from the current public attributes and ``_subsystem_types``
+        to their own classes (:func:`_identified_type`).  Nothing is put back
         when a later check fails: a rejected configuration may leave numbers
         it had already accepted converted in place to ``float(value)`` (the
         same value for every NumPy or Python float and for integers up to
@@ -4540,7 +4547,7 @@ class StorageTankModel:
         check_hour_windows("on_schedule", self._source_windows())
         self._check_clock()
         self._validate_parameters()
-        self._subsystems = self._build_subsystems()
+        self._subsystems, self._subsystem_types = self._build_subsystems()
 
     def _check_clock(self) -> None:
         """A given ``site`` must be a Site and a given ``start_time`` local standard midnight, with or without a device
@@ -4601,15 +4608,19 @@ class StorageTankModel:
         """
         return {}
 
-    def _build_subsystems(self) -> dict:
+    def _build_subsystems(self) -> tuple[dict, dict]:
         """Adapt, check and register the configured devices (see :meth:`_configured_subsystems`).
+
+        Result: the devices ``{name: device}`` and their own classes
+        ``{name: class}``, each looked up once (:func:`_identified_type`) and
+        used for every later decision of this build and of the run.
 
         A raw TMHP collector or lamp is wrapped anew, so its current ratings
         apply; an adapter of this module re-checks the ratings of the device
         it wraps (``check_ratings``), after the model has checked a collector
         adapter's collector under the entry's own key (an adapter keeps the
         name it was built with for its own checks).  An adapter is known by
-        its own class, also behind a live weak proxy (:func:`is_adapter`).
+        its own class, also behind a live weak proxy (:func:`_own_type`).
 
         Raises
         ------
@@ -4623,25 +4634,27 @@ class StorageTankModel:
             (:func:`adapt_subsystem`); for a collector adapter whose
             collector is not TMHP's class itself, named by the entry's key;
             or for a live weak proxy whose referent's own class cannot be
-            established (:func:`_check_identified`).
+            established (:func:`_identified_type`).
         """
         built: dict = {}
+        types: dict = {}
         for name, device in self._configured_subsystems().items():
             label = subsystem_label(name)
             try:
                 sub = adapt_subsystem(device, name=label)
-                _check_identified(sub, label)
-                collector = is_adapter(sub, _SolarCollectorAdapter)
+                own = _identified_type(sub, label)
+                collector = issubclass(own, _SolarCollectorAdapter)
                 if collector:
                     check_solar_collector(label, sub.collector)
-                if is_adapter(sub):
+                if issubclass(own, _ADAPTERS):
                     sub.check_ratings()
                 if collector:
                     sub.bind_clock(self._solar_clock(f"{label} (a solar collector)"))
             except ValueError as err:
                 raise ValueError(f"{label}: {err}") from None
             built[name] = sub
-        return register_subsystems(built)
+            types[name] = own
+        return _register(built, types), types
 
     def _solar_clock(self, what: str) -> SolarClock:
         """The model's ``site`` and ``start_time``, checked, for ``what`` (a device that needs the sun).
@@ -4659,7 +4672,11 @@ class StorageTankModel:
 
     def _beam_logs(self) -> list[BeamLog]:
         """The dropped-beam logs of the run's solar devices (subclasses add their own)."""
-        return [sub.beam_log for sub in self._subsystems.values() if is_adapter(sub, _SolarCollectorAdapter)]
+        return [
+            sub.beam_log
+            for name, sub in self._subsystems.items()
+            if issubclass(self._subsystem_types[name], _SolarCollectorAdapter)
+        ]
 
     @staticmethod
     def _check_steady_inputs(T_tank_w: float, T0: float, Q_heat_target: float) -> tuple[float, float, float]:
@@ -4732,7 +4749,7 @@ class StorageTankModel:
         """
         cols = _RunColumns()
         for name, sub in self._subsystems.items():
-            declared = _declared_columns(sub)
+            declared = _declared_columns(sub, self._subsystem_types[name])
             if declared:
                 cols.result.update(dict.fromkeys(declared, name))
                 cols.reported[name] = frozenset(declared)
@@ -5175,8 +5192,8 @@ class StorageTankModel:
         reserved = self._host_columns()
         w_use_frac = draw.step_average(time, float(dt_s))
         self._reset_run_state()
-        for sub in self._subsystems.values():
-            if is_adapter(sub, _SolarCollectorAdapter):
+        for name, sub in self._subsystems.items():
+            if issubclass(self._subsystem_types[name], _SolarCollectorAdapter):
                 sub.reset()
 
         T = float(cu.C2K(T_tank_w_init_C))
