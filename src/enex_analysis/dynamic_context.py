@@ -2746,8 +2746,8 @@ class _SolarCollectorAdapter:
             TMHP's default on a mains-preheat collector, or a
             value TMHP rejects (the message names it).
         TypeError
-            For a weak proxy whose adapter cannot be established
-            (:func:`_identified_object`).
+            For a weak proxy whose adapter cannot be established, also an
+            expired one (:func:`_receiving_adapter`).
         RuntimeError
             While a model sets the adapter's state (:func:`_refuse_while_set`).
         """
@@ -2760,7 +2760,7 @@ class _SolarCollectorAdapter:
                 copy.copy(model_check.placed),
             )
             return
-        adapter = _identified_object(self, self._collector_name)
+        adapter = _receiving_adapter(self)
         _refuse_while_set(adapter)
         collector = adapter.collector
         check_solar_collector(adapter._collector_name, collector)
@@ -2788,12 +2788,12 @@ class _SolarCollectorAdapter:
         ValueError
             As :meth:`SolarClock.place`.
         TypeError
-            For a weak proxy whose adapter cannot be established
-            (:func:`_identified_object`).
+            For a weak proxy whose adapter cannot be established, also an
+            expired one (:func:`_receiving_adapter`).
         RuntimeError
             While a model sets the adapter's state (:func:`_refuse_while_set`).
         """
-        adapter = _identified_object(self, self._collector_name)
+        adapter = _receiving_adapter(self)
         _refuse_while_set(adapter)
         adapter._placed = _placed_collector(type(adapter), clock, adapter.checked, adapter._given_start_time)
 
@@ -3673,6 +3673,27 @@ def _identified_type(sub: Any, name: str) -> type:
     return type(_identified_object(sub, name))
 
 
+def _receiving_adapter(receiver: Any) -> Any:
+    """The collector adapter that the base ``check_ratings`` or ``bind_clock`` was called on.
+
+    ``receiver`` is the adapter itself or a weak proxy to it
+    (:func:`_identified_object`, named as the adapter was built).  An
+    expired proxy hands back nothing, also not that name, so it is named
+    "the collector adapter".
+
+    Raises
+    ------
+    TypeError
+        For a weak proxy whose adapter cannot be established, also an
+        expired one (:func:`_identified_object`).
+    """
+    try:
+        name = receiver._collector_name
+    except ReferenceError:  # an expired weak proxy: its adapter no longer exists
+        name = "the collector adapter"
+    return _identified_object(receiver, name)
+
+
 def _subsystem_kind(own: type) -> str | None:
     """Kind of a subsystem of own class ``own`` whose result columns have fixed names, else ``None``."""
     if issubclass(own, _SolarCollectorAdapter):
@@ -3814,9 +3835,7 @@ def _placed_collector(adapter_type: type, clock: SolarClock, checked: Any, start
     return placed
 
 
-def _check_and_place_given_collector(
-    adapter: Any, label: str, clock: Callable[[], SolarClock]
-) -> tuple[tuple[Any, Any, Any], tuple[Any, Any, Any]]:
+def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[], SolarClock]) -> tuple[Any, Any, Any]:
     """Check and place collector adapter ``adapter``, given to a model as entry ``label``, on one read of its collector.
 
     ``adapter`` is the adapter itself (:func:`_identified_object`, also
@@ -3830,16 +3849,15 @@ def _check_and_place_given_collector(
     adapter holds the objects it keeps or its clock.  Only then does it call
     the adapter's ``check_ratings``, with this result in progress for the
     adapter in this thread (:data:`_MODEL_CHECKS`), so the base method
-    reads nothing and takes further copies of the result.  If this check
-    fails at any point, it sets back the adapter's checked copy, given
-    start time and placement from before it, so a rejected check leaves no
-    check or placement behind (an adapter never placed stays unplaced).
+    reads nothing and takes further copies of the result.
 
-    Result: ``(before, result)``, the adapter's three from before this
-    check and the model's own three.  The model's build sets ``result`` on
-    the adapter once every device of the build has passed, whatever the
-    call did, and sets ``before`` back if a later device or the
-    registration fails (``_build_subsystems``), both with
+    Result: the model's own three (checked copy, given start time,
+    placement).  The model's build takes the adapter's three from before
+    this call first, sets the result on the adapter once every device of
+    the build has passed, whatever the call did, and sets the three from
+    before back if this check, a later device or the registration fails
+    (``_build_subsystems``), so a rejected check leaves no check or
+    placement behind (an adapter never placed stays unplaced); both with
     :func:`_set_collector_states`, which lets go of the adapter's current
     three first, so code that this runs (a finalizer) comes before the
     state the model sets.  A run reads the placement alone, so it uses the
@@ -3862,26 +3880,19 @@ def _check_and_place_given_collector(
         While a model sets the adapter's state (:func:`_refuse_while_set`).
     """
     _refuse_while_set(adapter)
-    before = adapter._checked, adapter._given_start_time, adapter._placed
+    collector = adapter.collector
+    check_solar_collector(label, collector)
+    schedule = adapter.schedule
+    checked, start_time = _checked_collector(type(adapter), schedule, collector)
+    site_clock = clock()  # held until the model has set its result (letting go of an object may run code)
+    placed = _placed_collector(type(adapter), site_clock, checked, start_time)
+    model_check = _ModelCheck(adapter, checked, start_time, placed)
+    _MODEL_CHECKS.stack.append(model_check)
     try:
-        collector = adapter.collector
-        check_solar_collector(label, collector)
-        schedule = adapter.schedule
-        checked, start_time = _checked_collector(type(adapter), schedule, collector)
-        site_clock = clock()  # held until the model has set its result (letting go of an object may run code)
-        placed = _placed_collector(type(adapter), site_clock, checked, start_time)
-        model_check = _ModelCheck(adapter, checked, start_time, placed)
-        _MODEL_CHECKS.stack.append(model_check)
-        try:
-            adapter.check_ratings()
-        finally:
-            _MODEL_CHECKS.stack.remove(model_check)
-    except BaseException:
-        _set_collector_states([(adapter, before)])  # a check that fails leaves the adapter as it was
-        # The traceback keeps this frame: hold no object the model's build may set back after this.
-        del before
-        raise
-    return before, (checked, start_time, placed)
+        adapter.check_ratings()
+    finally:
+        _MODEL_CHECKS.stack.remove(model_check)
+    return checked, start_time, placed
 
 
 def _set_collector_states(states: Sequence[tuple[Any, tuple[Any, Any, Any]]]) -> None:
@@ -4247,8 +4258,9 @@ def store_real_numbers(
     is the one place a model or device turns its numbers into floats: later
     code reads the stored attribute and never converts it again.
 
-    With ``device`` (a user-supplied TMHP lamp, PV or battery, or the
-    checked copy of a collector, :func:`check_live_collector`) a value is
+    With ``device`` (a user-supplied TMHP lamp, or a model's own copy of a
+    collector, :func:`check_live_collector`, of a PV array or of a
+    battery) a value is
     written back only when its type would change the device's
     computation, i.e. when it is not already a plain Python ``float`` or
     ``int``; so no instance attribute is created over a class default that
@@ -4786,8 +4798,10 @@ class StorageTankModel:
         dynamic run and steady snapshot, so a value changed after
         construction is checked, and used, from the next call on.
         Effects: replaces the numbers of :meth:`_number_fields` by their
-        Python floats, and a device number that is not a plain Python
-        ``float`` or ``int`` by its float (:func:`store_real_numbers`), and,
+        Python floats, and a UV lamp's number that is not a plain Python
+        ``float`` or ``int`` by its float (:func:`store_real_numbers`; a
+        collector, PV array or battery is checked on the model's own copy
+        and left as it is), and,
         when every check passes, sets ``_subsystems`` to the devices
         compiled from the current public attributes and ``_subsystem_types``
         to their own classes (:func:`_identified_type`).  A failed build of
@@ -4913,13 +4927,16 @@ class StorageTankModel:
         ``collector`` under the entry's own key, whatever an override of
         ``check_ratings`` does (:func:`_check_and_place_given_collector`).
         An adapter is known by its own class, also behind a live weak proxy
-        (:func:`_own_object`).  The model's results are set on the collector
-        adapters once every device has passed and the names are registered;
-        if anything fails, every collector adapter checked in this build is
-        set back to its checked copy, given start time and placement from
-        before the build (for an adapter given twice, from before its first
-        check), after the objects of the build are let go of
-        (:func:`_set_collector_states`).
+        (:func:`_own_object`).  Before the model checks a collector adapter,
+        it takes the adapter's checked copy, given start time and placement
+        (a check that the adapter refuses because a model sets its state is
+        not taken, :func:`_refuse_while_set`).  The model's results are set
+        on the collector adapters once every device has passed and the names
+        are registered; if anything fails, every collector adapter taken in
+        this build, also the one whose check failed, is set back to its
+        three from before the build (for an adapter given twice, from
+        before its first check), after the failure's message is made and
+        the objects of the build are let go of (:func:`_set_collector_states`).
 
         Raises
         ------
@@ -4937,7 +4954,8 @@ class StorageTankModel:
         """
         built: dict = {}
         types: dict = {}
-        collectors: list[tuple[Any, tuple[Any, Any, Any], tuple[Any, Any, Any]]] = []  # (adapter, before, result)
+        taken: list[tuple[Any, tuple[Any, Any, Any]]] = []  # (adapter, its three before its check), in check order
+        results: list[tuple[Any, tuple[Any, Any, Any]]] = []  # (adapter, the model's three)
         try:
             for name, device in self._configured_subsystems().items():
                 label = subsystem_label(name)
@@ -4946,8 +4964,10 @@ class StorageTankModel:
                     itself = _identified_object(sub, label)
                     own = type(itself)
                     if issubclass(own, _SolarCollectorAdapter):
+                        _refuse_while_set(itself)  # refused before it is taken: the model setting it keeps it
+                        taken.append((itself, (itself._checked, itself._given_start_time, itself._placed)))
                         clock = partial(self._solar_clock, f"{label} (a solar collector)")
-                        collectors.append((itself, *_check_and_place_given_collector(itself, label, clock)))
+                        results.append((itself, _check_and_place_given_collector(itself, label, clock)))
                     elif issubclass(own, UVLampAdapter):
                         sub.check_ratings()
                 except ValueError as err:
@@ -4957,13 +4977,15 @@ class StorageTankModel:
             registered = _register(built, lambda name, sub: types[name])
         except BaseException:
             # Each adapter's three from before its first check in this build (an adapter given twice was checked
-            # twice); the objects of its later checks are let go of first, so a finalizer they run comes before.
-            earliest = {id(adapter): (adapter, before) for adapter, before, _ in reversed(collectors)}
-            collectors.clear()
+            # twice), set back once the message is made and the build's other objects are let go of, so code
+            # that either runs (an error's __str__, a finalizer) comes before.
+            # (A comprehension: a loop variable would hold the last adapter's objects past the set.)
+            earliest = {id(adapter): (adapter, before) for adapter, before in reversed(taken)}
+            taken.clear()
+            results.clear()
             _set_collector_states(list(earliest.values()))
             raise
-        results = [(adapter, result) for adapter, _, result in collectors]
-        del collectors  # the adapters' earlier objects are let go of before their new state is set
+        del taken  # the adapters' earlier objects are let go of before their new state is set
         _set_collector_states(results)
         return registered, types
 
@@ -5225,22 +5247,6 @@ class StorageTankModel:
     def _reset_run_state(self) -> None:
         """Reset run-local state of the model and its devices before a run."""
 
-    def _save_run_state(self, checked: bool) -> Any:
-        """Device state a run changes, restored if the run fails (subclass hook; default none).
-
-        :meth:`analyze_dynamic` saves it before the configuration check
-        (``checked`` false: of the devices the model holds, which code the
-        check runs may change) and, once the check has passed, again
-        (``checked`` true: of the devices the check took, which the run
-        changes).  A failed run restores the saved states latest first, each
-        on its own, so a device saved twice gets back the state it had
-        before the check.
-        """
-        return None
-
-    def _restore_run_state(self, saved: Any) -> None:
-        """Restore one state :meth:`_save_run_state` returned, after a failed run (subclass hook)."""
-
     def _postprocess(self, df: pd.DataFrame, columns: _RunColumns, *, snapshot: bool = False) -> pd.DataFrame:
         """Exergy columns of the run's piece rows, or of a steady snapshot row (subclass hook)."""
         raise NotImplementedError
@@ -5348,12 +5354,7 @@ class StorageTankModel:
         write that fails part-way leaves what it wrote there); only after the
         whole run succeeded (the CSV included), sets ``pieces`` (a copy),
         ``time``, ``dt`` and ``w_use_frac``; a run that raises (a failed CSV
-        write too) leaves them and the device state of
-        :meth:`_save_run_state` as they were, also when the configuration
-        check fails after code it ran changed that state.  A device that
-        refuses its state back does not replace the run's error: the
-        refusal is added to that error as a note, and every other saved
-        state is still set back.
+        write too) leaves them as they were.
         Raises as :meth:`validate_configuration` and :meth:`_simulate`,
         ``ValueError`` for a device that fails to supply a column it needs
         or for a power, heat, exergy or destruction column that a sum or
@@ -5365,33 +5366,23 @@ class StorageTankModel:
         :class:`~enex_analysis.solar_site.BeamBelowHorizonWarning` is issued
         before the CSV is written and the results are published, so a
         warning filter that turns it into an error fails the run in the same
-        way (nothing written or published, the device state restored).
+        way (nothing written or published).
         """
-        saved = [self._save_run_state(checked=False)]  # before the check, which may run the devices' own code
-        try:
-            self.validate_configuration()
-            saved.append(self._save_run_state(checked=True))  # of the devices the check took, which the run changes
-            columns = self._declare_columns()
-            self._aggregation_rules(columns)  # host-column and duplicate rules fail before the run
-            raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
-            pieces = self._ratio_columns(self._postprocess(raw, columns))
-            step, time = pieces["step [-]"].to_numpy(), pieces["time [s]"].to_numpy()
-            _check_finite_ledger(pieces, columns, lambda i: f"the piece starting at {time[i]} s of step {step[i]}")
-            steps = self._steps(pieces, float(dt_s), columns)
-            numbers = step[np.flatnonzero(np.r_[True, step[1:] != step[:-1]])]
-            _check_finite_ledger(steps, columns, lambda i: f"step {numbers[i]}")
-            # Inside the protected block: a warning filter that raises it fails the run like any error.
-            for log in self._beam_logs():
-                log.warn(stacklevel=3)
-            if result_save_csv_path:
-                steps.to_csv(result_save_csv_path, index=False)
-        except BaseException as error:
-            for state in reversed(saved):  # latest first: a device saved twice ends as first saved
-                try:
-                    self._restore_run_state(state)
-                except Exception as failure:  # each state on its own; the run's error stays the one raised
-                    error.add_note(f"setting a device's state back after the failed run also failed: {failure!r}")
-            raise
+        self.validate_configuration()
+        columns = self._declare_columns()
+        self._aggregation_rules(columns)  # host-column and duplicate rules fail before the run
+        raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
+        pieces = self._ratio_columns(self._postprocess(raw, columns))
+        step, time = pieces["step [-]"].to_numpy(), pieces["time [s]"].to_numpy()
+        _check_finite_ledger(pieces, columns, lambda i: f"the piece starting at {time[i]} s of step {step[i]}")
+        steps = self._steps(pieces, float(dt_s), columns)
+        numbers = step[np.flatnonzero(np.r_[True, step[1:] != step[:-1]])]
+        _check_finite_ledger(steps, columns, lambda i: f"step {numbers[i]}")
+        # Before the CSV and the results: a warning filter that raises it fails the run like any error.
+        for log in self._beam_logs():
+            log.warn(stacklevel=3)
+        if result_save_csv_path:
+            steps.to_csv(result_save_csv_path, index=False)
         self.pieces = pieces.copy()
         self.time, self.dt, self.w_use_frac = run
         return steps

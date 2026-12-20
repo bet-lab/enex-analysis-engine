@@ -231,10 +231,11 @@ ESS_NUMBERS = {"C_ess_max": 6.0e4, "eta_ess_chg": 0.9, "eta_ess_dis": 0.9, "SOC_
 
 
 @pytest.mark.parametrize("dtype", NUMPY_FLOATS, ids=lambda t: t.__name__)
-def test_numpy_pv_and_battery_numbers_are_stored_as_their_floats(dtype):
+def test_numpy_pv_and_battery_numbers_compute_as_their_floats(dtype):
     """The TMHP PV and battery compute with their own attributes: the model stores each checked number
-    back as a Python float, so a NumPy rating gives the result of its float value.  (The capacity is
-    60 kJ because float16 holds no value above 65,504.)"""
+    as a Python float on its own copies of them, so a NumPy rating gives the result of its float value
+    and the devices given keep their NumPy numbers.  (The capacity is 60 kJ because float16 holds no
+    value above 65,504.)"""
 
     def devices(cast):
         return (
@@ -247,8 +248,8 @@ def test_numpy_pv_and_battery_numbers_are_stored_as_their_floats(dtype):
     ref_pv, ref_ess = devices(lambda v: float(dtype(v)))
     ref = EB_PV_ESS(pv=ref_pv, ess=ref_ess, **_kw())
     pd.testing.assert_series_equal(one_step(m, T_init=45.0), one_step(ref, T_init=45.0), check_exact=True)
-    assert all(type(getattr(pv, k)) is float for k in PV_NUMBERS)
-    assert all(type(getattr(ess, k)) is float for k in ESS_NUMBERS)
+    assert all(type(getattr(pv, k)) is dtype for k in PV_NUMBERS)
+    assert all(type(getattr(ess, k)) is dtype for k in ESS_NUMBERS)
 
 
 def _kw() -> dict:

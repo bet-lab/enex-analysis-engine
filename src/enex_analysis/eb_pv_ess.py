@@ -16,6 +16,7 @@ denominator lies within that tolerance are NaN.
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Mapping
 from functools import partial
@@ -120,6 +121,28 @@ def _result_floats(device: str, result: Mapping[str, Any], keys: tuple[str, ...]
             )
         out[key] = number
     return out
+
+
+def _own_copy(name: str, device: Any) -> Any:
+    """The model's own shallow copy of PV array or battery ``device``, given as ``name`` (``copy.copy``).
+
+    Result: a new object of the device's own class, so the model can check,
+    place and charge it without changing ``device``.
+
+    Raises
+    ------
+    TypeError
+        If the copy is ``device`` itself or an object of another class (a
+        class's own ``__copy__`` can return either), named by ``name``: the
+        model would then change the device given, or compute with a device
+        it did not check.
+    """
+    copied = copy.copy(device)
+    if copied is device:
+        raise TypeError(f"{name} must copy to a new object (copy.copy), got the {name} itself")
+    if type(copied) is not type(device):
+        raise TypeError(f"{name} must copy to a new {type(device).__name__} (copy.copy), got {type(copied)!r}")
+    return copied
 
 
 def _check_device(
@@ -236,7 +259,10 @@ class EB_PV_ESS(ElectricBoiler):
     irradiance on the array plane (below about 1e-3 W/m², a few µW at most).
     ``Xc_sub`` is the sum of the destructions the subsystems declare
     (:attr:`~enex_analysis.dynamic_context.SubsystemExergy.Xc`).
-    A run that fails leaves the battery at the state of charge it had before.
+    The model does not change ``pv`` or ``ess``: it checks, places and
+    charges its own copies of them (:meth:`_validate_parameters`), so the
+    battery's state of charge over a run is the ``SOC_ess [-]`` column
+    alone, and a run, failed or not, leaves both objects as it found them.
     A steady snapshot (``analyze_steady``) carries no PV or battery state, so
     it has no exergy columns.
     """
@@ -302,29 +328,30 @@ class EB_PV_ESS(ElectricBoiler):
     def _validate_parameters(self) -> None:
         """Electric-boiler parameters plus the PV, battery and inverter settings (at every run).
 
+        ``pv`` and ``ess`` are each read once here and type-checked, and the
+        model then works on its own shallow copies of them (:func:`_own_copy`):
+        their numbers are checked as given, range-checked as floats and
+        stored on the copies as Python floats (:func:`store_real_numbers`
+        with ``device``), the PV copy is placed at the model's site and
+        clock, and the run charges the battery copy.  So ``pv`` and ``ess``
+        are not changed, and the run computes with the values checked here:
+        code that a number's conversion runs, or any later code, can change
+        or replace the public devices only for the next check.
+
         Raises
         ------
         TypeError
             If ``pv`` is not TMHP's ``PhotovoltaicSystem`` itself (a
-            subclass is rejected too) or ``ess`` not an ``EnergyStorageSystem``.
+            subclass is rejected too) or ``ess`` not an ``EnergyStorageSystem``,
+            or if either does not copy to a new object of its own class
+            (:func:`_own_copy`), before any of its numbers is checked.
         MissingSolarClockError
             If ``site`` or ``start_time`` is ``None``.
         ValueError
             For a PV or battery number that is not a real number or lies
             outside its range (see the class docstring; the message names the
             field), ``eta_inv`` outside (0, 1] or ``SOC_init`` outside
-            [SOC_min, SOC_max].  The device's numbers are checked as given,
-            then range-checked as floats, and only then is a number that is
-            not already a plain Python ``float`` or ``int`` stored back on
-            the device as its Python float (:func:`store_real_numbers` with
-            ``device``), so the TMHP device computes with the floats, a
-            device rejected by its own check is left as it was, and a later
-            failure leaves the numbers already stored as their floats
-            (``float(value)``, the same value for every NumPy float).
-            ``pv`` and ``ess`` are each read once here, so the type check,
-            the number checks and the placement are of the same PV array,
-            and the run charges the battery checked here (code a number's
-            conversion runs cannot swap either of them for the run).
+            [SOC_min, SOC_max].
         """
         super()._validate_parameters()
         pv, ess = self.pv, self.ess
@@ -333,6 +360,7 @@ class EB_PV_ESS(ElectricBoiler):
             raise TypeError(f"ess must be an EnergyStorageSystem instance, got {type(ess)!r}")
         if not 0 < self.eta_inv <= 1:
             raise ValueError(f"eta_inv must be in (0, 1], got {self.eta_inv}")
+        pv, ess = _own_copy("pv", pv), _own_copy("ess", ess)  # the checks, placement and run use these
         for prefix, device, fractions, positive, finite in (
             ("pv", pv, PV_FRACTIONS, PV_POSITIVE, PV_FINITE),
             ("ess", ess, ESS_FRACTIONS, ESS_POSITIVE, ()),
@@ -358,7 +386,7 @@ class EB_PV_ESS(ElectricBoiler):
         )
 
     def _reset_run_state(self) -> None:
-        """Restore the checked battery to its initial state of charge and clear the PV's dropped-beam log before a run."""
+        """Start the model's battery copy at its initial state of charge and clear the PV's dropped-beam log."""
         self._battery.SOC_ess = self._battery.SOC_init
         self._pv_beam_log.reset()
 
@@ -366,31 +394,12 @@ class EB_PV_ESS(ElectricBoiler):
         """The collectors' logs and the PV array's."""
         return [*super()._beam_logs(), self._pv_beam_log]
 
-    def _save_run_state(self, checked: bool) -> Any:
-        """A battery whose state of charge the run may change, with that state (``None`` for no battery).
-
-        Before the configuration check it is the public ``ess``, which code
-        the check runs may change; after it, the battery the check took,
-        which the run charges
-        (:meth:`~enex_analysis.dynamic_context.StorageTankModel._save_run_state`).
-        A battery that code in the check gave the model after the check had
-        taken its battery is not the run's, so it is not saved.
-        """
-        battery = self._battery if checked else self.ess
-        return (battery, battery.SOC_ess) if isinstance(battery, EnergyStorageSystem) else None
-
-    def _restore_run_state(self, saved: Any) -> None:
-        """Put the saved battery back to its saved state of charge, after a failed run."""
-        if saved is not None:
-            battery, soc = saved
-            battery.SOC_ess = soc
-
     def _augment_results(self, row: dict, ctx: StepContext, state: TankStepState) -> dict:
         """Route the piece's AC load (``E_tot``) through PV, battery and grid.
 
         Result: ``row`` with PV, battery and routing columns.  Effects: updates
-        the battery state of charge (one charge or discharge call per piece,
-        over the piece width ``state.dt``).  The terms read from the PV
+        the state of charge of the model's battery copy (one charge or
+        discharge call per piece, over the piece width ``state.dt``).  The terms read from the PV
         performance and from the charge or discharge result are checked as
         returned and used as their Python floats (:func:`_result_floats`) by
         the routing, the DC balance, the state-of-charge bounds and the row.

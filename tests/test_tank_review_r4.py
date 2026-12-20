@@ -145,8 +145,8 @@ class _FailLate:
 def test_failed_run_leaves_the_last_results(make, t_fail):
     """A failed 3,600 s run made the last 600 s pieces rebuild as 3,600 s: −13,765 J instead of −2,294 J (U3).
 
-    The failing run resets the battery to ``SOC_init`` before its first piece;
-    the model puts back the state of charge the last successful run left.
+    The runs charge the model's own copy of the battery: the battery given keeps its state of charge,
+    and the charge a run leaves is in its results.
     """
     device = _FailLate()
     device.t_fail = t_fail
@@ -156,7 +156,7 @@ def test_failed_run_leaves_the_last_results(make, t_fail):
     kept["frac"] = model.w_use_frac.copy()
     pieces = model.pieces
     soc = model.ess.SOC_ess if hasattr(model, "ess") else None
-    assert soc is None or soc != model.ess.SOC_init  # the run moved the battery
+    assert soc is None or df["SOC_ess [-]"].iat[-1] != soc  # the run charged the model's copy
     device.armed = True
     with pytest.raises(RuntimeError, match="device failed"):
         model.analyze_dynamic(2 * HOUR, 1200, 30.0, SPLIT_RUN[3], [20.0] * 6, I_DN_schedule=[800.0] * 6)
