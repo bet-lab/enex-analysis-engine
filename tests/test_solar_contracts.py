@@ -1671,9 +1671,13 @@ def test_a_numpy_hour_field_is_compared_at_its_own_precision_by_tmhp_but_as_a_py
 
 # ------------------------------------------------- how a start_time is read
 
-#: ``2026-06-21`` in NumPy units with and without a multiplier; ``2D`` counts
-#: even days from 1970, so it holds the day before (2026-06-21 is an odd count).
+#: ``2026-06-21`` in NumPy units with a multiplier, which pandas rejects; ``2D``
+#: counts even days from 1970, so it holds the day before (2026-06-21 is an odd count).
 DATETIME64_UNITS = ["5m", "15m", "30m", "60m", "2D", "12h", "24h", "3600s", "1000ms", "1000000us", "1000000ns"]
+
+#: Units without a multiplier that hold ``2026-06-21`` exactly: TMHP reads a device's own ``start_time``
+#: with pandas when the device is built, so a device can carry its own clock only in such a unit.
+PLAIN_DATETIME64_UNITS = ["D", "h", "m", "s", "ms", "us", "ns"]
 
 
 def iso_of(value: np.datetime64) -> str:
@@ -1706,9 +1710,8 @@ def one_sunny_minute(model: Any) -> pd.DataFrame:
 def test_a_datetime64_start_time_of_any_unit_is_read_as_the_instant_numpy_writes_for_it(unit):
     """``calendar_time``, the day of year and the clock's Timestamp are those of NumPy's ISO string.
 
-    pandas 2.2 reads a unit with a multiplier as a count of the bare unit:
-    ``Timestamp(datetime64('2026-06-21', '15m'))`` is in 1973, a day of year
-    TMHP would place the sun on.
+    pandas rejects a unit with a multiplier; the model's ``start_time`` reads
+    it exactly.
     """
     from enex_analysis.solar_site import SolarClock, calendar_time
 
@@ -1726,12 +1729,33 @@ def test_a_datetime64_start_time_of_any_unit_is_read_as_the_instant_numpy_writes
 
 @pytest.mark.parametrize("unit", DATETIME64_UNITS)
 @pytest.mark.parametrize("kind", ["EB_STC_tank", "EB_STC_preheat", "EB_PV_ESS"])
-def test_a_model_started_at_a_datetime64_gives_the_frame_of_its_iso_string(kind, unit):
-    """The model clock given as ``datetime64`` and as NumPy's ISO string of it run the same frame, bit for bit."""
+def test_a_model_started_at_a_datetime64_gives_the_frame_of_its_iso_string(kind, unit, monkeypatch):
+    """The model clock given as ``datetime64`` and as NumPy's ISO string of it run the same frame, bit for bit.
+
+    The device is left at TMHP's default clock, and every plane irradiance
+    TMHP evaluates reads the ``pandas.Timestamp`` of NumPy's ISO string from
+    the placed copy: pandas would reject the ``datetime64`` itself.
+    """
+    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
     value = np.datetime64("2026-06-21", unit)
-    pd.testing.assert_frame_equal(
-        one_sunny_minute(solar_model(kind, value)), one_sunny_minute(solar_model(kind, iso_of(value))), check_exact=True
-    )
+    expected = pd.Timestamp(iso_of(value))
+    device_class = PhotovoltaicSystem if kind == "EB_PV_ESS" else SolarThermalCollector
+    plane_irradiance = device_class.plane_irradiance
+    read: list[object] = []
+
+    def spy(self: Any, *args: Any, **kwargs: Any) -> Any:
+        read.append(self.start_time)
+        return plane_irradiance(self, *args, **kwargs)
+
+    model = solar_model(kind, value)
+    with monkeypatch.context() as patch, warnings.catch_warnings():
+        patch.setattr(device_class, "plane_irradiance", spy)
+        warnings.simplefilter("error")
+        frame = one_sunny_minute(model)
+    assert read and all(type(clock) is pd.Timestamp and clock == expected for clock in read)
+    assert (model.pv if kind == "EB_PV_ESS" else model.stc).start_time is None
+    pd.testing.assert_frame_equal(frame, one_sunny_minute(solar_model(kind, iso_of(value))), check_exact=True)
 
 
 @pytest.mark.parametrize("unit", DATETIME64_UNITS)
@@ -1757,10 +1781,10 @@ def test_calc_stc_performance_at_a_datetime64_gives_the_result_of_its_iso_string
     assert same_row(run(value), run(iso_of(value)))
 
 
-@pytest.mark.parametrize("unit", DATETIME64_UNITS)
+@pytest.mark.parametrize("unit", PLAIN_DATETIME64_UNITS)
 @pytest.mark.parametrize("kind", ["EB_STC_tank", "EB_STC_preheat", "EB_PV_ESS"])
 def test_a_device_whose_own_start_time_is_a_datetime64_agrees_with_the_iso_model_clock(kind, unit):
-    """A device clock in any NumPy unit is the model's ISO clock: the run equals the one with the ISO string on both."""
+    """A device clock in a NumPy unit is the model's ISO clock: the run equals the one with the ISO string on both."""
     value = np.datetime64("2026-06-21", unit)
     iso = iso_of(value)
     model = solar_model(kind, iso, value)
@@ -1772,34 +1796,38 @@ def test_a_device_whose_own_start_time_is_a_datetime64_agrees_with_the_iso_model
     assert device.start_time is value
 
 
-@pytest.mark.parametrize("unit", DATETIME64_UNITS)
+@pytest.mark.parametrize("unit", PLAIN_DATETIME64_UNITS + DATETIME64_UNITS)
 @pytest.mark.parametrize("kind", ["collector", "pv"])
 def test_a_placed_device_carries_the_checked_timestamp_of_the_model_clock(kind, unit):
-    """The copies a model checks and places hold a ``pandas.Timestamp``, never the ``datetime64`` TMHP would misread.
+    """The copies a model checks and places hold a ``pandas.Timestamp``, never the ``datetime64`` as given.
 
     TMHP converts ``start_time`` with ``pandas.Timestamp`` at every plane
-    irradiance, so a ``datetime64`` with a multiplier left on a copy would
-    move the sun to 1973.
+    irradiance, and pandas rejects a multiplied unit.  A device carries its
+    own clock in a plain unit only (TMHP reads it when the device is built);
+    a multiplied unit is the model's clock, the device left at TMHP's
+    default.
     """
     from enex_analysis.dynamic_context import adapt_subsystem
     from enex_analysis.solar_site import SolarClock
     from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
 
     value = np.datetime64("2026-06-21", unit)
+    own = value if unit in PLAIN_DATETIME64_UNITS else None
     expected = pd.Timestamp(iso_of(value))
     clock = SolarClock.require(BASE["site"], value, "test")
     if kind == "pv":
-        device = PhotovoltaicSystem(start_time=value)
+        device = PhotovoltaicSystem(start_time=own)
         placed = clock.place(device, "pv")
     else:
-        device = SolarThermalCollector(start_time=value)
+        device = SolarThermalCollector(start_time=own)
         adapter = adapt_subsystem(device)
         adapter.check_ratings()
-        assert type(adapter.checked.start_time) is pd.Timestamp and adapter.checked.start_time == expected
+        if own is not None:
+            assert type(adapter.checked.start_time) is pd.Timestamp and adapter.checked.start_time == expected
         adapter.bind_clock(clock)
         placed = adapter.placed
     assert type(placed.start_time) is pd.Timestamp and placed.start_time == expected
-    assert device.start_time is value
+    assert device.start_time is own
 
 
 def test_a_picosecond_datetime64_at_midnight_is_accepted_and_one_picosecond_after_is_finer_than_the_clock():
@@ -1818,7 +1846,7 @@ def test_a_picosecond_datetime64_at_midnight_is_accepted_and_one_picosecond_afte
     [
         (
             np.datetime64("NaT", "s"),
-            r"start_time must be a calendar time, got np\.datetime64\('NaT'\) \(NaT, not a time\)",
+            re.escape(f"start_time must be a calendar time, got {np.datetime64('NaT', 's')!r} (NaT, not a time)"),
         ),
         (
             np.datetime64(10**12, "Y"),
@@ -1882,11 +1910,10 @@ def zone_errors(text: str, mode: Literal["always", "error"]) -> list[str]:
 @pytest.mark.parametrize("mode", ["always", "error"])
 @pytest.mark.parametrize("text", ["2026-06-21 00:00 KST", "2026-06-21 00:00 XYZ"])
 def test_a_zone_name_in_a_start_time_string_is_a_named_value_error_whatever_the_host_zone(text, mode):
-    """A zone name pandas drops (``XYZ``) or reads as the host zone (``KST`` on a KST host) is rejected by name.
+    """A zone name, which pandas rejects, is rejected by name with pandas' reason, and no warning escapes.
 
-    Before, ``KST`` meant UTC+9 on a host set to Asia/Seoul and was silently
-    dropped elsewhere, so the same input placed the sun 9 h apart.  The
-    message is the same on both hosts except for the reason pandas gives.
+    The message is the same on both hosts except for the reason pandas
+    gives (on a KST host it names ``KST`` the host's local zone).
     """
     by_host = {}
     for zone in ["UTC", "Asia/Seoul"]:
@@ -1898,6 +1925,17 @@ def test_a_zone_name_in_a_start_time_string_is_a_named_value_error_whatever_the_
             assert re.search(ZONE_ADVICE, message)
         by_host[zone] = [re.sub(r"\(pandas: .*\);", "(pandas: …);", m) for m in messages]
     assert by_host["UTC"] == by_host["Asia/Seoul"]
+
+
+@pytest.mark.parametrize("text", ["bad_date", "2026-06-21 00:00 Asia/Seoul"])
+def test_a_string_pandas_cannot_read_for_another_reason_is_no_zone_name(text):
+    """Only pandas' own time-zone error is reported as a zone name; any other unreadable string keeps the plain message."""
+    from enex_analysis.solar_site import local_midnight
+
+    for host in ["UTC", "Asia/Seoul"]:
+        with host_time_zone(host), pytest.raises(ValueError) as err:
+            local_midnight(text, 9.0)
+        assert str(err.value) == f"start_time must be a calendar time pandas.Timestamp can read, got {text!r}"
 
 
 #: Hosts whose zone shares a name with a UTC designator (UTC; GMT, which is GMT+1 in a London summer) and one that does not.
@@ -1923,9 +1961,7 @@ HOST_ZONES = ["UTC", "Europe/London", "Asia/Seoul"]
 def test_a_start_time_with_a_fixed_offset_or_an_aware_zone_still_gives_the_naive_local_run(start_time, host):
     """``Z``, ``UTC``, a numeric offset and an aware value at the instant of 00:00 UTC−3 run the naive frame.
 
-    On every host: dateutil gives the host's zone to a name the host's zone
-    has, so ``UTC`` and a ``Z`` it parses were the host's zone on a UTC host
-    and ``GMT`` was BST (GMT+1) in a London summer.
+    On every host, those whose zone is named ``UTC`` or ``GMT`` included.
     """
     with host_time_zone(host), warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -1989,7 +2025,7 @@ def test_a_zone_name_followed_by_an_offset_is_a_named_value_error(text, host):
             "2026-06-21T00:00:00,000000001",
             r"gives the seconds fraction '000000001', which pandas does not hold exactly",
         ),
-        ("2026-06-21 00:00:00,5Z", r"gives the seconds fraction '5', which pandas does not hold exactly"),
+        ("2026-06-21 00:00:00,5Z", r"must be local standard midnight .*, which is 00:00:00\.5"),
         ("20260621T000000.000000001", r"which is 00:00:00\.000000001 local standard time"),
         ("2026-06-21 00:00:00,000001Z", r"which is 00:00:00\.000001 local standard time"),
         ("21 Jun 2026 000000.000000001", r"gives the seconds fraction '000000001', which pandas does not hold exactly"),
@@ -2009,9 +2045,9 @@ def test_a_zone_name_followed_by_an_offset_is_a_named_value_error(text, host):
 def test_a_basic_format_or_comma_fraction_is_held_exactly_or_rejected(text, match):
     """The fraction check covers ``Thhmmss`` and the strings pandas reads with dateutil, on every host.
 
-    dateutil keeps microseconds at most, and pandas 2.2 builds some of its
-    results in whole seconds while displaying the fraction, so these strings
-    passed as midnight: ``,5Z`` was half a second after it.
+    After a ``,`` pandas keeps microseconds at most, so a nanosecond there
+    would be lost and the string taken for midnight; ``,5Z`` is held, and is
+    half a second after midnight.
     """
     from enex_analysis.solar_site import local_midnight
 
@@ -2025,6 +2061,7 @@ def test_a_basic_format_or_comma_fraction_is_held_exactly_or_rejected(text, matc
     [
         "20260621T000000.000000000",
         "2026-06-21 00:00:00,000Z",
+        "2026-06-21 00:00:00,0Z",
         "21.06.2026",
         "2026.06.21",
         " 2026.06.21",
@@ -2038,8 +2075,7 @@ def test_a_zero_fraction_or_a_dotted_date_is_still_midnight(text):
     """Zeros after a basic-format or comma time and the dots of a date are no seconds fraction to reject.
 
     Nor is a month name before a hyphen a zone name with an offset, or a
-    zero offset (which dateutil names ``UTC``, the host's zone on a UTC
-    host) a zone the host decides.
+    zero offset a zone the host decides.
     """
     from enex_analysis.solar_site import local_midnight
 
@@ -2049,15 +2085,13 @@ def test_a_zero_fraction_or_a_dotted_date_is_still_midnight(text):
             assert local_midnight(text, 0.0) == pd.Timestamp("2026-06-21")
 
 
-def test_a_timestamp_that_displays_a_fraction_it_does_not_hold_is_a_named_value_error():
-    """A Timestamp half a second after midnight on display is never accepted as midnight, by the helper or a model."""
+def test_a_timestamp_half_a_second_after_midnight_is_no_midnight():
+    """pandas holds the fraction after a ``,``, so the Timestamp is not midnight, for the helper or a model."""
     from enex_analysis.solar_site import local_midnight
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        shown = pd.Timestamp("2026-06-21 03:00:00,5Z")
-    assert shown.microsecond == 500000
-    match = r"displays a seconds fraction its '\w+' resolution does not hold|must be local standard midnight"
+    shown = pd.Timestamp("2026-06-21 03:00:00,5Z")
+    assert shown.tz_convert("UTC").tz_localize(None).asm8 == np.datetime64("2026-06-21T03:00:00.5")
+    match = r"must be local standard midnight .*, which is 00:00:00\.5"
     with pytest.raises(ValueError, match=match):
         local_midnight(shown, -3.0)
     with pytest.raises(ValueError, match=match):
@@ -2191,10 +2225,9 @@ def test_a_whole_date_on_a_late_day_of_the_month_is_that_day(text, expected):
     "text", ["00:00 KST 20260621 -00:00", "00:00KST20260621-00:00", "15:00BST12:00 AM21.06.2026+00:00"]
 )
 def test_a_zone_name_beside_an_offset_is_a_named_value_error_on_every_host(text):
-    """pandas drops a zone name it finds beside an offset without a warning, unless the host's zone has the name.
+    """pandas drops a zone name it finds beside an offset without an error, on every host.
 
-    Each of these was midnight at UTC on every host but the one whose zone
-    has the name (KST on Asia/Seoul, BST on Europe/London).
+    Each of these is midnight UTC to pandas, the name left out.
     """
     from enex_analysis.solar_site import local_midnight
 
