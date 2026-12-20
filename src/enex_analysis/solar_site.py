@@ -878,6 +878,31 @@ def device_clock(timestamp: pd.Timestamp, utc_offset_h: float, start_time: Any, 
     )
 
 
+def device_copy(device: Any, name: str) -> Any:
+    """An independent copy of a TMHP device (``copy.deepcopy``), for the checks and the placement.
+
+    A shallow copy would share the device's mutable attributes, such as a
+    dict or list a subclass keeps: what TMHP's constructor or a subclass's
+    ``__post_init__`` changes there on one copy would change the user's
+    device and every other copy.  So the models check and place the device
+    on copies of their own, and the user's device is never changed.
+
+    Raises
+    ------
+    TypeError
+        If ``copy.deepcopy`` fails on the device (an attribute that cannot
+        be copied, such as a lock); the message names ``name`` and the
+        error is chained.
+    """
+    try:
+        return copy.deepcopy(device)
+    except Exception as err:
+        raise TypeError(
+            f"{name} cannot be copied with copy.deepcopy ({type(err).__name__}); the model checks and places its "
+            "own copies of the device, so every attribute of it must be deep-copyable"
+        ) from err
+
+
 #: The unit names of :data:`_UNIT_NS` in messages.
 _UNIT_WORDS = {"s": "seconds", "ms": "milliseconds", "us": "microseconds", "ns": "nanoseconds"}
 
@@ -936,8 +961,10 @@ class SolarClock:
     def place(self, device: Any, name: str, given_start_time: Any = _AS_STORED) -> Any:
         """A copy of the TMHP collector or PV array ``device`` at this site and clock.
 
-        The copy is a shallow copy (a subclass keeps its own attributes) whose
-        site is set, whose ``start_time`` is the model's local standard
+        The copy is an independent copy (:func:`device_copy`: a subclass keeps
+        its own attributes, and a mutable one is the copy's own, so nothing
+        TMHP's constructor or a subclass's ``__post_init__`` changes on it
+        reaches the device) whose site is set, whose ``start_time`` is the model's local standard
         :attr:`midnight` (naive, so TMHP reads it at the placed site's
         ``utc_offset_h`` without shifting it), and whose TMHP checks are run
         again.  The device
@@ -958,6 +985,8 @@ class SolarClock:
             site's local standard time, so ``'2026-06-20 15:00+00:00'`` and
             ``'2026-06-21 00:00'`` agree at UTC+9; the message names the field
             and ``name``); or for a value TMHP rejects.
+        TypeError
+            If the device cannot be copied (:func:`device_copy`).
         """
         from .dynamic_context import real_number  # imported here: dynamic_context imports this module
 
@@ -983,7 +1012,7 @@ class SolarClock:
                     f"{name} start_time = {_shown(own_start)} differs from the model's start_time = "
                     f"{_shown(self.start_time)}; give the clock once, as the model's start_time"
                 )
-        placed = copy.copy(device)
+        placed = device_copy(device, name)
         for field in SITE_FIELDS:
             setattr(placed, field, getattr(self.site, field))
         placed.start_time = self.midnight

@@ -304,7 +304,8 @@ class EB_PV_ESS(ElectricBoiler):
         ------
         TypeError
             If ``pv`` is not a ``PhotovoltaicSystem`` or ``ess`` not an
-            ``EnergyStorageSystem``.
+            ``EnergyStorageSystem``, or the PV array cannot be copied for
+            placement (:func:`~enex_analysis.solar_site.device_copy`).
         MissingSolarClockError
             If ``site`` or ``start_time`` is ``None``.
         ValueError

@@ -637,7 +637,8 @@ def calc_stc_performance(
         If ``collector`` is not a TMHP ``SolarThermalCollector`` (checked
         first), or if ``site``'s own type is not
         :class:`~enex_analysis.solar_site.Site` or a subclass of it (a
-        :func:`weakref.proxy` to a ``Site`` included).
+        :func:`weakref.proxy` to a ``Site`` included), or if the collector
+        cannot be copied (:func:`~enex_analysis.solar_site.device_copy`).
     ValueError
         Checked before either branch, each message naming the argument:
         if ``T0_K`` or ``T_stc_w_in_K`` is not a finite real number above
