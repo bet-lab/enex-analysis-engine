@@ -35,7 +35,7 @@ concurrency:
 
 jobs:
   lowest-direct:
-    name: Lowest direct dependencies (Python 3.11)
+    name: Lowest direct dependencies (Python 3.12)
     # Public repository: GitHub-hosted runner (free for public repos).
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -55,7 +55,7 @@ jobs:
       - name: Install every direct dependency at its floor
         # The optional extras resolve at their floors too; the test suite exercises dev and api.
         run: |
-          uv venv --python 3.11
+          uv venv --python 3.12
           uv pip install --resolution lowest-direct ".[dev,api,notebook,study]"
           uv pip freeze
       - name: Fail if any direct dependency is above its floor
@@ -123,8 +123,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.11 is the oldest supported Python; NumPy 2.5 and SciPy 1.18 need 3.12 or later.
-        python: ["3.11", "3.13"]
+        # Test the minimum supported Python and the next minor release.
+        python: ["3.12", "3.13"]
     env:
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"

@@ -47,6 +47,7 @@ import warnings
 import zipfile
 import zlib
 from pathlib import Path
+from stat import S_ISREG
 from typing import Literal, NamedTuple
 
 import matplotlib
@@ -162,15 +163,14 @@ def _is_file(path: Path) -> bool:
 
     The message names only the base name; the server's directory is not disclosed.
     """
-    failure: str | None = None
-    exists = False
+    # Python 3.14's Path.is_file() returns False even for permission errors.
     try:
-        exists = path.is_file()
-    except OSError as exc:  # e.g. PermissionError on a parent directory
+        return S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return False
+    except OSError as exc:
         failure = type(exc).__name__
-    if failure is not None:
-        raise ProfileDataError(422, f"{path.name} cannot be accessed ({failure}).")
-    return exists
+    raise ProfileDataError(422, f"{path.name} cannot be accessed ({failure}).")
 
 
 def _require_file(path: Path) -> Path:
