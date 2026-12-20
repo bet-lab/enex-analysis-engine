@@ -82,7 +82,10 @@ class GasBoilerTank(StorageTankModel):
         :mod:`enex_analysis.dynamic_context`), so the burner is offered only
         for the part of the step inside it.
     stc : SolarThermalCollector, optional
-        TMHP collector, placed according to ``stc_mode``.
+        TMHP's collector, placed according to ``stc_mode``.  It must be
+        TMHP's ``SolarThermalCollector`` itself: an instance of a subclass is
+        a ``TypeError``.  An object with its own callable ``step`` is used as
+        a custom subsystem instead (:func:`~enex_analysis.dynamic_context.adapt_subsystem`).
     uv : UVLamp, optional
         TMHP UV lamp; its ``heat_to_water_fraction`` of the electricity heats the tank water.
     stc_mode : str
@@ -136,7 +139,10 @@ class GasBoilerTank(StorageTankModel):
         (checked again at every run and snapshot).
     TypeError
         If ``site`` is neither ``None`` nor a
-        :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``).
+        :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``),
+        or if ``stc`` is neither TMHP's ``SolarThermalCollector`` itself nor
+        an object with a callable ``step`` (an instance of a subclass of the
+        collector is rejected by name; checked again at every run).
     MissingSolarClockError
         If a collector is configured and ``site`` or ``start_time`` is
         missing, after a given ``site`` and ``start_time`` pass their own checks: a

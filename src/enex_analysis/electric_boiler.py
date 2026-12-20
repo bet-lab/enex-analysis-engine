@@ -89,7 +89,11 @@ class ElectricBoiler(StorageTankModel):
         each known kind (solar collector, UV lamp); the name ``"tank"`` and
         columns the model reports itself are reserved.  Kept as the public
         attribute ``subsystems``; the devices and their current ratings are
-        read and checked at the start of every run.
+        read and checked at the start of every run.  A raw solar collector
+        must be TMHP's ``SolarThermalCollector`` itself (an instance of a
+        subclass is a ``TypeError``); an object with its own callable
+        ``step`` is used as given
+        (:func:`~enex_analysis.dynamic_context.adapt_subsystem`).
     site : Site, optional
         Location and time zone (:class:`enex_analysis.solar_site.Site`);
         required when a device needs the sun (a solar collector among
@@ -119,7 +123,10 @@ class ElectricBoiler(StorageTankModel):
         ``analyze_dynamic`` and ``analyze_steady`` call.
     TypeError
         If ``site`` is neither ``None`` nor a
-        :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``).
+        :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``),
+        or if a subsystem is neither a TMHP device nor an object with a
+        callable ``step``: a raw collector must be TMHP's
+        ``SolarThermalCollector`` itself (checked again at every run).
     MissingSolarClockError
         If a device needs the sun and ``site`` or ``start_time`` is missing,
         after a given ``site`` and ``start_time`` pass their own checks: a

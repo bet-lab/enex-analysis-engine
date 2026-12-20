@@ -42,7 +42,7 @@ from enex_analysis.electric_boiler import ElectricBoiler
 from enex_analysis.enex_functions import calc_stc_performance
 from enex_analysis.gas_boiler_tank import GasBoilerTank
 from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
-from enex_analysis.tmhp.subsystems import PhotovoltaicSystem, SolarThermalCollector
+from enex_analysis.tmhp.subsystems import PhotovoltaicSystem, SolarThermalCollector, UVLamp
 
 HOUR = 3600
 
@@ -2351,9 +2351,19 @@ class OwnPV(PhotovoltaicSystem):
 
 def subclass_message(name: str, kind: str, own: str) -> str:
     """The pattern of the TypeError for an instance of ``own``, a subclass of the TMHP class ``kind``."""
-    return (
-        re.escape(f"{name} must be TMHP's {kind} itself, got an instance of its subclass <class '") + rf"[\w.]*{own}'>"
+    return re.escape(f"{name} must be TMHP's {kind} itself, got an instance of its subclass {own};")
+
+
+def unidentified_message(key: str, own: str, error: str) -> str:
+    """The pattern of the TypeError for subsystem ``key`` whose class or ``step`` cannot be looked up."""
+    return re.escape(
+        f"subsystem {key!r} cannot be identified as a device: looking up the class or step() of its {own} raised {error}"
     )
+
+
+def expired_collector_proxy() -> Any:
+    """A weak proxy whose collector no longer exists."""
+    return weakref.proxy(SolarThermalCollector())
 
 
 #: Every path that takes a collector: ``(build, argument name)``.
@@ -2376,16 +2386,146 @@ COLLECTOR_PATHS = {
 }
 
 
+#: The paths that route a collector as a subsystem, with its key: an expired proxy cannot be identified there.
+ROUTED_KEYS = {"gas-loop": "stc", "gas-preheat": "stc", "solar-gas": "stc", "subsystem": "solar"}
+
+
 @pytest.mark.parametrize("path", list(COLLECTOR_PATHS))
 def test_a_collector_subclass_or_proxy_is_a_named_type_error_in_every_path(path):
-    """Every model, adapter and the helper take TMHP's own collector class: a subclass or a proxy is named."""
+    """Every model, adapter and the helper take TMHP's own collector class: a subclass or a proxy is named.
+
+    An expired proxy is named too: where the models route the value as a
+    subsystem, by its key, as a value whose class cannot be looked up.
+    """
     build, name = COLLECTOR_PATHS[path]
     with pytest.raises(TypeError, match=subclass_message(name, "SolarThermalCollector", "OwnCollector")):
         build(OwnCollector())
     referent = SolarThermalCollector()
-    with pytest.raises(TypeError, match=re.escape(f"{name} must be a SolarThermalCollector, got <class 'weakref.")):
+    with pytest.raises(TypeError, match=re.escape(f"{name} must be a SolarThermalCollector, got ProxyType")):
         build(weakref.proxy(referent))
+    if path in ROUTED_KEYS:
+        expired = unidentified_message(ROUTED_KEYS[path], "ProxyType", "ReferenceError")
+    else:
+        expired = re.escape(f"{name} must be a SolarThermalCollector, got ProxyType")
+    with pytest.raises(TypeError, match=expired):
+        build(expired_collector_proxy())
     build(SolarThermalCollector())
+
+
+class StepNoneCollector(SolarThermalCollector):
+    """A collector subclass with a ``step`` that cannot be called: no custom subsystem."""
+
+    step = None
+
+
+class LampClaimingCollector(SolarThermalCollector):
+    """A collector subclass whose ``__class__`` claims TMHP's lamp."""
+
+    __class__ = property(lambda self: UVLamp)  # type: ignore[assignment]
+
+
+class ClasslessCollector(SolarThermalCollector):
+    """A collector subclass whose ``__class__`` raises."""
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> type:  # type: ignore[override]
+        raise RuntimeError("no class")
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [StepNoneCollector, LampClaimingCollector, ClasslessCollector],
+    ids=["step-None", "claims-lamp", "classless"],
+)
+def test_a_collector_subclass_is_named_as_one_whatever_its_step_or_claimed_class(kind):
+    """Its own type routes a collector subclass to the placement, which names it: never a lamp or a custom device.
+
+    The subsystem mapping is checked at construction and again at the run
+    after an entry is replaced; the gas model names its ``stc`` the same way.
+    """
+    message = subclass_message("stc", "SolarThermalCollector", kind.__name__)
+    with pytest.raises(TypeError, match=message):
+        ElectricBoiler(subsystems={"solar": kind()}, **BASE)
+    model = ElectricBoiler(subsystems={"solar": SolarThermalCollector()}, **BASE)
+    model.subsystems["solar"] = kind()
+    with pytest.raises(TypeError, match=message):
+        model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0])
+    with pytest.raises(TypeError, match=message):
+        GasBoilerTank(stc=kind(), dV_mix_w_out_max=1e-4, **noon_sun_clock())
+
+
+def test_a_stock_collector_with_a_step_value_that_cannot_be_called_runs_as_a_collector():
+    """Only a callable ``step`` makes a custom subsystem: TMHP's collector with ``step = 1`` is placed as one."""
+    stock = SolarThermalCollector()
+    stock.step = 1  # type: ignore[attr-defined]
+
+    def run(collector: SolarThermalCollector) -> pd.DataFrame:
+        frame: pd.DataFrame = ElectricBoiler(subsystems={"solar": collector}, **BASE).analyze_dynamic(
+            600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0]
+        )
+        return frame
+
+    pd.testing.assert_frame_equal(run(stock), run(SolarThermalCollector()), check_exact=True)
+
+
+class Classless:
+    """No device: its ``__class__`` raises."""
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> type:  # type: ignore[override]
+        raise RuntimeError("no class")
+
+
+def test_a_value_whose_class_cannot_be_looked_up_is_named_by_its_key():
+    """An expired proxy or a raising ``__class__`` is a TypeError naming the subsystem, also after reassignment."""
+    with pytest.raises(TypeError, match=unidentified_message("odd", "Classless", "RuntimeError")):
+        ElectricBoiler(subsystems={"odd": Classless()}, **BASE)
+    with pytest.raises(TypeError, match=unidentified_message("stc", "Classless", "RuntimeError")):
+        GasBoilerTank(stc=Classless(), dV_mix_w_out_max=1e-4, **noon_sun_clock())
+    with pytest.raises(TypeError, match=unidentified_message("stc", "ProxyType", "ReferenceError")):
+        EB_PV_ESS(pv=PhotovoltaicSystem(), subsystems={"stc": expired_collector_proxy()}, **BASE)
+    model = GasBoilerTank(stc=SolarThermalCollector(), dV_mix_w_out_max=1e-4, **noon_sun_clock())
+    model.stc = expired_collector_proxy()
+    with pytest.raises(TypeError, match=unidentified_message("stc", "ProxyType", "ReferenceError")):
+        gas_sunny_hour(model)
+
+
+def test_a_custom_subsystem_behind_a_live_proxy_is_used_as_given():
+    """A live proxy to an object with a callable ``step`` stays a custom subsystem."""
+    from enex_analysis.dynamic_context import adapt_subsystem
+
+    class Custom:
+        def step(self, ctx: Any, ctrl: Any, dt_s: float, T_makeup_K: float) -> dict:
+            return {}
+
+    device = Custom()
+    proxy = weakref.proxy(device)
+    assert adapt_subsystem(proxy) is proxy
+
+
+class LoudMeta(type):
+    """A metaclass whose class repr raises."""
+
+    def __repr__(cls) -> str:
+        raise RuntimeError("class repr failed")
+
+
+class LoudCollector(SolarThermalCollector, metaclass=LoudMeta):
+    """A collector subclass whose class cannot be shown by its repr."""
+
+
+class LoudPV(PhotovoltaicSystem, metaclass=LoudMeta):
+    """A PV subclass whose class cannot be shown by its repr."""
+
+
+def test_a_subclass_is_named_without_running_its_class_repr():
+    """The rejection names the class by its own name, never by a metaclass repr that may raise."""
+    with pytest.raises(TypeError, match=subclass_message("stc", "SolarThermalCollector", "LoudCollector")):
+        SolarCollectorTankLoop(LoudCollector())
+    with pytest.raises(TypeError, match=subclass_message("collector", "SolarThermalCollector", "LoudCollector")):
+        calc_stc_performance(800.0, 100.0, 313.0, 293.15, collector=LoudCollector(), time_s=0.0, **noon_sun_clock())
+    with pytest.raises(TypeError, match=subclass_message("pv", "PhotovoltaicSystem", "LoudPV")):
+        EB_PV_ESS(pv=LoudPV(), **BASE)
 
 
 def test_a_pv_subclass_is_a_named_type_error():

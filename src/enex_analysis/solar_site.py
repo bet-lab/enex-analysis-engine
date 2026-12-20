@@ -839,15 +839,17 @@ def check_device_type(name: str, device: Any, kind: type) -> None:
         If ``type(device)`` is not ``kind``; the message names ``name`` and
         says when the device is an instance of a subclass of ``kind``.
     """
+    from .tdma import _type_name  # imported here, as in Site's check: no code of the device or its class runs
+
     own = type(device)
     if own is kind:
         return
     if issubclass(own, kind):
         raise TypeError(
-            f"{name} must be TMHP's {kind.__name__} itself, got an instance of its subclass {own!r}; the models "
-            f"check and place the device as TMHP's own class, so give its values to {kind.__name__}"
+            f"{name} must be TMHP's {kind.__name__} itself, got an instance of its subclass {_type_name(own)}; the "
+            f"models check and place the device as TMHP's own class, so give its values to {kind.__name__}"
         )
-    raise TypeError(f"{name} must be a {kind.__name__}, got {own!r}")
+    raise TypeError(f"{name} must be a {kind.__name__}, got {_type_name(own)}")
 
 
 #: Default of :meth:`SolarClock.place`'s ``given_start_time``: show the device's ``start_time`` as stored.

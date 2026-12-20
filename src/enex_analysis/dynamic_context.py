@@ -2407,9 +2407,14 @@ def is_solar_collector(obj: object) -> bool:
 
     The models route such a value to a collector placement, which accepts
     only TMHP's class itself (:func:`check_solar_collector`); a subclass or
-    a proxy is rejected there by name.
+    a proxy is rejected there by name.  A value whose class cannot be looked
+    up (an expired weak proxy, a ``__class__`` that raises) is not one: the
+    models pass it on to :func:`adapt_subsystem`, which names it.
     """
-    return isinstance(obj, SolarThermalCollector)
+    try:
+        return isinstance(obj, SolarThermalCollector)
+    except Exception:  # the lookup of a claimed __class__ failed
+        return False
 
 
 def check_solar_collector(name: str, obj: object) -> None:
@@ -3356,7 +3361,8 @@ def make_solar_subsystem(
         If ``mode`` is not one of :data:`STC_MODES` or the collector values
         are invalid.
     TypeError
-        If ``collector`` is not a TMHP ``SolarThermalCollector``.
+        If ``collector`` is not TMHP's ``SolarThermalCollector`` itself (a
+        subclass is rejected too, :func:`check_solar_collector`).
     """
     if mode == "tank_circuit":
         return SolarCollectorTankLoop(collector, schedule)
@@ -3515,27 +3521,45 @@ def _declared_columns(sub: Any) -> tuple[str, ...]:
     return ()
 
 
-def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit") -> Any:
+def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit", name: str = "subsystem") -> Any:
     """Return ``sub`` ready for the coupling contract.
 
-    A raw collector is wrapped for ``stc_mode``; a TMHP ``UVLamp`` is wrapped
-    in :class:`UVLampAdapter` (step-average power); other objects with a
-    ``step`` method are used as they are.
+    A TMHP ``UVLamp`` is wrapped in :class:`UVLampAdapter` (step-average
+    power); an object with a callable ``step`` is used as it is (a custom
+    subsystem); a raw collector is wrapped for ``stc_mode``
+    (:func:`make_solar_subsystem`, which accepts TMHP's
+    ``SolarThermalCollector`` itself only).  An object whose own type derives
+    from ``SolarThermalCollector`` is never taken for a lamp, whatever its
+    ``__class__`` claims, so a collector subclass without a callable ``step``
+    reaches the placement and is rejected there by name.
 
     Raises
     ------
     TypeError
-        If ``sub`` implements neither interface.
+        If ``sub`` implements neither interface, is a raw collector that is
+        not TMHP's class itself, or cannot be identified because looking up
+        its class or ``step`` fails (an expired weak proxy, a ``__class__``
+        that raises); the message names ``name`` and the type of ``sub``.
     ValueError
         For an unsupported ``stc_mode`` of a raw collector or invalid ratings.
     """
-    if isinstance(sub, UVLamp):
+    own = type(sub)
+    try:
+        lamp = not issubclass(own, SolarThermalCollector) and isinstance(sub, UVLamp)
+        step = None if lamp else getattr(sub, "step", None)
+        collector = not lamp and not callable(step) and isinstance(sub, SolarThermalCollector)
+    except Exception as err:  # an expired weak proxy, or a __class__ or step that raises
+        raise TypeError(
+            f"{name} cannot be identified as a device: looking up the class or step() of its "
+            f"{tdma._type_name(own)} raised {tdma._type_name(type(err))}"
+        ) from err
+    if lamp:
         return UVLampAdapter(sub)
-    if hasattr(sub, "step"):
+    if callable(step):
         return sub
-    if is_solar_collector(sub):
+    if collector:
         return make_solar_subsystem(sub, stc_mode)
-    raise TypeError(f"subsystem {sub!r} does not implement step()")
+    raise TypeError(f"{name} {sub!r} does not implement step()")
 
 
 def subsystem_columns(name: str) -> tuple[str, str]:
@@ -4501,12 +4525,15 @@ class StorageTankModel:
             For invalid ratings (the message names the subsystem), a reserved
             name or two devices of the same kind (:func:`register_subsystems`).
         TypeError
-            For an object that implements no device interface.
+            For an object that implements no device interface, a raw
+            collector that is not TMHP's ``SolarThermalCollector`` itself, or
+            a value whose class cannot be looked up
+            (:func:`adapt_subsystem`).
         """
         built: dict = {}
         for name, device in self._configured_subsystems().items():
             try:
-                sub = adapt_subsystem(device)
+                sub = adapt_subsystem(device, name=f"subsystem {name!r}")
                 if isinstance(sub, (_SolarCollectorAdapter, UVLampAdapter)):
                     sub.check_ratings()
                 if isinstance(sub, _SolarCollectorAdapter):
