@@ -3511,12 +3511,21 @@ class UVLampAdapter:
 
 
 def is_adapter(sub: Any, kind: type | tuple[type, ...] = ()) -> bool:
-    """Whether ``sub``'s own type is one of this module's device adapters (``kind``, default both).
+    """Whether ``sub`` is one of this module's device adapters (``kind``, default both).
 
-    Read from ``type(sub)``, so a custom subsystem's ``__class__`` is never
-    looked up: a custom device whose ``__class__`` raises still runs.
+    The own type ``type(sub)`` decides first; otherwise ``isinstance``, as
+    before, so a weak proxy to an adapter is still one (its ratings are
+    checked and its clock bound).  A value whose ``__class__`` lookup raises
+    (a custom device with a raising ``__class__``, an expired proxy) is no
+    adapter: the models use it as a custom device, as given.
     """
-    return issubclass(type(sub), kind or (_SolarCollectorAdapter, UVLampAdapter))
+    kinds = kind or (_SolarCollectorAdapter, UVLampAdapter)
+    if issubclass(type(sub), kinds):
+        return True
+    try:
+        return isinstance(sub, kinds)
+    except Exception:  # the lookup of a claimed __class__ failed
+        return False
 
 
 def _subsystem_kind(sub: Any) -> str | None:

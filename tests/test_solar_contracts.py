@@ -34,7 +34,7 @@ import pytest
 from tank_checks import noon_sun_clock
 from test_tank_solar_pv import BASE
 
-from enex_analysis.dynamic_context import SolarCollectorMainsPreheat, SolarCollectorTankLoop
+from enex_analysis.dynamic_context import SolarCollectorMainsPreheat, SolarCollectorTankLoop, UVLampAdapter
 from enex_analysis.eb_pv_ess import EB_PV_ESS
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
 from enex_analysis.eb_stc_tank import EB_STC_tank
@@ -2602,6 +2602,23 @@ def test_a_custom_subsystem_whose_class_cannot_be_looked_up_runs_as_given():
         return frame
 
     pd.testing.assert_frame_equal(run(ClasslessStepCollector), run(StepCollector), check_exact=True)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [lambda: SolarCollectorTankLoop(SolarThermalCollector()), lambda: UVLampAdapter(idle_lamp())],
+    ids=["collector-adapter", "lamp-adapter"],
+)
+def test_an_adapter_behind_a_live_proxy_is_still_an_adapter(make):
+    """A weak proxy to one of the models' adapters is checked and bound like the adapter: the same frame."""
+
+    def run(wrap: Callable[[Any], Any]) -> pd.DataFrame:
+        adapter = make()
+        model = ElectricBoiler(subsystems={"dev": wrap(adapter)}, **BASE)
+        frame: pd.DataFrame = model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0])
+        return frame
+
+    pd.testing.assert_frame_equal(run(weakref.proxy), run(lambda adapter: adapter), check_exact=True)
 
 
 class LoudMeta(type):
