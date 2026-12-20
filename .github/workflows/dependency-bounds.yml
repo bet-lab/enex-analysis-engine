@@ -2,8 +2,10 @@ name: Dependency bounds
 
 # Two checks outside the lock file:
 #
-# - lowest-direct installs every direct dependency at the floor pyproject.toml
-#   declares, so the floors stay true;
+# - lowest-direct installs every direct dependency of the package and of the
+#   dev, api, notebook and study extras at the floor pyproject.toml declares, and
+#   fails if the resolver had to install anything above a floor, so the floors
+#   stay true (the docs extra is built from the lock by the documentation jobs);
 # - highest installs the newest releases the specifiers allow and turns
 #   DeprecationWarning and FutureWarning into errors, so the next deprecation
 #   shows up here before a user meets it. pandas' Pandas4Warning subclasses
@@ -11,9 +13,10 @@ name: Dependency bounds
 #   (an OptimizeWarning from a catalog fan curve fit) is not a deprecation and
 #   stays a warning.
 #
-# Both jobs passed on the pull request that added them, so they gate like the
-# scientific contracts (no continue-on-error). A release made after a merge can
-# turn the highest job red without a code change; the weekly run shows that.
+# Neither job uses continue-on-error, so a failure turns the run red. A release
+# made after a merge can turn either job red without a code change (lowest
+# through a transitive dependency, highest through a new release); the weekly
+# run shows that.
 
 on:
   pull_request:
@@ -55,6 +58,51 @@ jobs:
           uv venv --python 3.12
           uv pip install --resolution lowest-direct ".[dev,api,notebook,study]"
           uv pip freeze
+      - name: Fail if any direct dependency is above its floor
+        # lowest-direct picks a higher release when the floor no longer resolves.
+        # Every requirement that applies here (markers evaluated with its own extra)
+        # must name a concrete >= or == floor. One that names none, and a package
+        # declared with two different floors, fail the step instead of going unchecked.
+        run: |
+          uv run --no-sync python - <<'EOF'
+          import tomllib
+          from importlib.metadata import PackageNotFoundError, version
+          from packaging.requirements import Requirement
+          from packaging.version import InvalidVersion, Version
+
+          project = tomllib.load(open("pyproject.toml", "rb"))["project"]
+          groups = [("", project["dependencies"])]
+          for extra in ("dev", "api", "notebook", "study"):
+              groups.append((extra, project["optional-dependencies"][extra]))
+          active = {}
+          for extra, specs in groups:
+              for spec in specs:
+                  req = Requirement(spec)
+                  if req.marker is None or req.marker.evaluate({"extra": extra}):
+                      active.setdefault(spec, req)
+          problems = [] if active else ["no direct requirement applies"]
+          for spec, req in active.items():
+              floors = []
+              for s in req.specifier:
+                  if s.operator in (">=", "=="):
+                      try:
+                          floors.append(Version(s.version))
+                      except InvalidVersion:
+                          pass
+              if not floors:
+                  problems.append(f"{spec}: no concrete >= or == floor to check")
+                  continue
+              try:
+                  installed = Version(version(req.name))
+              except PackageNotFoundError:
+                  problems.append(f"{req.name}: floor {max(floors)}, not installed")
+                  continue
+              if installed != max(floors):
+                  problems.append(f"{req.name}: floor {max(floors)}, installed {installed}")
+          if problems:
+              raise SystemExit("floor check failed:\n  " + "\n  ".join(problems))
+          print(f"{len(active)} direct requirements installed at their floors")
+          EOF
       - name: Verify embedded dependency checkout
         run: |
           test "$(git -C src/enex_analysis/tmhp rev-parse HEAD)" = "$(git rev-parse HEAD:src/enex_analysis/tmhp)"
