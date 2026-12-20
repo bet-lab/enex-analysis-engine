@@ -94,7 +94,9 @@ class ElectricBoiler(StorageTankModel):
         subclass is a ``TypeError``).  A TMHP ``UVLamp`` is recognised
         first and wrapped as a lamp, even with a ``step`` of its own; any
         other object with its own callable ``step`` is used as given
-        (:func:`~enex_analysis.dynamic_context.adapt_subsystem`).
+        (:func:`~enex_analysis.dynamic_context.adapt_subsystem`), also
+        behind a live weak proxy whose object the model can establish (see
+        ``TypeError``).
     site : Site, optional
         Location and time zone (:class:`enex_analysis.solar_site.Site`);
         required when a device needs the sun (a solar collector among
@@ -129,7 +131,10 @@ class ElectricBoiler(StorageTankModel):
         callable ``step``: a raw collector, and the collector of a collector
         adapter given as a subsystem, must be TMHP's
         ``SolarThermalCollector`` itself (named by the subsystem's key and
-        checked again at every run).
+        checked again at every run).  A subsystem given behind a live weak
+        proxy whose object hands back none of the methods the model knows it
+        by bound to itself is a ``TypeError`` naming its key, whatever
+        ``step`` it has (:func:`~enex_analysis.dynamic_context._identified_type`).
     MissingSolarClockError
         If a device needs the sun and ``site`` or ``start_time`` is missing,
         after a given ``site`` and ``start_time`` pass their own checks: a

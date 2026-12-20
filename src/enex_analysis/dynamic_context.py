@@ -74,6 +74,7 @@ import math
 import numbers
 import weakref
 from collections.abc import Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Protocol
@@ -2514,6 +2515,29 @@ def _run_share(value_C: float, limit_C: float) -> float:
     return float(min(1.0, max(0.0, 1.0 - (value_C - limit_C) / TANK_LIMIT_RAMP_K)))
 
 
+_MODEL_CHECK: ContextVar[tuple[object, str] | None] = ContextVar("_MODEL_CHECK", default=None)
+"""``(subsystem as given, entry name)`` while a model checks a collector adapter it was given.
+
+Set by :meth:`StorageTankModel._build_subsystems` around the adapter's
+:meth:`~_SolarCollectorAdapter.check_ratings` only (see :func:`_collector_label`).
+"""
+
+
+def _collector_label(adapter: _SolarCollectorAdapter) -> str:
+    """The name ``adapter``'s type check gives its collector.
+
+    While a model checks this adapter, given directly or behind a weak proxy
+    (:data:`_MODEL_CHECK`), the model's own argument or key; otherwise the
+    name the adapter was built with.
+    """
+    entry = _MODEL_CHECK.get()
+    if entry is not None:
+        given, name = entry
+        if given is adapter or any(ref is given for ref in weakref.getweakrefs(adapter)):
+            return name
+    return adapter._collector_name
+
+
 class _SolarCollectorAdapter:
     """Common parts of the two collector placements (see subclasses).
 
@@ -2606,11 +2630,12 @@ class _SolarCollectorAdapter:
         ``name`` is what the type check calls the collector here and in
         :meth:`check_ratings` (the model's argument, or ``subsystem 'key'``
         for an entry of a subsystem mapping); it is kept in a private
-        attribute.  A model checks the collector of an adapter it was given
-        under its own argument or key first, at every run
-        (:meth:`StorageTankModel._build_subsystems`).  The model binds its site
-        and clock with :meth:`bind_clock` before a run; an adapter used
-        without one raises
+        attribute.  A model given this adapter calls :meth:`check_ratings`
+        at every run; while it does, the type check names the collector by
+        the model's own argument or key instead (:func:`_collector_label`,
+        :meth:`StorageTankModel._build_subsystems`).  The model
+        binds its site and clock with :meth:`bind_clock` before a run; an
+        adapter used without one raises
         :class:`~enex_analysis.solar_site.MissingSolarClockError`.
 
         Raises
@@ -2635,7 +2660,9 @@ class _SolarCollectorAdapter:
     def check_ratings(self) -> None:
         """Check the collector's current values; the host calls this at the start of every run.
 
-        The numbers of :data:`COLLECTOR_NUMBERS` and :data:`COLLECTOR_OPTIONAL`
+        ``self.collector`` is read once: the type check, the numbers and the
+        placement (:meth:`bind_clock`) all use the object read here.  The
+        numbers of :data:`COLLECTOR_NUMBERS` and :data:`COLLECTOR_OPTIONAL`
         are checked as given (real numbers; the optional ones may be
         ``None``) and converted to Python floats on a copy of the collector
         (:func:`check_live_collector`); the collector itself is not changed.
@@ -2648,7 +2675,9 @@ class _SolarCollectorAdapter:
         ------
         TypeError
             If the collector is no longer TMHP's ``SolarThermalCollector``
-            itself (:func:`check_solar_collector`).
+            itself (:func:`check_solar_collector`), named as the adapter was
+            built or, while a model checks the adapter, by the model's own
+            argument or key (:func:`_collector_label`).
         ValueError
             For a value that is not a real number, a parameter of the former
             lumped model (:data:`COLLECTOR_REMOVED`) set on the collector, a
@@ -2660,7 +2689,7 @@ class _SolarCollectorAdapter:
             value TMHP rejects (the message names it).
         """
         collector = self.collector
-        check_solar_collector(self._collector_name, collector)
+        check_solar_collector(_collector_label(self), collector)
 
         def check(values: dict[str, float]) -> None:
             if self.schedule is not None:
@@ -3524,6 +3553,10 @@ def _is_weak_proxy(own: type) -> bool:
     return own is weakref.ProxyType or own is weakref.CallableProxyType
 
 
+_IDENTIFYING_METHODS = ("__sizeof__", "__reduce_ex__", "step", "check_ratings", "mro")
+"""Methods whose ``__self__`` :func:`_own_type` tries, in order, as a weak proxy's referent."""
+
+
 def _own_type(sub: Any) -> type:
     """The class of ``sub`` itself: ``type(sub)``, or for a live weak proxy the class of the object it refers to.
 
@@ -3531,17 +3564,19 @@ def _own_type(sub: Any) -> type:
     whatever the referent claims.  The referent is taken as the ``__self__``
     of a method the proxy hands back bound to it: first ``__sizeof__`` and
     ``__reduce_ex__``, which every object inherits and whose lookup runs no
-    code of an ordinary object, then ``step`` and ``check_ratings``.  A
+    code of an ordinary object, then ``step`` and ``check_ratings``, and
+    last ``mro``, which a class object hands back bound to itself (its
+    inherited methods and a static ``step`` come back unbound).  A
     candidate is accepted only if the proxy is one of its weak references
     (:func:`weakref.getweakrefs`, compared by identity), so neither a
     claimed class nor a method bound to another object decides.  A proxy
     whose referent cannot be established that way (an expired proxy, or a
-    referent that hides itself from all four) gives the proxy's own type.
+    referent that hides itself from all five) gives the proxy's own type.
     """
     own = type(sub)
     if not _is_weak_proxy(own):
         return own
-    for method in ("__sizeof__", "__reduce_ex__", "step", "check_ratings"):
+    for method in _IDENTIFYING_METHODS:
         try:
             referent = getattr(sub, method).__self__
         except Exception:  # an expired proxy, no such bound method, or a lookup that raises
@@ -3571,8 +3606,8 @@ def _identified_type(sub: Any, name: str) -> type:
     own = _own_type(sub)
     if _is_weak_proxy(own):
         raise TypeError(
-            f"{name} is a weak proxy whose object hands back none of __sizeof__, __reduce_ex__, step or "
-            "check_ratings bound to itself, so its own class cannot be established: pass the device itself"
+            f"{name} is a weak proxy whose object hands back none of __sizeof__, __reduce_ex__, step, "
+            "check_ratings or mro bound to itself, so its own class cannot be established: pass the device itself"
         )
     return own
 
@@ -3657,11 +3692,14 @@ def register_subsystems(subsystems: dict) -> dict:
     """Validate a ``{name: subsystem}`` mapping of already adapted subsystems.
 
     Result: the mapping unchanged.  A subsystem's kind is its own class
-    (:func:`_own_type`, looked up once per subsystem), never the
-    ``__class__`` it reports.
+    (:func:`_identified_type`, looked up once per subsystem after its name
+    is checked), never the ``__class__`` it reports.
 
     Raises
     ------
+    TypeError
+        Naming the entry (``subsystem 'key'``), for a live weak proxy whose
+        referent's own class cannot be established (:func:`_identified_type`).
     ValueError
         If a name is not a non-empty string or its generated columns
         (:func:`subsystem_columns`) are reserved core columns (e.g. the name
@@ -3671,19 +3709,19 @@ def register_subsystems(subsystems: dict) -> dict:
         ``E_uv [W]``, collector exergy columns …) carry fixed names and would
         overwrite each other, so only one of each kind is supported.
     """
-    return _register(subsystems, {name: _own_type(sub) for name, sub in subsystems.items()})
+    return _register(subsystems, lambda name, sub: _identified_type(sub, subsystem_label(name)))
 
 
-def _register(subsystems: dict, types: dict) -> dict:
-    """:func:`register_subsystems` with each subsystem's own class ``types[name]`` already looked up."""
+def _register(subsystems: dict, own_class: Callable[[str, Any], type]) -> dict:
+    """:func:`register_subsystems`, with ``own_class(name, sub)`` giving a subsystem's own class once its name passes."""
     seen: dict[str, str] = {}
-    for name in subsystems:
+    for name, sub in subsystems.items():
         if not (isinstance(name, str) and name):
             raise ValueError(f"subsystem names must be non-empty strings, got {name!r}")
         shadow = [c for c in subsystem_columns(name) if c in CORE_ROW_COLUMNS]
         if shadow:
             raise ValueError(f"subsystem name {name!r} is reserved: its column {shadow[0]!r} is a core result column")
-        kind = _subsystem_kind(types[name])
+        kind = _subsystem_kind(own_class(name, sub))
         if kind is None:
             continue
         if kind in seen:
@@ -4530,8 +4568,10 @@ class StorageTankModel:
             clock order above rejects.
         TypeError
             For a ``site`` that is neither ``None`` nor a
-            :class:`~enex_analysis.solar_site.Site`, or a device that
-            implements no supported interface.
+            :class:`~enex_analysis.solar_site.Site`, a device that
+            implements no supported interface, or a device given behind a
+            live weak proxy whose object cannot be established
+            (:func:`_identified_type`), whatever ``step`` it has.
         MissingSolarClockError
             A ``TypeError``: for a device that needs the sun while ``site``
             or ``start_time`` is ``None``, after the ``start_time`` checks
@@ -4617,10 +4657,13 @@ class StorageTankModel:
 
         A raw TMHP collector or lamp is wrapped anew, so its current ratings
         apply; an adapter of this module re-checks the ratings of the device
-        it wraps (``check_ratings``), after the model has checked a collector
-        adapter's collector under the entry's own key (an adapter keeps the
-        name it was built with for its own checks).  An adapter is known by
-        its own class, also behind a live weak proxy (:func:`_own_type`).
+        it wraps (``check_ratings``, which reads that device once and checks,
+        and for a collector places, what it read).  While the model calls it,
+        a collector adapter's type check names the collector by the entry's
+        own key, not by the name the adapter was built with
+        (:func:`_collector_label`).  An
+        adapter is known by its own class, also behind a live weak proxy
+        (:func:`_own_type`).
 
         Raises
         ------
@@ -4643,18 +4686,19 @@ class StorageTankModel:
             try:
                 sub = adapt_subsystem(device, name=label)
                 own = _identified_type(sub, label)
-                collector = issubclass(own, _SolarCollectorAdapter)
-                if collector:
-                    check_solar_collector(label, sub.collector)
                 if issubclass(own, _ADAPTERS):
-                    sub.check_ratings()
-                if collector:
+                    entry = _MODEL_CHECK.set((sub, label))
+                    try:
+                        sub.check_ratings()
+                    finally:
+                        _MODEL_CHECK.reset(entry)
+                if issubclass(own, _SolarCollectorAdapter):
                     sub.bind_clock(self._solar_clock(f"{label} (a solar collector)"))
             except ValueError as err:
                 raise ValueError(f"{label}: {err}") from None
             built[name] = sub
             types[name] = own
-        return _register(built, types), types
+        return _register(built, lambda name, sub: types[name]), types
 
     def _solar_clock(self, what: str) -> SolarClock:
         """The model's ``site`` and ``start_time``, checked, for ``what`` (a device that needs the sun).

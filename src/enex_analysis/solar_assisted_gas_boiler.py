@@ -63,7 +63,9 @@ class SolarAssistedGasBoiler(GasBoilerTank):
         or if ``stc`` is not ``None`` and is neither TMHP's
         ``SolarThermalCollector`` itself nor a lamp or an object with a
         callable ``step`` (a collector subclass is rejected by name even with
-        its own ``step``; checked again at every run).
+        its own ``step``; checked again at every run), or if ``stc`` or
+        ``uv`` is a live weak proxy whose object the model cannot establish
+        (:func:`~enex_analysis.dynamic_context._identified_type`).
     MissingSolarClockError
         If a collector is configured and ``site`` or ``start_time`` is
         missing, after a given ``site`` and ``start_time`` pass their own checks: a

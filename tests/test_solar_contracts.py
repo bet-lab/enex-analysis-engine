@@ -2809,14 +2809,18 @@ def test_a_custom_subsystem_claiming_an_adapter_class_behind_a_live_proxy_runs_a
     pd.testing.assert_frame_equal(short_run(proxy), short_run(Idle()), check_exact=True)
 
 
-class Unidentifiable(Idle):
-    """A custom subsystem that hands back every method the models could identify it by unbound."""
+class Elusive:
+    """Mixin: hands back every method the models could identify an instance by unbound."""
 
     def __getattribute__(self, name: str) -> Any:
         value = object.__getattribute__(self, name)
         if name in ("__sizeof__", "__reduce_ex__", "step", "check_ratings"):
             return partial(value)
         return value
+
+
+class Unidentifiable(Elusive, Idle):
+    """A custom subsystem that hands back every method the models could identify it by unbound."""
 
 
 def test_a_proxy_whose_object_cannot_be_established_is_named():
@@ -2884,6 +2888,104 @@ def test_a_given_collector_adapter_is_named_by_its_current_key(adapter, wrap):
                 gas(**{argument: value}, dV_mix_w_out_max=1e-4, **noon_sun_clock())
     with pytest.raises(TypeError, match=named("south")):
         built.check_ratings()
+
+
+@pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_a_run_reads_a_given_adapters_collector_once_and_uses_what_it_read(adapter, wrap):
+    """The type check, the ratings and the placement of a run all use one read of the adapter's ``collector``."""
+
+    class Live(adapter):  # type: ignore[valid-type, misc]
+        """The adapter, handing out its collector through a property that counts reads and may give samples."""
+
+        reads = 0
+        samples: Any = None
+
+        @property  # type: ignore[misc]
+        def collector(self) -> Any:
+            self.reads += 1
+            return next(self.samples) if self.samples is not None else self.raw
+
+        @collector.setter
+        def collector(self, raw: Any) -> None:
+            self.raw = raw
+
+    built = Live(SolarThermalCollector(), name="south")
+    model = ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
+
+    def run(value: Any) -> pd.DataFrame:
+        frame: pd.DataFrame = value.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0])
+        return frame
+
+    built.reads = 0
+    run(model)
+    assert built.reads == 1
+    built.samples = iter([SolarThermalCollector(eta0_stc=0.8), SolarThermalCollector(eta0_stc=0.6)])
+    expected = run(ElectricBoiler(subsystems={"east": adapter(SolarThermalCollector(eta0_stc=0.8))}, **BASE))
+    pd.testing.assert_frame_equal(run(model), expected, check_exact=True)
+    invalid = SolarThermalCollector()
+    invalid.eta0_stc = 2.0
+    built.samples = iter([invalid, SolarThermalCollector()])
+    with pytest.raises(ValueError, match=re.escape("subsystem 'east': eta0_stc")):
+        run(model)
+    built.samples = iter([OwnCollector(), SolarThermalCollector()])
+    with pytest.raises(TypeError, match=subclass_message("subsystem 'east'", "SolarThermalCollector", "OwnCollector")):
+        run(model)
+    built.samples = iter([OwnCollector()])
+    with pytest.raises(TypeError, match=subclass_message("south", "SolarThermalCollector", "OwnCollector")):
+        built.check_ratings()
+
+
+@pytest.mark.parametrize(
+    ("adapter", "device"),
+    [
+        (SolarCollectorTankLoop, SolarThermalCollector),
+        (SolarCollectorMainsPreheat, SolarThermalCollector),
+        (UVLampAdapter, steady_lamp),
+    ],
+    ids=["tank-loop", "mains-preheat", "lamp"],
+)
+def test_public_registration_identifies_a_proxy_as_a_model_does(adapter, device):
+    """``register_subsystems`` names a proxy it cannot see through, never taking a hidden adapter for custom."""
+    from enex_analysis.dynamic_context import register_subsystems
+
+    class ElusiveAdapter(Elusive, adapter):  # type: ignore[valid-type, misc]
+        """The adapter, reporting its true class but handing back its identifying methods unbound."""
+
+    hidden = ElusiveAdapter(device())
+    other = adapter(device())
+    with pytest.raises(ValueError, match="are both a"):
+        register_subsystems({"east": hidden, "west": other})
+    with pytest.raises(ValueError, match="are both a"):
+        register_subsystems({"east": weakref.proxy(other), "west": adapter(device())})
+    with pytest.raises(TypeError, match=re.escape("subsystem 'east' is a weak proxy whose object hands back none")):
+        register_subsystems({"east": weakref.proxy(hidden), "west": other})
+
+
+class StaticDevice:
+    """A custom subsystem given as its class: the static ``step`` reports 24 W of heat and electricity."""
+
+    @staticmethod
+    def step(*args: Any) -> dict:
+        return {"E_subsystem": 24.0, "Q_contribution": 24.0}
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda device: ElectricBoiler(subsystems={"own": device}, **BASE),
+        lambda device: GasBoilerTank(stc=device, dV_mix_w_out_max=1e-4, **noon_sun_clock()),
+        lambda device: GasBoilerTank(uv=device, dV_mix_w_out_max=1e-4, **noon_sun_clock()),
+    ],
+    ids=["electric-mapping", "gas-stc", "gas-uv"],
+)
+def test_a_class_with_a_static_step_runs_as_given_also_behind_a_proxy(build):
+    """A proxy to a class object is seen through by the class's own bound ``mro``: the class runs as given."""
+    direct = one_minute(build(StaticDevice))
+    assert direct["E_sub [W]"] == 24.0
+    pd.testing.assert_series_equal(one_minute(build(weakref.proxy(StaticDevice))), direct, check_exact=True)
 
 
 class LoudEq(type):
