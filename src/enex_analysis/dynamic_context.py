@@ -3626,7 +3626,9 @@ def real_number(name: str, value: Any) -> float:
         describes one it cannot write (an integer beyond Python's digit
         limit, a generic-unit ``datetime64``, an object whose ``__repr__``
         raises) instead of raising; a type check that raises (``isinstance``
-        on an expired :func:`weakref.proxy`) gives this error, chained.
+        on an expired :func:`weakref.proxy`) gives this error, chained, and
+        so does a conversion that raises (a ``float`` or ``int`` subclass
+        whose ``__float__`` raises).
     """
     try:
         real = is_real_number(value)
@@ -3640,6 +3642,11 @@ def real_number(name: str, value: Any) -> float:
         return float(value)
     except OverflowError:
         raise ValueError(f"{name} must be a real number within the float range, got {tdma._shown(value)}") from None
+    except Exception as err:  # a subclass of a real number type whose __float__ raises
+        raise ValueError(
+            f"{name} must be a real number float() can convert, got {tdma._shown(value)} "
+            f"({tdma._type_name(type(value))})"
+        ) from err
 
 
 def finite_number(name: str, value: Any) -> float:

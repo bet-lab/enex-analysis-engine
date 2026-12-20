@@ -2356,99 +2356,110 @@ ACCEPTED = [
     ("2026-01-01T00:00", at(2026, 1, 1)),
 ]
 
-#: Forms the grammar rejects, with the start of the reason each is given.
+#: Forms the grammar rejects, with the start of the reason each is given.  A reason is given only where it is
+#: certain: for an empty string, for a string in a form whose fields do not hold, and for four whole-string shapes of
+#: common mistakes (a slashed date that is not year first, a time with no date, a zone with no time, a zone name with
+#: an offset).  Any other string, such as one with a short year, a date missing its year or day, YYYY or YYYY-MM with
+#: a time or zone, a space inside a date, another zone name or stray words, is in none of the forms.
 NOT_IN_A_FORM = "is not in any of the accepted forms"
 AMBIGUOUS_SIGN = "gives a zone name followed by an offset, whose sign is ambiguous"
-ZONE_NAME = "names a time zone, which is not a fixed offset"
 NO_TIME = "gives a time zone that does not follow a time of day"
-MIXED = "joins its day, month name and year with both a space and '-'"
-FOUR_DIGITS = "gives a year that does not have four digits"
 SLASHED = "gives a slashed date that is not year first, whose day and month order is ambiguous"
 NO_DATE = "gives no date"
-NO_YEAR = "gives no year"
-NO_DAY = "gives no day (only YYYY or YYYY-MM alone may leave it out, as the first)"
-REDUCED = (
-    "gives YYYY or YYYY-MM with a time or a zone: YYYY and YYYY-MM stand alone only (as the first day), and a time "
-    "or zone needs the whole date"
-)
-SPACED = "puts a space beside a separator inside its date"
 NANOSECOND_RANGE = (
     "gives nanoseconds and lies outside 1677-09-21 to 2262-04-11, the range a nanosecond pandas.Timestamp holds"
 )
-WORDS = "gives words that are no part of a date, time or zone"
 TOO_FINE = "gives a seconds fraction of more than nine digits, finer than one nanosecond"
-PAST_MIDNIGHT = "gives a time of day past 23:59:59"
+
+
+def out_of_range(part: str, value: int, low: int, high: int) -> str:
+    """The reason for a time whose ``part`` (hour, 12-hour clock hour, minute or second) is out of its range."""
+    return f"gives a time whose {part} {value} is not in {low}–{high}"
+
+
 REJECTED = [
     # slashed dates that are not year first
     ("06/21/2026", SLASHED),
     ("21/06/2026", SLASHED),
     ("06/21/2026 00:00", SLASHED),
-    # years of two, three or five digits
-    ("06/21/26", FOUR_DIGITS),
-    ("202-06-21", FOUR_DIGITS),
-    ("02026-06-21", FOUR_DIGITS),
-    ("21-Jun-026", FOUR_DIGITS),
-    ("21.06.26", FOUR_DIGITS),
-    ("June 21, 26", FOUR_DIGITS),
-    # a date left without its year, month or day
+    ("Sunday, 06/21/2026 12 AM UTC", SLASHED),
+    ("00:00+09:00 6/21/2026", SLASHED),
+    ("06/21/2026T00:00", NOT_IN_A_FORM),
+    ("06/21/2026 00:00 KST", NOT_IN_A_FORM),
+    # years of two, three or five digits: the year is not sure, so no reason
+    ("06/21/26", NOT_IN_A_FORM),
+    ("202-06-21", NOT_IN_A_FORM),
+    ("02026-06-21", NOT_IN_A_FORM),
+    ("21-Jun-026", NOT_IN_A_FORM),
+    ("21.06.26", NOT_IN_A_FORM),
+    ("June 21, 26", NOT_IN_A_FORM),
+    # a date left out (a time alone, but not four digits, which may be the year), or its year, month or day
     ("00:00", NO_DATE),
     ("00:00Z", NO_DATE),
     ("12:00 AM", NO_DATE),
-    ("21 Jun", NO_YEAR),
-    ("June 21", NO_YEAR),
-    ("00:00 June 21", NO_YEAR),
-    ("21.06", NO_YEAR),
-    ("June 2026", NO_DAY),
-    ("00:00 June 2026", NO_DAY),
-    ("Feb2028", NO_DAY),
-    ("2026/06", NO_DAY),
-    ("2026-6", NO_DAY),
-    ("2026 06", NO_DAY),
-    ("00:00 2026", NO_DAY),
-    ("00:00 Feb 2028", NO_DAY),
-    ("00:00 June", NO_YEAR),
-    ("00:00 29", NO_YEAR),
-    ("00:00 30", NO_YEAR),
-    ("00:00 31", NO_YEAR),
-    ("2026 -00:00", NO_DATE),
+    ("12 AM UTC", NO_DATE),
+    ("13:45:30.5 +09:00", NO_DATE),
+    ("134530", NO_DATE),
+    ("2026Z", NOT_IN_A_FORM),
+    ("0000 UTC", NOT_IN_A_FORM),
+    ("21 Jun", NOT_IN_A_FORM),
+    ("June 21", NOT_IN_A_FORM),
+    ("00:00 June 21", NOT_IN_A_FORM),
+    ("21.06", NOT_IN_A_FORM),
+    ("June 2026", NOT_IN_A_FORM),
+    ("00:00 June 2026", NOT_IN_A_FORM),
+    ("Feb2028", NOT_IN_A_FORM),
+    ("2026/06", NOT_IN_A_FORM),
+    ("2026-6", NOT_IN_A_FORM),
+    ("2026 06", NOT_IN_A_FORM),
+    ("00:00 2026", NOT_IN_A_FORM),
+    ("00:00 Feb 2028", NOT_IN_A_FORM),
+    ("00:00 June", NOT_IN_A_FORM),
+    ("00:00 29", NOT_IN_A_FORM),
+    ("00:00 30", NOT_IN_A_FORM),
+    ("00:00 31", NOT_IN_A_FORM),
+    ("2026 -00:00", NOT_IN_A_FORM),
     # YYYY or YYYY-MM, which stand alone only, with a time, 'T' or a zone
-    ("2026 00:00", REDUCED),
-    ("2026-06 00:00", REDUCED),
-    ("2026-06T00:00", REDUCED),
-    ("2026-06T-00:00", REDUCED),
-    ("2026-06 -00:00", REDUCED),
-    ("2026-06,-0:00", REDUCED),
-    ("2026-06 UTC", REDUCED),
-    ("2026-06Z", REDUCED),
-    ("2026T00:00", REDUCED),
+    ("2026 00:00", NOT_IN_A_FORM),
+    ("2026-06 00:00", NOT_IN_A_FORM),
+    ("2026-06T00:00", NOT_IN_A_FORM),
+    ("2026-06T-00:00", NOT_IN_A_FORM),
+    ("2026-06 -00:00", NOT_IN_A_FORM),
+    ("2026-06,-0:00", NOT_IN_A_FORM),
+    ("2026-06 UTC", NOT_IN_A_FORM),
+    ("2026-06Z", NOT_IN_A_FORM),
+    ("2026T00:00", NOT_IN_A_FORM),
     # a space beside a separator inside the date
-    ("2026 - 06 - 21", SPACED),
-    ("2026 -06-21", SPACED),
-    ("21 -06-2026", SPACED),
-    ("2026 -01-01", SPACED),
-    ("2026-06 -1", SPACED),
-    ("2026-06 -01", SPACED),
-    ("2026-06 -2", SPACED),
-    ("2026-01 -1", SPACED),
-    # no calendar date, no time of day
+    ("2026 - 06 - 21", NOT_IN_A_FORM),
+    ("2026 -06-21", NOT_IN_A_FORM),
+    ("21 -06-2026", NOT_IN_A_FORM),
+    ("2026 -01-01", NOT_IN_A_FORM),
+    ("2026-06 -1", NOT_IN_A_FORM),
+    ("2026-06 -01", NOT_IN_A_FORM),
+    ("2026-06 -2", NOT_IN_A_FORM),
+    ("2026-01 -1", NOT_IN_A_FORM),
+    # no calendar date; an hour, minute or second out of its range, named
     ("2026-02-30", "gives year 2026, month 2, day 30, which is no calendar date"),
     ("2027-02-29", "gives year 2027, month 2, day 29, which is no calendar date"),
     ("2026-13", "gives year 2026, month 13, day 1, which is no calendar date"),
     ("0000-01-01", "gives year 0, month 1, day 1, which is no calendar date"),
     ("31.06.2026", "gives year 2026, month 6, day 31, which is no calendar date"),
-    ("2026-06-21 24:00", PAST_MIDNIGHT),
-    ("2026-06-21 00:60", PAST_MIDNIGHT),
-    ("2026-06-21 00:00:60", PAST_MIDNIGHT),
-    ("2026-06-21 2400", PAST_MIDNIGHT),
-    ("2026-06-21 13 PM", "gives the 12-hour clock hour 13, which must be 1 to 12"),
-    ("2026-06-21 0 AM", "gives the 12-hour clock hour 0, which must be 1 to 12"),
+    ("2026-06-21 24:00", out_of_range("hour", 24, 0, 23)),
+    ("2026-06-21 00:60", out_of_range("minute", 60, 0, 59)),
+    ("2026-06-21 00:00:60", out_of_range("second", 60, 0, 59)),
+    ("2026-06-21 2400", out_of_range("hour", 24, 0, 23)),
+    ("2026-06-21 13 PM", out_of_range("12-hour clock hour", 13, 1, 12)),
+    ("2026-06-21 0 AM", out_of_range("12-hour clock hour", 0, 1, 12)),
+    ("2026-06-21 12:60 AM", out_of_range("minute", 60, 0, 59)),
+    ("2026-06-21 11:59:60 PM", out_of_range("second", 60, 0, 59)),
+    ("2026-06-21 24:60", out_of_range("hour", 24, 0, 23)),
     # more than nine fraction digits, zeros included
     ("2026-06-21T00:00:00.0000000001", TOO_FINE),
     ("2026-06-21T00:00:00,000000000000", TOO_FINE),
     ("20260621T000000.0000000000", TOO_FINE),
     ("20260621T000000.0000000001", TOO_FINE),
     ("21 Jun 2026 000000.0000000001", TOO_FINE),
-    # a zone with no time of day
+    # a zone with no time of day: a date, nothing, a space, ', ' or (after an ISO date) 'T', then the zone
     ("2026-06-21Z", NO_TIME),
     ("2026-06-21 UTC", NO_TIME),
     ("2026-06-21 -03:00", NO_TIME),
@@ -2456,31 +2467,37 @@ REJECTED = [
     ("2026-06-21 -0000", NO_TIME),
     ("2026-06-21T-00:00", NO_TIME),
     ("2026-06-21-00:00", NO_TIME),
-    ("2026-06-21,-00:00", NO_TIME),
+    ("2026-06-21,-00:00", NOT_IN_A_FORM),
     ("21 Jun 2026 -00:00", NO_TIME),
     ("June 21, 2026, -00:00", NO_TIME),
-    ("2026-06-21 - 00:00", NO_TIME),
+    ("2026-06-21 - 00:00", NOT_IN_A_FORM),
     ("2026/06/21-00:00", NO_TIME),
-    ("2026-06-21 -0:00", NO_TIME),
-    ("2026-06-21 -0:0", NO_TIME),
-    ("2026-06-21 -00:00:00.0", NO_TIME),
-    ("2026-06-21 -00:00 Sunday", NO_TIME),
-    # a zone name with an offset, and other zone names
+    ("2026-06-21T+09:00", NO_TIME),
+    ("20260621Z", NO_TIME),
+    ("Sunday, 21-Jun-2026, +0900", NO_TIME),
+    ("2026-06-21 -0:00", NOT_IN_A_FORM),
+    ("2026-06-21 -0:0", NOT_IN_A_FORM),
+    ("2026-06-21 -00:00:00.0", NOT_IN_A_FORM),
+    ("2026-06-21 -00:00 Sunday", NOT_IN_A_FORM),
+    # a zone name (Z, UTC or GMT) with an offset of the grammar after a time, and other zone names
     ("2026-06-21 00:00 UTC+12:00", AMBIGUOUS_SIGN),
     ("2026-06-21 03:00 UTC+03:00", AMBIGUOUS_SIGN),
-    ("2026-06-21 00:00 GMT-3", AMBIGUOUS_SIGN),
+    ("2026-06-21 00:00 GMT-3", NOT_IN_A_FORM),
     ("2026-06-21 00:00 Z+12:00", AMBIGUOUS_SIGN),
-    ("2026-06-21 00:00 KST+9", AMBIGUOUS_SIGN),
-    ("2026-06-21 00:00 X+12:00", WORDS),
+    ("2026-06-21 00:00 KST+9", NOT_IN_A_FORM),
+    ("2026-06-21 00:00 X+12:00", NOT_IN_A_FORM),
     ("2026-06-21 12:00 AM UTC+03:00", AMBIGUOUS_SIGN),
     ("00:00 UTC+03:00 2026-06-21", AMBIGUOUS_SIGN),
-    ("2026-06-21 00:00 KST", ZONE_NAME),
-    ("2026-06-21 00:00 XYZ", ZONE_NAME),
-    ("2026-06-21 00:00 Asia/Seoul", ZONE_NAME),
-    ("00:00 KST 2026-06-21", ZONE_NAME),
-    ("00:00 KST 20260621 -00:00", ZONE_NAME),
-    ("00:00KST20260621-00:00", ZONE_NAME),
-    ("15:00BST12:00 AM21.06.2026+00:00", ZONE_NAME),
+    ("2026-06-21T00:00Z-03", AMBIGUOUS_SIGN),
+    ("2026-06-21 12 AM gmt +0900", AMBIGUOUS_SIGN),
+    ("21 Jun 2026 0000 utc-0330", AMBIGUOUS_SIGN),
+    ("2026-06-21 00:00 KST", NOT_IN_A_FORM),
+    ("2026-06-21 00:00 XYZ", NOT_IN_A_FORM),
+    ("2026-06-21 00:00 Asia/Seoul", NOT_IN_A_FORM),
+    ("00:00 KST 2026-06-21", NOT_IN_A_FORM),
+    ("00:00 KST 20260621 -00:00", NOT_IN_A_FORM),
+    ("00:00KST20260621-00:00", NOT_IN_A_FORM),
+    ("15:00BST12:00 AM21.06.2026+00:00", NOT_IN_A_FORM),
     # an offset of 24 h or more
     ("2026-06-21 00:00+24:00", "gives an offset of 24 h or more, or past 59 minutes"),
     ("2026-06-21 00:00-1260", "gives an offset of 24 h or more, or past 59 minutes"),
@@ -2490,10 +2507,10 @@ REJECTED = [
     ("21nd June 2026", "gives the day 21 the ordinal suffix 'nd'"),
     ("June 11st, 2026", "gives the day 11 the ordinal suffix 'st'"),
     # free text, and strings in no form
-    ("June 21, 2026 at 00:00", WORDS),
-    ("bad_date", WORDS),
-    ("NaT", WORDS),
-    ("nat", WORDS),
+    ("June 21, 2026 at 00:00", NOT_IN_A_FORM),
+    ("bad_date", NOT_IN_A_FORM),
+    ("NaT", NOT_IN_A_FORM),
+    ("nat", NOT_IN_A_FORM),
     ("", "is empty"),
     ("  ", "is empty"),
     ("00:00 JUNE-21-2026", NOT_IN_A_FORM),
@@ -2502,80 +2519,88 @@ REJECTED = [
     ("2026-06-21 0:00", NOT_IN_A_FORM),
     ("2026-06-21t00:00", NOT_IN_A_FORM),
     ("21 Jun 2026T00:00", NOT_IN_A_FORM),
-    ("2026-06-21 12:00 a.m. -03:00", WORDS),
+    ("2026-06-21 12:00 a.m. -03:00", NOT_IN_A_FORM),
     ("2026-06-21 00:00 Sunday -0300", NOT_IN_A_FORM),
     ("2026-06-21 -0000/Sunday", NOT_IN_A_FORM),
     ("2026-06-21 00:00+12:00 (UTC)", NOT_IN_A_FORM),
     ("Jun 21 -2026", NOT_IN_A_FORM),
     ("June 2026 GMT", NOT_IN_A_FORM),
-    ("21 Jun 26 -0300", FOUR_DIGITS),
-    ("21 - Jun - 2026", SPACED),
+    ("21 Jun 26 -0300", NOT_IN_A_FORM),
+    ("21 - Jun - 2026", NOT_IN_A_FORM),
     ("2262-04-12 00:00:00.000000001", NANOSECOND_RANGE),
     ("1677-09-21 00:00:00.000000001", NANOSECOND_RANGE),
     # a named-month date joined by both a space and '-'
-    ("21 JUNE-2026", MIXED),
-    ("21-Jun 2026", MIXED),
-    ("Sunday, 21-June 2026 13:45", MIXED),
+    ("21 JUNE-2026", NOT_IN_A_FORM),
+    ("21-Jun 2026", NOT_IN_A_FORM),
+    ("Sunday, 21-June 2026 13:45", NOT_IN_A_FORM),
     # a zone after the date, with the time before it
-    ("00:00 21 Jun 2026 UTC", NO_TIME),
-    ("00:00 2026-06-21Z", NO_TIME),
+    ("00:00 21 Jun 2026 UTC", NOT_IN_A_FORM),
+    ("00:00 2026-06-21Z", NOT_IN_A_FORM),
     # a word after AM/PM that is no zone
-    ("2026-06-21 7PMX", ZONE_NAME),
-    # neighbours of the forms above: 'T' is the ISO separator, never a zone name, and a space may follow it; a
-    # fraction or weekday may trail the offset; a reason is given only when its predicate holds, otherwise none
-    ("2026-06T -00:00", REDUCED),
-    ("2026-06T-00:00:00.0", REDUCED),
-    ("2026-06T-00:00 Sunday", REDUCED),
-    ("2026-06T-00:00,0", REDUCED),
-    ("2026-06T+09:00", REDUCED),
-    ("2026-06T +09:00", REDUCED),
-    ("2026-06T+09:00 Sunday", REDUCED),
-    ("2026-06T+09", REDUCED),
-    ("2026-06+09", REDUCED),
-    ("2026-06+09:00", REDUCED),
-    ("2026-06T 00:00", REDUCED),
-    ("2026-06 -09:00", REDUCED),
+    ("2026-06-21 7PMX", NOT_IN_A_FORM),
+    # neighbours of the forms above: a shape's reason only for the whole shape
+    ("2026-06T -00:00", NOT_IN_A_FORM),
+    ("2026-06T-00:00:00.0", NOT_IN_A_FORM),
+    ("2026-06T-00:00 Sunday", NOT_IN_A_FORM),
+    ("2026-06T-00:00,0", NOT_IN_A_FORM),
+    ("2026-06T+09:00", NOT_IN_A_FORM),
+    ("2026-06T +09:00", NOT_IN_A_FORM),
+    ("2026-06T+09:00 Sunday", NOT_IN_A_FORM),
+    ("2026-06T+09", NOT_IN_A_FORM),
+    ("2026-06+09", NOT_IN_A_FORM),
+    ("2026-06+09:00", NOT_IN_A_FORM),
+    ("2026-06T 00:00", NOT_IN_A_FORM),
+    ("2026-06 -09:00", NOT_IN_A_FORM),
     ("2026-06-09:00", NOT_IN_A_FORM),
     ("2026-06 T", NOT_IN_A_FORM),
     ("2026-06 T00:00", NOT_IN_A_FORM),
-    ("2026-06-21T -00:00", NO_TIME),
-    ("2026-06-21T-00:00 Sunday", NO_TIME),
+    ("2026-06-21T -00:00", NOT_IN_A_FORM),
+    ("2026-06-21T-00:00 Sunday", NOT_IN_A_FORM),
     ("2026-06-21+09", NO_TIME),
     ("2026-06-21TZ", NO_TIME),
     ("2026-06-21T", NOT_IN_A_FORM),
     ("2026-06-21T 0000", NOT_IN_A_FORM),
     ("2026-06-21 00:00+09:00 Sunday", NOT_IN_A_FORM),
-    ("2026-06TUTC+09:00", AMBIGUOUS_SIGN),
-    ("2026-06-21TUTC+09:00", AMBIGUOUS_SIGN),
+    ("2026-06TUTC+09:00", NOT_IN_A_FORM),
+    ("2026-06-21TUTC+09:00", NOT_IN_A_FORM),
     ("2026-06-21T00:00 UTC+09:00", AMBIGUOUS_SIGN),
     ("21, 2026T+0900", NOT_IN_A_FORM),
     ("00:00T+1200, sun 21 Jun 2026", NOT_IN_A_FORM),
-    ("00:00A+1200 THURSDAY, 2026-01-01", WORDS),
-    ("00:00 +05:30, Sunday, 2026-06s-21", WORDS),
+    ("00:00A+1200 THURSDAY, 2026-01-01", NOT_IN_A_FORM),
+    ("00:00 +05:30, Sunday, 2026-06s-21", NOT_IN_A_FORM),
     ("13:45:30TUTC Tuesday, 2028-02-29", NOT_IN_A_FORM),
-    ("00:00 U3TC, sun 21-Jun-2026", WORDS),
+    ("00:00 U3TC, sun 21-Jun-2026", NOT_IN_A_FORM),
     ("2026-06-21 00:00TZ", NOT_IN_A_FORM),
     ("21 -Jun-2026", NOT_IN_A_FORM),
     ("21-Jun -2026", NOT_IN_A_FORM),
-    ("21 -Jun -2026", SPACED),
-    ("2026-06 -09", SPACED),
-    ("00:00 1st", NO_YEAR),
-    ("21 Jun 00:00+0000", NO_YEAR),
+    ("21 -Jun -2026", NOT_IN_A_FORM),
+    ("2026-06 -09", NOT_IN_A_FORM),
+    ("00:00 1st", NOT_IN_A_FORM),
+    ("21 Jun 00:00+0000", NOT_IN_A_FORM),
     ("June 0000Z", NOT_IN_A_FORM),
     ("June 2026Z", NOT_IN_A_FORM),
     ("June 0000+09:00", NOT_IN_A_FORM),
     ("June 000000+09:00", NOT_IN_A_FORM),
     ("0000Z 31", NOT_IN_A_FORM),
-    ("21 Jun 123000", FOUR_DIGITS),
-    ("21 Jun 26 -03", FOUR_DIGITS),
-    ("21 Jun 26 -03:00", FOUR_DIGITS),
+    ("21 Jun 123000", NOT_IN_A_FORM),
+    ("21 Jun 26 -03", NOT_IN_A_FORM),
+    ("21 Jun 26 -03:00", NOT_IN_A_FORM),
     ("21 Jun 26-0300", NOT_IN_A_FORM),
-    ("Jun 21 26 -0300", FOUR_DIGITS),
-    ("21-Jun-26 -0300", FOUR_DIGITS),
-    ("June 21, 26 -0300", FOUR_DIGITS),
+    ("Jun 21 26 -0300", NOT_IN_A_FORM),
+    ("21-Jun-26 -0300", NOT_IN_A_FORM),
+    ("June 21, 26 -0300", NOT_IN_A_FORM),
+    # strings that once got a reason that was not true of them
+    ("June 21 12 PM", NOT_IN_A_FORM),
+    ("12 PM June 21", NOT_IN_A_FORM),
+    ("June 21 12:00 PM", NOT_IN_A_FORM),
+    ("21st-06-2026", NOT_IN_A_FORM),
+    ("21 Jun 26 1200Z", NOT_IN_A_FORM),
+    ("21 Jun 26 12:00Z", NOT_IN_A_FORM),
+    ("2026T", NOT_IN_A_FORM),
+    ("2026-06T", NOT_IN_A_FORM),
     # letters and digits outside ASCII ('ſ' folds to 's'; Arabic-Indic and full-width digits)
-    ("21 Auguſt 2026", WORDS),
-    ("ſunday 2026-06-21", WORDS),
+    ("21 Auguſt 2026", NOT_IN_A_FORM),
+    ("ſunday 2026-06-21", NOT_IN_A_FORM),
     ("٢٠٢٦-06-21", NOT_IN_A_FORM),
     ("2026-06-21 １３:45", NOT_IN_A_FORM),
     ("21 Jun 2026 13:45 ＵＴＣ", NOT_IN_A_FORM),
@@ -2628,12 +2653,13 @@ def test_a_start_time_string_in_no_accepted_form_is_a_named_value_error(text, re
     assert message.endswith(f"; a start_time string is {START_TIME_FORMS}")
 
 
-# ------------------------------------------------- each near-miss reason holds of the string it is given for
+# ------------------------------------------------- a specific reason for a string in no form holds of it
 #
-# A specific reason must be true of the string: when a pattern cannot be sure, the string gets "is not in any of
-# the accepted forms" instead.  Each reason has a predicate here, written without the module's patterns, that must
-# hold whenever the reason is given; it is checked over the rejection table and a generated family of neighbours
-# of every date form.
+# A string in no form gets a specific reason only when it is empty or is the whole of one of four shapes of a common
+# mistake; any other gets "is not in any of the accepted forms".  Each shape has a predicate here, written without
+# the module's patterns: it cuts the string into a date, a time and a zone at each possible place and checks each
+# part with its own small pattern.  A shape's reason must be given exactly when its predicate holds of a string in no
+# form, and every generated instance of the shape must get it.
 
 MONTH_WORDS = {
     word
@@ -2658,196 +2684,166 @@ WEEKDAY_WORDS = {
     for full in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
     for word in (full, full[:3])
 }
-KNOWN_WORDS = MONTH_WORDS | WEEKDAY_WORDS | {"am", "pm", "z", "utc", "gmt", "st", "nd", "rd", "th"}
-MONTH_ALT = "(?:" + "|".join(sorted(MONTH_WORDS, key=len, reverse=True)) + ")(?![A-Za-z])"
-SUFFIX_ALT = "(?:st|nd|rd|th)?"
 NAMED = re.ASCII | re.IGNORECASE
-
-
-def clock_word(run: str) -> bool:
-    """AM, PM, Z, UTC or GMT, or AM or PM joined to one of the zones (a 12-hour time's half and its zone)."""
-    return re.fullmatch(r"am|pm|z|utc|gmt|(?:am|pm)(?:z|utc|gmt)", run, re.IGNORECASE) is not None
-
-
-def joined_to_digit(text: str, start: int) -> bool:
-    """Whether the character before ``start`` is an ASCII digit."""
-    return start > 0 and text[start - 1] in "0123456789"
-
-
-def name_of(text: str, start: int, run: str) -> str:
-    """A run of letters as a name: a leading 'T' joined to a digit is the ISO separator, no part of the name."""
-    return run[1:] if run[0] in "Tt" and joined_to_digit(text, start) else run
-
-
-FULL_DATE = re.compile(
-    r"(?<![0-9])(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4}/[0-9]{2}/[0-9]{2}|[0-9]{4}\.[0-9]{2}\.[0-9]{2}|[0-9]{8}"
-    r"|[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4})(?![0-9])"
-    rf"|(?<![0-9])[0-9]{{1,2}}{SUFFIX_ALT}(?: |-){MONTH_ALT}(?: |-)[0-9]{{4}}(?![0-9])"
-    rf"|{MONTH_ALT} [0-9]{{1,2}}{SUFFIX_ALT},? [0-9]{{4}}(?![0-9])",
+MONTH_ALT = "(?:" + "|".join(sorted(MONTH_WORDS, key=len, reverse=True)) + ")(?![A-Za-z])"
+WEEKDAY_ALT = "(?:" + "|".join(sorted(WEEKDAY_WORDS, key=len, reverse=True)) + ")(?![A-Za-z])"
+DAY_NUMBER = "[0-9]{1,2}(?:st|nd|rd|th)?"
+ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8}")
+OTHER_DATE = re.compile(
+    r"[0-9]{4}/[0-9]{2}/[0-9]{2}|[0-9]{4}\.[0-9]{2}\.[0-9]{2}|[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4}"
+    rf"|{DAY_NUMBER} {MONTH_ALT} [0-9]{{4}}|{DAY_NUMBER}-{MONTH_ALT}-[0-9]{{4}}|{MONTH_ALT} {DAY_NUMBER},? [0-9]{{4}}",
     NAMED,
 )
-
-#: A time of day written with AM/PM or a colon, with its fraction and its zone: no year can hide in it.
-COLON_CLOCK = re.compile(
-    r"(?<![0-9])(?:[0-9]{1,2}(?::[0-9]{2}){0,2} ?(?:am|pm)(?![A-Za-z])"
-    r"|[0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?)"
-    r"(?: ?(?:z|utc|gmt)(?![A-Za-z])| ?[+-] ?[0-9]{2}(?::?[0-9]{2})?(?![0-9]))?",
-    NAMED,
-)
+SLASHED_DATE = re.compile(r"[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}")
+TIME_24 = re.compile(r"[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?|[0-9]{4}(?:[0-9]{2}(?:[.,][0-9]+)?)?")
+TIME_12 = re.compile(r"[0-9]{1,2}(?::[0-9]{2}(?::[0-9]{2})?)? ?(?:am|pm)", NAMED)
+ZONE_NAMES = ("z", "utc", "gmt")
+OFFSET = re.compile(r"[+-][0-9]{2}(?::?[0-9]{2})?")
 
 
-def without_colon_clocks(text: str) -> str:
-    """``text`` with each time of day written with a colon or AM/PM blanked."""
-    return COLON_CLOCK.sub(" ", text)
+def cuts(text: str) -> list[tuple[str, str]]:
+    """Every way to cut ``text`` in two."""
+    return [(text[:i], text[i:]) for i in range(len(text) + 1)]
 
 
-def three_part_number(text: str) -> bool:
-    """Three numbers joined twice by the same '-', '/' or '.', as every numeric date is."""
-    return re.search(r"(?<![0-9:])[0-9]+([-/.])[0-9]+\1[0-9]+", text) is not None
+def is_zone(text: str) -> bool:
+    """Z, UTC or GMT (any case), or a signed offset ±HH:MM, ±HHMM or ±HH."""
+    return text.lower() in ZONE_NAMES or OFFSET.fullmatch(text) is not None
 
 
-def day_beside_month(text: str) -> bool:
-    """A day number of one or two digits just before or after a month name."""
-    before = re.search(rf"(?<![0-9:.,])[0-9]{{1,2}}{SUFFIX_ALT}[ -]{MONTH_ALT}", text, NAMED)
-    return before is not None or re.search(rf"{MONTH_ALT},? [0-9]{{1,2}}(?![0-9:])", text, NAMED) is not None
+def is_dated(text: str, date: re.Pattern[str]) -> bool:
+    """``text`` is a date of ``date``, perhaps after a weekday and an optional comma, then a space."""
+    weekday = re.match(rf"{WEEKDAY_ALT},? ", text, NAMED)
+    return date.fullmatch(text) is not None or (
+        weekday is not None and date.fullmatch(text[weekday.end() :]) is not None
+    )
 
 
-def is_empty(text: str) -> bool:
-    """Nothing but whitespace."""
-    return text == ""
+def is_clock(text: str, zone: Callable[[str], bool], twelve: bool = True) -> bool:
+    """A 24-hour time (or a 12-hour one, if ``twelve``) followed by what ``zone`` accepts."""
+    for time_part, rest in cuts(text):
+        timed = TIME_24.fullmatch(time_part) or (twelve and TIME_12.fullmatch(time_part))
+        if timed and zone(rest):
+            return True
+    return False
+
+
+def a_zone_after_a_time(rest: str) -> bool:
+    """Nothing, or a zone right after a time, perhaps after one space."""
+    return rest == "" or is_zone(rest) or (rest[:1] == " " and is_zone(rest[1:]))
+
+
+def a_name_with_an_offset(rest: str) -> bool:
+    """Z, UTC or GMT then a signed offset, perhaps after a space before the name and between the two."""
+    pairs = cuts(rest.removeprefix(" "))
+    return any(name.lower() in ZONE_NAMES and OFFSET.fullmatch(offset.removeprefix(" ")) for name, offset in pairs)
+
+
+def arranged(text: str, date: re.Pattern[str], zone: Callable[[str], bool], alone: bool, iso: bool) -> bool:
+    """``text`` is a date of ``date`` alone (if ``alone``), with a clock after it or before it joined by a space or
+    ', ', or (if ``iso``) joined by 'T' to a 24-hour clock; the clock's zone is what ``zone`` accepts."""
+    if alone and is_dated(text, date):
+        return True
+    for i, ch in enumerate(text):
+        for join in (" ", ", "):
+            if text.startswith(join, i):
+                head, tail = text[:i], text[i + len(join) :]
+                if (is_dated(head, date) and is_clock(tail, zone)) or (is_clock(head, zone) and is_dated(tail, date)):
+                    return True
+        if iso and ch == "T" and is_dated(text[:i], date) and is_clock(text[i + 1 :], zone, twelve=False):
+            return True
+    return False
+
+
+def slashed_date(text: str) -> bool:
+    """D/M/YYYY or M/D/YYYY in place of a date of the grammar, alone or with a time and zone."""
+    return arranged(text, SLASHED_DATE, a_zone_after_a_time, alone=True, iso=False)
+
+
+def time_only(text: str) -> bool:
+    """A time and perhaps its zone, with no date; a time of four digits alone could be a year, so it is not one."""
+    four_digits = re.match(r"[0-9]{4}(?![0-9])", text) is not None
+    return not four_digits and is_clock(text, a_zone_after_a_time)
 
 
 def zone_without_time(text: str) -> bool:
-    """A full date followed by a zone, with nothing but 'T' (perhaps and a space), a space or a comma between."""
-    zone = re.compile(r"(?:T ?| |, ?)?(?:(?:z|utc|gmt)(?![A-Za-z])|[+-] ?[0-9])", NAMED)
-    return any(zone.match(text, m.end()) for m in FULL_DATE.finditer(text))
-
-
-def space_in_date(text: str) -> bool:
-    """Three date parts (a four-digit year at one end, one or two digits elsewhere, or a month name in the middle)
-    joined by '-', '/' or '.' with a space beside one of the two separators; the last part ends the number."""
-    sep = r"( ?[-/.] ?)"
-    for pattern in (
-        rf"(?<![0-9])[0-9]{{4}}{sep}[0-9]{{1,2}}{sep}[0-9]{{1,2}}(?![0-9:])",
-        rf"(?<![0-9])[0-9]{{1,2}}{sep}[0-9]{{1,2}}{sep}[0-9]{{4}}(?![0-9:])",
-        rf"(?<![0-9])[0-9]{{1,2}}{SUFFIX_ALT}( ?- ?){MONTH_ALT}( ?- ?)[0-9]{{4}}(?![0-9:])",
-    ):
-        if any(" " in m.group(1) + m.group(2) for m in re.finditer(pattern, text, NAMED)):
-            return True
-    return False
-
-
-def reduced_date_with_more(text: str) -> bool:
-    """A four-digit year, perhaps with '-MM', starts the string and something follows that is no further digit
-    or '-' digit (so the date is not a whole one)."""
-    m = re.match(r"[0-9]{4}(?:-[0-9]{2})?", text)
-    return m is not None and m.end() < len(text) and re.match(r"-?[0-9]", text[m.end() :]) is None
-
-
-def name_before_offset(text: str) -> bool:
-    """A zone name (two or more letters, or Z; no month, weekday, AM or PM; a 'T' joined to a digit is the
-    separator, no part of it) just before a sign, with at most one space between."""
-    for m in re.finditer(r"(?<![A-Za-z])([A-Za-z]+) ?[+-]", text):
-        name = name_of(text, m.start(1), m.group(1))
-        if (len(name) >= 2 or name in ("Z", "z")) and name.lower() not in MONTH_WORDS | WEEKDAY_WORDS | {"am", "pm"}:
-            return True
-    return False
-
-
-def names_a_zone(text: str) -> bool:
-    """A region name 'Area/Location' (each part a capital and at least one more letter), or an upper-case word of
-    two to five letters (a 'T' joined to a digit left out) that is no month, weekday, AM, PM, Z, UTC, GMT or
-    ordinal suffix, nor AM or PM joined to Z, UTC or GMT."""
-    for m in re.finditer(r"[A-Za-z_/]+", text):
-        run = m.group()
-        if "/" in run:
-            if all(re.fullmatch(r"[A-Z][A-Za-z_]+", part) for part in run.split("/")):
+    """A date of the grammar, then nothing, a space or ', ' (or 'T' after an ISO date), then a zone, and no time."""
+    for head, rest in cuts(text):
+        for date in (ISO_DATE, OTHER_DATE):
+            if not is_dated(head, date):
+                continue
+            joins = ["", " ", ", "] + (["T"] if date is ISO_DATE else [])
+            if any(rest.startswith(join) and rest != join and is_zone(rest[len(join) :]) for join in joins):
                 return True
-            continue
-        name = name_of(text, m.start(), run)
-        if re.fullmatch(r"[A-Z]{2,5}", name) and name.lower() not in KNOWN_WORDS and not clock_word(name):
-            return True
     return False
 
 
-def short_year(text: str) -> bool:
-    """A date whose year has other than four digits: three numbers joined by '-', '/' or '.', the middle one of one
-    or two digits, neither end of four and one end of at most two; or a day and month name with such a year, which
-    no ordinal suffix (it is a day) and no four-digit number (that would be the year) follows."""
-    for m in re.finditer(r"(?=(?<![0-9])([0-9]+)[-/.]([0-9]+)[-/.]([0-9]+)(?![0-9]))", text):
-        first, middle, last = (len(part) for part in m.groups())
-        if middle <= 2 and 4 not in (first, last) and min(first, last) <= 2:
-            return True
-    for pattern in (
-        rf"(?<![0-9])[0-9]{{1,2}}{SUFFIX_ALT}[ -]{MONTH_ALT}[ -]([0-9]+)(?![0-9]|st|nd|rd|th| [0-9]{{4}}(?![0-9]))",
-        rf"{MONTH_ALT} [0-9]{{1,2}}{SUFFIX_ALT},? ([0-9]+)(?![0-9]|st|nd|rd|th| [0-9]{{4}}(?![0-9]))",
-    ):
-        if any(len(m.group(1)) != 4 for m in re.finditer(pattern, text, NAMED)):
-            return True
-    return False
+def name_with_offset(text: str) -> bool:
+    """A date and time of the grammar whose zone is Z, UTC or GMT followed by a signed offset."""
+    return arranged(text, ISO_DATE, a_name_with_an_offset, alone=False, iso=True) or arranged(
+        text, OTHER_DATE, a_name_with_an_offset, alone=False, iso=False
+    )
 
 
-def slashed_day_month(text: str) -> bool:
-    """D/M/YYYY or M/D/YYYY (one or two digits each, a four-digit year last)."""
-    return re.search(r"(?<![0-9/])[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}(?![0-9/])", text) is not None
-
-
-def mixed_joins(text: str) -> bool:
-    """A day, month name and four-digit year joined once by '-' and once by a space."""
-    pattern = rf"(?<![0-9])[0-9]{{1,2}}{SUFFIX_ALT}(?:-{MONTH_ALT} | {MONTH_ALT}-)[0-9]{{4}}(?![0-9])"
-    return re.search(pattern, text, NAMED) is not None
-
-
-def no_date(text: str) -> bool:
-    """No word but AM, PM, Z, UTC and GMT (AM or PM perhaps joined to a zone); and, with the times written with a
-    colon or AM/PM blanked, no three-part number and no run of eight digits."""
-    rest = without_colon_clocks(text)
-    words = all(clock_word(run) for run in re.findall(r"[A-Za-z]+", text))
-    return words and not three_part_number(rest) and re.search(r"[0-9]{8}", rest) is None
-
-
-def no_year(text: str) -> bool:
-    """With the times written with a colon or AM/PM blanked, no run of four digits (an HHMM time may be a year)."""
-    return re.search(r"[0-9]{4}", without_colon_clocks(text)) is None
-
-
-def no_day(text: str) -> bool:
-    """With the times written with a colon or AM/PM blanked: a run of four digits (the year), but no three-part
-    number, no run of seven digits and no day number beside a month name."""
-    rest = without_colon_clocks(text)
-    year = re.search(r"[0-9]{4}", rest) is not None
-    return year and not three_part_number(rest) and re.search(r"[0-9]{7}", rest) is None and not day_beside_month(rest)
-
-
-def stray_words(text: str) -> bool:
-    """A run of letters (of any script) that is no month, weekday, AM, PM, Z, UTC, GMT or ordinal suffix, nor AM or
-    PM joined to a zone, nor a lone 'T', nor a 'T' joined to a digit in front of such a word."""
-    for m in re.finditer(r"[^\W\d_]+", text):
-        run = m.group()
-        if run in ("T", "t") or run.lower() in KNOWN_WORDS or clock_word(run):
-            continue
-        if run[0] in "Tt" and joined_to_digit(text, m.start()) and run[1:].lower() in KNOWN_WORDS:
-            continue
-        return True
-    return False
-
-
-#: Each near-miss reason of the grammar and what must hold of the (whitespace-collapsed) string it is given for.
-REASON_PREDICATES: dict[str, Callable[[str], bool]] = {
-    "is empty": is_empty,
+#: Each shape's reason and its predicate, on the whitespace-collapsed string.
+SHAPES: dict[str, Callable[[str], bool]] = {
+    SLASHED: slashed_date,
+    NO_DATE: time_only,
     NO_TIME: zone_without_time,
-    SPACED: space_in_date,
-    REDUCED: reduced_date_with_more,
-    AMBIGUOUS_SIGN: name_before_offset,
-    ZONE_NAME: names_a_zone,
-    FOUR_DIGITS: short_year,
-    SLASHED: slashed_day_month,
-    MIXED: mixed_joins,
-    NO_DATE: no_date,
-    NO_YEAR: no_year,
-    NO_DAY: no_day,
-    WORDS: stray_words,
+    AMBIGUOUS_SIGN: name_with_offset,
 }
+
+#: The parts the instances of each shape are made of: the date forms (with a weekday), times and zones.
+SHAPE_DATES = [
+    "2026-06-21",
+    "20260621",
+    "2026/06/21",
+    "2026.06.21",
+    "21.6.2026",
+    "21 Jun 2026",
+    "21st-June-2026",
+    "June 21, 2026",
+    "jun 21st 2026",
+    "Sunday, 2026-06-21",
+    "sun 21 Jun 2026",
+]
+SHAPE_TIMES = [
+    "00:00",
+    "13:45:30",
+    "13:45:30,123456789",
+    "0000",
+    "134530",
+    "134530.5",
+    "12 AM",
+    "1:30PM",
+    "11:59:59 pm",
+]
+SHAPE_ZONES = ["Z", "utc", "GMT", "+09:00", "-0330", "+14", "-00:00"]
+SHAPE_SLASHED = ["06/21/2026", "21/6/2026", "1/2/2026", "Sunday, 06/21/2026"]
+SHAPE_NAMED_OFFSETS = ["UTC+09:00", "utc -0330", "Z-03", "GMT+14", "z +00:00"]
+
+
+def shape_instances() -> dict[str, list[str]]:
+    """Strings of each shape, built from its parts in every arrangement the shape allows."""
+    clocks = SHAPE_TIMES + [f"{t}{s}{z}" for t in SHAPE_TIMES for z in SHAPE_ZONES for s in ("", " ")]
+    named = [f"{t}{s}{z}" for t in SHAPE_TIMES for z in SHAPE_NAMED_OFFSETS for s in ("", " ")]
+    named_24 = [f"{t}{s}{z}" for t in SHAPE_TIMES[:6] for z in SHAPE_NAMED_OFFSETS for s in ("", " ")]
+    iso = [d for d in SHAPE_DATES if ISO_DATE.fullmatch(d.split(", ")[-1])]
+
+    def arrangements(dates: list[str], times: list[str], alone: bool) -> list[str]:
+        made = list(dates) if alone else []
+        made += [f"{d}{j}{t}" for d in dates for t in times for j in (" ", ", ")]
+        made += [f"{t}{j}{d}" for d in dates for t in times for j in (" ", ", ")]
+        return made
+
+    return {
+        SLASHED: arrangements(SHAPE_SLASHED, clocks, alone=True),
+        NO_DATE: [c for c in clocks if not re.match(r"[0-9]{4}(?![0-9])", c)],
+        NO_TIME: [f"{d}{j}{z}" for d in SHAPE_DATES for z in SHAPE_ZONES for j in ("", " ", ", ")]
+        + [f"{d}T{z}" for d in iso for z in SHAPE_ZONES],
+        AMBIGUOUS_SIGN: arrangements(SHAPE_DATES, named, alone=False) + [f"{d}T{c}" for d in iso for c in named_24],
+    }
+
 
 #: The seed strings of the neighbour family: each date form with its joins, times, zones and a weekday tail.
 NEIGHBOUR_DATES = [
@@ -2859,16 +2855,18 @@ NEIGHBOUR_DATES = [
     "21 Jun 2026",
     "21-Jun-2026",
     "June 21, 2026",
+    "06/21/2026",
     "2026-06",
     "2026",
 ]
 NEIGHBOUR_TIMES = ["00:00", "0000", "00:00:00.5", "12 AM"]
-NEIGHBOUR_ZONES = ["", "Z", "UTC", "+09:00", "-00:00", "+0900", "-03", "UTC+09:00"]
+NEIGHBOUR_ZONES = ["", "Z", "UTC", "+09:00", "-00:00", "+0900", "-03", "UTC+09:00", "Z-03"]
 
 
 def neighbour_seeds() -> list[str]:
-    """Every date form alone, with a zone, with a time and zone after it ('T', ' ' or ', ') or before it."""
-    seeds = []
+    """Every date form alone, with a zone, with a time and zone after it ('T', ' ' or ', ') or before it, and every
+    time and zone alone."""
+    seeds = [f"{clock}{zone}" for clock in NEIGHBOUR_TIMES for zone in NEIGHBOUR_ZONES]
     for date, zone, tail in itertools.product(NEIGHBOUR_DATES, NEIGHBOUR_ZONES, ["", " Sunday"]):
         for join in ("T", " ", ", "):
             seeds.append(f"{date}{join}{zone}{tail}" if zone else f"{date}{tail}")
@@ -2895,7 +2893,7 @@ def one_edit_away(text: str) -> set[str]:
 
 
 def neighbour_family() -> list[str]:
-    """The seeds and every string one edit away from one (about 53,000 strings)."""
+    """The seeds and every string one edit away from one (about 60,000 strings)."""
     return sorted({edited for seed in neighbour_seeds() for edited in (seed, *one_edit_away(seed))})
 
 
@@ -2911,50 +2909,65 @@ def reason_given(text: str) -> str | None:
     return None
 
 
-def broken_predicates(texts: list[str]) -> dict[str, list[str]]:
-    """The strings of ``texts`` given a near-miss reason whose predicate does not hold of them, by reason."""
-    broken: dict[str, list[str]] = {}
+def shape_disagreements(texts: list[str]) -> dict[str, list[str]]:
+    """The strings of ``texts`` given a shape's reason without its predicate, or not given it with it (accepted or
+    given any other reason), by shape."""
+    wrong: dict[str, list[str]] = {}
     for text in texts:
-        reason = reason_given(text)
-        for start, predicate in REASON_PREDICATES.items():
-            if reason is not None and reason.startswith(start) and not predicate(" ".join(text.split())):
-                broken.setdefault(start, []).append(text)
-    return broken
+        reason = reason_given(text) or ""
+        spaced = " ".join(text.split())
+        for start, predicate in SHAPES.items():
+            if reason.startswith(start) != predicate(spaced):
+                wrong.setdefault(start, []).append(text)
+    return wrong
 
 
-def test_each_near_miss_reason_of_the_rejection_table_holds_of_its_string():
-    """Every reason the table expects is true of its string by the reason's own predicate, and each is expected."""
-    assert {start for start in REASON_PREDICATES if any(reason == start for _, reason in REJECTED)} == set(
-        REASON_PREDICATES
-    )
-    assert broken_predicates([text for text, _ in REJECTED]) == {}
+def test_a_shape_reason_of_the_rejection_table_is_given_exactly_when_its_predicate_holds():
+    """Every shape's reason is in the table, and each table string gets a shape's reason exactly when it has it."""
+    assert {start for start in SHAPES if any(reason == start for _, reason in REJECTED)} == set(SHAPES)
+    assert shape_disagreements([text for text, _ in REJECTED]) == {}
 
 
-def test_each_near_miss_reason_holds_of_every_neighbour_of_the_date_forms_it_is_given_for():
-    """Over the neighbours of every date form, a specific reason is given only when its predicate holds.
+def test_a_shape_reason_is_given_exactly_when_its_predicate_holds_over_the_neighbours_of_every_form():
+    """Over the neighbours of every date form, time and zone, the shape reasons and the predicates agree.
 
-    The family covers the cases that once got a wrong reason: an ISO 'T' read
-    as a zone name, a space after 'T', a fraction or weekday after an offset,
-    an HHMM time read as no year.
+    The family covers the strings that once got a reason that was not true
+    of them: a date missing its year beside a 12-hour clock, an ordinal day
+    in a numeric date, a short year before an HHMM time with a zone, a bare
+    ISO 'T', an invalid minute.
     """
     family = neighbour_family()
     assert len(family) > 50_000
-    assert broken_predicates(family) == {}
+    assert shape_disagreements(family) == {}
+
+
+@pytest.mark.parametrize("reason", list(SHAPES))
+def test_every_instance_of_a_shape_gets_its_reason(reason):
+    """Each string built from the shape's parts holds its predicate and gets its reason, and no other shape's."""
+    instances = shape_instances()[reason]
+    assert len(instances) > 50
+    for text in instances:
+        assert SHAPES[reason](text), text
+        assert (reason_given(text) or "").startswith(reason), (text, reason_given(text))
+        assert not any(predicate(text) for start, predicate in SHAPES.items() if start != reason), text
 
 
 @pytest.mark.parametrize(
     ("predicate", "holds", "fails"),
     [
-        (name_before_offset, "2026-06-21T00:00 UTC+09:00", "2026-06T +09:00"),
-        (name_before_offset, "2026-06TUTC+09:00", "2026-06-21T-00:00 Sunday"),
-        (reduced_date_with_more, "2026-06+09:00", "2026-06-09:00"),
-        (no_year, "00:00 June", "June 0000Z"),
-        (stray_words, "June 21, 2026 at 00:00", "2026-06-21T"),
-        (zone_without_time, "2026-06-21T -00:00", "2026-06-21T00:00 -00:00"),
+        (slashed_date, "Sunday, 06/21/2026 12 AM UTC", "06/21/26"),
+        (slashed_date, "00:00+09:00 6/21/2026", "06/21/2026T00:00"),
+        (time_only, "12 AM UTC", "2026Z"),
+        (time_only, "134530", "June 21 12 PM"),
+        (zone_without_time, "2026-06-21T+09:00", "2026-06-21T -00:00"),
+        (zone_without_time, "June 21, 2026, -00:00", "00:00 2026-06-21Z"),
+        (name_with_offset, "2026-06-21T00:00Z-03", "2026-06-21TUTC+09:00"),
+        (name_with_offset, "2026-06-21 12 AM gmt +0900", "2026-06-21 00:00 KST+9"),
+        (name_with_offset, "Sunday 2026-12-31 00:00 UTC+09", "Sunday 2026-12-31 00:00"),
     ],
 )
-def test_a_reason_predicate_tells_a_true_reason_from_a_false_one(predicate, holds, fails):
-    """Each predicate holds of a string its reason is true of and not of the neighbour that once got it wrongly."""
+def test_a_shape_predicate_tells_its_shape_from_a_neighbour(predicate, holds, fails):
+    """Each predicate holds of a string of its shape and not of a neighbour that is no instance of it."""
     assert predicate(holds) and not predicate(fails)
 
 
@@ -3084,10 +3097,10 @@ def test_a_value_error_raised_inside_a_reader_is_wrapped_in_the_named_error_not_
     ("start_time", "cause"),
     [
         ("2026-06-21 00:00 UTC+09:00", None),
-        ("2263-01-01 00:00:00.000000001", (OverflowError, ValueError)),
+        ("2263-01-01 00:00:00.000000001", pd.errors.OutOfBoundsDatetime),
         (np.datetime64("NaT", "D"), None),
     ],
-    ids=["near miss", "past the nanosecond range", "NaT datetime64"],
+    ids=["zone name with an offset", "past the nanosecond range", "NaT datetime64"],
 )
 def test_a_readers_own_rejection_is_a_plain_value_error_keeping_its_chain(start_time, cause):
     """A reader's rejection reaches the caller as exactly ``ValueError``, chained as the reader chained it.
@@ -3134,6 +3147,187 @@ def test_a_subclass_of_a_read_type_is_read_as_it(start_time):
     from enex_analysis.solar_site import calendar_time
 
     assert calendar_time(start_time) == pd.Timestamp("2026-06-21")
+
+
+class Tick(np.datetime64):
+    """A ``numpy.datetime64`` subclass."""
+
+
+class ReadDate(datetime.date):
+    """A ``date`` subclass a weak proxy can refer to."""
+
+
+class ReadClock(datetime.datetime):
+    """A ``datetime`` subclass a weak proxy can refer to."""
+
+
+class ClaimsDatetime64:
+    """An object that reports ``numpy.datetime64`` as its class and converts to a datetime64 array."""
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> type:  # type: ignore[override]
+        return np.datetime64
+
+    def __array__(self, *args: Any, **kwargs: Any) -> Any:
+        return np.array("2026-06-21", dtype="datetime64[D]")
+
+
+@pytest.fixture
+def timestamp_calls(monkeypatch) -> list[tuple]:
+    """The calls ``pandas.Timestamp`` receives, counted while it still builds every Timestamp."""
+    calls: list[tuple] = []
+    original = pd.Timestamp
+
+    def counting(*args: Any, **kwargs: Any) -> pd.Timestamp:
+        calls.append(args)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(pd, "Timestamp", counting)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "referent",
+    [ReadDate(2026, 6, 21), pd.Timestamp("2026-06-21"), ReadClock(2026, 6, 21)],
+    ids=["date-subclass", "Timestamp", "datetime-subclass"],
+)
+def test_a_live_proxy_start_time_is_rejected_before_pandas_reads_it(referent, timestamp_calls):
+    """A live :func:`weakref.proxy` reports its referent's class, but its own type is no read type: pandas is never
+    called, and the named error says so."""
+    from enex_analysis.solar_site import calendar_time
+
+    proxy = weakref.proxy(referent)
+    assert isinstance(proxy, datetime.date)  # the reported class, which the check must not follow
+    with pytest.raises(ValueError, match="^collector start_time must be a calendar time: a str") as err:
+        calendar_time(proxy, "collector start_time")
+    assert type(err.value) is ValueError and err.value.__cause__ is None
+    assert timestamp_calls == []
+
+
+def test_a_value_claiming_to_be_a_datetime64_is_rejected_by_the_reader_and_the_model_clock(timestamp_calls):
+    """An object whose ``__class__`` claims ``numpy.datetime64`` is no datetime64: its own type decides."""
+    from enex_analysis.solar_site import Site, SolarClock, calendar_time
+
+    value = ClaimsDatetime64()
+    assert isinstance(value, np.datetime64) and not issubclass(type(value), np.datetime64)
+    with pytest.raises(ValueError, match="^start_time must be a calendar time: a str"):
+        calendar_time(value)
+    with pytest.raises(ValueError, match="^start_time must be a calendar time: a str"):
+        SolarClock.require(Site(*LONDON), value, "collector")
+    assert timestamp_calls == []
+
+
+@pytest.mark.parametrize(
+    "start_time",
+    [UnwritableText("2026-06-21"), np.str_("2026-06-21"), Tick("2026-06-21"), stored(18, "15m")],
+    ids=["str-subclass", "np.str_", "datetime64-subclass", "multiplied-datetime64"],
+)
+def test_a_reader_is_handed_a_copy_of_exactly_its_type(monkeypatch, start_time):
+    """The string reader sees exactly a ``str`` and the datetime64 reader exactly a ``numpy.datetime64``."""
+    from enex_analysis import solar_site
+
+    seen: list[type] = []
+    for target in ("_parse_text", "_exact_datetime64"):
+        original = getattr(solar_site, target)
+
+        def reader(value: Any, name: str, original: Callable[..., pd.Timestamp] = original) -> pd.Timestamp:
+            seen.append(type(value))
+            return original(value, name)
+
+        monkeypatch.setattr(solar_site, target, reader)
+    solar_site.calendar_time(start_time)
+    assert seen == [str if isinstance(start_time, str) else np.datetime64]
+
+
+@pytest.mark.parametrize(
+    ("start_time", "reader"),
+    [
+        ("2026-06-21", "this module"),
+        (np.datetime64("2026-06-21"), "this module"),
+        (ReadDate(2026, 6, 21), "pandas.Timestamp"),
+    ],
+    ids=["string", "datetime64", "date"],
+)
+def test_a_value_error_from_pandas_inside_a_reader_is_wrapped_with_that_very_cause(monkeypatch, start_time, reader):
+    """A ``ValueError`` other than pandas' range error, raised while the Timestamp is built, is no range failure:
+    it reaches the named conversion error, which keeps that exception as its cause."""
+    from enex_analysis.solar_site import calendar_time
+
+    problem = ValueError("unrelated error")
+
+    def refuse(*args: Any, **kwargs: Any) -> pd.Timestamp:
+        raise problem
+
+    monkeypatch.setattr(pd, "Timestamp", refuse)
+    with pytest.raises(ValueError) as err:
+        calendar_time(start_time, "collector start_time")
+    assert type(err.value) is ValueError
+    assert str(err.value).startswith(f"collector start_time must be a calendar time {reader} can read, got ")
+    assert err.value.__cause__ is problem
+
+
+def test_pandas_range_error_for_a_datetime64_is_named_and_kept_as_the_cause(monkeypatch):
+    """When pandas refuses every resolution for its range, the datetime64 is rejected by name, chained from it."""
+    from enex_analysis.solar_site import calendar_time
+
+    problem = pd.errors.OutOfBoundsDatetime("out of bounds")
+
+    def refuse(*args: Any, **kwargs: Any) -> pd.Timestamp:
+        raise problem
+
+    monkeypatch.setattr(pd, "Timestamp", refuse)
+    with pytest.raises(ValueError) as err:
+        calendar_time(np.datetime64("2026-06-21"), "collector start_time")
+    assert str(err.value) == (
+        "collector start_time = np.datetime64('2026-06-21') lies outside the range pandas.Timestamp holds, "
+        "even in seconds"
+    )
+    assert err.value.__cause__ is problem
+
+
+class FloatRefusingConversion(float):
+    """A ``float`` that can be written but whose ``__float__`` raises."""
+
+    def __float__(self) -> float:
+        raise TypeError("conversion failed")
+
+
+class IntRefusingConversion(int):
+    """An ``int`` that can be written but whose ``__float__`` raises."""
+
+    def __float__(self) -> float:
+        raise ValueError("not convertible")
+
+
+@pytest.mark.parametrize(
+    "make", [lambda: FloatRefusingConversion(37.0), lambda: IntRefusingConversion(1)], ids=["float", "int"]
+)
+@pytest.mark.parametrize("field", ["latitude", "longitude", "utc_offset_h", "collector longitude"])
+def test_a_real_number_whose_conversion_raises_is_a_value_error_naming_the_field(field, make):
+    """A subclass of a real number type passes the type check; if its conversion raises, the named error says so
+    and keeps the exception as its cause, for each ``Site`` field and for a device field a model checks."""
+    from enex_analysis.solar_site import Site
+
+    value = make()
+    if field == "collector longitude":
+        stc = SolarThermalCollector()
+        model = GasBoilerTank(stc=stc, stc_mode="tank_circuit", dV_mix_w_out_max=1e-4, **london_clock())
+        stc.longitude = value
+        call: Callable[[], object] = partial(model.analyze_dynamic, 60, 60, 45.0, [], [20.0])
+        name = "collector longitude"
+    else:
+        call = partial(
+            Site, **(dict(zip(("latitude", "longitude", "utc_offset_h"), LONDON, strict=True)) | {field: value})
+        )
+        name = f"site {field}"
+    with pytest.raises(ValueError) as err:
+        call()
+    assert type(err.value) is ValueError
+    assert str(err.value) == f"{name} must be a real number float() can convert, got {value!r} ({type(value).__name__})"
+    assert type(err.value.__cause__) in (TypeError, ValueError) and str(err.value.__cause__) in (
+        "conversion failed",
+        "not convertible",
+    )
 
 
 @pytest.mark.parametrize(
@@ -3321,8 +3515,8 @@ def string_errors(text: str, mode: Literal["always", "error"]) -> list[str]:
 @pytest.mark.parametrize(
     ("text", "reason"),
     [
-        ("2026-06-21 00:00 KST", ZONE_NAME),
-        ("2026-06-21 00:00 XYZ", ZONE_NAME),
+        ("2026-06-21 00:00 KST", NOT_IN_A_FORM),
+        ("06/21/2026 00:00", SLASHED),
         ("2026-06-21 03:00 UTC+03:00", AMBIGUOUS_SIGN),
         ("2026-03-01 0000 UTC+12:00", AMBIGUOUS_SIGN),
     ],

@@ -48,12 +48,19 @@ inputs of the models, with no default:
   - zone (optional, right after the time): ``Z``, ``UTC`` or ``GMT``, any
     case, or a signed offset ``±HH:MM``, ``±HHMM`` or ``±HH``.
 
-  Any other string raises a ``ValueError`` that lists the forms and names a
-  common near miss (a zone name with an offset such as ``UTC+03:00``, whose
-  sign is ambiguous; another zone name; a zone without a time; a slashed
-  date that is not year first; a year without four digits; a space inside
-  a date; a date without its year or day; ``YYYY`` or ``YYYY-MM`` with a
-  time or zone; more than nine fraction digits).
+  Any other string raises a ``ValueError`` that shows it and lists the
+  forms. It adds a reason only where the reason is certain: an empty
+  string; a string in a form whose fields do not hold (a date not in the
+  calendar; an hour out of 0–23, or 1–12 on a 12-hour clock, a minute or a
+  second out of 0–59, each named; more than nine fraction digits; an offset
+  of 24 h or more; a weekday or ordinal suffix that does not fit the date;
+  nanoseconds outside 1677–2262); or a whole string of one of four common
+  mistakes, each a form with one part changed: a slashed date that is not
+  year first (``06/21/2026``, perhaps with a time and zone), a time with no
+  date (``"00:00"``), a date and a zone with no time
+  (``"2026-06-21 -03:00"``) and a time whose zone is ``Z``, ``UTC`` or
+  ``GMT`` followed by an offset (``UTC+03:00``, whose sign is ambiguous).
+  Any other rejected string gets only the list of forms.
 
 At each step the collector places the sun at the midpoints of equal sub-samples
 across the step, :math:`n = \min(12, \lceil \Delta t / 600\,\text{s} \rceil)` of

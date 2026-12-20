@@ -35,12 +35,19 @@ two required inputs:
     * an optional zone right after the time: ``Z``, ``UTC``, ``GMT`` or a
       signed offset ``±HH:MM``, ``±HHMM`` or ``±HH``.
 
-    Any other string is a ``ValueError`` that lists the forms and names the
-    common near misses (a zone name with an offset, a two-digit year, a
-    slashed date that is not year first, a space inside a date, a date
-    without its year or day, ``YYYY`` or ``YYYY-MM`` with a time or zone,
-    a zone without a time), each only where it is sure to hold of the string;
-    any other is said to be in none of the forms.  A ``datetime64`` of any
+    Any other string is a ``ValueError`` that lists the forms.  It says why
+    only where that is certain: a string in a form whose fields do not
+    hold (a date not in the calendar; an hour out of 0-23, or 1-12 on a
+    12-hour clock, a minute or a second out of 0-59, each named; a
+    fraction of more than nine digits; an offset of 24 h or more; a
+    weekday or ordinal suffix that does not fit the date; nanoseconds
+    outside 1677-2262), an empty string, or a whole string of one of four
+    shapes built from the forms: a slashed date that is not year first
+    (``06/21/2026``, perhaps with a time and zone), a time with no date
+    (``00:00``), a date and a zone with no time (``2026-06-21 -03:00``) and
+    a time whose zone is ``Z``, ``UTC`` or ``GMT`` with an offset
+    (``00:00 UTC+09:00``).  Any other string is said to be in none of the
+    forms.  A ``datetime64`` of any
     unit is read exactly, a multiplied one such as ``15m`` included, which
     is held in the finest resolution that keeps it exact (``2262-04-12`` in
     ``1000ns``, beyond the nanosecond range, in microseconds;
@@ -320,6 +327,7 @@ def _exact_datetime64(value: np.datetime64, name: str) -> pd.Timestamp:
     if multiplier == 1:
         resolutions = resolutions[resolutions.index(_PANDAS_UNIT[unit]) :]
     exact = []
+    failure: Exception | None = None  # pandas' own range error, if it refused a resolution, kept as the cause
     for resolution in resolutions:
         ticks, rest = divmod(nanoseconds, _RESOLUTIONS[resolution])
         if rest:
@@ -328,12 +336,12 @@ def _exact_datetime64(value: np.datetime64, name: str) -> pd.Timestamp:
         if _NAT_COUNT < ticks < 2**63:
             try:
                 return pd.Timestamp(np.array(ticks, dtype=np.int64).view(f"datetime64[{resolution}]")[()])
-            except (OverflowError, ValueError):
-                continue
+            except (pd.errors.OutOfBoundsDatetime, OverflowError) as err:  # the count fits int64: only the range
+                failure = err
     if exact == ["ns"]:
-        raise _Rejected(f"{name} = {shown} {_NANOSECOND_RANGE}")
+        raise _Rejected(f"{name} = {shown} {_NANOSECOND_RANGE}") from failure
     coarsest = {"ns": "nanoseconds", "us": "microseconds", "ms": "milliseconds", "s": "seconds"}[exact[-1]]
-    raise _Rejected(f"{name} = {shown} lies outside the range pandas.Timestamp holds, even in {coarsest}")
+    raise _Rejected(f"{name} = {shown} lies outside the range pandas.Timestamp holds, even in {coarsest}") from failure
 
 
 #: The ``start_time`` string forms, as the error for any other string lists them.
@@ -395,22 +403,32 @@ _TIME_12 = (
     r"(?P<h>\d{1,2})(?::(?P<hM>\d{2})(?::(?P<hS>\d{2}))?)? ?(?P<ap>(?i:am|pm))"
     r"(?=$|[^A-Za-z]|(?i:z|utc|gmt)(?![A-Za-z]))"  # a word may follow only if it is a zone
 )
-_ZONE = r"(?: ?(?P<zone>(?i:z|utc|gmt)(?![A-Za-z])|(?P<sign>[+-])(?P<zH>\d{2})(?::?(?P<zM>\d{2}))?(?!\d)))?"
+_ZONE_NAME = r"(?i:z|utc|gmt)(?![A-Za-z])"
+_OFFSET = r"(?P<sign>[+-])(?P<zH>\d{2})(?::?(?P<zM>\d{2}))?(?!\d)"
+_ZONE = rf"(?: ?(?P<zone>{_ZONE_NAME}|{_OFFSET}))?"
 _CLOCK = f"(?:{_TIME}|{_TIME_12}){_ZONE}"
 
 
-def _forms(date: str, iso: bool) -> list[re.Pattern[str]]:
-    """The whole-string patterns of one date form: alone, with a time after it, with a time before it."""
+def _arranged(date: str, iso: bool, zone: str = _ZONE, alone: bool = True) -> list[str]:
+    """The whole-string arrangements of one date form: alone, with a time after it, with a time before it.
+
+    ``zone`` is what may follow the time.  An ISO date (``iso``) may also be
+    joined to a 24-hour time by ``T``.  The grammar is these arrangements
+    of the date forms; the common mistakes below are the same arrangements
+    with one part put in another's place.
+    """
     dated = _WEEKDAY + date
-    forms = [dated, rf"{dated}(?: |, ){_CLOCK}", rf"{_CLOCK}(?: |, ){dated}"]
+    clock = f"(?:{_TIME}|{_TIME_12}){zone}"
+    forms = [dated] if alone else []
+    forms += [rf"{dated}(?: |, ){clock}", rf"{clock}(?: |, ){dated}"]
     if iso:
-        forms.append(rf"{dated}T{_TIME}{_ZONE}")
-    # ASCII only: Unicode case folding would let 'ſ' stand for 's' in a month name, and \d take any script's digits.
-    return [re.compile(form, re.ASCII) for form in forms]
+        forms.append(rf"{dated}T{_TIME}{zone}")
+    return forms
 
 
-_GRAMMAR = [form for date in _ISO_DATES for form in _forms(date, True)]
-_GRAMMAR += [form for date in _OTHER_DATES for form in _forms(date, False)]
+# ASCII only: Unicode case folding would let 'ſ' stand for 's' in a month name, and \d take any script's digits.
+_GRAMMAR = [re.compile(form, re.ASCII) for date in _ISO_DATES for form in _arranged(date, True)]
+_GRAMMAR += [re.compile(form, re.ASCII) for date in _OTHER_DATES for form in _arranged(date, False)]
 
 #: ``YYYY`` or ``YYYY-MM`` alone, read as the first day.
 _REDUCED_DATE = re.compile(r"(?P<y>\d{4})(?:-(?P<m>\d{2}))?", re.ASCII)
@@ -421,112 +439,49 @@ def _plain(pattern: str) -> str:
     return re.sub(r"\(\?P<\w+>", "(?:", pattern)
 
 
-_ANY_DATE = _plain(_WEEKDAY + "(?:" + "|".join(_ISO_DATES + _OTHER_DATES) + ")")
-_ANY_CLOCK = _plain(_CLOCK)
-_WORDS = _names([*_MONTHS, *_WEEKDAYS, "am", "pm", "z", "utc", "gmt", "st", "nd", "rd", "th"])
-_SHORT_YEAR = r"(?:\d{1,3}|\d{5,})"
-_SUFFIX = "(?i:st|nd|rd|th)"
-_YEAR_OR_MONTH = r"\d{4}(?:-\d{2})?"
-_ANY_WEEKDAY = _plain(_names(_WEEKDAYS))
-#: The two separators between the parts of a numeric date, at least one with a space beside it.
-_SPACED_PARTS = r"(?:(?: [-/.] ?|[-/.] )\d{1,2} ?[-/.] ?|[-/.]\d{1,2}(?: [-/.] ?|[-/.] ))"
-#: A zone with no time before it, as it may be mistyped: a name, or a sign with any digits, colons and fraction
-#: marks, then perhaps a weekday; and what may join it to the date before it: 'T' (perhaps with a space), a space or
-#: a comma.  The full date and the reduced date (YYYY, YYYY-MM) share both.
-_ZONE_TAIL = rf"(?:(?i:z|utc|gmt)(?![A-Za-z])|[+-] ?\d[\d:.,]*)(?:,? {_ANY_WEEKDAY})?"
-_ZONE_JOIN = r"(?:T ?| |, ?)"
-#: A time of day in which no year can hide: one with a colon, or a 12-hour one (an HHMM time may be a year).
-_COLON_CLOCK = _plain(rf"(?:\d{{2}}:\d{{2}}(?::\d{{2}}(?:[.,]\d+)?)?|{_TIME_12}){_ZONE}")
-#: Where a word starts: the letter after a 'T' joined to a digit (the ISO separator, no part of the word), or the
-#: first letter of a run that is not such a 'T'.
-_WORD_START = r"(?:(?<=\d)[Tt]|(?<![A-Za-z])(?!(?<=\d)[Tt]))"
+def _whole(forms: list[str]) -> re.Pattern[str]:
+    """One pattern that matches a string when one of ``forms`` matches the whole of it."""
+    return re.compile("|".join(f"(?:{_plain(form)})" for form in forms), re.ASCII)
 
-#: Common near misses and the reason each is given, tried in this order when the string is in no form: a pattern
-#: of ``"search"`` may stand anywhere in the string, one of ``"full"`` must be the whole of it.  A pattern matches
-#: only strings its reason is true of; where it cannot be sure (a lone 'T' is the ISO separator, never a zone name
-#: or a stray word; an HHMM time may be the year), the string falls through to "is not in any of the accepted
-#: forms", whose advice cannot send the user back to the same input.
-_NEAR_MISSES = [
-    ("full", "", "is empty"),
+
+#: A slashed date that is not year first: D/M/YYYY or M/D/YYYY.
+_SLASHED_DATE = rf"\d{{1,2}}/\d{{1,2}}/{_YEAR}"
+
+#: The reasons given to a string in no form, each for one shape of a common mistake, tried in this order.  Each
+#: shape is a whole string of the grammar with one part put in another's place, built from the grammar's own date,
+#: time and zone patterns, so the reason is true of every string it matches.  Any other string is "not in any of
+#: the accepted forms".
+_MISTAKES = [
+    (re.compile(""), "is empty"),
     (
-        "full",
-        rf"(?:{_ANY_CLOCK}(?: |, ))?{_ANY_DATE}{_ZONE_JOIN}?{_ZONE_TAIL}",
+        _whole(_arranged(_SLASHED_DATE, False)),
+        "gives a slashed date that is not year first, whose day and month order is ambiguous; write YYYY/MM/DD",
+    ),
+    (
+        # four digits alone may be a year as well as an HHMM time ('2026Z' may be YYYY with a zone): no such shape
+        _whole([rf"(?!\d{{4}}(?!\d)){_CLOCK}"]),
+        "gives no date; write the whole date with a four-digit year, such as '2026-06-21 00:00'",
+    ),
+    (
+        _whole(
+            [rf"{_WEEKDAY}{date}(?:, | ?)(?:{_ZONE_NAME}|{_OFFSET})" for date in _ISO_DATES + _OTHER_DATES]
+            + [rf"{_WEEKDAY}{date}T(?:{_ZONE_NAME}|{_OFFSET})" for date in _ISO_DATES]
+        ),
         "gives a time zone that does not follow a time of day; write the zone right after the time, such as "
         "'2026-06-21 00:00-03:00'",
     ),
     (
-        "search",
-        rf"(?<![\w.,:/-])(?:\d{{4}}{_SPACED_PARTS}\d{{1,2}}|\d{{1,2}}{_SPACED_PARTS}\d{{4}}"
-        rf"|\d{{1,2}}{_SUFFIX}?(?: - ?| ?- ){_MONTH}(?: - ?| ?- )\d{{4}})(?![\d:])",
-        "puts a space beside a separator inside its date; write the date without one, such as '2026-06-21'",
-    ),
-    (
-        "full",
-        rf"{_YEAR_OR_MONTH}(?:T ?(?:{_ANY_CLOCK}|{_ZONE_TAIL})?|(?: |, ?){_ANY_CLOCK})"
-        rf"|\d{{4}}-\d{{2}}(?!-){_ZONE_JOIN}?{_ZONE_TAIL}",
-        "gives YYYY or YYYY-MM with a time or a zone: YYYY and YYYY-MM stand alone only (as the first day), and a "
-        "time or zone needs the whole date, such as '2026-06-21 00:00'",
-    ),
-    (
-        "search",
-        rf"{_WORD_START}(?!{_plain(_MONTH)}|{_ANY_WEEKDAY}|(?i:am|pm)(?![A-Za-z]))(?:[A-Za-z]{{2,}}|[Zz]) ?[+-]\d",
+        _whole(
+            [form for date in _ISO_DATES for form in _arranged(date, True, rf" ?{_ZONE_NAME} ?{_OFFSET}", False)]
+            + [form for date in _OTHER_DATES for form in _arranged(date, False, rf" ?{_ZONE_NAME} ?{_OFFSET}", False)]
+        ),
         "gives a zone name followed by an offset, whose sign is ambiguous (pandas reads 'UTC+03:00' with the "
         "POSIX sign, as UTC-3); write the offset alone, such as '+03:00'",
     ),
-    (
-        "search",
-        rf"(?:(?<=\d)[Tt]|(?<![A-Za-z_/])(?!(?<=\d)[Tt]))(?!{_WORDS}|(?i:am|pm)(?i:z|utc|gmt)(?![A-Za-z]))"
-        r"(?:[A-Z]{2,5}|[A-Z][A-Za-z_]+(?:/[A-Z][A-Za-z_]+)+)"
-        r"(?![A-Za-z_/])",
-        "names a time zone, which is not a fixed offset; write the zone as Z, UTC, GMT or an offset such as '+09:00'",
-    ),
-    (
-        "search",
-        rf"(?<![\d.,:])(?:{_SHORT_YEAR}[-/.]\d{{1,2}}[-/.]\d{{1,2}}|\d{{1,2}}[-/.]\d{{1,2}}[-/.]{_SHORT_YEAR})"
-        rf"(?![\d.:])|(?<![\d.,:])(?:\d{{1,2}}{_SUFFIX}?[ -]{_MONTH}[ -]|{_MONTH} \d{{1,2}}{_SUFFIX}?,? )"
-        rf"{_SHORT_YEAR}(?![\d:/.-]|{_SUFFIX}| \d{{4}}(?!\d))",
-        "gives a year that does not have four digits; write the year with four digits",
-    ),
-    (
-        "search",
-        r"(?<![\d/])\d{1,2}/\d{1,2}/\d{4}(?![\d/])",
-        "gives a slashed date that is not year first, whose day and month order is ambiguous; write YYYY/MM/DD",
-    ),
-    (
-        "search",
-        rf"(?<![\d.,:])\d{{1,2}}{_SUFFIX}?(?:-{_MONTH} | {_MONTH}-)\d{{4}}(?!\d)",
-        "joins its day, month name and year with both a space and '-'; write '21 Jun 2026' or '21-Jun-2026'",
-    ),
-    (
-        "full",
-        _ANY_CLOCK,
-        "gives no date; write the whole date with a four-digit year, such as '2026-06-21 00:00'",
-    ),
-    (
-        "full",
-        rf"(?:{_COLON_CLOCK}(?: |, ))?{_plain(_WEEKDAY)}(?:\d{{1,2}}{_SUFFIX}?[ -]{_MONTH}"
-        rf"|{_MONTH} \d{{1,2}}{_SUFFIX}?|\d{{1,2}}[-./]\d{{1,2}})(?:(?: |, ){_COLON_CLOCK})?",
-        "gives no year; write the whole date with a four-digit year, such as '2026-06-21 00:00'",
-    ),
-    (
-        "full",
-        rf"(?:{_ANY_CLOCK}(?: |, ))?(?:{_MONTH},? ?\d{{4}}|\d{{4}}(?:[-/. ]?(?:\d{{1,2}}|{_MONTH}))?)"
-        rf"(?:(?: |, |T){_ANY_CLOCK})?",
-        "gives no day (only YYYY or YYYY-MM alone may leave it out, as the first); write the whole date, such as "
-        "'2026-06-21 00:00'",
-    ),
-    (
-        "full",
-        rf"{_COLON_CLOCK}(?: |, )(?:{_MONTH}|\d{{1,2}}{_SUFFIX}?)|(?:{_MONTH}|\d{{1,2}}{_SUFFIX}?)(?: |, ){_COLON_CLOCK}",
-        "gives no year; write the whole date with a four-digit year, such as '2026-06-21 00:00'",
-    ),
-    (
-        "search",
-        rf"(?<![A-Za-z])(?![Tt](?![A-Za-z])|(?<=\d)[Tt]{_WORDS}|{_WORDS}|(?i:am|pm)(?i:z|utc|gmt)(?![A-Za-z]))[A-Za-z]+",
-        "gives words that are no part of a date, time or zone",
-    ),
 ]
-_NEAR_MISS_PATTERNS = [(mode, re.compile(pattern, re.ASCII), reason) for mode, pattern, reason in _NEAR_MISSES]
+
+#: The reason given to any other string in no form.
+_NOT_IN_A_FORM = "is not in any of the accepted forms"
 
 _ORDINAL = {1: "st", 2: "nd", 3: "rd", 21: "st", 22: "nd", 23: "rd", 31: "st"}
 
@@ -552,26 +507,23 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
     Raises
     ------
     _Rejected
-        For any other string (the message names ``name``, shows the value,
-        lists the accepted forms and, for a common near miss such as a
-        zone name with an offset, a two-digit year or a date left without
-        its year, says why), for a date that is not in the calendar, a time
-        of day past 23:59:59, an offset of 24 h or more, a seconds fraction
-        of more than nine digits, an ordinal suffix that does not fit the
-        day, or a weekday that is not that of the date.
+        For any other string (the message names ``name``, shows the value
+        and lists the accepted forms).  It says why only when that is
+        certain: the string is empty, or has one of the shapes of
+        :data:`_MISTAKES` (a slashed date that is not year first, a time
+        without a date, a zone without a time, a zone name with an offset),
+        or it is in a form whose fields do not hold: a date that is not in
+        the calendar, an hour, minute or second out of its range (named),
+        a seconds fraction of more than nine digits, an offset of 24 h or
+        more, an ordinal suffix that does not fit the day, a weekday that
+        is not that of the date, or nanoseconds outside 1677-2262.  Any
+        other string is said to be in none of the forms.
     """
     spaced = " ".join(str.__str__(text).split())  # read as an exact str: a subclass's own methods are not called
     reduced = _REDUCED_DATE.fullmatch(spaced)
     found = reduced or next((m for form in _GRAMMAR if (m := form.fullmatch(spaced))), None)
     if found is None:
-        reason = next(
-            (
-                reason
-                for mode, pattern, reason in _NEAR_MISS_PATTERNS
-                if (pattern.search(spaced) if mode == "search" else pattern.fullmatch(spaced))
-            ),
-            "is not in any of the accepted forms",
-        )
+        reason = next((reason for shape, reason in _MISTAKES if shape.fullmatch(spaced)), _NOT_IN_A_FORM)
         raise _string_error(name, text, reason)
     field = found.groupdict()
     year = int(field["y"])
@@ -591,18 +543,23 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
         raise _string_error(
             name, text, f"names a {weekday!r}, while {date.isoformat()} is a {_WEEKDAY_NAMES[date.weekday()].title()}"
         )
-    if field.get("h"):
+    twelve = bool(field.get("h"))
+    if twelve:
         hour, minute, second, fraction = int(field["h"]), field["hM"], field["hS"], ""
-        if not 1 <= hour <= 12:
-            raise _string_error(name, text, f"gives the 12-hour clock hour {hour}, which must be 1 to 12")
-        hour = hour % 12 + (12 if field["ap"].lower() == "pm" else 0)
     else:
         hour = int(field.get("H") or field.get("H_") or 0)
         minute, second = field.get("M") or field.get("M_"), field.get("S") or field.get("S_")
         fraction = field.get("F") or field.get("F_") or ""
     minute, second = int(minute or 0), int(second or 0)
-    if hour > 23 or minute > 59 or second > 59:
-        raise _string_error(name, text, "gives a time of day past 23:59:59")
+    for part, value, low, high in [
+        ("12-hour clock hour" if twelve else "hour", hour, 1 if twelve else 0, 12 if twelve else 23),
+        ("minute", minute, 0, 59),
+        ("second", second, 0, 59),
+    ]:
+        if not low <= value <= high:
+            raise _string_error(name, text, f"gives a time whose {part} {value} is not in {low}–{high}")
+    if twelve:
+        hour = hour % 12 + (12 if field["ap"].lower() == "pm" else 0)
     if len(fraction) > 9:
         raise _string_error(name, text, "gives a seconds fraction of more than nine digits, finer than one nanosecond")
     nanoseconds = int(fraction.ljust(9, "0")) if fraction else 0
@@ -627,7 +584,7 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
             nanosecond=nanoseconds % 1000,
             tz=zone,
         )
-    except (OverflowError, ValueError) as err:  # a nanosecond outside 1677-2262, pandas' nanosecond range
+    except pd.errors.OutOfBoundsDatetime as err:  # a nanosecond outside 1677-2262, pandas' nanosecond range
         raise _string_error(name, text, _NANOSECOND_RANGE) from err
 
 
@@ -652,11 +609,18 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
     :class:`pandas.Timestamp`.  Subclasses of these types are read as them:
     the string and datetime64 readers are handed an exact ``str`` or
     ``numpy.datetime64`` copy, so no method of a subclass runs inside them.
-    Their own rejections (:class:`_Rejected`) are raised as this
-    ``ValueError`` with their message; any other exception raised inside
-    them, a ``ValueError`` included, is wrapped in the named error below.
-    Any other type, such as a NumPy array (0-d or of objects), a list or a
-    :func:`weakref.proxy`, is rejected before pandas sees it.  Neither the
+    The type is the value's concrete type, ``type(start_time)``, never the
+    class it reports: a :func:`weakref.proxy` to a date, or a wrapper whose
+    ``__class__`` claims to be ``numpy.datetime64``, is no read type, and
+    the copy must be exactly a ``str`` or ``numpy.datetime64`` before a
+    reader sees it.  The readers' own rejections (:class:`_Rejected`) are
+    raised as this ``ValueError`` with their message; any other exception
+    raised inside them, a ``ValueError`` included, is wrapped in the named
+    error below, chained from it: a reader takes only a range failure for
+    its own (pandas' ``OutOfBoundsDatetime``, or an ``OverflowError`` from a
+    datetime64 count that fits int64).  Any other type, such as a NumPy array (0-d or of objects), a
+    list or a :func:`weakref.proxy`, live or expired, is rejected before
+    pandas sees it.  Neither the
     time of day nor the time zone is checked here: whether it is local
     standard midnight depends on the site's ``utc_offset_h``
     (:func:`local_midnight`).
@@ -672,22 +636,30 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
         ``name`` and shows the value).  An exception raised while the value
         is inspected or converted becomes this error, chained from it.
     """
+    kind = type(start_time)  # the concrete type: a proxy or wrapper may report another class as its __class__
     try:
-        number = isinstance(start_time, (numbers.Number, np.bool_))
-        text = isinstance(start_time, str)
-        stamp = isinstance(start_time, np.datetime64)
-        date = isinstance(start_time, datetime.date)  # datetime.datetime and pandas.Timestamp included
-    except Exception as err:  # an expired weakref.proxy raises ReferenceError
+        start_time.__class__  # noqa: B018 - an expired weakref.proxy raises ReferenceError here, chained below
+        number = issubclass(kind, (numbers.Number, np.bool_))
+        text = issubclass(kind, str)
+        stamp = issubclass(kind, np.datetime64)
+        date = issubclass(kind, datetime.date)  # datetime.datetime and pandas.Timestamp included
+    except Exception as err:
         raise ValueError(f"{name} must be {_CALENDAR_TYPES}, got {_shown(start_time)}") from err
     if number:
         # pandas reads a number as nanoseconds after 1970: a count is not a calendar time.
         raise ValueError(f"{name} must be a calendar time (e.g. '2026-06-01 00:00'), got {_shown(start_time)}")
     if not (text or stamp or date):
         raise ValueError(f"{name} must be {_CALENDAR_TYPES}, got {_shown(start_time)}")
+    exact: Any = None
     try:  # the readers see an exact str or numpy.datetime64 copy: no method of a subclass runs inside them
-        exact = str.__str__(start_time) if text else np.array(start_time)[()] if stamp else None
+        if text:
+            exact = str.__str__(start_time)
+        elif stamp:
+            exact = np.array(start_time)[()]
     except Exception as err:
         raise ValueError(f"{name} must be {_CALENDAR_TYPES}, got {_shown(start_time)}") from err
+    if (text and type(exact) is not str) or (stamp and type(exact) is not np.datetime64):
+        raise ValueError(f"{name} must be {_CALENDAR_TYPES}, got {_shown(start_time)}")
     try:
         if text:
             return _parse_text(exact, name)
