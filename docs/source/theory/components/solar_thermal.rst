@@ -58,9 +58,10 @@ inputs of the models, with no default:
   common mistakes, each a form with one part changed: a slashed date that is
   not year first (``06/21/2026``, perhaps with a time and zone), a time
   written with colons or AM/PM and no date (``"00:00"``), a date and a zone
-  with no time (``"2026-06-21 -03:00"``) and a time whose zone is ``Z``,
-  ``UTC`` or ``GMT`` followed by an offset (``UTC+03:00``, whose sign is
-  ambiguous). Any other rejected string gets only the list of forms.
+  with no time (``"2026-06-21 -03:00"``) and a date and time whose zone is
+  ``Z``, ``UTC`` or ``GMT`` followed by an offset (``"2026-06-21 00:00
+  UTC+03:00"``, whose sign is ambiguous). Any other rejected string gets
+  only the list of forms.
 
 At each step the collector places the sun at the midpoints of equal sub-samples
 across the step, :math:`n = \min(12, \lceil \Delta t / 600\,\text{s} \rceil)` of

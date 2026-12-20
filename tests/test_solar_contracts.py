@@ -1907,6 +1907,18 @@ def test_a_picosecond_tick_written_in_fs_or_as_is_read_exactly(unit):
     )
 
 
+#: The reason for a value with nanoseconds that pandas cannot hold at nanosecond resolution, and its addition for a
+#: string with a nonzero offset.
+NANOSECOND_RANGE = (
+    "gives nanoseconds, and pandas cannot hold it at nanosecond resolution, which reaches only from "
+    "1677-09-21 00:12:43.145224193 to 2262-04-11 23:47:16.854775807 (a coarser resolution, which reaches further, "
+    "would drop them)"
+)
+OFFSET_NEAR_RANGE = (
+    "; with an offset, pandas may also refuse a time written past those ends whose UTC instant is within"
+)
+
+
 @pytest.mark.parametrize(
     ("value", "message"),
     [
@@ -1917,9 +1929,7 @@ def test_a_picosecond_tick_written_in_fs_or_as_is_read_exactly(unit):
         ),
         (
             np.int64(2**62).astype("datetime64[4000ps]"),
-            "start_time = np.datetime64(4611686018427387904, '4000ps') gives nanoseconds and lies outside 1677-09-21 "
-            "to 2262-04-11, the range a nanosecond pandas.Timestamp holds (a coarser resolution, which reaches "
-            "further, would drop them)",
+            f"start_time = np.datetime64(4611686018427387904, '4000ps') {NANOSECOND_RANGE}",
         ),
     ],
     ids=["2D", "4000ps"],
@@ -1996,9 +2006,7 @@ def test_a_microsecond_tick_holds_a_midnight_beyond_the_nanosecond_range_exactly
         (
             4_611_686_400_000_000_001,
             "2ns",
-            "start_time = np.datetime64(4611686400000000001, '2ns') gives nanoseconds and lies outside 1677-09-21 to "
-            "2262-04-11, the range a nanosecond pandas.Timestamp holds (a coarser resolution, which reaches further, "
-            "would drop them)",
+            f"start_time = np.datetime64(4611686400000000001, '2ns') {NANOSECOND_RANGE}",
         ),
         (
             2**62 + 1,
@@ -2366,9 +2374,6 @@ AMBIGUOUS_SIGN = "gives a zone name followed by an offset, whose sign is ambiguo
 NO_TIME = "gives a time zone that does not follow a time of day"
 SLASHED = "gives a slashed date that is not year first, a form read as D/M/YYYY in some places and M/D/YYYY in others"
 NO_DATE = "gives no date"
-NANOSECOND_RANGE = (
-    "gives nanoseconds and lies outside 1677-09-21 to 2262-04-11, the range a nanosecond pandas.Timestamp holds"
-)
 TOO_FINE = "gives a seconds fraction of more than nine digits, finer than one nanosecond"
 
 
@@ -2535,8 +2540,13 @@ REJECTED = [
     ("June 2026 GMT", NOT_IN_A_FORM),
     ("21 Jun 26 -0300", NOT_IN_A_FORM),
     ("21 - Jun - 2026", NOT_IN_A_FORM),
-    ("2262-04-12 00:00:00.000000001", NANOSECOND_RANGE),
-    ("1677-09-21 00:00:00.000000001", NANOSECOND_RANGE),
+    ("2262-04-12 00:00:00.000000001", NANOSECOND_RANGE + ";"),
+    ("1677-09-21 00:00:00.000000001", NANOSECOND_RANGE + ";"),
+    ("2262-04-12 00:00:00.000000001Z", NANOSECOND_RANGE + ";"),
+    # with an offset, as written past an end while the UTC instant is within, or the other way round
+    ("2262-04-11T23:50:00.000000001+01:00", NANOSECOND_RANGE + OFFSET_NEAR_RANGE),
+    ("1677-09-21T00:10:00.000000001-01:00", NANOSECOND_RANGE + OFFSET_NEAR_RANGE),
+    ("2262-04-11 23:47:16.854775807-01:00", NANOSECOND_RANGE + OFFSET_NEAR_RANGE),
     # a named-month date joined by both a space and '-'
     ("21 JUNE-2026", NOT_IN_A_FORM),
     ("21-Jun 2026", NOT_IN_A_FORM),
@@ -3161,10 +3171,6 @@ def test_a_subclass_of_a_read_type_is_read_as_it(start_time):
     assert calendar_time(start_time) == pd.Timestamp("2026-06-21")
 
 
-class Tick(np.datetime64):
-    """A ``numpy.datetime64`` subclass."""
-
-
 class ReadDate(datetime.date):
     """A ``date`` subclass a weak proxy can refer to."""
 
@@ -3231,24 +3237,50 @@ def test_a_value_claiming_to_be_a_datetime64_is_rejected_by_the_reader_and_the_m
 
 @pytest.mark.parametrize(
     "start_time",
-    [UnwritableText("2026-06-21"), np.str_("2026-06-21"), Tick("2026-06-21"), stored(18, "15m")],
-    ids=["str-subclass", "np.str_", "datetime64-subclass", "multiplied-datetime64"],
+    [UnwritableText("2026-06-21"), np.str_("2026-06-21"), np.datetime64("2026-06-21"), stored(18, "15m")],
+    ids=["str-subclass", "np.str_", "datetime64", "multiplied-datetime64"],
 )
 def test_a_reader_is_handed_a_copy_of_exactly_its_type(monkeypatch, start_time):
-    """The string reader sees exactly a ``str`` and the datetime64 reader exactly a ``numpy.datetime64``."""
+    """The string reader sees a copy that is exactly a ``str``, the datetime64 reader one that is exactly a
+    ``numpy.datetime64``.  NumPy hands back a base ``numpy.datetime64`` from a subclass's constructor, so no
+    subclass instance is made here; the guard on the copy's type is tested with a stub below."""
     from enex_analysis import solar_site
 
-    seen: list[type] = []
+    seen: list[Any] = []
     for target in ("_parse_text", "_exact_datetime64"):
         original = getattr(solar_site, target)
 
         def reader(value: Any, name: str, original: Callable[..., pd.Timestamp] = original) -> pd.Timestamp:
-            seen.append(type(value))
+            seen.append(value)
             return original(value, name)
 
         monkeypatch.setattr(solar_site, target, reader)
     solar_site.calendar_time(start_time)
-    assert seen == [str if isinstance(start_time, str) else np.datetime64]
+    assert [type(value) for value in seen] == [str if isinstance(start_time, str) else np.datetime64]
+    assert seen[0] is not start_time
+
+
+class ObjectArrayNumpy:
+    """NumPy, except that ``array`` holds the value's Python item: a ``datetime.date`` for a ``datetime64[D]``."""
+
+    def __getattr__(self, attr: str) -> Any:
+        return getattr(np, attr)
+
+    @staticmethod
+    def array(value: Any) -> Any:
+        return np.array(value.item(), dtype=object)
+
+
+def test_a_copy_that_is_not_exactly_the_read_type_is_refused_before_the_reader(monkeypatch):
+    """Were the datetime64 copy anything but a ``numpy.datetime64``, ``calendar_time`` refuses it unread."""
+    from enex_analysis import solar_site
+
+    read: list[Any] = []
+    monkeypatch.setattr(solar_site, "np", ObjectArrayNumpy())
+    monkeypatch.setattr(solar_site, "_exact_datetime64", lambda value, name: read.append(value))
+    with pytest.raises(ValueError, match="^start_time must be a calendar time: a str"):
+        solar_site.calendar_time(np.datetime64("2026-06-21"))
+    assert read == []
 
 
 @pytest.mark.parametrize(

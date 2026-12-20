@@ -47,10 +47,10 @@ two required inputs:
     written with colons or AM/PM and no date (``00:00``; digits alone, such
     as ``260621``, may be a date), a date and a zone with no time
     (``2026-06-21 -03:00``; a ``-`` offset right after the date may join a
-    time, so it needs a space, ``, `` or ``T`` before it) and
-    a time whose zone is ``Z``, ``UTC`` or ``GMT`` with an offset
-    (``00:00 UTC+09:00``).  Any other string is said to be in none of the
-    forms.  A ``datetime64`` of any
+    time, so it needs a space, ``, `` or ``T`` before it) and a date and
+    time whose zone is ``Z``, ``UTC`` or ``GMT`` followed by an offset
+    (``2026-06-21 00:00 UTC+09:00``).  Any other string is said to be in
+    none of the forms.  A ``datetime64`` of any
     unit is read exactly, a multiplied one such as ``15m`` included, which
     is held in the finest resolution that keeps it exact (``2262-04-12`` in
     ``1000ns``, beyond the nanosecond range, in microseconds;
@@ -58,8 +58,11 @@ two required inputs:
     be local standard midnight: 00:00:00 exactly at ``utc_offset_h``
     (``ValueError`` otherwise).
 
-There is no default: a model built with a collector or PV array but without
-one of them raises :class:`MissingSolarClockError` at construction.  The step
+There is no default.  ``EB_STC_tank``, ``EB_STC_preheat`` and ``EB_PV_ESS``
+take both as required keywords, so leaving one out there is Python's own
+``TypeError`` for a missing argument; passing ``None`` to them, or building
+any other model with a collector or PV array but without one of them, raises
+:class:`MissingSolarClockError` (a ``TypeError``) at construction.  The step
 starting at simulation time ``t`` [s] sees the sun of ``start_time + t``; the
 devices average the plane irradiance over the step (TMHP
 ``plane_irradiance`` with the step width).  The model's ``site`` and
@@ -226,8 +229,13 @@ _NAT_COUNT = -(2**63)
 
 #: Why a value with nanoseconds is rejected outside the nanosecond range (a string's reason and a datetime64's).
 _NANOSECOND_RANGE = (
-    "gives nanoseconds and lies outside 1677-09-21 to 2262-04-11, the range a nanosecond pandas.Timestamp holds "
-    "(a coarser resolution, which reaches further, would drop them)"
+    "gives nanoseconds, and pandas cannot hold it at nanosecond resolution, which reaches only from "
+    "1677-09-21 00:12:43.145224193 to 2262-04-11 23:47:16.854775807 (a coarser resolution, which reaches further, "
+    "would drop them)"
+)
+#: Added for a string with a nonzero offset: pandas builds the time as written before it applies the offset.
+_OFFSET_NEAR_RANGE = (
+    "; with an offset, pandas may also refuse a time written past those ends whose UTC instant is within"
 )
 
 
@@ -589,8 +597,9 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
             nanosecond=nanoseconds % 1000,
             tz=zone,
         )
-    except pd.errors.OutOfBoundsDatetime as err:  # a nanosecond outside 1677-2262, pandas' nanosecond range
-        raise _string_error(name, text, _NANOSECOND_RANGE) from err
+    except pd.errors.OutOfBoundsDatetime as err:  # outside pandas' nanosecond range, as written or in UTC
+        shifted = zone is not None and bool(zone.utcoffset(None))
+        raise _string_error(name, text, _NANOSECOND_RANGE + (_OFFSET_NEAR_RANGE if shifted else "")) from err
 
 
 #: The types :func:`calendar_time` reads, as its error for any other type names them.
@@ -700,8 +709,10 @@ def local_midnight(start_time: Any, utc_offset_h: float | None, name: str = "sta
     ------
     ValueError
         If :func:`calendar_time` rejects ``start_time`` (a number, a
-        ``datetime64`` it cannot hold exactly, a string that names its time
-        zone or is finer than a nanosecond, or another value that is not a
+        ``datetime64`` it cannot hold exactly, a string in none of the forms,
+        such as one whose zone is a name other than ``Z``, ``UTC`` or
+        ``GMT``, or one in a form whose fields do not hold, such as a
+        fraction finer than a nanosecond, or another value that is not a
         calendar time), if it is timezone-aware while ``utc_offset_h`` is
         ``None``, or if its local standard time of day is not exactly
         00:00:00 (the message names ``name`` and shows the value and its
