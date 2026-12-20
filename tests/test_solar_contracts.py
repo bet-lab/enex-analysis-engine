@@ -3008,7 +3008,7 @@ def test_a_model_places_the_result_of_its_own_check_whatever_else_checks_the_ada
     pd.testing.assert_frame_equal(run(model), run(fresh), check_exact=True)
 
 
-@pytest.mark.parametrize("binds", ["never", "once", "first-clock", "restored"])
+@pytest.mark.parametrize("binds", ["never", "once", "first-clock", "first-clock-own-offset", "restored"])
 @pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
 @pytest.mark.parametrize(
     "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
@@ -3018,7 +3018,7 @@ def test_a_model_places_a_given_adapter_at_its_own_clock_whatever_bind_clock_doe
 
     class Unbound(adapter):  # type: ignore[valid-type, misc]
         """An adapter whose ``bind_clock`` never places, places only the first time, always at the first clock
-        it was given, or puts its earlier placement back."""
+        it was given, or puts its earlier placement back (a model places the adapter itself)."""
 
         first_clock: Any = None
         _placed: Any
@@ -3026,7 +3026,7 @@ def test_a_model_places_a_given_adapter_at_its_own_clock_whatever_bind_clock_doe
         def bind_clock(self, clock: Any) -> None:
             if binds == "once" and self._placed is None:
                 super().bind_clock(clock)
-            elif binds == "first-clock":
+            elif binds.startswith("first-clock"):
                 if self.first_clock is None:
                     self.first_clock = clock
                 super().bind_clock(self.first_clock)
@@ -3040,11 +3040,118 @@ def test_a_model_places_a_given_adapter_at_its_own_clock_whatever_bind_clock_doe
         frame: pd.DataFrame = model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0])
         return frame
 
+    def collector() -> SolarThermalCollector:
+        device = SolarThermalCollector()
+        if binds.endswith("own-offset"):  # the collector's own offset is the second model's, not the first's
+            device.utc_offset_h = BASE["site"].utc_offset_h
+        return device
+
     built = Unbound(SolarThermalCollector())
     ElectricBoiler(subsystems={"east": wrap(built)}, **DAY)
+    built.collector = collector()
     model = ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
-    fresh = ElectricBoiler(subsystems={"east": adapter(SolarThermalCollector())}, **BASE)
+    fresh = ElectricBoiler(subsystems={"east": adapter(collector())}, **BASE)
     pd.testing.assert_frame_equal(run(model), run(fresh), check_exact=True)
+
+
+@pytest.mark.parametrize("changes", ["collector", "checked-copy"])
+@pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_a_run_uses_one_checked_copy_whatever_the_adapter_rechecks_during_the_models_check(adapter, wrap, changes):
+    """An override that changes the collector, or the checked copy it was handed, and checks and places again
+    leaves the model's result whole."""
+
+    def rated(eta: float, start_hour: float) -> SolarThermalCollector:
+        return SolarThermalCollector(eta0_stc=eta, preheat_start_hour=start_hour, preheat_end_hour=20.0)
+
+    class Rechecking(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose armed ``check_ratings`` changes its collector, or its checked copy in place, then
+        checks and places it again."""
+
+        armed = False
+        collector: Any
+        checked: Any
+
+        def check_ratings(self) -> None:
+            super().check_ratings()
+            if type(self).armed:
+                type(self).armed = False
+                device = self.collector if changes == "collector" else self.checked
+                device.eta0_stc = 0.6
+                device.preheat_start_hour = 0.0
+                if changes == "collector":
+                    self.check_ratings()
+                self.bind_clock(SolarClock.require(BASE["site"], BASE["start_time"], "test"))
+
+    def run(model: ElectricBoiler) -> pd.DataFrame:
+        frame: pd.DataFrame = model.analyze_dynamic(
+            600, 600, 45.0, [("00:00", "24:00", 0.5)], [20.0], I_DN_schedule=[900.0], I_dH_schedule=[100.0]
+        )
+        return frame
+
+    from enex_analysis.solar_site import SolarClock
+
+    built = Rechecking(rated(0.8, 7.0))
+    model = ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
+    Rechecking.armed = True
+    got = run(model)
+    for device in (built.checked, built.placed):
+        assert (device.eta0_stc, device.preheat_start_hour) == (0.8, 7.0)
+    fresh = ElectricBoiler(subsystems={"east": adapter(rated(0.8, 7.0))}, **BASE)
+    pd.testing.assert_frame_equal(got, run(fresh), check_exact=True)
+
+
+@pytest.mark.parametrize("receiver", ["adapter", "given-proxy", "other-proxy"])
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_the_base_check_through_any_alias_takes_the_innermost_models_result(adapter, receiver):
+    """During a model's check the base check, called on the adapter or any proxy to it, reads nothing and takes
+    the result of the innermost model checking the adapter."""
+    from enex_analysis.dynamic_context import _SolarCollectorAdapter
+
+    class Delegating(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose collector is a one-shot sample once armed, and whose ``check_ratings`` builds an
+        inner model in the outer model's call, then delegates the base check to an alias of itself."""
+
+        phase = "standalone"
+        samples: Any = None
+        seen: list[float]
+        alias: Any
+
+        @property
+        def collector(self) -> Any:
+            return self._own if self.samples is None else next(self.samples)
+
+        @collector.setter
+        def collector(self, value: Any) -> None:
+            self._own = value
+
+        def check_ratings(self) -> None:
+            if self.phase == "standalone":
+                super().check_ratings()
+                return
+            if self.phase == "outer":
+                self.phase = "inner"
+                self.samples = iter([SolarThermalCollector(eta0_stc=0.6)])
+                ElectricBoiler(subsystems={"inner": self}, **BASE)
+                self.phase = "after inner"
+            _SolarCollectorAdapter.check_ratings(self.alias)
+            self.seen.append(self.checked.eta0_stc)
+
+    built = Delegating(SolarThermalCollector())
+    given = weakref.proxy(built)
+    built.alias = {"adapter": built, "given-proxy": given, "other-proxy": weakref.proxy(built, lambda _: None)}[
+        receiver
+    ]
+    built.seen = []
+    built.samples = iter([SolarThermalCollector(eta0_stc=0.8)])
+    built.phase = "outer"
+    ElectricBoiler(subsystems={"outer": given}, **BASE)
+    assert built.seen == [0.6, 0.8]
+    assert (built.checked.eta0_stc, built.placed.eta0_stc) == (0.8, 0.8)
 
 
 @pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
@@ -3054,20 +3161,20 @@ def test_a_model_places_a_given_adapter_at_its_own_clock_whatever_bind_clock_doe
 def test_a_check_queued_during_a_models_check_later_checks_the_adapter_as_it_is_then(adapter, wrap):
     """Nothing a model sets up for its check outlives it, also in a context copied meanwhile (as asyncio does)."""
     queued: list[Callable[[], None]] = []
-    built = adapter(SolarThermalCollector(), name="south")
 
-    class Queuing(float):
-        """A rating that, on its first conversion, queues a check of the adapter in a copy of the current context."""
+    class Queuing(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose armed ``check_ratings`` queues a check of itself in a copy of the current context."""
 
-        fired = False
+        armed = False
 
-        def __float__(self) -> float:
-            if not self.fired:
-                self.fired = True
-                queued.append(partial(contextvars.copy_context().run, built.check_ratings))
-            return super().__float__()
+        def check_ratings(self) -> None:
+            super().check_ratings()
+            if type(self).armed:
+                type(self).armed = False
+                queued.append(partial(contextvars.copy_context().run, self.check_ratings))
 
-    built.collector.eta0_stc = Queuing(0.8)
+    built = Queuing(SolarThermalCollector(eta0_stc=0.8), name="south")
+    Queuing.armed = True
     ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
     assert len(queued) == 1
     built.collector = SolarThermalCollector(eta0_stc=0.6)
@@ -3086,20 +3193,20 @@ def test_a_check_queued_during_a_models_check_later_checks_the_adapter_as_it_is_
 def test_a_copy_made_during_a_models_check_checks_its_own_collector_under_its_own_name(adapter, wrap, copier):
     """A copy of the adapter taken while a model checks it carries nothing of that check."""
     copies: list[Any] = []
-    built = adapter(SolarThermalCollector(), name="south")
 
-    class Copying(float):
-        """A rating that, on its first conversion, copies the adapter."""
+    class Copying(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose armed ``check_ratings`` copies itself."""
 
-        fired = False
+        armed = False
 
-        def __float__(self) -> float:
-            if not self.fired:
-                self.fired = True
-                copies.append(copier(built))
-            return super().__float__()
+        def check_ratings(self) -> None:
+            super().check_ratings()
+            if type(self).armed:
+                type(self).armed = False
+                copies.append(copier(self))
 
-    built.collector.eta0_stc = Copying(0.8)
+    built = Copying(SolarThermalCollector(eta0_stc=0.8), name="south")
+    Copying.armed = True
     ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
     (twin,) = copies
     twin.collector = SolarThermalCollector(eta0_stc=0.6)
@@ -3117,7 +3224,6 @@ def test_a_copy_made_during_a_models_check_checks_its_own_collector_under_its_ow
 def test_another_thread_checking_an_adapter_during_a_models_check_uses_its_current_collector(adapter, wrap):
     """A model's check of an adapter is its own thread's: another thread checks the adapter as it is."""
     seen: list[BaseException | None] = []
-    built = adapter(SolarThermalCollector(), name="south")
 
     def check_in_thread() -> None:
         try:
@@ -3127,23 +3233,25 @@ def test_another_thread_checking_an_adapter_during_a_models_check_uses_its_curre
         else:
             seen.append(None)
 
-    class Threading(float):
-        """A rating that, on its first conversion, has another thread check the adapter given a subclass."""
+    class Threading(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose armed ``check_ratings`` has another thread check it given a subclass."""
 
-        fired = False
+        armed = False
+        collector: Any
 
-        def __float__(self) -> float:
-            if not self.fired:
-                self.fired = True
-                given = built.collector
-                built.collector = OwnCollector()
+        def check_ratings(self) -> None:
+            super().check_ratings()
+            if type(self).armed:
+                type(self).armed = False
+                given = self.collector
+                self.collector = OwnCollector()
                 worker = threading.Thread(target=check_in_thread)
                 worker.start()
                 worker.join()
-                built.collector = given
-            return super().__float__()
+                self.collector = given
 
-    built.collector.eta0_stc = Threading(0.8)
+    built = Threading(SolarThermalCollector(eta0_stc=0.8), name="south")
+    Threading.armed = True
     ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
     (err,) = seen
     assert isinstance(err, TypeError)
