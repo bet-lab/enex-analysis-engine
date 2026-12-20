@@ -4,7 +4,7 @@ Installation
 Installing the Package
 ----------------------
 
-The package requires Python 3.11 or later.
+The package requires Python 3.12 or later.
 
 The package vendors the TMHP heat-pump library as a git submodule at
 ``src/enex_analysis/tmhp``. Clone with submodules, or initialize them in an
