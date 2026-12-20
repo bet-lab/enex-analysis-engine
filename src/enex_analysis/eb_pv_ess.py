@@ -321,21 +321,27 @@ class EB_PV_ESS(ElectricBoiler):
             device rejected by its own check is left as it was, and a later
             failure leaves the numbers already stored as their floats
             (``float(value)``, the same value for every NumPy float).
+            ``pv`` and ``ess`` are each read once here, so the type check,
+            the number checks and the placement are of the same PV array,
+            and the run charges the battery checked here (code a number's
+            conversion runs cannot swap either of them for the run).
         """
         super()._validate_parameters()
-        check_device_type("pv", self.pv, PhotovoltaicSystem)
-        if not isinstance(self.ess, EnergyStorageSystem):
-            raise TypeError(f"ess must be an EnergyStorageSystem instance, got {type(self.ess)!r}")
+        pv, ess = self.pv, self.ess
+        check_device_type("pv", pv, PhotovoltaicSystem)
+        if not isinstance(ess, EnergyStorageSystem):
+            raise TypeError(f"ess must be an EnergyStorageSystem instance, got {type(ess)!r}")
         if not 0 < self.eta_inv <= 1:
             raise ValueError(f"eta_inv must be in (0, 1], got {self.eta_inv}")
         for prefix, device, fractions, positive, finite in (
-            ("pv", self.pv, PV_FRACTIONS, PV_POSITIVE, PV_FINITE),
-            ("ess", self.ess, ESS_FRACTIONS, ESS_POSITIVE, ()),
+            ("pv", pv, PV_FRACTIONS, PV_POSITIVE, PV_FINITE),
+            ("ess", ess, ESS_FRACTIONS, ESS_POSITIVE, ()),
         ):
             names = (*fractions, *positive, *finite, *(ESS_SOC if prefix == "ess" else ()))
             check = partial(_check_device, prefix, fractions, positive, finite)
             store_real_numbers(device, {name: f"{prefix}.{name}" for name in names}, check=check, device=True)
-        self._pv_placed = self._solar_clock("the PV array (pv)").place(self.pv, "pv")
+        self._pv_placed = self._solar_clock("the PV array (pv)").place(pv, "pv")
+        self._battery = ess
 
     def _number_fields(self) -> dict[str, str]:
         """Electric-boiler numbers plus the inverter efficiency and loss temperature."""
@@ -352,23 +358,32 @@ class EB_PV_ESS(ElectricBoiler):
         )
 
     def _reset_run_state(self) -> None:
-        """Restore the battery to its initial state of charge and clear the PV's dropped-beam log before a run."""
-        self.ess.SOC_ess = self.ess.SOC_init
+        """Restore the checked battery to its initial state of charge and clear the PV's dropped-beam log before a run."""
+        self._battery.SOC_ess = self._battery.SOC_init
         self._pv_beam_log.reset()
 
     def _beam_logs(self) -> list[BeamLog]:
         """The collectors' logs and the PV array's."""
         return [*super()._beam_logs(), self._pv_beam_log]
 
-    def _save_run_state(self) -> Any:
-        """The battery and its state of charge before the run (``None`` for a device that is no battery)."""
-        return (self.ess, self.ess.SOC_ess) if isinstance(self.ess, EnergyStorageSystem) else None
+    def _save_run_state(self, checked: bool) -> Any:
+        """A battery whose state of charge the run may change, with that state (``None`` for no battery).
+
+        Before the configuration check it is the public ``ess``, which code
+        the check runs may change; after it, the battery the check took,
+        which the run charges
+        (:meth:`~enex_analysis.dynamic_context.StorageTankModel._save_run_state`).
+        A battery that code in the check gave the model after the check had
+        taken its battery is not the run's, so it is not saved.
+        """
+        battery = self._battery if checked else self.ess
+        return (battery, battery.SOC_ess) if isinstance(battery, EnergyStorageSystem) else None
 
     def _restore_run_state(self, saved: Any) -> None:
-        """Put the battery back to the state of charge it had before a failed run."""
+        """Put the saved battery back to its saved state of charge, after a failed run."""
         if saved is not None:
-            ess, soc = saved
-            ess.SOC_ess = soc
+            battery, soc = saved
+            battery.SOC_ess = soc
 
     def _augment_results(self, row: dict, ctx: StepContext, state: TankStepState) -> dict:
         """Route the piece's AC load (``E_tot``) through PV, battery and grid.
@@ -404,12 +419,12 @@ class EB_PV_ESS(ElectricBoiler):
         if E_ctrl_out >= E_dc_req:
             E_dc_to_inv = E_dc_req
             ess_r = _result_floats(
-                "battery charge", self.ess.charge(E_ctrl_out - E_dc_req, dt, T0_K), ESS_RESULT_KEYS, where
+                "battery charge", self._battery.charge(E_ctrl_out - E_dc_req, dt, T0_K), ESS_RESULT_KEYS, where
             )
             E_dump = max(0.0, E_ctrl_out - E_dc_req - ess_r["E_ess_chg"])
         else:
             ess_r = _result_floats(
-                "battery discharge", self.ess.discharge(E_dc_req - E_ctrl_out, dt, T0_K), ESS_RESULT_KEYS, where
+                "battery discharge", self._battery.discharge(E_dc_req - E_ctrl_out, dt, T0_K), ESS_RESULT_KEYS, where
             )
             E_dc_to_inv = E_ctrl_out + ess_r["E_ess_dis"]
             E_dump = 0.0
@@ -484,7 +499,7 @@ class EB_PV_ESS(ElectricBoiler):
                     f"PV/battery destruction {name} = {value:.6g} W is negative beyond the round-off tolerance "
                     f"{DESTRUCTION_TOL_W} W {where}"
                 )
-        lo, hi = self.ess.SOC_min, self.ess.SOC_max
+        lo, hi = self._battery.SOC_min, self._battery.SOC_max
         if not (math.isfinite(soc) and lo - 1e-12 <= soc <= hi + 1e-12):
             raise ValueError(f"battery SOC_ess = {soc} left [SOC_min, SOC_max] = [{lo}, {hi}] {where}")
 

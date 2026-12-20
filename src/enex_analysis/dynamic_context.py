@@ -2544,10 +2544,17 @@ class _ModelCheck:
 
 
 class _ModelChecks(threading.local):
-    """The model checks in progress in the current thread, innermost last."""
+    """The model checks in progress in the current thread, innermost last, and the adapters being set.
+
+    ``setting`` holds the ``id`` of each collector adapter whose checked
+    copy, given start time and placement a model is setting in this thread
+    (:func:`_set_collector_states`); checking or placing one of them then is
+    refused (:func:`_refuse_while_set`).
+    """
 
     def __init__(self) -> None:
         self.stack: list[_ModelCheck] = []
+        self.setting: set[int] = set()
 
 
 _MODEL_CHECKS = _ModelChecks()
@@ -2719,7 +2726,9 @@ class _SolarCollectorAdapter:
         it, through the adapter or any weak proxy to it, sees the model's
         result but cannot change the copies the model then sets.  Outside a
         model's call it does not change the placement: a run reads the
-        placement alone (:attr:`placed`).
+        placement alone (:attr:`placed`).  Called on a weak proxy (also as
+        ``SolarCollectorMainsPreheat.check_ratings(proxy)``), it checks the
+        adapter the proxy refers to, by that adapter's class.
 
         Raises
         ------
@@ -2736,18 +2745,26 @@ class _SolarCollectorAdapter:
             non-real hour, a setting of :data:`PREHEAT_UNUSED` changed from
             TMHP's default on a mains-preheat collector, or a
             value TMHP rejects (the message names it).
+        TypeError
+            For a weak proxy whose adapter cannot be established
+            (:func:`_identified_object`).
+        RuntimeError
+            While a model sets the adapter's state (:func:`_refuse_while_set`).
         """
         model_check = _model_check_of(self)
         if model_check is not None:
+            _refuse_while_set(model_check.adapter)
             self._checked, self._given_start_time, self._placed = (
                 copy.copy(model_check.checked),
                 model_check.start_time,
                 copy.copy(model_check.placed),
             )
             return
-        collector = self.collector
-        check_solar_collector(self._collector_name, collector)
-        self._checked, self._given_start_time = _checked_collector(type(self), self.schedule, collector)
+        adapter = _identified_object(self, self._collector_name)
+        _refuse_while_set(adapter)
+        collector = adapter.collector
+        check_solar_collector(adapter._collector_name, collector)
+        adapter._checked, adapter._given_start_time = _checked_collector(type(adapter), adapter.schedule, collector)
 
     @property
     def checked(self) -> Any:
@@ -2761,14 +2778,24 @@ class _SolarCollectorAdapter:
 
         A model given this adapter does not call this method: it places its
         own checked copy at its own site and clock
-        (:func:`_check_and_place_given_collector`).
+        (:func:`_check_and_place_given_collector`).  Called on a weak proxy
+        (also as ``SolarCollectorMainsPreheat.bind_clock(proxy, clock)``),
+        it places the adapter the proxy refers to, by that adapter's class,
+        as :meth:`check_ratings` checks it.
 
         Raises
         ------
         ValueError
             As :meth:`SolarClock.place`.
+        TypeError
+            For a weak proxy whose adapter cannot be established
+            (:func:`_identified_object`).
+        RuntimeError
+            While a model sets the adapter's state (:func:`_refuse_while_set`).
         """
-        self._placed = _placed_collector(type(self), clock, self.checked, self._given_start_time)
+        adapter = _identified_object(self, self._collector_name)
+        _refuse_while_set(adapter)
+        adapter._placed = _placed_collector(type(adapter), clock, adapter.checked, adapter._given_start_time)
 
     @property
     def placed(self) -> Any:
@@ -3826,16 +3853,20 @@ def _check_and_place_given_collector(
     ------
     TypeError
         If the collector read is not TMHP's ``SolarThermalCollector``
-        itself, named by ``label``.
+        itself, named by ``label``; it is checked before the adapter's
+        ``schedule`` is read.
     ValueError
         As :meth:`_SolarCollectorAdapter.check_ratings` and
         :meth:`SolarClock.place`.
+    RuntimeError
+        While a model sets the adapter's state (:func:`_refuse_while_set`).
     """
+    _refuse_while_set(adapter)
     before = adapter._checked, adapter._given_start_time, adapter._placed
     try:
         collector = adapter.collector
-        schedule = adapter.schedule
         check_solar_collector(label, collector)
+        schedule = adapter.schedule
         checked, start_time = _checked_collector(type(adapter), schedule, collector)
         site_clock = clock()  # held until the model has set its result (letting go of an object may run code)
         placed = _placed_collector(type(adapter), site_clock, checked, start_time)
@@ -3861,12 +3892,42 @@ def _set_collector_states(states: Sequence[tuple[Any, tuple[Any, Any, Any]]]) ->
     and the states are set after: letting go of an object may run code (a
     finalizer, which may check or place an adapter), and the states set
     here come after it.  The caller lets go of any other object of the
-    adapters it holds before calling.
+    adapters it holds before calling.  While the states are set, checking or
+    placing a listed adapter is refused (:func:`_refuse_while_set`), so such
+    code cannot replace them, also when the objects it would create are let
+    go of in turn.
     """
-    for adapter, _ in states:
-        adapter._checked = adapter._given_start_time = adapter._placed = None
-    for adapter, (checked, start_time, placed) in states:
-        adapter._checked, adapter._given_start_time, adapter._placed = checked, start_time, placed
+    setting = {id(adapter) for adapter, _ in states} - _MODEL_CHECKS.setting
+    _MODEL_CHECKS.setting |= setting
+    try:
+        for adapter, _ in states:
+            adapter._checked = adapter._given_start_time = adapter._placed = None
+        for adapter, (checked, start_time, placed) in states:
+            adapter._checked, adapter._given_start_time, adapter._placed = checked, start_time, placed
+    finally:
+        _MODEL_CHECKS.setting -= setting
+
+
+def _refuse_while_set(adapter: Any) -> None:
+    """Refuse to check or place collector adapter ``adapter`` (itself) while a model in this thread sets its state.
+
+    Only code that letting go of an object runs (a finalizer) can run then.
+    Refusing it means the state the model sets, its result or the state
+    from before a failed build, is the state the adapter keeps, however many
+    such callbacks follow one another; the callback can check or place the
+    adapter after the model's build.
+
+    Raises
+    ------
+    RuntimeError
+        If a model in this thread is setting ``adapter``'s state
+        (:func:`_set_collector_states`).
+    """
+    if id(adapter) in _MODEL_CHECKS.setting:
+        raise RuntimeError(
+            "a collector adapter cannot be checked or placed while a model sets its checked copy and placement "
+            "(code run by letting go of an object, such as a finalizer): check or place it after the model's build"
+        )
 
 
 def subsystem_columns(name: str) -> tuple[str, str]:
@@ -4205,7 +4266,8 @@ def store_real_numbers(
     if check is not None:
         check(values)
     for attr, value in values.items():
-        if not (device and type(given[attr]) in (float, int)):
+        kind = type(given[attr])
+        if not (device and (kind is float or kind is int)):  # identity: a metaclass may make a type compare equal
             setattr(owner, attr, value)
     return values
 
@@ -5163,12 +5225,21 @@ class StorageTankModel:
     def _reset_run_state(self) -> None:
         """Reset run-local state of the model and its devices before a run."""
 
-    def _save_run_state(self) -> Any:
-        """Device state a run changes, restored when the run fails (subclass hook; default none)."""
+    def _save_run_state(self, checked: bool) -> Any:
+        """Device state a run changes, restored if the run fails (subclass hook; default none).
+
+        :meth:`analyze_dynamic` saves it before the configuration check
+        (``checked`` false: of the devices the model holds, which code the
+        check runs may change) and, once the check has passed, again
+        (``checked`` true: of the devices the check took, which the run
+        changes).  A failed run restores the saved states latest first, each
+        on its own, so a device saved twice gets back the state it had
+        before the check.
+        """
         return None
 
     def _restore_run_state(self, saved: Any) -> None:
-        """Restore what :meth:`_save_run_state` returned after a failed run (subclass hook)."""
+        """Restore one state :meth:`_save_run_state` returned, after a failed run (subclass hook)."""
 
     def _postprocess(self, df: pd.DataFrame, columns: _RunColumns, *, snapshot: bool = False) -> pd.DataFrame:
         """Exergy columns of the run's piece rows, or of a steady snapshot row (subclass hook)."""
@@ -5278,7 +5349,11 @@ class StorageTankModel:
         whole run succeeded (the CSV included), sets ``pieces`` (a copy),
         ``time``, ``dt`` and ``w_use_frac``; a run that raises (a failed CSV
         write too) leaves them and the device state of
-        :meth:`_save_run_state` as they were.
+        :meth:`_save_run_state` as they were, also when the configuration
+        check fails after code it ran changed that state.  A device that
+        refuses its state back does not replace the run's error: the
+        refusal is added to that error as a note, and every other saved
+        state is still set back.
         Raises as :meth:`validate_configuration` and :meth:`_simulate`,
         ``ValueError`` for a device that fails to supply a column it needs
         or for a power, heat, exergy or destruction column that a sum or
@@ -5292,9 +5367,10 @@ class StorageTankModel:
         warning filter that turns it into an error fails the run in the same
         way (nothing written or published, the device state restored).
         """
-        saved = self._save_run_state()
+        saved = [self._save_run_state(checked=False)]  # before the check, which may run the devices' own code
         try:
             self.validate_configuration()
+            saved.append(self._save_run_state(checked=True))  # of the devices the check took, which the run changes
             columns = self._declare_columns()
             self._aggregation_rules(columns)  # host-column and duplicate rules fail before the run
             raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
@@ -5309,8 +5385,12 @@ class StorageTankModel:
                 log.warn(stacklevel=3)
             if result_save_csv_path:
                 steps.to_csv(result_save_csv_path, index=False)
-        except BaseException:
-            self._restore_run_state(saved)
+        except BaseException as error:
+            for state in reversed(saved):  # latest first: a device saved twice ends as first saved
+                try:
+                    self._restore_run_state(state)
+                except Exception as failure:  # each state on its own; the run's error stays the one raised
+                    error.add_note(f"setting a device's state back after the failed run also failed: {failure!r}")
             raise
         self.pieces = pieces.copy()
         self.time, self.dt, self.w_use_frac = run
