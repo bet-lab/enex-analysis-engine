@@ -2328,6 +2328,43 @@ class SerialCollector(SolarThermalCollector):
     serial: str = "STC-1"
 
 
+@dataclasses.dataclass
+class TaggedCollector(SolarThermalCollector):
+    """A collector subclass with a field it sets only when asked (``init=False``, no default): unset here."""
+
+    tag: str = dataclasses.field(init=False)
+
+
+@dataclasses.dataclass(slots=True)
+class SlottedTaggedCollector(SolarThermalCollector):
+    """The same field on a slotted subclass: an empty slot."""
+
+    tag: str = dataclasses.field(init=False)
+
+
+@pytest.mark.parametrize("cls", [TaggedCollector, SlottedTaggedCollector], ids=["dict", "slotted"])
+def test_a_collector_field_that_holds_no_value_yet_is_left_out_of_the_checks(cls):
+    """A declared field with no value yet is not checked: both placements and the helper run as the stock collector."""
+    from enex_analysis.enex_functions import calc_stc_performance
+
+    live = cls()
+    assert not hasattr(live, "tag")
+    clock = noon_sun_clock()
+    for mode in ("tank_circuit", "mains_preheat"):
+        options = {"stc_mode": mode, "dV_mix_w_out_max": 1e-4}
+        reference = gas_sunny_hour(GasBoilerTank(stc=SolarThermalCollector(), **clock, **options))
+        pd.testing.assert_frame_equal(
+            gas_sunny_hour(GasBoilerTank(stc=live, **clock, **options)), reference, check_exact=True
+        )
+
+    def helper(collector: Any) -> dict:
+        row: dict = calc_stc_performance(800.0, 100.0, 313.0, 293.15, collector=collector, time_s=0.0, **clock)
+        return row
+
+    assert same_row(helper(live), helper(SolarThermalCollector()))
+    assert not hasattr(live, "tag")
+
+
 @pytest.mark.parametrize("cls", [SolarThermalCollector, SerialCollector], ids=["stock", "slotted"])
 @pytest.mark.parametrize(
     ("field", "value", "message"),

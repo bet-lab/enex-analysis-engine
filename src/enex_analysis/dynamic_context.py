@@ -2405,8 +2405,14 @@ def check_live_collector(
 
 
 def device_fields(device: Any) -> dict[str, Any]:
-    """``{field: value}`` of every dataclass field of ``device``, held in its ``__dict__`` or in a slot."""
-    return {field.name: getattr(device, field.name) for field in dataclasses.fields(device)}
+    """``{field: value}`` of every dataclass field ``device`` holds, in its ``__dict__`` or in a slot.
+
+    A field declared with ``init=False`` and no default holds no value until
+    the device sets one; it is left out, as ``vars()`` leaves it out.
+    """
+    unset = object()
+    values = {field.name: getattr(device, field.name, unset) for field in dataclasses.fields(device)}
+    return {name: value for name, value in values.items() if value is not unset}
 
 
 PREHEAT_UNUSED: tuple[str, ...] = ("dT_stc_on", "dT_stc_off", "T_stc_lockout", "E_stc_pump", "dV_stc_w")
