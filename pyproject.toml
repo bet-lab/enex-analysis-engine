@@ -27,7 +27,9 @@ dependencies = [
     # in to_datetime (3.0 read datetime64[15m] as 1973) and reads CSV floats
     # exactly by default; unknown time-zone names raise from 3.0.0.
     "pandas>=3.1.0",
-    "pvlib>=0.15.0",
+    # The vendored TMHP requires 0.16.2: older pvlib reads DatetimeIndex.dayofyear,
+    # which pandas 3.1 deprecates.
+    "pvlib>=0.16.2",
     "pygfunction>=2.3.1",
     "requests>=2.32.2",
     "scipy>=1.15.2",
