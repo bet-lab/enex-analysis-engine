@@ -2275,6 +2275,21 @@ def test_an_offset_with_no_time_of_day_before_it_is_a_named_value_error_on_every
     assert local_midnight("2026-06-21 00:00 -00:00", 0.0) == pd.Timestamp("2026-06-21")
 
 
+@pytest.mark.parametrize("text", ["2026-06 -00:00", "2026-06T-00:00", "2026-06,-0:00", "2026 -00:00"])
+def test_an_offset_after_a_year_or_month_leaves_the_day_out(text):
+    """pandas reads ``YYYY-MM -00:00`` as the first of the month, naive; the offset stands where the day would."""
+    from enex_analysis.solar_site import local_midnight
+
+    stamp = pd.Timestamp(text)
+    assert stamp.tzinfo is None and stamp.day == 1  # the offset is dropped
+    for host in ["UTC", "Asia/Seoul"]:
+        with (
+            host_time_zone(host),
+            pytest.raises(ValueError, match=re.escape(f"start_time = {text!r} gives no month or day")),
+        ):
+            local_midnight(text, 0.0)
+
+
 @pytest.mark.parametrize(
     ("text", "date"),
     [
@@ -2285,13 +2300,19 @@ def test_an_offset_with_no_time_of_day_before_it_is_a_named_value_error_on_every
         ("2026-01-01", "2026-01-01"),
         ("2026 -01-01", "2026-01-01"),
         ("2026-01-01T00:00", "2026-01-01"),
+        ("2026-06 -1", "2026-06-01"),
+        ("2026-06 -01", "2026-06-01"),
+        ("2026-06 -2", "2026-06-02"),
+        ("2026-01 -1", "2026-01-01"),
     ],
 )
 def test_a_sign_inside_a_whole_date_is_no_offset(text, date):
     """A ``-`` between the parts of a date leaves the date as it is: there is no whole date before it.
 
-    ``-01`` ends ``2026-01-01`` as its day, and ``-2026`` ends
-    ``Jun 21 -2026`` as its year; pandas reads each as midnight of ``date``.
+    ``-01`` ends ``2026-01-01`` as its day, ``-2026`` ends ``Jun 21 -2026``
+    as its year, and ``-1`` ends ``2026-06 -1`` as its day although June 1
+    is also the day pandas reads ``2026-06`` as; pandas reads each as
+    midnight of ``date``.
     """
     from enex_analysis.solar_site import local_midnight
 

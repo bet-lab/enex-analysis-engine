@@ -336,11 +336,13 @@ def _offset_read_as_time(text: str, ts: pd.Timestamp) -> bool:
     pandas does so for a signed time after a date with no time of day
     between them (``'2026-06-21 -03:00'`` and ``'2026-06-21-00:00'`` are
     03:00 and midnight, naive, to it).  Such a sign is found by the text
-    before it: a whole date, with nothing but blanks, ``,``, ``/``, ``_``
-    or a ``T`` after it, that pandas reads as the date of ``ts``.  A sign
-    inside a date has no whole date before it (``'2026 - 06 - 21'``,
-    ``'Jun 21 -2026'``), and ``YYYY-MM`` counts as one only when something
-    parts it from the sign (``-01`` is the day of ``'2026-01-01'``).
+    before it: a date that gives its year, month and day, with nothing but
+    blanks, ``,``, ``/``, ``_`` or a ``T`` after it, that pandas reads as
+    the date of ``ts``.  A sign inside a date has no such date before it
+    (``'2026 - 06 - 21'``, ``'Jun 21 -2026'``), nor has one after ``YYYY``
+    or ``YYYY-MM``, whose first day pandas reads (``-1`` is the day of
+    ``'2026-06 -1'``, June 1); an offset after those leaves the day out,
+    which :func:`_missing_date` rejects.
     """
     if ts.tzinfo is not None:
         return False
@@ -350,7 +352,7 @@ def _offset_read_as_time(text: str, ts: pd.Timestamp) -> bool:
         before = text[: sign.start()].rstrip(_SIGN_GAP)
         if before[-1:] in ("T", "t") and before[-2:-1].isdigit():
             before = before[:-1].rstrip(_SIGN_GAP)
-        if not before or (before == text[: sign.start()] and _reduced_iso_date(before) is not None):
+        if not before or _reduced_iso_date(before) is not None:
             continue
         try:
             with warnings.catch_warnings():
