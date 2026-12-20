@@ -2364,7 +2364,7 @@ ACCEPTED = [
 NOT_IN_A_FORM = "is not in any of the accepted forms"
 AMBIGUOUS_SIGN = "gives a zone name followed by an offset, whose sign is ambiguous"
 NO_TIME = "gives a time zone that does not follow a time of day"
-SLASHED = "gives a slashed date that is not year first, whose day and month order is ambiguous"
+SLASHED = "gives a slashed date that is not year first, a form read as D/M/YYYY in some places and M/D/YYYY in others"
 NO_DATE = "gives no date"
 NANOSECOND_RANGE = (
     "gives nanoseconds and lies outside 1677-09-21 to 2262-04-11, the range a nanosecond pandas.Timestamp holds"
@@ -2393,13 +2393,15 @@ REJECTED = [
     ("21-Jun-026", NOT_IN_A_FORM),
     ("21.06.26", NOT_IN_A_FORM),
     ("June 21, 26", NOT_IN_A_FORM),
-    # a date left out (a time alone, but not four digits, which may be the year), or its year, month or day
+    # a date left out (a time with colons or AM/PM alone; digits alone may be a year or YYMMDD), or its year, month or day
     ("00:00", NO_DATE),
     ("00:00Z", NO_DATE),
     ("12:00 AM", NO_DATE),
     ("12 AM UTC", NO_DATE),
     ("13:45:30.5 +09:00", NO_DATE),
-    ("134530", NO_DATE),
+    ("134530", NOT_IN_A_FORM),
+    ("260621", NOT_IN_A_FORM),
+    ("260621Z", NOT_IN_A_FORM),
     ("2026Z", NOT_IN_A_FORM),
     ("0000 UTC", NOT_IN_A_FORM),
     ("21 Jun", NOT_IN_A_FORM),
@@ -2459,19 +2461,24 @@ REJECTED = [
     ("20260621T000000.0000000000", TOO_FINE),
     ("20260621T000000.0000000001", TOO_FINE),
     ("21 Jun 2026 000000.0000000001", TOO_FINE),
-    # a zone with no time of day: a date, nothing, a space, ', ' or (after an ISO date) 'T', then the zone
+    # a zone with no time of day: a date, a space, ', ', (after an ISO date) 'T' or, before a name or '+', nothing,
+    # then the zone; a '-' right after the date may join a time to it, so no reason
     ("2026-06-21Z", NO_TIME),
     ("2026-06-21 UTC", NO_TIME),
     ("2026-06-21 -03:00", NO_TIME),
     ("2026-06-21 -00:00", NO_TIME),
     ("2026-06-21 -0000", NO_TIME),
     ("2026-06-21T-00:00", NO_TIME),
-    ("2026-06-21-00:00", NO_TIME),
+    ("2026-06-21-00:00", NOT_IN_A_FORM),
+    ("2026-06-21-03:00", NOT_IN_A_FORM),
+    ("20260621-0300", NOT_IN_A_FORM),
+    ("2026-06-21+09:00", NO_TIME),
     ("2026-06-21,-00:00", NOT_IN_A_FORM),
     ("21 Jun 2026 -00:00", NO_TIME),
     ("June 21, 2026, -00:00", NO_TIME),
     ("2026-06-21 - 00:00", NOT_IN_A_FORM),
-    ("2026/06/21-00:00", NO_TIME),
+    ("2026/06/21-00:00", NOT_IN_A_FORM),
+    ("2026/06/21+00:00", NO_TIME),
     ("2026-06-21T+09:00", NO_TIME),
     ("20260621Z", NO_TIME),
     ("Sunday, 21-Jun-2026, +0900", NO_TIME),
@@ -2498,9 +2505,10 @@ REJECTED = [
     ("00:00 KST 20260621 -00:00", NOT_IN_A_FORM),
     ("00:00KST20260621-00:00", NOT_IN_A_FORM),
     ("15:00BST12:00 AM21.06.2026+00:00", NOT_IN_A_FORM),
-    # an offset of 24 h or more
-    ("2026-06-21 00:00+24:00", "gives an offset of 24 h or more, or past 59 minutes"),
-    ("2026-06-21 00:00-1260", "gives an offset of 24 h or more, or past 59 minutes"),
+    # an offset whose hour or minute is out of range, named
+    ("2026-06-21 00:00+24:00", "gives an offset whose hour 24 is not in 0–23"),
+    ("2026-06-21 00:00-1260", "gives an offset whose minute 60 is not in 0–59"),
+    ("2026-06-21 00:00+09:60", "gives an offset whose minute 60 is not in 0–59"),
     # a weekday or ordinal suffix that does not fit
     ("Monday, 21 June 2026", "names a 'Monday', while 2026-06-21 is a Sunday"),
     ("sat 2026-06-21", "names a 'sat', while 2026-06-21 is a Sunday"),
@@ -2695,7 +2703,8 @@ OTHER_DATE = re.compile(
     NAMED,
 )
 SLASHED_DATE = re.compile(r"[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}")
-TIME_24 = re.compile(r"[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?|[0-9]{4}(?:[0-9]{2}(?:[.,][0-9]+)?)?")
+TIME_COLON = re.compile(r"[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?")
+TIME_24 = re.compile(rf"{TIME_COLON.pattern}|[0-9]{{4}}(?:[0-9]{{2}}(?:[.,][0-9]+)?)?")
 TIME_12 = re.compile(r"[0-9]{1,2}(?::[0-9]{2}(?::[0-9]{2})?)? ?(?:am|pm)", NAMED)
 ZONE_NAMES = ("z", "utc", "gmt")
 OFFSET = re.compile(r"[+-][0-9]{2}(?::?[0-9]{2})?")
@@ -2719,10 +2728,10 @@ def is_dated(text: str, date: re.Pattern[str]) -> bool:
     )
 
 
-def is_clock(text: str, zone: Callable[[str], bool], twelve: bool = True) -> bool:
-    """A 24-hour time (or a 12-hour one, if ``twelve``) followed by what ``zone`` accepts."""
+def is_clock(text: str, zone: Callable[[str], bool], twelve: bool = True, colons: bool = False) -> bool:
+    """A 24-hour time (with colons only, if ``colons``) or a 12-hour one (if ``twelve``), then what ``zone`` accepts."""
     for time_part, rest in cuts(text):
-        timed = TIME_24.fullmatch(time_part) or (twelve and TIME_12.fullmatch(time_part))
+        timed = (TIME_COLON if colons else TIME_24).fullmatch(time_part) or (twelve and TIME_12.fullmatch(time_part))
         if timed and zone(rest):
             return True
     return False
@@ -2761,19 +2770,20 @@ def slashed_date(text: str) -> bool:
 
 
 def time_only(text: str) -> bool:
-    """A time and perhaps its zone, with no date; a time of four digits alone could be a year, so it is not one."""
-    four_digits = re.match(r"[0-9]{4}(?![0-9])", text) is not None
-    return not four_digits and is_clock(text, a_zone_after_a_time)
+    """A time with colons or AM/PM and perhaps its zone, with no date; digits alone may be a date (a year, YYMMDD)."""
+    return is_clock(text, a_zone_after_a_time, colons=True)
 
 
 def zone_without_time(text: str) -> bool:
-    """A date of the grammar, then nothing, a space or ', ' (or 'T' after an ISO date), then a zone, and no time."""
+    """A date of the grammar, then a space, ', ', 'T' (after an ISO date) or, before a name or a '+', nothing, then a
+    zone, and no time: a '-' right after the date may join a time to it."""
     for head, rest in cuts(text):
         for date in (ISO_DATE, OTHER_DATE):
             if not is_dated(head, date):
                 continue
             joins = ["", " ", ", "] + (["T"] if date is ISO_DATE else [])
-            if any(rest.startswith(join) and rest != join and is_zone(rest[len(join) :]) for join in joins):
+            zoned = [join for join in joins if rest.startswith(join) and rest != join and is_zone(rest[len(join) :])]
+            if any(join or rest[:1] != "-" for join in zoned):
                 return True
     return False
 
@@ -2838,8 +2848,8 @@ def shape_instances() -> dict[str, list[str]]:
 
     return {
         SLASHED: arrangements(SHAPE_SLASHED, clocks, alone=True),
-        NO_DATE: [c for c in clocks if not re.match(r"[0-9]{4}(?![0-9])", c)],
-        NO_TIME: [f"{d}{j}{z}" for d in SHAPE_DATES for z in SHAPE_ZONES for j in ("", " ", ", ")]
+        NO_DATE: [c for c in clocks if not re.match(r"[0-9]{4}", c)],
+        NO_TIME: [f"{d}{j}{z}" for d in SHAPE_DATES for z in SHAPE_ZONES for j in ("", " ", ", ") if j or z[0] != "-"]
         + [f"{d}T{z}" for d in iso for z in SHAPE_ZONES],
         AMBIGUOUS_SIGN: arrangements(SHAPE_DATES, named, alone=False) + [f"{d}T{c}" for d in iso for c in named_24],
     }
@@ -2958,9 +2968,11 @@ def test_every_instance_of_a_shape_gets_its_reason(reason):
         (slashed_date, "Sunday, 06/21/2026 12 AM UTC", "06/21/26"),
         (slashed_date, "00:00+09:00 6/21/2026", "06/21/2026T00:00"),
         (time_only, "12 AM UTC", "2026Z"),
-        (time_only, "134530", "June 21 12 PM"),
+        (time_only, "13:45:30", "134530"),
+        (time_only, "1:30PM", "June 21 12 PM"),
         (zone_without_time, "2026-06-21T+09:00", "2026-06-21T -00:00"),
         (zone_without_time, "June 21, 2026, -00:00", "00:00 2026-06-21Z"),
+        (zone_without_time, "2026-06-21+09:00", "2026-06-21-03:00"),
         (name_with_offset, "2026-06-21T00:00Z-03", "2026-06-21TUTC+09:00"),
         (name_with_offset, "2026-06-21 12 AM gmt +0900", "2026-06-21 00:00 KST+9"),
         (name_with_offset, "Sunday 2026-12-31 00:00 UTC+09", "Sunday 2026-12-31 00:00"),

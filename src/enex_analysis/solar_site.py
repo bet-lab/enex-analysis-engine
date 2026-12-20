@@ -39,12 +39,15 @@ two required inputs:
     only where that is certain: a string in a form whose fields do not
     hold (a date not in the calendar; an hour out of 0-23, or 1-12 on a
     12-hour clock, a minute or a second out of 0-59, each named; a
-    fraction of more than nine digits; an offset of 24 h or more; a
-    weekday or ordinal suffix that does not fit the date; nanoseconds
-    outside 1677-2262), an empty string, or a whole string of one of four
-    shapes built from the forms: a slashed date that is not year first
-    (``06/21/2026``, perhaps with a time and zone), a time with no date
-    (``00:00``), a date and a zone with no time (``2026-06-21 -03:00``) and
+    fraction of more than nine digits; an offset hour out of 0-23 or
+    minute out of 0-59; a weekday or ordinal suffix that does not fit the
+    date; nanoseconds outside 1677-2262), an empty string, or a whole
+    string of one of four shapes built from the forms: a slashed date that
+    is not year first (``06/21/2026``, perhaps with a time and zone), a time
+    written with colons or AM/PM and no date (``00:00``; digits alone, such
+    as ``260621``, may be a date), a date and a zone with no time
+    (``2026-06-21 -03:00``; a ``-`` offset right after the date may join a
+    time, so it needs a space, ``, `` or ``T`` before it) and
     a time whose zone is ``Z``, ``UTC`` or ``GMT`` with an offset
     (``00:00 UTC+09:00``).  Any other string is said to be in none of the
     forms.  A ``datetime64`` of any
@@ -395,10 +398,8 @@ _OTHER_DATES = [
     rf"(?P<mon>{_MONTH}) {_DAY},? {_YEAR}",
 ]
 _WEEKDAY = rf"(?:(?P<wd>{_names(_WEEKDAYS)}),? )?"
-_TIME = (
-    r"(?:(?P<H>\d{2}):(?P<M>\d{2})(?::(?P<S>\d{2})(?:[.,](?P<F>\d+))?)?"
-    r"|(?P<H_>\d{2})(?P<M_>\d{2})(?:(?P<S_>\d{2})(?:[.,](?P<F_>\d+))?)?)"
-)
+_COLON_TIME = r"(?P<H>\d{2}):(?P<M>\d{2})(?::(?P<S>\d{2})(?:[.,](?P<F>\d+))?)?"
+_TIME = rf"(?:{_COLON_TIME}|(?P<H_>\d{{2}})(?P<M_>\d{{2}})(?:(?P<S_>\d{{2}})(?:[.,](?P<F_>\d+))?)?)"
 _TIME_12 = (
     r"(?P<h>\d{1,2})(?::(?P<hM>\d{2})(?::(?P<hS>\d{2}))?)? ?(?P<ap>(?i:am|pm))"
     r"(?=$|[^A-Za-z]|(?i:z|utc|gmt)(?![A-Za-z]))"  # a word may follow only if it is a zone
@@ -455,16 +456,18 @@ _MISTAKES = [
     (re.compile(""), "is empty"),
     (
         _whole(_arranged(_SLASHED_DATE, False)),
-        "gives a slashed date that is not year first, whose day and month order is ambiguous; write YYYY/MM/DD",
+        "gives a slashed date that is not year first, a form read as D/M/YYYY in some places and M/D/YYYY in "
+        "others; write YYYY/MM/DD",
     ),
     (
-        # four digits alone may be a year as well as an HHMM time ('2026Z' may be YYYY with a zone): no such shape
-        _whole([rf"(?!\d{{4}}(?!\d)){_CLOCK}"]),
+        # a time with colons or AM/PM only: digits alone may be a date ('2026Z' a year with a zone, '260621' YYMMDD)
+        _whole([rf"(?:{_COLON_TIME}|{_TIME_12}){_ZONE}"]),
         "gives no date; write the whole date with a four-digit year, such as '2026-06-21 00:00'",
     ),
     (
         _whole(
-            [rf"{_WEEKDAY}{date}(?:, | ?)(?:{_ZONE_NAME}|{_OFFSET})" for date in _ISO_DATES + _OTHER_DATES]
+            # nothing between the date and the zone only before a name or '+': a '-' there may join a time
+            [rf"{_WEEKDAY}{date}(?:, | |(?=[A-Za-z+]))(?:{_ZONE_NAME}|{_OFFSET})" for date in _ISO_DATES + _OTHER_DATES]
             + [rf"{_WEEKDAY}{date}T(?:{_ZONE_NAME}|{_OFFSET})" for date in _ISO_DATES]
         ),
         "gives a time zone that does not follow a time of day; write the zone right after the time, such as "
@@ -511,11 +514,12 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
         and lists the accepted forms).  It says why only when that is
         certain: the string is empty, or has one of the shapes of
         :data:`_MISTAKES` (a slashed date that is not year first, a time
-        without a date, a zone without a time, a zone name with an offset),
+        with colons or AM/PM without a date, a zone without a time, a zone
+        name with an offset),
         or it is in a form whose fields do not hold: a date that is not in
         the calendar, an hour, minute or second out of its range (named),
-        a seconds fraction of more than nine digits, an offset of 24 h or
-        more, an ordinal suffix that does not fit the day, a weekday that
+        a seconds fraction of more than nine digits, an offset hour out of
+        0-23 or minute out of 0-59, an ordinal suffix that does not fit the day, a weekday that
         is not that of the date, or nanoseconds outside 1677-2262.  Any
         other string is said to be in none of the forms.
     """
@@ -568,8 +572,9 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
         zone = datetime.UTC
         if field["sign"]:
             hours, minutes = int(field["zH"]), int(field["zM"] or 0)
-            if hours > 23 or minutes > 59:
-                raise _string_error(name, text, "gives an offset of 24 h or more, or past 59 minutes")
+            for part, value, high in [("hour", hours, 23), ("minute", minutes, 59)]:
+                if value > high:
+                    raise _string_error(name, text, f"gives an offset whose {part} {value} is not in 0–{high}")
             sign = -1 if field["sign"] == "-" else 1
             zone = datetime.timezone(sign * datetime.timedelta(hours=hours, minutes=minutes))
     try:
