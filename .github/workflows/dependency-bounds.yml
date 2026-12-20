@@ -60,36 +60,48 @@ jobs:
           uv pip freeze
       - name: Fail if any direct dependency is above its floor
         # lowest-direct picks a higher release when the floor no longer resolves.
+        # Every requirement that applies here (markers evaluated with its own extra)
+        # must name a concrete >= or == floor. One that names none, and a package
+        # declared with two different floors, fail the step instead of going unchecked.
         run: |
           uv run --no-sync python - <<'EOF'
           import tomllib
           from importlib.metadata import PackageNotFoundError, version
           from packaging.requirements import Requirement
-          from packaging.version import Version
+          from packaging.version import InvalidVersion, Version
 
           project = tomllib.load(open("pyproject.toml", "rb"))["project"]
-          specs = list(project["dependencies"])
+          groups = [("", project["dependencies"])]
           for extra in ("dev", "api", "notebook", "study"):
-              specs += project["optional-dependencies"][extra]
-          checked, slipped = 0, []
-          for spec in dict.fromkeys(specs):
-              req = Requirement(spec)
-              if req.marker is not None and not req.marker.evaluate():
-                  continue
-              floors = [Version(s.version) for s in req.specifier if s.operator in (">=", "==")]
+              groups.append((extra, project["optional-dependencies"][extra]))
+          active = {}
+          for extra, specs in groups:
+              for spec in specs:
+                  req = Requirement(spec)
+                  if req.marker is None or req.marker.evaluate({"extra": extra}):
+                      active.setdefault(spec, req)
+          problems = [] if active else ["no direct requirement applies"]
+          for spec, req in active.items():
+              floors = []
+              for s in req.specifier:
+                  if s.operator in (">=", "=="):
+                      try:
+                          floors.append(Version(s.version))
+                      except InvalidVersion:
+                          pass
               if not floors:
+                  problems.append(f"{spec}: no concrete >= or == floor to check")
                   continue
-              checked += 1
               try:
                   installed = Version(version(req.name))
               except PackageNotFoundError:
-                  slipped.append(f"{req.name}: floor {max(floors)}, not installed")
+                  problems.append(f"{req.name}: floor {max(floors)}, not installed")
                   continue
               if installed != max(floors):
-                  slipped.append(f"{req.name}: floor {max(floors)}, installed {installed}")
-          if slipped:
-              raise SystemExit("not installed at the declared floor:\n  " + "\n  ".join(slipped))
-          print(f"{checked} direct dependencies installed at their floors")
+                  problems.append(f"{req.name}: floor {max(floors)}, installed {installed}")
+          if problems:
+              raise SystemExit("floor check failed:\n  " + "\n  ".join(problems))
+          print(f"{len(active)} direct requirements installed at their floors")
           EOF
       - name: Verify embedded dependency checkout
         run: |
