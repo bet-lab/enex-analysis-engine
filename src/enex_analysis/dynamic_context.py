@@ -95,6 +95,7 @@ from .solar_site import (
     calendar_time,
     check_device_type,
     local_midnight,
+    plain_sky_model,
 )
 from .tmhp import calc_util as cu
 from .tmhp._stc_scenarios import (
@@ -2321,16 +2322,20 @@ def check_live_collector(
     caller's own checks on the converted values) and ``placement`` (on the
     converted copy) run; last, TMHP's constructor checks run on a further
     copy without a clock, which is dropped: its range checks first, then its
-    sky model and protections.  TMHP would read a clock there at the
-    collector's own ``utc_offset_h``, adding the offset in pandas, which
-    overflows for a valid instant near an end of a unit's range
-    (``2262-04-11 15:00Z`` held in nanoseconds at UTC+9); placement sets the
-    model's clock on its own copy and runs TMHP's constructor there.
+    sky model and protections; the sky model it accepted is then set on the
+    result as the plain name
+    (:func:`~enex_analysis.solar_site.plain_sky_model`).  TMHP would read a
+    clock there at the collector's own ``utc_offset_h``, adding the offset
+    in pandas, which overflows for a valid instant near an end of a unit's
+    range (``2262-04-11 15:00Z`` held in nanoseconds at UTC+9); placement
+    sets the model's clock on its own copy and runs TMHP's constructor
+    there.
 
     Result: a shallow copy of ``collector`` whose numbers are the checked
     Python floats (:func:`store_real_numbers` with ``device`` on the copy:
-    a plain Python ``float`` or ``int`` is kept) and whose ``start_time`` is
-    the checked Timestamp; callers place and compute with it (passing the
+    a plain Python ``float`` or ``int`` is kept), whose ``start_time`` is
+    the checked Timestamp and whose ``sky_model`` is the plain name;
+    callers place and compute with it (passing the
     given ``start_time`` to :meth:`SolarClock.place` for its messages).
     ``collector`` itself is not changed.
 
@@ -2380,6 +2385,7 @@ def check_live_collector(
     configured = copy.copy(checked)  # dropped: placement runs TMHP's constructor on its own copy
     configured.start_time = None  # placement compares the clock with the model's, at the site's offset
     configured.__post_init__()
+    checked.sky_model = plain_sky_model("collector", checked.sky_model)
     return checked
 
 
@@ -2741,31 +2747,7 @@ class _SolarCollectorAdapter:
             return
         collector = self.collector
         check_solar_collector(self._collector_name, collector)
-        self._checked, self._given_start_time = self._checked_copy(collector)
-
-    def _checked_copy(self, collector: Any) -> tuple[Any, Any]:
-        """``(checked copy, given start_time)`` of ``collector``, already known to be TMHP's class.
-
-        Raises
-        ------
-        ValueError
-            As :meth:`check_ratings`.
-        """
-
-        def check(values: dict[str, float]) -> None:
-            if self.schedule is not None:
-                check_hour_windows("stc_schedule", self.schedule)
-            elif self.uses_preheat_hours:
-                check_hour_windows(
-                    "collector preheat_start_hour/preheat_end_hour",
-                    [(values["preheat_start_hour"], values["preheat_end_hour"])],
-                )
-
-        checked = check_live_collector(collector, check=check, placement=self._check_placement_settings)
-        return checked, getattr(collector, "start_time", None)
-
-    uses_preheat_hours: bool = False
-    """Whether the collector's ``preheat_start_hour``/``preheat_end_hour`` are the window without ``schedule``."""
+        self._checked, self._given_start_time = _checked_collector(type(self), self.schedule, collector)
 
     @property
     def checked(self) -> Any:
@@ -2773,13 +2755,6 @@ class _SolarCollectorAdapter:
         if self._checked is None:
             self.check_ratings()
         return self._checked
-
-    def _check_placement_settings(self, collector: Any) -> None:
-        """Reject a setting of the checked ``collector`` the placement does not use (subclass hook; default none)."""
-
-    def _place(self, clock: SolarClock, checked: Any, start_time: Any) -> Any:
-        """The checked collector ``checked`` placed at ``clock`` (subclass hook; default :meth:`SolarClock.place`)."""
-        return clock.place(checked, "collector", start_time)
 
     def bind_clock(self, clock: SolarClock) -> None:
         """Place the checked collector (:meth:`check_ratings`) at ``clock``'s site and clock, for use outside a model.
@@ -2793,7 +2768,7 @@ class _SolarCollectorAdapter:
         ValueError
             As :meth:`SolarClock.place`.
         """
-        self._placed = self._place(clock, self.checked, self._given_start_time)
+        self._placed = _placed_collector(type(self), clock, self.checked, self._given_start_time)
 
     @property
     def placed(self) -> Any:
@@ -3248,10 +3223,13 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
       each edge rounded to the nearest microsecond
       (:func:`hour_window_schedule`), the step split by the float
       comparisons of :data:`BREAKPOINT_TOL_S`, each piece's midpoint
-      compared in seconds with the checked copy's Python-float hours;
-      ``is_preheat_on`` compares the midpoint hour with the hours stored on
-      the device, so the two can differ near an edge or with NumPy hours of
-      lower precision);
+      compared in seconds with the Python-float hours of the placement
+      (:attr:`placed`, which a run reads alone; a later
+      :meth:`check_ratings` changes the checked copy, not these hours, until
+      the adapter is placed again; before any placement, those of the
+      checked copy); ``is_preheat_on`` compares the midpoint hour with the
+      hours stored on the device, so the two can differ near an edge or
+      with NumPy hours of lower precision);
     * the idle collector is not below ``T_stc_freeze`` (drain-back freeze
       protection, ``stc_freeze_protected [-]``);
     * the makeup flow the start-of-piece tank temperature implies
@@ -3284,8 +3262,6 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
     mode = "mains_preheat"
 
-    uses_preheat_hours = True
-
     def _windows(self) -> list[tuple[float, float]] | None:
         """``schedule`` (an empty list: never in line), else the collector's preheat window as TMHP reads it.
 
@@ -3312,31 +3288,6 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         device = self.checked if self._placed is None else self._placed
         start, end = device.preheat_start_hour, device.preheat_end_hour
         return [(start, end)] if start < end else []
-
-    def _check_placement_settings(self, collector: Any) -> None:
-        """Reject collector settings that have no effect in this placement (:data:`PREHEAT_UNUSED`).
-
-        Raises
-        ------
-        ValueError
-            If one differs from TMHP's default (the message names it).
-        """
-        defaults = {f.name: f.default for f in dataclasses.fields(collector)}
-        for name in PREHEAT_UNUSED:
-            value = getattr(collector, name)
-            if value != defaults[name]:
-                raise ValueError(
-                    f"collector {name} = {value!r} has no effect in the mains-preheat placement: the collector "
-                    "carries the tank makeup flow, driven by the mains pressure, with no pump and no "
-                    f"collector-loop controller; leave it at TMHP's default {defaults[name]!r} or place the "
-                    "collector in the tank circuit"
-                )
-
-    def _place(self, clock: SolarClock, checked: Any, start_time: Any) -> Any:
-        """``checked`` placed at ``clock`` with no pump: the mains pressure drives it (TMHP's ``STCPreheat``)."""
-        placed = clock.place(checked, "collector", start_time)
-        placed.E_stc_pump = 0.0
-        return placed
 
     def _in_line(self, ctx: StepContext, plane: dict, T_mains_K: float, dV_in: float) -> tuple[float, float, dict]:
         """``(storage-limit share, boiling share, performance)`` at the makeup flow ``dV_in`` > 0.
@@ -3766,6 +3717,76 @@ def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit", name: str = "subsy
     raise TypeError(f"{name} of type {tdma._type_name(own)} does not implement step()")
 
 
+def _checked_collector(adapter_type: type, schedule: Any, collector: Any) -> tuple[Any, Any]:
+    """``(checked copy, given start_time)`` of ``collector`` for an adapter of class ``adapter_type``.
+
+    ``collector`` is already known to be TMHP's class.  The checks are
+    those of :func:`check_live_collector` and of the adapter's built-in
+    placement, chosen by its class: an explicit ``schedule`` is checked as
+    hour windows; without one a mains-preheat collector's
+    ``preheat_start_hour``/``preheat_end_hour`` are, and its settings of
+    :data:`PREHEAT_UNUSED` must be TMHP's defaults
+    (:func:`_check_preheat_settings`).  No method of the adapter runs here,
+    so no code of the adapter is handed the checked copy.
+
+    Raises
+    ------
+    ValueError
+        As :meth:`_SolarCollectorAdapter.check_ratings`.
+    """
+    preheat = issubclass(adapter_type, SolarCollectorMainsPreheat)
+
+    def check(values: dict[str, float]) -> None:
+        if schedule is not None:
+            check_hour_windows("stc_schedule", schedule)
+        elif preheat:
+            check_hour_windows(
+                "collector preheat_start_hour/preheat_end_hour",
+                [(values["preheat_start_hour"], values["preheat_end_hour"])],
+            )
+
+    checked = check_live_collector(collector, check=check, placement=_check_preheat_settings if preheat else None)
+    return checked, getattr(collector, "start_time", None)
+
+
+def _check_preheat_settings(collector: Any) -> None:
+    """Reject collector settings that have no effect in the mains-preheat placement (:data:`PREHEAT_UNUSED`).
+
+    Raises
+    ------
+    ValueError
+        If one differs from TMHP's default (the message names it).
+    """
+    defaults = {f.name: f.default for f in dataclasses.fields(collector)}
+    for name in PREHEAT_UNUSED:
+        value = getattr(collector, name)
+        if value != defaults[name]:
+            raise ValueError(
+                f"collector {name} = {value!r} has no effect in the mains-preheat placement: the collector "
+                "carries the tank makeup flow, driven by the mains pressure, with no pump and no "
+                f"collector-loop controller; leave it at TMHP's default {defaults[name]!r} or place the "
+                "collector in the tank circuit"
+            )
+
+
+def _placed_collector(adapter_type: type, clock: SolarClock, checked: Any, start_time: Any) -> Any:
+    """The checked collector ``checked`` placed at ``clock`` for an adapter of class ``adapter_type``.
+
+    :meth:`SolarClock.place` makes the copy; in the mains-preheat placement
+    it has no pump (``E_stc_pump = 0``): the mains pressure drives it
+    (TMHP's ``STCPreheat``).  No method of the adapter runs here.
+
+    Raises
+    ------
+    ValueError
+        As :meth:`SolarClock.place`.
+    """
+    placed = clock.place(checked, "collector", start_time)
+    if issubclass(adapter_type, SolarCollectorMainsPreheat):
+        placed.E_stc_pump = 0.0
+    return placed
+
+
 def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[], SolarClock]) -> None:
     """Check and place collector adapter ``adapter``, given to a model as entry ``label``, on one read of its collector.
 
@@ -3773,23 +3794,28 @@ def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[
     when the model was given a weak proxy to it).  The model reads its
     ``collector`` once, checks that this object is TMHP's class itself
     under ``label``, checks its numbers into a checked copy
-    (:meth:`_SolarCollectorAdapter._checked_copy`) and places that copy at
-    ``clock()`` (the placement's ``_place``).  It then copies the checked
-    copy and the placement, so that no code of the adapter (its placement
-    hooks included) holds the objects it keeps.  Only then does it call the
-    adapter's ``check_ratings``, with this result in progress for the
+    (:func:`_checked_collector`) and places that copy at ``clock()``
+    (:func:`_placed_collector`), with the checks and placement of the
+    adapter's built-in class: no method of the adapter runs between its
+    read and the moment the model sets its result, so no code of the
+    adapter holds the objects it keeps or its clock.  Only then does it call
+    the adapter's ``check_ratings``, with this result in progress for the
     adapter in this thread (:data:`_MODEL_CHECKS`), so the base method
     reads nothing and takes further copies of the result; afterwards the
     model sets the adapter's checked copy, given start time and placement
     to its own (:func:`_set_collector_state`), whatever the call did.  If
-    the call raises, the model sets back the three the adapter had before
-    it, so a build the adapter rejects leaves no check or placement behind
-    (an adapter never placed stays unplaced).  A run reads the placement
-    alone, so it uses the ratings and the clock of this build only, from one
-    validated copy.  The record is kept only while the call runs, in this
-    thread, and is found only by this adapter (:func:`_model_check_of`), so
-    a copy made meanwhile, another thread, or a callback queued meanwhile
-    and run later checks its current collector under its own name.
+    the build fails at any point, the model sets back the three the
+    adapter had before the build, so a rejected build leaves no check or
+    placement behind (an adapter never placed stays unplaced).  Either way
+    the adapter's earlier three are let go of before the model sets its
+    three (:func:`_set_collector_state`), so code that letting go of them
+    runs (a finalizer) comes before the state the model sets.  A run reads
+    the placement alone, so it uses the ratings and the clock of this build
+    only, from one validated copy.  The record is kept only while the call
+    runs, in this thread, and is found only by this adapter
+    (:func:`_model_check_of`), so a copy made meanwhile, another thread, or
+    a callback queued meanwhile and run later checks its current collector
+    under its own name.
 
     Raises
     ------
@@ -3800,36 +3826,36 @@ def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[
         As :meth:`_SolarCollectorAdapter.check_ratings` and
         :meth:`SolarClock.place`.
     """
-    collector = adapter.collector
-    check_solar_collector(label, collector)
-    checked, start_time = adapter._checked_copy(collector)
-    placed = adapter._place(clock(), checked, start_time)
-    # Copies made after the placement hooks returned: no code of the adapter has been handed these.
-    checked, placed = copy.copy(checked), copy.copy(placed)
-    model_check = _ModelCheck(adapter, checked, start_time, placed)
     before = adapter._checked, adapter._given_start_time, adapter._placed
-    _MODEL_CHECKS.stack.append(model_check)
     try:
+        collector = adapter.collector
+        schedule = adapter.schedule
+        check_solar_collector(label, collector)
+        checked, start_time = _checked_collector(type(adapter), schedule, collector)
+        site_clock = clock()  # held until the model has set its result (letting go of an object may run code)
+        placed = _placed_collector(type(adapter), site_clock, checked, start_time)
+        model_check = _ModelCheck(adapter, checked, start_time, placed)
+        _MODEL_CHECKS.stack.append(model_check)
         try:
             adapter.check_ratings()
         finally:
             _MODEL_CHECKS.stack.remove(model_check)
     except BaseException:
-        _set_collector_state(adapter, before)  # a build the call rejects leaves the adapter as it was
+        _set_collector_state(adapter, before)  # a build that fails leaves the adapter as it was
         raise
+    del before
     _set_collector_state(adapter, (checked, start_time, placed))
 
 
 def _set_collector_state(adapter: Any, state: tuple[Any, Any, Any]) -> None:
     """Set collector adapter ``adapter``'s checked copy, given start time and placement to ``state``.
 
-    All three are set before the adapter's earlier ones are let go of:
-    letting go of an object may run code (a finalizer), which then sees
-    the new state whole.
+    The adapter's earlier three are let go of first, and ``state`` is set
+    after: letting go of an object may run code (a finalizer, which may
+    check or place the adapter), and the state set here comes after it.
     """
-    previous = adapter._checked, adapter._given_start_time, adapter._placed
+    adapter._checked = adapter._given_start_time = adapter._placed = None
     adapter._checked, adapter._given_start_time, adapter._placed = state
-    del previous
 
 
 def subsystem_columns(name: str) -> tuple[str, str]:

@@ -11,6 +11,7 @@ import contextlib
 import contextvars
 import copy
 import datetime
+import enum
 import io
 import itertools
 import math
@@ -3199,42 +3200,69 @@ def test_a_run_reads_the_models_placement_whatever_releasing_the_checks_copy_run
     Finalizing.armed = True
     got = midnight_draw(model)
     assert ran == [True]
-    assert (built.placed.eta0_stc, built.placed.preheat_start_hour) == (0.8, 7.0)
+    for device in (built.checked, built.placed):  # the model's result is set after the finalizer has run
+        assert (device.eta0_stc, device.preheat_start_hour) == (0.8, 7.0)
     fresh = ElectricBoiler(subsystems={"east": adapter(rated_window(0.8, 7.0))}, **BASE)
     pd.testing.assert_frame_equal(got, midnight_draw(fresh), check_exact=True)
 
 
+@pytest.mark.parametrize("rejects", ["after-check", "after-check-with-finalizer", "reading-collector"])
 @pytest.mark.parametrize("before", ["unplaced", "placed"])
 @pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
 @pytest.mark.parametrize(
     "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
 )
-def test_a_build_the_adapters_check_rejects_leaves_its_check_and_placement_as_they_were(adapter, wrap, before):
-    """An override that raises after the base check in a model's call fails the build and leaves the adapter's
-    checked copy, given start time and placement as they were: an unplaced adapter stays unplaced, a placed one
-    keeps its own placement."""
+def test_a_build_the_adapter_rejects_leaves_its_check_and_placement_as_they_were(adapter, wrap, before, rejects):
+    """A build the adapter's own code rejects leaves its checked copy, given start time and placement as they
+    were: an unplaced adapter stays unplaced, a placed one keeps its own placement.  The code may raise after the
+    base check in the model's call, also after arranging for the copy it was handed to check the adapter again
+    when let go of (a finalizer), or when the model reads its collector, after checking and placing the adapter
+    itself."""
     from enex_analysis.solar_site import MissingSolarClockError, SolarClock
 
+    day = SolarClock.require(DAY["site"], DAY["start_time"], "test")
+    ran: list[bool] = []
+
     class Rejecting(adapter):  # type: ignore[valid-type, misc]
-        """An adapter whose armed ``check_ratings`` rejects the collector after the base check."""
+        """An adapter whose armed code rejects the collector (see the test's ``rejects``)."""
 
         armed = False
         placed: Any
 
+        @property
+        def collector(self) -> Any:
+            if type(self).armed and rejects == "reading-collector":
+                type(self).armed = False
+                self.check_ratings()
+                self.bind_clock(day)
+                raise ValueError("rejected by the adapter's own rule")
+            return self._own
+
+        @collector.setter
+        def collector(self, value: Any) -> None:
+            self._own = value
+
         def check_ratings(self) -> None:
             super().check_ratings()
-            if type(self).armed:
+            if type(self).armed and rejects.startswith("after-check"):
                 type(self).armed = False
+                if rejects == "after-check-with-finalizer":
+                    weakref.finalize(self.checked, self.recheck)
                 raise ValueError("rejected by the adapter's own rule")
+
+        def recheck(self) -> None:
+            self.check_ratings()
+            ran.append(True)
 
     built = Rejecting(SolarThermalCollector(eta0_stc=0.6))
     if before == "placed":
-        built.bind_clock(SolarClock.require(DAY["site"], DAY["start_time"], "test"))
+        built.bind_clock(day)
     state = (built._checked, built._given_start_time, built._placed)
     built.collector = SolarThermalCollector(eta0_stc=0.8)
     Rejecting.armed = True
     with pytest.raises(ValueError, match="rejected by the adapter's own rule"):
         ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
+    assert ran == ([True] if rejects == "after-check-with-finalizer" else [])
     after = (built._checked, built._given_start_time, built._placed)
     assert all(now is then for now, then in zip(after, state, strict=True))
     if before == "placed":
@@ -3245,47 +3273,40 @@ def test_a_build_the_adapters_check_rejects_leaves_its_check_and_placement_as_th
             _ = built.placed
 
 
-@pytest.mark.parametrize("hook", ["placement-settings", "place"])
+@pytest.mark.parametrize("change", ["hour", "hour-and-efficiency"])
 @pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
 @pytest.mark.parametrize(
     "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
 )
-def test_a_run_keeps_the_models_copies_whatever_the_placement_hooks_retain(adapter, wrap, hook):
-    """Objects a placement hook was handed and kept, changed in place in the model's call, change no copy the
-    model keeps: the run uses the model's own check and placement."""
+def test_a_run_keeps_the_models_result_whatever_the_adapter_changes_of_what_it_sees(adapter, wrap, change):
+    """What the adapter's own code sees in the model's call (its collector, checked copy and placement), changed
+    in place to a window opening at midnight, or also to an efficiency TMHP rejects, changes no object the model
+    keeps: the run uses the model's own check and placement."""
 
-    class Retaining(adapter):  # type: ignore[valid-type, misc]
-        """An adapter whose placement hook keeps what it is handed, changed in place by an armed check."""
+    class Changing(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose armed check changes in place every collector object it can reach."""
 
         armed = False
-        kept: list[Any]
+        seen: list[Any]
+        collector: Any
         checked: Any
         placed: Any
-
-        def _check_placement_settings(self, collector: Any) -> None:
-            super()._check_placement_settings(collector)
-            if hook == "placement-settings":
-                self.kept = [collector]
-
-        def _place(self, clock: Any, checked: Any, start_time: Any) -> Any:
-            placed = super()._place(clock, checked, start_time)
-            if hook == "place":
-                self.kept = [checked, placed]
-            return placed
 
         def check_ratings(self) -> None:
             super().check_ratings()
             if type(self).armed:
                 type(self).armed = False
-                for device in self.kept:
-                    device.eta0_stc = 0.6
+                self.seen = [self.collector, self.checked, self.placed]
+                for device in self.seen:
                     device.preheat_start_hour = 0.0
+                    if change == "hour-and-efficiency":
+                        device.eta0_stc = 2.0
 
-    built = Retaining(rated_window(0.8, 7.0))
+    built = Changing(rated_window(0.8, 7.0))
     model = ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
-    Retaining.armed = True
+    Changing.armed = True
     got = midnight_draw(model)
-    assert all(device.eta0_stc == 0.6 for device in built.kept)
+    assert all(device.preheat_start_hour == 0.0 for device in built.seen)
     for device in (built.checked, built.placed):
         assert (device.eta0_stc, device.preheat_start_hour) == (0.8, 7.0)
     fresh = ElectricBoiler(subsystems={"east": adapter(rated_window(0.8, 7.0))}, **BASE)
@@ -5314,3 +5335,73 @@ def test_a_timestamp_half_a_second_after_midnight_is_no_midnight():
         solar_model("EB_STC_tank", shown)
     with pytest.raises(ValueError, match=match):
         local_midnight("2026-06-21 03:00:00,5Z", -3.0)
+
+
+# ------------------------------------------------------------------ sky models
+
+
+class Sky(enum.StrEnum):
+    """Sky models as an enumeration whose members are ``str``."""
+
+    PEREZ = "perez"
+
+
+class AgreeingName(str):
+    """A ``str`` that compares equal to anything: its characters are what count."""
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    __hash__ = str.__hash__
+
+
+def sky_run(kind: str, sky_model: Any) -> tuple[Any, pd.DataFrame]:
+    """The ``kind`` model of a device with ``sky_model`` (TMHP's default device otherwise); the model and one sunny
+    minute (diffuse 100 W/m², so the sky model counts)."""
+    if kind == "pv":
+        model: Any = EB_PV_ESS(pv=PhotovoltaicSystem(sky_model=sky_model), **BASE)
+    elif kind == "EB_STC_tank":
+        model = EB_STC_tank(stc=SolarThermalCollector(sky_model=sky_model), **BASE)
+    else:
+        adapter = {"tank-loop": SolarCollectorTankLoop, "mains-preheat": SolarCollectorMainsPreheat}[kind]
+        model = ElectricBoiler(subsystems={"east": adapter(SolarThermalCollector(sky_model=sky_model))}, **BASE)
+    return model, one_sunny_minute(model)
+
+
+SKY_KINDS = ["tank-loop", "mains-preheat", "EB_STC_tank", "pv"]
+
+
+@pytest.mark.parametrize("kind", SKY_KINDS)
+def test_a_str_sky_model_is_computed_as_tmhps_plain_name(kind):
+    """A sky model that is a ``str`` subclass (an enumeration member) is read by its characters: the checked and
+    placed copies carry TMHP's name itself, a plain ``str``, the device keeps its own value, and the run equals the
+    plain name's (which differs from another sky model's)."""
+    model, got = sky_run(kind, Sky.PEREZ)
+    pd.testing.assert_frame_equal(got, sky_run(kind, "perez")[1], check_exact=True)
+    assert not got.equals(sky_run(kind, "isotropic")[1])
+    if kind in ("tank-loop", "mains-preheat"):
+        built = model.subsystems["east"]
+        assert built.collector.sky_model is Sky.PEREZ
+        for device in (built.checked, built.placed):
+            assert type(device.sky_model) is str and device.sky_model == "perez"
+
+
+@pytest.mark.parametrize("given", ["user-string", "proxy", "other-characters"])
+@pytest.mark.parametrize("kind", SKY_KINDS)
+def test_a_sky_model_that_only_compares_equal_to_tmhps_name_is_rejected(kind, given):
+    """TMHP checks a sky model by equality and reads the object itself at every step; one that is not a ``str``
+    (a ``UserString``, a proxy to a ``str``), or a ``str`` whose characters are not a name although it compares
+    equal, is rejected with the device named, before any run."""
+    from collections import UserString
+
+    named = AgreeingName("perez")
+    value = {
+        "user-string": UserString("perez"),
+        "proxy": weakref.proxy(named),
+        "other-characters": AgreeingName("bad"),
+    }[given]
+    shown = "'bad'" if given == "other-characters" else f"a {type(value).__name__}"
+    name = "pv" if kind == "pv" else "collector"
+    message = f"{name} sky_model must be the str 'isotropic', 'haydavies' or 'perez', got {shown}"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        sky_run(kind, value)

@@ -130,6 +130,9 @@ __all__ = [
 #: Device fields the model's site and clock replace.
 SITE_FIELDS: tuple[str, ...] = ("latitude", "longitude", "utc_offset_h")
 
+#: TMHP's sky models of the diffuse irradiance on a tilted plane (a device's ``sky_model``).
+SKY_MODELS: tuple[str, ...] = ("isotropic", "haydavies", "perez")
+
 #: TMHP's message for a beam dropped below the horizon (replaced by the run's summary warning).
 _TMHP_BEAM_MESSAGE = "direct-normal irradiance given while the sun is below the horizon"
 
@@ -825,6 +828,35 @@ def _local_standard(ts: pd.Timestamp, utc_offset_h: float) -> tuple[pd.Timestamp
         return None, 0
 
 
+def plain_sky_model(name: str, value: Any) -> str:
+    """The sky model ``value`` of device ``name`` as one of TMHP's names, a plain ``str`` (:data:`SKY_MODELS`).
+
+    TMHP checks a device's ``sky_model`` by equality when it is built and
+    reads the object itself at every step, so an object that only compares
+    equal to a name would pass its check and could read differently later.
+    A ``str``, a subclass too (an enumeration member that is a ``str``), is
+    read by its characters (``str.__str__``, never the subclass's own
+    methods) and becomes the name itself; any other object is rejected.
+    The checked and placed copies carry this name; the device keeps its own
+    value.
+
+    Raises
+    ------
+    ValueError
+        If ``value`` is not a ``str`` or its characters are not one of
+        TMHP's names (the message names ``name``).
+    """
+    if issubclass(type(value), str):
+        text = str.__str__(value)
+        for model in SKY_MODELS:
+            if text == model:
+                return model
+        shown = repr(text)
+    else:
+        shown = f"a {type(value).__name__}"
+    raise ValueError(f"{name} sky_model must be the str 'isotropic', 'haydavies' or 'perez', got {shown}")
+
+
 def check_device_type(name: str, device: Any, kind: type) -> None:
     """Reject ``device`` unless its own type is the TMHP class ``kind`` itself.
 
@@ -910,7 +942,9 @@ class SolarClock:
         models run first).  The copy is a shallow copy whose site is set,
         whose ``start_time`` is the model's local standard :attr:`midnight`
         (naive, so TMHP reads it at the placed site's ``utc_offset_h``
-        without shifting it), and whose TMHP checks are run again.  The
+        without shifting it), whose TMHP checks are run again, and whose
+        ``sky_model`` is then the plain name TMHP accepted
+        (:func:`plain_sky_model`).  The
         device itself is not changed.  The device's own ``start_time`` is read with
         :func:`calendar_time`; ``given_start_time``, when passed, is the value
         the caller gave for it, shown in messages instead (a checked copy
@@ -926,7 +960,8 @@ class SolarClock:
             ``start_time`` is set to another instant (both are read in the
             site's local standard time, so ``'2026-06-20 15:00+00:00'`` and
             ``'2026-06-21 00:00'`` agree at UTC+9; the message names the field
-            and ``name``); or for a value TMHP rejects.
+            and ``name``); for a value TMHP rejects; or for a sky model
+            that is not a ``str`` of TMHP's names (:func:`plain_sky_model`).
         """
         from .dynamic_context import real_number  # imported here: dynamic_context imports this module
 
@@ -958,6 +993,7 @@ class SolarClock:
             setattr(placed, field, getattr(self.site, field))
         placed.start_time = self.midnight
         placed.__post_init__()
+        placed.sky_model = plain_sky_model(name, placed.sky_model)
         return placed
 
 
