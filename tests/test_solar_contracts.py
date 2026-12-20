@@ -2938,6 +2938,27 @@ def test_a_run_reads_a_given_adapters_collector_once_and_uses_what_it_read(adapt
         built.check_ratings()
 
 
+@pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_a_model_checks_a_given_adapters_collector_type_whatever_check_ratings_does(adapter, wrap):
+    """The model's own type check of a given adapter's collector does not depend on the adapter's ``check_ratings``."""
+
+    class OnceChecked(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose ``check_ratings`` checks only the first time."""
+
+        def check_ratings(self) -> None:
+            if self._checked is None:
+                super().check_ratings()
+
+    built = OnceChecked(SolarThermalCollector())
+    model = ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
+    built.collector = OwnCollector()
+    with pytest.raises(TypeError, match=subclass_message("subsystem 'east'", "SolarThermalCollector", "OwnCollector")):
+        model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0])
+
+
 @pytest.mark.parametrize(
     ("adapter", "device"),
     [

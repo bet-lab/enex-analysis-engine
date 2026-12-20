@@ -2515,27 +2515,30 @@ def _run_share(value_C: float, limit_C: float) -> float:
     return float(min(1.0, max(0.0, 1.0 - (value_C - limit_C) / TANK_LIMIT_RAMP_K)))
 
 
-_MODEL_CHECK: ContextVar[tuple[object, str] | None] = ContextVar("_MODEL_CHECK", default=None)
-"""``(subsystem as given, entry name)`` while a model checks a collector adapter it was given.
+_MODEL_CHECK: ContextVar[tuple[object, str, Any] | None] = ContextVar("_MODEL_CHECK", default=None)
+"""``(subsystem as given, entry name, collector)`` while a model checks a collector adapter it was given.
 
-Set by :meth:`StorageTankModel._build_subsystems` around the adapter's
-:meth:`~_SolarCollectorAdapter.check_ratings` only (see :func:`_collector_label`).
+``collector`` is the model's one read of the adapter's ``collector`` for
+this build, already type-checked under the entry name.  Set by
+:meth:`StorageTankModel._build_subsystems` around the adapter's
+:meth:`~_SolarCollectorAdapter.check_ratings` only (see :func:`_collector_to_check`).
 """
 
 
-def _collector_label(adapter: _SolarCollectorAdapter) -> str:
-    """The name ``adapter``'s type check gives its collector.
+def _collector_to_check(adapter: _SolarCollectorAdapter) -> tuple[str, Any]:
+    """The name and the collector ``adapter``'s :meth:`~_SolarCollectorAdapter.check_ratings` checks.
 
     While a model checks this adapter, given directly or behind a weak proxy
-    (:data:`_MODEL_CHECK`), the model's own argument or key; otherwise the
-    name the adapter was built with.
+    (:data:`_MODEL_CHECK`), the model's own argument or key and the
+    collector the model read; otherwise the name the adapter was built with
+    and one read of its ``collector``.
     """
     entry = _MODEL_CHECK.get()
     if entry is not None:
-        given, name = entry
+        given, name, collector = entry
         if given is adapter or any(ref is given for ref in weakref.getweakrefs(adapter)):
-            return name
-    return adapter._collector_name
+            return name, collector
+    return adapter._collector_name, adapter.collector
 
 
 class _SolarCollectorAdapter:
@@ -2630,9 +2633,10 @@ class _SolarCollectorAdapter:
         ``name`` is what the type check calls the collector here and in
         :meth:`check_ratings` (the model's argument, or ``subsystem 'key'``
         for an entry of a subsystem mapping); it is kept in a private
-        attribute.  A model given this adapter calls :meth:`check_ratings`
-        at every run; while it does, the type check names the collector by
-        the model's own argument or key instead (:func:`_collector_label`,
+        attribute.  A model given this adapter reads its ``collector`` once at
+        every run, checks its type under the model's own argument or key,
+        and has :meth:`check_ratings` check and place that same object under
+        that name (:func:`_collector_to_check`,
         :meth:`StorageTankModel._build_subsystems`).  The model
         binds its site and clock with :meth:`bind_clock` before a run; an
         adapter used without one raises
@@ -2660,8 +2664,9 @@ class _SolarCollectorAdapter:
     def check_ratings(self) -> None:
         """Check the collector's current values; the host calls this at the start of every run.
 
-        ``self.collector`` is read once: the type check, the numbers and the
-        placement (:meth:`bind_clock`) all use the object read here.  The
+        ``self.collector`` is read once (while a model checks this adapter,
+        the model's read is used instead): the type check, the numbers and
+        the placement (:meth:`bind_clock`) all use that object.  The
         numbers of :data:`COLLECTOR_NUMBERS` and :data:`COLLECTOR_OPTIONAL`
         are checked as given (real numbers; the optional ones may be
         ``None``) and converted to Python floats on a copy of the collector
@@ -2677,7 +2682,7 @@ class _SolarCollectorAdapter:
             If the collector is no longer TMHP's ``SolarThermalCollector``
             itself (:func:`check_solar_collector`), named as the adapter was
             built or, while a model checks the adapter, by the model's own
-            argument or key (:func:`_collector_label`).
+            argument or key (:func:`_collector_to_check`).
         ValueError
             For a value that is not a real number, a parameter of the former
             lumped model (:data:`COLLECTOR_REMOVED`) set on the collector, a
@@ -2688,8 +2693,8 @@ class _SolarCollectorAdapter:
             TMHP's default on a mains-preheat collector, or a
             value TMHP rejects (the message names it).
         """
-        collector = self.collector
-        check_solar_collector(_collector_label(self), collector)
+        name, collector = _collector_to_check(self)
+        check_solar_collector(name, collector)
 
         def check(values: dict[str, float]) -> None:
             if self.schedule is not None:
@@ -4657,13 +4662,13 @@ class StorageTankModel:
 
         A raw TMHP collector or lamp is wrapped anew, so its current ratings
         apply; an adapter of this module re-checks the ratings of the device
-        it wraps (``check_ratings``, which reads that device once and checks,
-        and for a collector places, what it read).  While the model calls it,
-        a collector adapter's type check names the collector by the entry's
-        own key, not by the name the adapter was built with
-        (:func:`_collector_label`).  An
-        adapter is known by its own class, also behind a live weak proxy
-        (:func:`_own_type`).
+        it wraps (``check_ratings``).  For a collector adapter the model reads
+        its ``collector`` once, checks that the object is TMHP's class itself
+        under the entry's own key (whatever ``check_ratings`` does), and has
+        ``check_ratings`` check and place that same object under that key
+        (:func:`_collector_to_check`), not under the name the adapter was
+        built with.  An adapter is known by its own class, also behind a
+        live weak proxy (:func:`_own_type`).
 
         Raises
         ------
@@ -4686,14 +4691,17 @@ class StorageTankModel:
             try:
                 sub = adapt_subsystem(device, name=label)
                 own = _identified_type(sub, label)
-                if issubclass(own, _ADAPTERS):
-                    entry = _MODEL_CHECK.set((sub, label))
+                if issubclass(own, _SolarCollectorAdapter):
+                    collector = sub.collector  # this build's one read
+                    check_solar_collector(label, collector)
+                    entry = _MODEL_CHECK.set((sub, label, collector))
                     try:
                         sub.check_ratings()
                     finally:
                         _MODEL_CHECK.reset(entry)
-                if issubclass(own, _SolarCollectorAdapter):
                     sub.bind_clock(self._solar_clock(f"{label} (a solar collector)"))
+                elif issubclass(own, UVLampAdapter):
+                    sub.check_ratings()
             except ValueError as err:
                 raise ValueError(f"{label}: {err}") from None
             built[name] = sub
