@@ -186,17 +186,7 @@ def test_starting_at_reads_the_day_as_a_model_reads_start_time(tmp_path):
         w.starting_at("2021-05-31")
 
 
-def test_a_fractional_step_that_divides_the_hour(four_hours):
-    """dt = 2.4 s divides the hour 1,500 times, though 3600 % 2.4 is 1.3e-13 in floating point."""
-    s = four_hours.schedules(dt_s=2.4, simulation_period_sec=4.8)
-    np.testing.assert_array_equal(s["I_DN_schedule"], [100, 100])
-    np.testing.assert_allclose(s["T0_schedule"], [10.0, 10.0])
-    s = four_hours.schedules(dt_s=0.5, simulation_period_sec=7200)
-    assert len(s["T0_schedule"]) == 14400
-    np.testing.assert_allclose(s["T0_schedule"][7199:7201], [10.0, 10.0 + 2.0 * 0.25 / 3600])
-
-
-@pytest.mark.parametrize("dt", [7, 5400, 4000.0, 0, -3600, True, "3600"])
+@pytest.mark.parametrize("dt", [7, 5400, 4000.0, 2.4, 3600 / 95, 1e-306, 0, -3600, True, "3600"])
 def test_other_step_widths_are_rejected(four_hours, dt):
     with pytest.raises(ValueError, match="dt_s"):
         four_hours.schedules(dt_s=dt)
@@ -281,6 +271,27 @@ def test_a_missing_hour_on_29_february_is_no_leap_year_mismatch(tmp_path):
 def test_a_first_record_on_29_february_of_a_common_year_asks_for_a_leap_year(tmp_path):
     path = write_epw(tmp_path / "w.epw", day_records(2021, 2, 29, [1.0]))
     with pytest.raises(EPWCalendarError, match="02-29, is no date of 2021 .*year=<a leap year>"):
+        read_epw(path)
+
+
+@pytest.mark.parametrize(
+    ("days", "label"),
+    [
+        ([(2024, 2, 28), (2024, 2, 29), (2024, 2, 29)], "repeated 29 February"),
+        ([(2024, 2, 28)], "29 February cut at hour 5"),
+    ],
+)
+def test_other_mismatches_around_29_february_get_no_leap_hint(tmp_path, days, label):
+    records = [r for y, m, d in days for r in day_records(y, m, d, [1.0] * 24)]
+    if label.startswith("29 February cut"):
+        records += day_records(2024, 2, 29, [1.0] * 5) + day_records(2024, 3, 1, [1.0], first_hour=6)
+    with pytest.raises(EPWCalendarError, match="the records must follow each other hour by hour"):
+        read_epw(write_epw(tmp_path / "w.epw", records))
+
+
+def test_a_first_record_beyond_the_calendar_is_a_calendar_error(tmp_path):
+    path = write_epw(tmp_path / "w.epw", [record(2021, 9999999999999, 1, 1)])
+    with pytest.raises(EPWCalendarError, match="is no date"):
         read_epw(path)
 
 

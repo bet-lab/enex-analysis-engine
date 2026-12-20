@@ -40,7 +40,7 @@ the instant ``N:00``.  Simulation second 0 is ``start_time``, so record
 schedules give each step the average over the step, which is what the
 models take:
 
-* ``dt_s`` dividing 3600 s: each step holds the irradiance of the hour it
+* ``dt_s`` (a whole number of seconds) dividing 3600 s: each step holds the irradiance of the hour it
   lies in; ``dt_s`` a whole multiple of 3600 s: each step averages the
   irradiance of its hours.
 * The dry-bulb temperature is interpolated linearly between the instants of
@@ -86,6 +86,7 @@ of its hour (an hour early for the temperature), and only overwrites the year
 
 from __future__ import annotations
 
+import calendar
 import math
 import numbers
 import os
@@ -225,7 +226,8 @@ class EPWWeather:
         Parameters
         ----------
         dt_s : int or float
-            Step width [s]: a divisor of 3600 s or a whole multiple of it.
+            Step width [s]: a whole number of seconds that divides 3600 s or
+            is a whole multiple of it.
         simulation_period_sec : int or float, optional
             Length of the run [s], divisible by ``dt_s``; by default every
             record from ``start_time`` on.
@@ -233,8 +235,8 @@ class EPWWeather:
         Raises
         ------
         ValueError
-            If ``dt_s`` is not a real number, not positive or neither divides
-            3600 s nor is a whole multiple of it; if ``simulation_period_sec``
+            If ``dt_s`` is not a real number, not positive, or not a whole
+            number of seconds that divides 3600 s or is a whole multiple of it; if ``simulation_period_sec``
             is not divisible by ``dt_s`` or runs past the last record.
         """
         dt = real_number("dt_s", dt_s)
@@ -280,31 +282,29 @@ class EPWWeather:
         }
 
 
-#: Relative tolerance of "``dt_s`` divides 3600 s" in floating point: ``3600 % 2.4`` is 1.3e-13, not 0.
-_STEP_RTOL = 1e-12
-
-
 def _steps_per_hour(dt: float, dt_s: Any) -> tuple[int, int]:
     """``(steps per hour, hours per step)`` of the step ``dt`` [s]; one of the two is 1.
 
-    ``dt`` divides 3600 s, or is a whole multiple of it, when the quotient is
-    an integer to :data:`_STEP_RTOL` (so a step of 2.4 s, 1,500 per hour, is
-    accepted; the models check the period against the step themselves).
+    ``dt`` must be a whole number of seconds that divides 3600 or is a whole
+    multiple of 3600, so the steps meet the hours exactly in the models'
+    own floating-point grid (``np.arange(0, period, dt)``, whose period
+    check is exact).
 
     Raises
     ------
     ValueError
-        If ``dt`` does neither (the message names ``dt_s``).
+        Otherwise (the message names ``dt_s``).
     """
-    if dt <= HOUR_S:
-        n = round(HOUR_S / dt)
-        if n >= 1 and math.isclose(n * dt, HOUR_S, rel_tol=_STEP_RTOL, abs_tol=0.0):
-            return n, 1
-    else:
-        k = round(dt / HOUR_S)
-        if math.isclose(k * HOUR_S, dt, rel_tol=_STEP_RTOL, abs_tol=0.0):
-            return 1, k
-    raise ValueError(f"dt_s = {dt_s!r} s must divide 3600 s or be a whole multiple of it: the EPW records are hourly")
+    if dt.is_integer():
+        seconds = int(dt)
+        if HOUR_S % seconds == 0:
+            return HOUR_S // seconds, 1
+        if seconds % HOUR_S == 0:
+            return 1, seconds // HOUR_S
+    raise ValueError(
+        f"dt_s = {dt_s!r} s must be a whole number of seconds that divides 3600 s or is a whole multiple of it: "
+        "the EPW records are hourly"
+    )
 
 
 def _number(text: str) -> float | None:
@@ -364,27 +364,37 @@ def _start(year: int, month: int, day: int, hour: int, where: str) -> datetime:
         raise EPWCalendarError(
             f"{where}: the first record, {month:02d}-{day:02d}, is no date of {year} ({err}){hint}"
         ) from err
+    except OverflowError as err:
+        raise EPWCalendarError(f"{where}: the first record, {month}-{day}, is no date ({err})") from err
 
 
 def _calendar_error(where: str, got: tuple[int, int, int], expected: datetime, year: int) -> EPWCalendarError:
     """The error for a record ``got = (month, day, hour)`` where the calendar from ``year`` continues at ``expected``.
 
     The leap-year hint is given only where the record and the calendar part
-    at 29 February: the record is 1 March where the calendar has 29
-    February, or the reverse, at the same hour.
+    at 29 February, at the first hour of the day: the record is 1 March
+    hour 1 where the calendar has 29 February hour 1, or the record is 29
+    February hour 1 where the calendar, in a common year, has 1 March.
+    Any other mismatch (a missing, repeated or shifted hour or day) is told
+    as such.
     """
     month, day, hour = got
     text = (
         f"{where}: the record is {month:02d}-{day:02d} hour {hour}, but the calendar that starts in {year} continues "
         f"from the previous record with {expected.year}-{expected.month:02d}-{expected.day:02d} hour {expected.hour + 1}"
     )
-    at_hour = hour == expected.hour + 1
-    if at_hour and (expected.month, expected.day) == (2, 29) and (month, day) == (3, 1):
+    first_hour = hour == 1 and expected.hour == 0
+    if first_hour and (expected.month, expected.day) == (2, 29) and (month, day) == (3, 1):
         hint = (
             f"{expected.year} is a leap year and the file has no 29 February: pass read_epw(..., year=...) so that "
             "this February falls in a non-leap year"
         )
-    elif at_hour and (expected.month, expected.day) == (3, 1) and (month, day) == (2, 29):
+    elif (
+        first_hour
+        and (expected.month, expected.day) == (3, 1)
+        and (month, day) == (2, 29)
+        and not calendar.isleap(expected.year)
+    ):
         hint = (
             f"the file has 29 February, which {expected.year} does not: pass read_epw(..., year=...) so that this "
             "February falls in a leap year"
