@@ -2603,10 +2603,14 @@ class _SolarCollectorAdapter:
     ) -> None:
         """Wrap ``collector``; ``schedule`` (hour windows) restricts when it may run (see subclasses).
 
-        ``name`` is what the type check calls the collector here and at every
-        run (the model's argument, or ``subsystem 'key'`` for an entry of a
-        subsystem mapping).  The model binds its site and clock with
-        :meth:`bind_clock` before a run; an adapter used without one raises
+        ``name`` is what the type check calls the collector here and in
+        :meth:`check_ratings` (the model's argument, or ``subsystem 'key'``
+        for an entry of a subsystem mapping); it is kept in a private
+        attribute.  A model checks the collector of an adapter it was given
+        under its own argument or key first, at every run
+        (:meth:`StorageTankModel._build_subsystems`).  The model binds its site
+        and clock with :meth:`bind_clock` before a run; an adapter used
+        without one raises
         :class:`~enex_analysis.solar_site.MissingSolarClockError`.
 
         Raises
@@ -2618,7 +2622,7 @@ class _SolarCollectorAdapter:
             As :meth:`check_ratings`.
         """
         check_solar_collector(name, collector)
-        self.name = name
+        self._collector_name = name
         self.collector = collector
         self.schedule = list(schedule) if schedule is not None else None
         self._checked: Any = None
@@ -2656,7 +2660,7 @@ class _SolarCollectorAdapter:
             value TMHP rejects (the message names it).
         """
         collector = self.collector
-        check_solar_collector(self.name, collector)
+        check_solar_collector(self._collector_name, collector)
 
         def check(values: dict[str, float]) -> None:
             if self.schedule is not None:
@@ -3357,9 +3361,9 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
 
 def make_solar_subsystem(
-    collector: Any, mode: str, schedule: Sequence[tuple[float, float]] | None = None, name: str = "stc"
+    collector: Any, mode: str, schedule: Sequence[tuple[float, float]] | None = None, *, name: str = "stc"
 ) -> SolarCollectorTankLoop | SolarCollectorMainsPreheat:
-    """Wrap a TMHP collector for the given placement; ``name`` is what its type check calls it.
+    """Wrap a TMHP collector for the given placement; ``name`` (keyword only) is what its type check calls it.
 
     Raises
     ------
@@ -3511,26 +3515,72 @@ class UVLampAdapter:
 # ------------------------------------------------------------------
 
 
-def is_adapter(sub: Any, kind: type | tuple[type, ...] = ()) -> bool:
-    """Whether ``sub`` is one of this module's device adapters (``kind``, default both).
+_ADAPTERS: tuple[type, ...] = (_SolarCollectorAdapter, UVLampAdapter)
+"""This module's device adapters: a model checks, places and resets them itself."""
 
-    An object's own type ``type(sub)`` decides, so a custom device is never
-    taken for an adapter by the ``__class__`` it claims, nor stopped by one
-    that raises.  A weak proxy hides its referent's type, so a proxy is
-    asked with ``isinstance``: a live proxy to an adapter is one (its
-    ratings are checked and its clock bound); an expired one, or one whose
-    referent's ``__class__`` raises, is not.
+
+def _is_weak_proxy(own: type) -> bool:
+    """Whether ``own`` is a weak proxy type (compared by identity, so no metaclass ``__eq__`` runs)."""
+    return own is weakref.ProxyType or own is weakref.CallableProxyType
+
+
+def _own_type(sub: Any) -> type:
+    """The class of ``sub`` itself: ``type(sub)``, or for a live weak proxy the class of the object it refers to.
+
+    A weak proxy hides its referent, and the ``__class__`` it reports is
+    whatever the referent claims.  The referent is taken as the ``__self__``
+    of its bound ``check_ratings`` or ``step`` and accepted only if the proxy
+    is one of its weak references (:func:`weakref.getweakrefs`, compared by
+    identity), so no claimed class decides.  A proxy whose referent cannot
+    be established that way (an expired proxy, or a referent with neither
+    method bound) gives the proxy's own type.
     """
-    kinds = kind or (_SolarCollectorAdapter, UVLampAdapter)
     own = type(sub)
-    if issubclass(own, kinds):
-        return True
-    if own is not weakref.ProxyType and own is not weakref.CallableProxyType:  # by identity: no metaclass __eq__
-        return False
+    if not _is_weak_proxy(own):
+        return own
+    for method in ("check_ratings", "step"):
+        try:
+            referent = getattr(sub, method).__self__
+        except Exception:  # an expired proxy, no such bound method, or a lookup that raises
+            continue
+        if any(ref is sub for ref in weakref.getweakrefs(referent)):
+            return type(referent)
+    return own
+
+
+def is_adapter(sub: Any, kind: type | tuple[type, ...] = ()) -> bool:
+    """Whether ``sub`` is one of this module's device adapters (``kind``, default :data:`_ADAPTERS`).
+
+    The object's own class decides (:func:`_own_type`), also behind a live
+    weak proxy, so a custom device is never taken for an adapter by the
+    ``__class__`` it claims, nor an adapter missed for one it hides, and a
+    ``__class__`` that raises stops nothing.
+    """
+    return issubclass(_own_type(sub), kind or _ADAPTERS)
+
+
+def _check_identified(sub: Any, name: str) -> None:
+    """Reject a weak proxy ``sub`` that reports an adapter class while its own class cannot be established.
+
+    Such a proxy could be an adapter the model would neither check, place
+    nor reset (:func:`_own_type`), so it is not stepped.
+
+    Raises
+    ------
+    TypeError
+        Naming ``name``, if ``sub`` is such a proxy.
+    """
+    if not _is_weak_proxy(_own_type(sub)):
+        return
     try:
-        return isinstance(sub, kinds)
-    except Exception:  # an expired proxy, or a referent whose __class__ raises
-        return False
+        claims = isinstance(sub, _ADAPTERS)
+    except Exception:  # an expired proxy, or a __class__ that raises: it claims nothing
+        return
+    if claims:
+        raise TypeError(
+            f"{name} is a weak proxy that reports an adapter class, but the object it refers to has no bound "
+            "check_ratings() or step() to establish its own class: pass the adapter itself"
+        )
 
 
 def _subsystem_kind(sub: Any) -> str | None:
@@ -4559,7 +4609,10 @@ class StorageTankModel:
 
         A raw TMHP collector or lamp is wrapped anew, so its current ratings
         apply; an adapter of this module re-checks the ratings of the device
-        it wraps (``check_ratings``).
+        it wraps (``check_ratings``), after the model has checked a collector
+        adapter's collector under the entry's own key (an adapter keeps the
+        name it was built with for its own checks).  An adapter is known by
+        its own class, also behind a live weak proxy (:func:`is_adapter`).
 
         Raises
         ------
@@ -4570,16 +4623,23 @@ class StorageTankModel:
             For an object that implements no device interface, a raw
             collector that is not TMHP's ``SolarThermalCollector`` itself, or
             a value whose class cannot be looked up
-            (:func:`adapt_subsystem`).
+            (:func:`adapt_subsystem`); for a collector adapter whose
+            collector is not TMHP's class itself, named by the entry's key;
+            or for a weak proxy that reports an adapter class while its own
+            class cannot be established (:func:`_check_identified`).
         """
         built: dict = {}
         for name, device in self._configured_subsystems().items():
             label = subsystem_label(name)
             try:
                 sub = adapt_subsystem(device, name=label)
+                _check_identified(sub, label)
+                collector = is_adapter(sub, _SolarCollectorAdapter)
+                if collector:
+                    check_solar_collector(label, sub.collector)
                 if is_adapter(sub):
                     sub.check_ratings()
-                if is_adapter(sub, _SolarCollectorAdapter):
+                if collector:
                     sub.bind_clock(self._solar_clock(f"{label} (a solar collector)"))
             except ValueError as err:
                 raise ValueError(f"{label}: {err}") from None

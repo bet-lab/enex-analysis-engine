@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import noon_sun_clock
+from tank_checks import noon_sun_clock, solar_clock
 from test_tank_solar_pv import BASE
 
 from enex_analysis.dynamic_context import SolarCollectorMainsPreheat, SolarCollectorTankLoop, UVLampAdapter
@@ -2640,6 +2640,175 @@ def test_a_custom_subsystem_claiming_an_adapter_class_runs_as_given():
         return frame
 
     pd.testing.assert_frame_equal(run(AdapterClaiming), run(Idle), check_exact=True)
+
+
+def short_run(device: Any, **clock: Any) -> pd.DataFrame:
+    """Ten minutes of an electric tank with ``device`` as subsystem ``"dev"`` (``clock`` replaces the noon sun)."""
+    frame: pd.DataFrame = ElectricBoiler(subsystems={"dev": device}, **(BASE | clock)).analyze_dynamic(
+        600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0]
+    )
+    return frame
+
+
+def steady_lamp() -> UVLamp:
+    """A TMHP UV lamp that is on all the time: 100 W."""
+    return UVLamp(lamp_watts=100.0, exposure_sec=60.0, num_switching=1, period_sec=60.0)
+
+
+class HiddenLoop(SolarCollectorTankLoop):
+    """The collector adapter, reporting ``object`` as its class."""
+
+    __class__ = property(lambda self: object)  # type: ignore[assignment]
+
+
+class HiddenLamp(UVLampAdapter):
+    """The lamp adapter, reporting ``object`` as its class."""
+
+    __class__ = property(lambda self: object)  # type: ignore[assignment]
+
+
+def test_an_adapter_hiding_its_class_behind_a_live_proxy_is_checked_placed_and_reset():
+    """A proxy's adapter is known by its own class: placed at the model's clock, its values checked at every run."""
+    from enex_analysis.dynamic_context import is_adapter
+    from enex_analysis.solar_site import BeamBelowHorizonWarning, MissingSolarClockError
+
+    adapter = HiddenLoop(SolarThermalCollector())
+    proxy = weakref.proxy(adapter)
+    assert is_adapter(proxy)
+    assert short_run(adapter)["E_stc_pump [W]"].iloc[0] > 0.0  # placed under the noon sun
+    dark = solar_clock()  # local midnight in Seoul: the sun is down, so the beam is dropped
+    with pytest.warns(BeamBelowHorizonWarning):
+        through_proxy = short_run(proxy, **dark)
+    assert through_proxy["E_stc_pump [W]"].iloc[0] == 0.0
+    with pytest.warns(BeamBelowHorizonWarning):
+        direct = short_run(adapter, **dark)
+    pd.testing.assert_frame_equal(through_proxy, direct, check_exact=True)
+    with pytest.raises(MissingSolarClockError, match=re.escape("subsystem 'dev' (a solar collector)")):
+        short_run(proxy, site=None, start_time=None)
+    adapter.collector.eta0_stc = 2.0
+    with pytest.raises(ValueError, match=re.escape("subsystem 'dev': eta0_stc")):
+        short_run(proxy)
+
+    lamp = steady_lamp()
+    lamp_adapter = HiddenLamp(lamp)
+    lamp_proxy = weakref.proxy(lamp_adapter)
+    short_run(lamp_adapter)
+    lamp.exposure_sec = 30.0
+    through_proxy = short_run(lamp_proxy)
+    assert through_proxy["E_uv [W]"].iloc[0] == 50.0
+    pd.testing.assert_frame_equal(through_proxy, short_run(lamp_adapter), check_exact=True)
+    lamp.exposure_sec = -30.0
+    with pytest.raises(ValueError, match=re.escape("subsystem 'dev': UV lamp")):
+        short_run(lamp_proxy)
+
+
+class LampAdapterClaiming(Idle):
+    """A custom subsystem whose ``__class__`` claims the models' lamp adapter."""
+
+    __class__ = property(lambda self: UVLampAdapter)  # type: ignore[assignment]
+
+
+class CallableAdapterClaiming(AdapterClaiming):
+    """The same claim by a callable custom subsystem (its proxy is a callable proxy)."""
+
+    def __call__(self) -> None:
+        """Nothing: only makes the object callable."""
+
+
+class BorrowingAdapterClaiming(AdapterClaiming):
+    """The same claim, with a ``check_ratings`` bound to another, real adapter."""
+
+    def __init__(self) -> None:
+        self.check_ratings = SolarCollectorTankLoop(SolarThermalCollector()).check_ratings
+
+
+@pytest.mark.parametrize(
+    "make",
+    [AdapterClaiming, LampAdapterClaiming, CallableAdapterClaiming, BorrowingAdapterClaiming],
+    ids=["collector-claim", "lamp-claim", "callable", "borrowed-check"],
+)
+def test_a_custom_subsystem_claiming_an_adapter_class_behind_a_live_proxy_runs_as_given(make):
+    """Behind a proxy too, the object's own class decides, never a claim or another object's bound method."""
+    from enex_analysis.dynamic_context import is_adapter
+
+    device = make()
+    proxy = weakref.proxy(device)
+    assert not is_adapter(proxy)
+    pd.testing.assert_frame_equal(short_run(proxy), short_run(Idle()), check_exact=True)
+
+
+class UnboundAdapterClaiming:
+    """A custom subsystem claiming the collector adapter's class, whose ``step`` is no bound method."""
+
+    step = staticmethod(lambda *args: {})
+    __class__ = property(lambda self: SolarCollectorTankLoop)  # type: ignore[assignment]
+
+
+def test_a_proxy_claiming_an_adapter_class_whose_object_cannot_be_established_is_named():
+    """Given directly, the device runs as given; behind a proxy that hides it, it is a named TypeError."""
+    device = UnboundAdapterClaiming()
+    pd.testing.assert_frame_equal(short_run(device), short_run(Idle()), check_exact=True)
+    with pytest.raises(TypeError, match=re.escape("subsystem 'dev' is a weak proxy that reports an adapter class")):
+        short_run(weakref.proxy(device))
+
+
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_an_adapter_subclass_with_a_read_only_name_runs_as_its_base(adapter):
+    """The adapter keeps its diagnostic name privately: a subclass's own ``name`` is left alone."""
+
+    class Named(adapter):  # type: ignore[valid-type, misc]
+        @property
+        def name(self) -> str:
+            return "south"
+
+    pd.testing.assert_frame_equal(
+        short_run(Named(SolarThermalCollector())), short_run(adapter(SolarThermalCollector())), check_exact=True
+    )
+
+
+@pytest.mark.parametrize("mode", ["tank_circuit", "mains_preheat"])
+def test_the_collector_factory_takes_its_name_by_keyword_only(mode):
+    """A fourth positional argument (once the outlet limit ``T_max_C``) is a TypeError, never a name."""
+    from enex_analysis.dynamic_context import make_solar_subsystem
+
+    with pytest.raises(TypeError, match="positional argument"):
+        make_solar_subsystem(SolarThermalCollector(), mode, None, 46.0)  # type: ignore[misc]
+    with pytest.raises(TypeError, match=subclass_message("roof", "SolarThermalCollector", "OwnCollector")):
+        make_solar_subsystem(OwnCollector(), mode, name="roof")
+
+
+@pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_a_given_collector_adapter_is_named_by_its_current_key(adapter, wrap):
+    """A model names the collector of an adapter it was given by its own key; alone, the adapter keeps its name."""
+    built = adapter(SolarThermalCollector(), name="south")
+    value = wrap(built)
+    model = ElectricBoiler(subsystems={"roof": value}, **BASE)
+    model.subsystems = {"east": value}
+    built.collector = OwnCollector()
+
+    def named(key: str) -> str:
+        return subclass_message(key, "SolarThermalCollector", "OwnCollector")
+
+    for check in (
+        model.validate_configuration,
+        lambda: model.analyze_steady(45.0, 20.0, 1000.0),
+        lambda: model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0]),
+    ):
+        with pytest.raises(TypeError, match=named("subsystem 'east'")):
+            check()
+    with pytest.raises(TypeError, match=named("subsystem 'roof'")):
+        EB_STC_tank(stc=SolarThermalCollector(), subsystems={"roof": value}, **BASE)
+    for gas in (GasBoilerTank, SolarAssistedGasBoiler):
+        for argument in ("stc", "uv"):
+            with pytest.raises(TypeError, match=named(f"subsystem '{argument}'")):
+                gas(**{argument: value}, dV_mix_w_out_max=1e-4, **noon_sun_clock())
+    with pytest.raises(TypeError, match=named("south")):
+        built.check_ratings()
 
 
 class LoudEq(type):
