@@ -1,0 +1,94 @@
+name: Compatibility probes
+
+on:
+  schedule:
+    - cron: "37 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-install:
+    name: Python 3.15 install probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: "0.12.9"
+          enable-cache: false
+      - name: Check stable dependency availability
+        run: |
+          test "$(git -C src/enex_analysis/tmhp rev-parse HEAD)" = "$(git rev-parse HEAD:src/enex_analysis/tmhp)"
+          uv venv --python 3.15
+          .venv/bin/python -VV
+          uv pip install --refresh --resolution highest --prerelease disallow ".[dev,api]"
+          uv pip freeze
+          uv pip check
+
+  tmhp-main:
+    name: TMHP main integration (Python 3.14)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: upstream
+        with:
+          repository: bet-lab/TMHP
+          ref: main
+          path: src/enex_analysis/tmhp
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: "0.12.9"
+          enable-cache: false
+      - name: Resolve both projects together
+        env:
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.commit }}
+        run: |
+          actual=$(git -C src/enex_analysis/tmhp rev-parse HEAD)
+          echo "TMHP main $actual"
+          test "$actual" = "$UPSTREAM_SHA"
+          uv venv --python 3.14
+          .venv/bin/python -VV
+          uv pip install --refresh --resolution highest --prerelease disallow ".[dev,api]" ./src/enex_analysis/tmhp
+          uv pip freeze
+          uv pip check
+      - name: Solve and render with upstream TMHP
+        env:
+          PYTHONPATH: src
+        run: |
+          .venv/bin/python - <<'PY'
+          import math
+          from pathlib import Path
+          from enex_analysis.tmhp import air_source_heat_pump_boiler as boiler
+
+          source = Path("src/enex_analysis/tmhp/src/tmhp/air_source_heat_pump_boiler.py")
+          print(boiler.__file__)
+          assert source.samefile(boiler.__file__)
+          row = boiler.AirSourceHeatPumpBoiler().analyze_steady(T_tank_w=50.0, T0=7.0, Q_ref_tank=4000.0)
+          assert row["converged"] and row["hp_is_on"]
+          for key in ("cop_sys [-]", "E_tot [W]", "Q_ref_tank [W]"):
+              print(key, row[key])
+              assert math.isfinite(row[key]) and row[key] > 0
+          assert math.isclose(row["cop_sys [-]"], row["Q_ref_tank [W]"] / row["E_tot [W]"])
+          PY
+          .venv/bin/python -m pytest -q -rs --junitxml=cycle.xml tests/test_cycle_diagram_rendering.py
+          .venv/bin/python - <<'PY'
+          from xml.etree import ElementTree
+          report = ElementTree.parse("cycle.xml")
+          assert report.find(".//testcase[@name='test_cycle_diagram_route_draws_an_operating_point']") is not None
+          assert report.find(".//skipped") is None
+          PY
