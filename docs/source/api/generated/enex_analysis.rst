@@ -70,6 +70,14 @@ enex\_analysis.enex\_functions module
    :show-inheritance:
    :undoc-members:
 
+enex\_analysis.epw module
+-------------------------
+
+.. automodule:: enex_analysis.epw
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 enex\_analysis.gas\_boiler module
 ---------------------------------
 
