@@ -476,7 +476,7 @@ def test_a_positive_flow_whose_weight_underflows_still_weighs(cut, values, flows
     with _strict(strict):
         df = run(str(csv))
     np.testing.assert_equal(float(df["meter [W]"].iloc[0]), expected)  # NaN equals NaN, the rest exactly
-    np.testing.assert_equal(pd.read_csv(csv, float_precision="round_trip")["meter [W]"].iloc[0], expected)
+    np.testing.assert_equal(pd.read_csv(csv)["meter [W]"].iloc[0], expected)
     pd.testing.assert_frame_equal(df, run())
 
 
@@ -545,7 +545,7 @@ def test_an_average_whose_quotient_alone_leaves_the_float_range_is_finite(
         with _strict(strict):
             df = model.analyze_dynamic(1200, 600, 45.0, [], [20.0, 20.0], result_save_csv_path=str(csv))
         assert float(df[name].iloc[0]) == expected
-        assert pd.read_csv(csv, float_precision="round_trip")[name].iloc[0] == expected
+        assert pd.read_csv(csv)[name].iloc[0] == expected
 
 
 class _SplitInThree(_Column):

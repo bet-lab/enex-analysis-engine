@@ -459,10 +459,17 @@ class EB_PV_ESS(ElectricBoiler):
         charge-controller, battery and inverter destructions and ``Xc_sub``,
         the destructions every subsystem declared.  Both are linear in their
         terms, so on a split row they equal the time average of the pieces'
-        totals exactly.
+        totals exactly.  The terms are added one column at a time in the order
+        of :data:`SYSTEM_DESTRUCTION_COLUMNS`, so the rounding does not depend
+        on how pandas stores the columns (``DataFrame.sum(axis=1)`` adds a
+        frame of several blocks block by block from pandas 3.1).
         """
         df["X_tot_sys [W]"] = df["X_sol [W]"] + df["E_grid_import [W]"]
-        df["Xc_sys_tot [W]"] = df[list(SYSTEM_DESTRUCTION_COLUMNS)].sum(axis=1, skipna=False)
+        first, *rest = SYSTEM_DESTRUCTION_COLUMNS
+        total = df[first].astype(float)
+        for name in rest:
+            total = total + df[name].astype(float)
+        df["Xc_sys_tot [W]"] = total
         return df
 
     def _ratio_columns(self, df: pd.DataFrame) -> pd.DataFrame:

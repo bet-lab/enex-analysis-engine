@@ -41,14 +41,14 @@ Dependencies
 
 Core dependencies (installed by default):
 
-* `CoolProp <https://pypi.org/project/CoolProp/>`_ (>=7.2.0)
+* `CoolProp <https://pypi.org/project/CoolProp/>`_ (>=8.1.0)
 * `dartwork-mpl <https://pypi.org/project/dartwork-mpl/>`_ (>=0.7.1, <0.8)
-* `matplotlib <https://pypi.org/project/matplotlib/>`_ (>=3.10.0)
-* `numpy <https://pypi.org/project/numpy/>`_ (>=2.2.3)
-* `pandas <https://pypi.org/project/pandas/>`_ (>=2.2.3)
+* `matplotlib <https://pypi.org/project/matplotlib/>`_ (>=3.11.2)
+* `numpy <https://pypi.org/project/numpy/>`_ (>=2.3.5)
+* `pandas <https://pypi.org/project/pandas/>`_ (>=3.1.0)
 * `pvlib <https://pypi.org/project/pvlib/>`_ (>=0.15.0)
 * `pygfunction <https://pypi.org/project/pygfunction/>`_ (>=2.3.1)
-* `requests <https://pypi.org/project/requests/>`_ (>=2.32.0), used by the weather and water-temperature loaders
+* `requests <https://pypi.org/project/requests/>`_ (>=2.32.2), used by the weather and water-temperature loaders
 * `scipy <https://pypi.org/project/scipy/>`_ (>=1.15.2)
 * `tqdm <https://pypi.org/project/tqdm/>`_ (>=4.67.1)
 
