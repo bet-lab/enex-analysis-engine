@@ -2266,6 +2266,12 @@ REJECTED = [
     ("00:00 2026-06-21Z", NO_TIME),
     # a word after AM/PM that is no zone
     ("2026-06-21 7PMX", ZONE_NAME),
+    # letters and digits outside ASCII ('ſ' folds to 's'; Arabic-Indic and full-width digits)
+    ("21 Auguſt 2026", WORDS),
+    ("ſunday 2026-06-21", WORDS),
+    ("٢٠٢٦-06-21", NOT_IN_A_FORM),
+    ("2026-06-21 １３:45", NOT_IN_A_FORM),
+    ("21 Jun 2026 13:45 ＵＴＣ", NOT_IN_A_FORM),
 ]
 
 

@@ -313,14 +313,15 @@ def _forms(date: str, iso: bool) -> list[re.Pattern[str]]:
     forms = [dated, rf"{dated}(?: |, ){_CLOCK}", rf"{_CLOCK}(?: |, ){dated}"]
     if iso:
         forms.append(rf"{dated}T{_TIME}{_ZONE}")
-    return [re.compile(form) for form in forms]
+    # ASCII only: Unicode case folding would let 'ſ' stand for 's' in a month name, and \d take any script's digits.
+    return [re.compile(form, re.ASCII) for form in forms]
 
 
 _GRAMMAR = [form for date in _ISO_DATES for form in _forms(date, True)]
 _GRAMMAR += [form for date in _OTHER_DATES for form in _forms(date, False)]
 
 #: ``YYYY`` or ``YYYY-MM`` alone, read as the first day.
-_REDUCED_DATE = re.compile(r"(?P<y>\d{4})(?:-(?P<m>\d{2}))?")
+_REDUCED_DATE = re.compile(r"(?P<y>\d{4})(?:-(?P<m>\d{2}))?", re.ASCII)
 
 
 def _plain(pattern: str) -> str:
@@ -397,7 +398,7 @@ _NEAR_MISSES = [
         "gives words that are no part of a date, time or zone",
     ),
 ]
-_NEAR_MISS_PATTERNS = [(mode, re.compile(pattern), reason) for mode, pattern, reason in _NEAR_MISSES]
+_NEAR_MISS_PATTERNS = [(mode, re.compile(pattern, re.ASCII), reason) for mode, pattern, reason in _NEAR_MISSES]
 
 _ORDINAL = {1: "st", 2: "nd", 3: "rd", 21: "st", 22: "nd", 23: "rd", 31: "st"}
 
