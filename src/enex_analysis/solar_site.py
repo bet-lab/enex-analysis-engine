@@ -21,23 +21,28 @@ two required inputs:
     (:data:`START_TIME_FORMS`):
 
     * a date ``YYYY-MM-DD``, ``YYYYMMDD``, ``YYYY/MM/DD``, ``YYYY.MM.DD``,
-      ``DD.MM.YYYY``, ``21 Jun 2026``, ``21-Jun-2026`` or
-      ``June 21, 2026`` (a four-digit year; English month names, full or
-      three-letter, and an ordinal day such as ``21st``; an optional
-      leading weekday, which must fit the date); ``YYYY`` or ``YYYY-MM``
-      alone is the first day;
-    * an optional time before or after it: ``HH:MM[:SS[.f]]``,
-      ``HHMM[SS[.f]]`` (up to nine fraction digits after ``.`` or ``,``)
-      or ``h[:MM[:SS]] AM``/``PM``;
-    * an optional zone right after the time: ``Z``, ``UTC``, ``GMT`` or
-      ``±HH:MM``, ``±HHMM``, ``±HH``.
+      ``D.M.YYYY`` (a day and month of one or two digits), ``21 Jun 2026``,
+      ``21-Jun-2026`` or ``June 21, 2026`` (a four-digit year; English
+      month names, full or three-letter, and an ordinal day such as
+      ``21st``; an optional leading weekday, which must fit the date);
+      ``YYYY`` or ``YYYY-MM`` alone is the first day;
+    * an optional time before or after it, joined by a space or ``, ``: a
+      24-hour ``HH:MM[:SS[.f]]`` or ``HHMM[SS[.f]]``, whose fraction ``f``
+      has 1 to 9 digits after ``.`` or ``,``, or a 12-hour
+      ``h[:MM[:SS]] AM``/``PM``; ``T`` joins only an ISO date
+      (``YYYY-MM-DD`` or ``YYYYMMDD``) to a 24-hour time;
+    * an optional zone right after the time: ``Z``, ``UTC``, ``GMT`` or a
+      signed offset ``±HH:MM``, ``±HHMM`` or ``±HH``.
 
     Any other string is a ``ValueError`` that lists the forms and names the
     common near misses (a zone name with an offset, a two-digit year, a
-    slashed date that is not year first, a date without its year or day,
+    slashed date that is not year first, a space inside a date, a date
+    without its year or day, ``YYYY`` or ``YYYY-MM`` with a time or zone,
     a zone without a time).  A ``datetime64`` of any unit is read exactly,
-    a multiplied one such as ``15m`` included (:func:`calendar_time`).  It
-    must be local standard midnight: 00:00:00 exactly at ``utc_offset_h``
+    a multiplied one such as ``15m`` included, which is held in the finest
+    resolution that keeps it exact (``2262-04-12`` in ``1000ns``, beyond
+    the nanosecond range, in microseconds; :func:`calendar_time`).  It must
+    be local standard midnight: 00:00:00 exactly at ``utc_offset_h``
     (``ValueError`` otherwise).
 
 There is no default: a model built with a collector or PV array but without
@@ -87,7 +92,14 @@ import pandas as pd
 
 from .tmhp.weather import start_day_of_year
 
-__all__ = ["BeamBelowHorizonWarning", "MissingSolarClockError", "Site", "SolarClock", "local_midnight"]
+__all__ = [
+    "START_TIME_FORMS",
+    "BeamBelowHorizonWarning",
+    "MissingSolarClockError",
+    "Site",
+    "SolarClock",
+    "local_midnight",
+]
 
 #: Device fields the model's site and clock replace.
 SITE_FIELDS: tuple[str, ...] = ("latitude", "longitude", "utc_offset_h")
@@ -178,80 +190,148 @@ _PANDAS_UNIT: dict[str, str] = {
     "as": "ns",
 }
 
-#: Units of each NumPy unit below a nanosecond in one nanosecond.
-_PER_NANOSECOND: dict[str, int] = {"ps": 10**3, "fs": 10**6, "as": 10**9}
+#: Attoseconds in one of each NumPy datetime64 unit of fixed length (years and months are counted on the calendar).
+_ATTOSECONDS: dict[str, int] = {
+    "W": 7 * 86_400 * 10**18,
+    "D": 86_400 * 10**18,
+    "h": 3_600 * 10**18,
+    "m": 60 * 10**18,
+    "s": 10**18,
+    "ms": 10**15,
+    "us": 10**12,
+    "ns": 10**9,
+    "ps": 10**6,
+    "fs": 10**3,
+    "as": 1,
+}
+
+#: The resolutions a pandas.Timestamp holds, finest first, with their nanoseconds.
+_RESOLUTIONS: dict[str, int] = {"ns": 1, "us": 10**3, "ms": 10**6, "s": 10**9}
 
 #: The int64 count NumPy reserves for NaT.
 _NAT_COUNT = -(2**63)
 
+#: Why a value with nanoseconds is rejected outside the nanosecond range (a string's reason and a datetime64's).
+_NANOSECOND_RANGE = (
+    "gives nanoseconds and lies outside 1677-09-21 to 2262-04-11, the range a nanosecond pandas.Timestamp holds "
+    "(a coarser resolution, which reaches further, would drop them)"
+)
+
+
+def _stored(value: np.datetime64) -> tuple[int, str, int]:
+    """``(count, unit, multiplier)`` of a ``datetime64`` as NumPy stores it: the int64 count of ``multiplier`` units."""
+    unit, multiplier = np.datetime_data(value.dtype)
+    return int(np.array(value).view(np.int64)[()]), unit, multiplier
+
+
+def _days_from_civil(year: int, month: int) -> int:
+    """Days from 1970-01-01 to the first of ``month`` in ``year`` (proleptic Gregorian), for any Python integer year."""
+    year -= month <= 2
+    era, year_of_era = divmod(year, 400)
+    day_of_year = (153 * (month + (-3 if month > 2 else 9)) + 2) // 5
+    return era * 146_097 + year_of_era * 365 + year_of_era // 4 - year_of_era // 100 + day_of_year - 719_468
+
+
+def _attoseconds(count: int, unit: str) -> int:
+    """The instant ``count`` units of ``unit`` after 1970-01-01 name, in attoseconds, as an exact Python integer."""
+    if unit == "Y":
+        return _days_from_civil(1970 + count, 1) * _ATTOSECONDS["D"]
+    if unit == "M":
+        year, month = divmod(count, 12)
+        return _days_from_civil(1970 + year, month + 1) * _ATTOSECONDS["D"]
+    return count * _ATTOSECONDS[unit]
+
 
 def _shown(value: Any) -> str:
-    """``repr(value)``, but a ``datetime64`` in a multiplied unit shown from its stored count and unit.
+    """``value`` for an error message, never raising.
 
-    NumPy writes a multiplied unit through its base unit, which can
-    overflow for a valid value (``2026-06-21`` in ``1000ps``), so such a
-    value is shown as it is stored.
+    A ``datetime64`` NumPy cannot write safely is shown as it is stored,
+    ``np.datetime64(<count>, '<unit>')``: one in a multiplied unit (NumPy
+    writes it through its base unit, which can overflow for a valid value,
+    ``2026-06-21`` in ``1000ps``), one without a unit (NumPy refuses to
+    write it), and one whose instant lies beyond int64 seconds (NumPy wraps
+    it, writing a year count of ``2**63 - 1`` as a negative year).  Any
+    other value is written by
+    :func:`~enex_analysis.tdma._shown`, which describes one it cannot write,
+    such as an integer beyond Python's digit limit, instead of raising.
     """
-    if isinstance(value, np.datetime64) and not np.isnat(value):
-        unit, count = np.datetime_data(value.dtype)
-        if count != 1:
-            return f"np.datetime64({int(value.astype(np.int64))}, '{count}{unit}')"
-    return repr(value)
+    from .tdma import _shown as written  # imported here: the formatter of every named error of the package
+
+    text: str = written(value)
+    if not isinstance(value, np.datetime64):
+        return text
+    try:
+        if np.isnat(value):
+            return text
+        count, unit, multiplier = _stored(value)
+        if unit not in _PANDAS_UNIT:
+            return f"np.datetime64({count}) without a unit (dtype {value.dtype})"
+        if multiplier == 1 and _NAT_COUNT < _attoseconds(count, unit) // 10**18 < 2**63:
+            return text
+        return f"np.datetime64({count}, '{'' if multiplier == 1 else multiplier}{unit}')"
+    except Exception:
+        return text
 
 
-def _exact_datetime64(value: np.datetime64, name: str) -> np.datetime64:
-    """``value`` in a unit pandas holds, converted exactly (a unit multiplier such as ``15m`` resolved first).
+def _exact_datetime64(value: np.datetime64, name: str) -> pd.Timestamp:
+    """The :class:`pandas.Timestamp` of ``value``, read exactly from its stored count (a multiplier such as ``15m`` included).
 
     pandas rejects a multiplied unit (``2026-06-21`` in ``15m``: "units
     containing a multiplier are not supported") and drops what lies below a
     nanosecond (one picosecond after midnight is midnight to it).  The
-    stored count times the unit multiplier is therefore converted with
-    integer arithmetic: a unit below a nanosecond is divided into
-    nanoseconds and must divide exactly; any other is converted by NumPy to
-    the unit pandas holds and checked to give back the count it started
-    from.  So any unit is read exactly.
+    stored count times the unit multiplier is therefore turned into its
+    instant with Python integer arithmetic, years and months on the
+    calendar, and never through an int64 of another unit.  The Timestamp is
+    built in the resolution pandas holds for the unit itself
+    (:data:`_PANDAS_UNIT`) for a plain unit and, for a multiplied one, in
+    the finest of nanoseconds, microseconds, milliseconds and seconds that
+    holds the instant exactly within int64: ``2262-04-12`` in ``1000ns``,
+    beyond the nanosecond range, is read in microseconds.
 
     Raises
     ------
     ValueError
-        If ``value`` is NaT, has no unit, lies outside the range its unit,
-        nanoseconds or seconds can hold, or is finer than one nanosecond
-        (the message names ``name`` and says why).
+        If ``value`` is NaT, has no unit, is finer than one nanosecond, or
+        lies outside the range every resolution that holds it exactly can
+        reach (the message names ``name`` and says why).
     """
     if np.isnat(value):
-        raise ValueError(f"{name} must be a calendar time, got {value!r} (NaT, not a time)")
-    unit, count = np.datetime_data(value.dtype)
+        raise ValueError(f"{name} must be a calendar time, got {_shown(value)} (NaT, not a time)")
+    count, unit, multiplier = _stored(value)
     if unit not in _PANDAS_UNIT:
-        raise ValueError(f"{name} must be a calendar time, got {_shown(value)} (a datetime64 without a unit)")
+        raise ValueError(f"{name} must be a calendar time, got {_shown(value)}")
     shown = _shown(value)
-    given = int(value.astype(np.int64)) * count
-    if unit in _PER_NANOSECOND:
-        nanoseconds, rest = divmod(given, _PER_NANOSECOND[unit])
+    nanoseconds, rest = divmod(_attoseconds(count * multiplier, unit), 10**9)
+    if rest:
+        raise ValueError(f"{name} = {shown} is finer than one nanosecond, the clock's resolution")
+    resolutions = list(_RESOLUTIONS)
+    if multiplier == 1:
+        resolutions = resolutions[resolutions.index(_PANDAS_UNIT[unit]) :]
+    exact = []
+    for resolution in resolutions:
+        ticks, rest = divmod(nanoseconds, _RESOLUTIONS[resolution])
         if rest:
-            raise ValueError(f"{name} = {shown} is finer than one nanosecond, the clock's resolution")
-        if not _NAT_COUNT < nanoseconds < 2**63:
-            raise ValueError(f"{name} = {shown} lies outside the range numpy.datetime64 can hold in nanoseconds")
-        return np.datetime64(nanoseconds, "ns")
-    if not _NAT_COUNT < given < 2**63:
-        raise ValueError(f"{name} = {shown} lies outside the range numpy.datetime64 can hold in its unit {unit!r}")
-    target_unit = _PANDAS_UNIT[unit]
-    try:
-        target: np.datetime64 = np.int64(given).astype(f"datetime64[{unit}]").astype(f"datetime64[{target_unit}]")
-        back = int(target.astype(f"datetime64[{unit}]").astype(np.int64))
-    except (OverflowError, ValueError) as err:
-        raise ValueError(f"{name} = {shown} lies outside the range numpy.datetime64 can hold") from err
-    if np.isnat(target) or back != given:
-        raise ValueError(f"{name} = {shown} lies outside the range numpy.datetime64 can hold in seconds")
-    return target
+            break  # a coarser resolution cannot hold it exactly either
+        exact.append(resolution)
+        if _NAT_COUNT < ticks < 2**63:
+            try:
+                return pd.Timestamp(np.array(ticks, dtype=np.int64).view(f"datetime64[{resolution}]")[()])
+            except (OverflowError, ValueError):
+                continue
+    if exact == ["ns"]:
+        raise ValueError(f"{name} = {shown} {_NANOSECOND_RANGE}")
+    coarsest = {"ns": "nanoseconds", "us": "microseconds", "ms": "milliseconds", "s": "seconds"}[exact[-1]]
+    raise ValueError(f"{name} = {shown} lies outside the range pandas.Timestamp holds, even in {coarsest}")
 
 
 #: The ``start_time`` string forms, as the error for any other string lists them.
 START_TIME_FORMS = (
-    "a date as YYYY-MM-DD, YYYYMMDD, YYYY/MM/DD, YYYY.MM.DD, DD.MM.YYYY, '21 Jun 2026', '21-Jun-2026' or "
-    "'June 21, 2026' (English month names, an optional leading weekday; YYYY or YYYY-MM alone is the first "
-    "day), optionally with a time HH:MM[:SS[.f]], HHMM[SS[.f]] or h[:MM[:SS]] AM/PM before or after it "
-    "(after a space, ', ' or, after an ISO date, 'T'), and a zone Z, UTC, GMT, +HH:MM, +HHMM or +HH right "
-    "after the time"
+    "a date as YYYY-MM-DD, YYYYMMDD, YYYY/MM/DD, YYYY.MM.DD, D.M.YYYY (a day and month of one or two digits), "
+    "'21 Jun 2026', '21-Jun-2026' or 'June 21, 2026' (English month names, an optional leading weekday; YYYY or "
+    "YYYY-MM alone is the first day), optionally with a time before or after it, joined by a space or ', ': a "
+    "24-hour HH:MM[:SS[.f]] or HHMM[SS[.f]], whose fraction f has 1 to 9 digits after '.' or ',', or a 12-hour "
+    "h[:MM[:SS]] AM/PM; 'T' joins only an ISO date (YYYY-MM-DD or YYYYMMDD) to a 24-hour time; and a zone right "
+    "after the time: Z, UTC, GMT or a signed offset ±HH:MM, ±HHMM or ±HH"
 )
 
 _MONTH_NAMES = (
@@ -334,6 +414,12 @@ _ANY_CLOCK = _plain(_CLOCK)
 _WORDS = _names([*_MONTHS, *_WEEKDAYS, "am", "pm", "z", "utc", "gmt", "st", "nd", "rd", "th"])
 _SHORT_YEAR = r"(?:\d{1,3}|\d{5,})"
 _SUFFIX = "(?i:st|nd|rd|th)"
+_YEAR_OR_MONTH = r"\d{4}(?:-\d{2})?"
+_ANY_WEEKDAY = _plain(_names(_WEEKDAYS))
+#: The two separators between the parts of a numeric date, at least one with a space beside it.
+_SPACED_PARTS = r"(?:(?: [-/.] ?|[-/.] )\d{1,2} ?[-/.] ?|[-/.]\d{1,2}(?: [-/.] ?|[-/.] ))"
+#: A zone as it may be mistyped: a name or a sign with any digits and colons.
+_ANY_ZONE = r"(?:(?i:z|utc|gmt)(?![A-Za-z])|[+-] ?\d[\d:]*)"
 
 #: Common near misses and the reason each is given, tried in this order when the string is in no form: a pattern
 #: of ``"search"`` may stand anywhere in the string, one of ``"full"`` must be the whole of it.
@@ -341,9 +427,22 @@ _NEAR_MISSES = [
     ("full", "", "is empty"),
     (
         "full",
-        rf"(?:{_ANY_CLOCK}(?: |, ))?{_ANY_DATE}(?:T| |, ?)?(?:(?i:z|utc|gmt)|[+-] ?\d[\d:]*)",
+        rf"(?:{_ANY_CLOCK}(?: |, ))?{_ANY_DATE}(?:T| |, ?)?(?:(?i:z|utc|gmt)|[+-] ?\d[\d:.,]*)(?:,? {_ANY_WEEKDAY})?",
         "gives a time zone that does not follow a time of day; write the zone right after the time, such as "
         "'2026-06-21 00:00-03:00'",
+    ),
+    (
+        "search",
+        rf"(?<![\w.,:/-])(?:\d{{4}}{_SPACED_PARTS}\d{{1,2}}|\d{{1,2}}{_SPACED_PARTS}\d{{4}}"
+        rf"|\d{{1,2}}{_SUFFIX}?(?: - ?| ?- ){_MONTH}(?: - ?| ?- )\d{{4}})(?![\d:])",
+        "puts a space beside a separator inside its date; write the date without one, such as '2026-06-21'",
+    ),
+    (
+        "full",
+        rf"{_YEAR_OR_MONTH}(?:T(?:{_ANY_CLOCK}|{_ANY_ZONE})?|(?: |, ?){_ANY_CLOCK})"
+        rf"|\d{{4}}-\d{{2}}(?:(?:T| |, ?)?(?i:z|utc|gmt)(?![A-Za-z])|(?: |, ?)[+-] ?\d[\d:]*)",
+        "gives YYYY or YYYY-MM with a time or a zone: YYYY and YYYY-MM stand alone only (as the first day), and a "
+        "time or zone needs the whole date, such as '2026-06-21 00:00'",
     ),
     (
         "search",
@@ -391,6 +490,12 @@ _NEAR_MISSES = [
         rf"(?:(?: |, |T){_ANY_CLOCK})?",
         "gives no day (only YYYY or YYYY-MM alone may leave it out, as the first); write the whole date, such as "
         "'2026-06-21 00:00'",
+    ),
+    (
+        "full",
+        rf"(?!\d{{4}}\b){_ANY_CLOCK}(?: |, )(?:{_MONTH}|\d{{1,2}}{_SUFFIX}?)"
+        rf"|(?:{_MONTH}|\d{{1,2}}{_SUFFIX}?)(?: |, )(?!\d{{4}}\b){_ANY_CLOCK}",
+        "gives no year; write the whole date with a four-digit year, such as '2026-06-21 00:00'",
     ),
     (
         "search",
@@ -496,7 +601,7 @@ def _parse_text(text: str, name: str) -> pd.Timestamp:
             tz=zone,
         )
     except (OverflowError, ValueError) as err:  # a nanosecond outside 1677-2262, pandas' nanosecond range
-        raise _string_error(name, text, "lies outside the range pandas.Timestamp holds at its resolution") from err
+        raise _string_error(name, text, _NANOSECOND_RANGE) from err
 
 
 def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
@@ -523,18 +628,15 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
     """
     if isinstance(start_time, (numbers.Number, np.bool_)):
         # pandas reads a number as nanoseconds after 1970: a count is not a calendar time.
-        raise ValueError(f"{name} must be a calendar time (e.g. '2026-06-01 00:00'), got {start_time!r}")
+        raise ValueError(f"{name} must be a calendar time (e.g. '2026-06-01 00:00'), got {_shown(start_time)}")
     if isinstance(start_time, str):
         ts = _parse_text(start_time, name)
+    elif isinstance(start_time, np.datetime64):
+        ts = _exact_datetime64(start_time, name)
     else:
-        value = _exact_datetime64(start_time, name) if isinstance(start_time, np.datetime64) else start_time
         try:
-            ts = pd.Timestamp(value)
+            ts = pd.Timestamp(start_time)
         except (TypeError, ValueError, OverflowError) as err:
-            if isinstance(start_time, np.datetime64):
-                raise ValueError(
-                    f"{name} = {_shown(start_time)} lies outside the range pandas.Timestamp holds"
-                ) from err
             raise ValueError(
                 f"{name} must be a calendar time pandas.Timestamp can read, got {_shown(start_time)}"
             ) from err

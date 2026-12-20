@@ -16,6 +16,7 @@ import time
 import warnings
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -1908,13 +1909,14 @@ def test_a_picosecond_tick_written_in_fs_or_as_is_read_exactly(unit):
     [
         (
             np.int64(2**62).astype("datetime64[2D]"),
-            "start_time = np.datetime64(4611686018427387904, '2D') lies outside the range numpy.datetime64 can hold "
-            "in its unit 'D'",
+            "start_time = np.datetime64(4611686018427387904, '2D') lies outside the range pandas.Timestamp holds, "
+            "even in seconds",
         ),
         (
             np.int64(2**62).astype("datetime64[4000ps]"),
-            "start_time = np.datetime64(4611686018427387904, '4000ps') lies outside the range numpy.datetime64 can "
-            "hold in nanoseconds",
+            "start_time = np.datetime64(4611686018427387904, '4000ps') gives nanoseconds and lies outside 1677-09-21 "
+            "to 2262-04-11, the range a nanosecond pandas.Timestamp holds (a coarser resolution, which reaches "
+            "further, would drop them)",
         ),
     ],
     ids=["2D", "4000ps"],
@@ -1927,6 +1929,176 @@ def test_a_multiplied_datetime64_out_of_range_is_named_from_its_stored_count(val
         with pytest.raises(ValueError) as err:
             call()
         assert type(err.value) is ValueError and str(err.value) == message
+
+
+def stored(count: int, unit: str) -> np.datetime64:
+    """The ``datetime64`` NumPy stores as ``count`` ticks of ``unit``, built without NumPy converting any unit."""
+    value: np.datetime64 = np.array(count, dtype=np.int64).view(f"datetime64[{unit}]")[()]
+    return value
+
+
+#: Ticks of each unit in one microsecond: the plain unit and five multiplied spellings of a microsecond or nanosecond.
+TICKS_PER_MICROSECOND = {"us": 1, "1000ns": 1, "1000000ps": 1, "1000000000fs": 1, "2000ps": 500, "2ns": 500}
+
+#: Midnights on both sides of the nanosecond range, 1677-09-21 00:12:43 to 2262-04-11 23:47:16, and inside it.
+BEYOND_NANOSECONDS = [(2262, 4, 11), (2262, 4, 12), (1600, 1, 1)]
+
+
+def solar_paths(start_time: Any) -> tuple[pd.Timestamp, pd.DataFrame, dict]:
+    """The clock's Timestamp, a tank model's sunny minute and the helper's row for ``start_time``, the sun high at 0 s."""
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.solar_site import SolarClock
+
+    clock = SolarClock.require(BASE["site"], start_time, "test").timestamp
+    frame = one_sunny_minute(solar_model("EB_STC_tank", start_time))
+    noon: dict = calc_stc_performance(
+        800.0,
+        100.0,
+        313.0,
+        293.15,
+        collector=SolarThermalCollector(),
+        time_s=0.0,
+        site=BASE["site"],
+        start_time=start_time,
+    )
+    return clock, frame, noon
+
+
+@pytest.mark.parametrize("unit", list(TICKS_PER_MICROSECOND))
+@pytest.mark.parametrize("ymd", BEYOND_NANOSECONDS, ids=["2262-04-11", "2262-04-12", "1600-01-01"])
+def test_a_microsecond_tick_holds_a_midnight_beyond_the_nanosecond_range_exactly(ymd, unit):
+    """A midnight in a tick of 1 us or 1 ns, multiplied or not, is that instant for the clock, a model and the helper.
+
+    The count is built from the calendar (days since 1970 times the ticks
+    in a day), never by NumPy or pandas converting a unit.  2262-04-12 and
+    1600-01-01 lie outside the nanosecond range, so the clock holds them in
+    microseconds; the model and the helper give what they give for the ISO
+    string of that date.
+    """
+    days = (datetime.date(*ymd) - datetime.date(1970, 1, 1)).days
+    value = stored(days * 86_400 * 10**6 * TICKS_PER_MICROSECOND[unit], unit)
+    clock, frame, noon = solar_paths(value)
+    expected = at(*ymd)
+    assert clock == expected and (clock.year, clock.month, clock.day) == ymd
+    assert (clock.hour, clock.minute, clock.second, clock.microsecond, clock.nanosecond) == (0, 0, 0, 0, 0)
+    iso_clock, iso_frame, iso_noon = solar_paths(f"{ymd[0]:04d}-{ymd[1]:02d}-{ymd[2]:02d}")
+    assert iso_clock == expected
+    pd.testing.assert_frame_equal(frame, iso_frame, check_exact=True)
+    assert same_row(noon, iso_noon)
+
+
+@pytest.mark.parametrize(
+    ("count", "unit", "message"),
+    [
+        (
+            4_611_686_400_000_000_001,
+            "2ns",
+            "start_time = np.datetime64(4611686400000000001, '2ns') gives nanoseconds and lies outside 1677-09-21 to "
+            "2262-04-11, the range a nanosecond pandas.Timestamp holds (a coarser resolution, which reaches further, "
+            "would drop them)",
+        ),
+        (
+            2**62 + 1,
+            "2us",
+            "start_time = np.datetime64(4611686018427387905, '2us') lies outside the range pandas.Timestamp holds, "
+            "even in microseconds",
+        ),
+        (1, "1001ps", "start_time = np.datetime64(1, '1001ps') is finer than one nanosecond, the clock's resolution"),
+        (
+            9_223_372_800_000_001,
+            "1000001ps",
+            "start_time = np.datetime64(9223372800000001, '1000001ps') is finer than one nanosecond, the clock's "
+            "resolution",
+        ),
+    ],
+    ids=["2ns-beyond-range", "2us-beyond-range", "1ps-remainder", "1ps-remainder-beyond-range"],
+)
+def test_a_multiplied_tick_no_resolution_holds_exactly_is_a_named_error_for_every_path(count, unit, message):
+    """A value no resolution holds exactly within int64 is a named range error; 1 ps over a nanosecond is too fine.
+
+    ``4611686400000000001`` ticks of 2 ns are 2262-04-12 plus 2 ns, which
+    only nanoseconds hold, and they end on 2262-04-11.  ``2**62 + 1`` ticks
+    of 2 us are ``2**63 + 2`` us, past the microsecond range and no whole
+    number of milliseconds.  One tick of 1001 ps, and ``9223372800000001``
+    ticks of 1000001 ps (2262-04-12 and a bit), leave 1 ps over a whole
+    nanosecond, which is rejected before any range.
+    """
+    from enex_analysis.enex_functions import calc_stc_performance
+    from enex_analysis.solar_site import SolarClock
+
+    value = stored(count, unit)
+    calls: list[Callable[[], Any]] = [
+        partial(SolarClock.require, BASE["site"], value, "test"),
+        partial(solar_model, "EB_STC_tank", value),
+        partial(
+            calc_stc_performance,
+            800.0,
+            100.0,
+            313.0,
+            293.15,
+            collector=SolarThermalCollector(),
+            time_s=0.0,
+            site=BASE["site"],
+            start_time=value,
+        ),
+    ]
+    for call in calls:
+        with pytest.raises(ValueError) as err:
+            call()
+        assert type(err.value) is ValueError and str(err.value) == message
+
+
+def generic_datetime64() -> np.datetime64:
+    """A ``datetime64`` with no unit (generic) holding the count 1, built as NumPy's deprecation still allows."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        value: np.datetime64 = np.array(1, dtype=np.int64).view("datetime64")[()]
+    assert np.datetime_data(value.dtype) == ("generic", 1)
+    return value
+
+
+@pytest.mark.parametrize(
+    ("make", "shown"),
+    [
+        (generic_datetime64, "must be a calendar time, got np.datetime64(1) without a unit (dtype datetime64)"),
+        (lambda: 10**5000, "must be a calendar time (e.g. '2026-06-01 00:00'), got an integer of 16610 bits"),
+        (
+            lambda: stored(2**63 - 1, "Y"),
+            "= np.datetime64(9223372036854775807, 'Y') lies outside the range pandas.Timestamp holds, even in seconds",
+        ),
+        (
+            lambda: stored(-(2**63) + 1, "Y"),
+            "= np.datetime64(-9223372036854775807, 'Y') lies outside the range pandas.Timestamp holds, even in seconds",
+        ),
+        (
+            lambda: stored(2**62, "W"),
+            "= np.datetime64(4611686018427387904, 'W') lies outside the range pandas.Timestamp holds, even in seconds",
+        ),
+    ],
+    ids=["generic-unit", "10**5000", "year-count-max", "year-count-min", "week-count-2**62"],
+)
+def test_a_value_numpy_or_python_cannot_write_is_shown_in_a_named_value_error(make, shown):
+    """The message names the field and shows the value without NumPy's or Python's own writing of it.
+
+    NumPy refuses to write a generic datetime64 and wraps a year count of
+    ``2**63 - 1`` (year 9223372036854777777) to a negative year, and Python
+    refuses to write an integer of more than 4300 digits; each is shown
+    from what is stored (the count and the unit, or the size in bits).
+    """
+    from enex_analysis.solar_site import SolarClock, calendar_time
+
+    value = make()
+    for name, call in [
+        ("collector start_time", partial(calendar_time, value, "collector start_time")),
+        ("start_time", partial(SolarClock.require, BASE["site"], value, "test")),
+        ("start_time", partial(solar_model, "EB_STC_tank", value)),
+    ]:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(ValueError) as err:
+                call()
+        assert type(err.value) is ValueError
+        assert str(err.value).startswith(f"{name} {shown}")
 
 
 def test_a_multiplied_datetime64_off_midnight_is_shown_from_its_stored_count():
@@ -1968,7 +2140,10 @@ def test_the_earliest_instant_is_named_as_off_midnight(value):
         ),
         (
             np.datetime64(10**12, "Y"),
-            r"start_time = np\.datetime64\('1000000001970'\) lies outside the range numpy\.datetime64 can hold in seconds",
+            re.escape(
+                "start_time = np.datetime64(1000000000000, 'Y') lies outside the range pandas.Timestamp holds, even in "
+                "seconds"
+            ),
         ),
     ],
     ids=["NaT", "far-future-year"],
@@ -2139,6 +2314,27 @@ ACCEPTED = [
     ("2026-03-01 0000+12:00", at(2026, 3, 1, tz=offset(12))),
     ("2026-03-01 0000 +12:00", at(2026, 3, 1, tz=offset(12))),
     ("20260621T000000+1200", at(2026, 6, 21, tz=offset(12))),
+    # rows of the tests the table replaced
+    ("2026-06-21 00:00:00,000000001Z", at(2026, 6, 21, ns=1, tz=UTC)),
+    ("2026-06-21T00:00:00,000000001", at(2026, 6, 21, ns=1)),
+    ("2026-06-21 00:00:00,5Z", at(2026, 6, 21, ns=500_000_000, tz=UTC)),
+    ("20260621T000000.000000001", at(2026, 6, 21, ns=1)),
+    ("2026-06-21 00:00:00,000001Z", at(2026, 6, 21, ns=1_000, tz=UTC)),
+    ("21 Jun 2026 000000.000000001", at(2026, 6, 21, ns=1)),
+    ("20260621T000000.000000000", at(2026, 6, 21)),
+    ("2026-06-21 00:00:00,000Z", at(2026, 6, 21, tz=UTC)),
+    ("2026-06-21 00:00:00,0Z", at(2026, 6, 21, tz=UTC)),
+    (" 2026.06.21", at(2026, 6, 21)),
+    ("21 Jun 2026 00:00 +0000", at(2026, 6, 21, tz=UTC)),
+    ("21.06.2026 00:00:00.000000000", at(2026, 6, 21)),
+    ("2026-06-21 12:00 AM +09:00", at(2026, 6, 21, tz=offset(9))),
+    ("2026-06-21 12:00 am -03:00", at(2026, 6, 21, tz=offset(-3))),
+    ("2026-06-21 12:00 AM +00:00", at(2026, 6, 21, tz=UTC)),
+    (" 2026", at(2026, 1, 1)),
+    ("2026-06 ", at(2026, 6, 1)),
+    ("2026-03-31", at(2026, 3, 31)),
+    ("2026-01-01", at(2026, 1, 1)),
+    ("2026-01-01T00:00", at(2026, 1, 1)),
 ]
 
 #: Forms the grammar rejects, with the start of the reason each is given.
@@ -2152,6 +2348,14 @@ SLASHED = "gives a slashed date that is not year first, whose day and month orde
 NO_DATE = "gives no date"
 NO_YEAR = "gives no year"
 NO_DAY = "gives no day (only YYYY or YYYY-MM alone may leave it out, as the first)"
+REDUCED = (
+    "gives YYYY or YYYY-MM with a time or a zone: YYYY and YYYY-MM stand alone only (as the first day), and a time "
+    "or zone needs the whole date"
+)
+SPACED = "puts a space beside a separator inside its date"
+NANOSECOND_RANGE = (
+    "gives nanoseconds and lies outside 1677-09-21 to 2262-04-11, the range a nanosecond pandas.Timestamp holds"
+)
 WORDS = "gives words that are no part of a date, time or zone"
 TOO_FINE = "gives a seconds fraction of more than nine digits, finer than one nanosecond"
 PAST_MIDNIGHT = "gives a time of day past 23:59:59"
@@ -2181,10 +2385,32 @@ REJECTED = [
     ("2026/06", NO_DAY),
     ("2026-6", NO_DAY),
     ("2026 06", NO_DAY),
-    ("2026 00:00", NO_DAY),
     ("00:00 2026", NO_DAY),
-    ("2026-06 00:00", NO_DAY),
-    ("2026-06T00:00", NO_DAY),
+    ("00:00 Feb 2028", NO_DAY),
+    ("00:00 June", NO_YEAR),
+    ("00:00 29", NO_YEAR),
+    ("00:00 30", NO_YEAR),
+    ("00:00 31", NO_YEAR),
+    ("2026 -00:00", NO_DATE),
+    # YYYY or YYYY-MM, which stand alone only, with a time, 'T' or a zone
+    ("2026 00:00", REDUCED),
+    ("2026-06 00:00", REDUCED),
+    ("2026-06T00:00", REDUCED),
+    ("2026-06T-00:00", REDUCED),
+    ("2026-06 -00:00", REDUCED),
+    ("2026-06,-0:00", REDUCED),
+    ("2026-06 UTC", REDUCED),
+    ("2026-06Z", REDUCED),
+    ("2026T00:00", REDUCED),
+    # a space beside a separator inside the date
+    ("2026 - 06 - 21", SPACED),
+    ("2026 -06-21", SPACED),
+    ("21 -06-2026", SPACED),
+    ("2026 -01-01", SPACED),
+    ("2026-06 -1", SPACED),
+    ("2026-06 -01", SPACED),
+    ("2026-06 -2", SPACED),
+    ("2026-01 -1", SPACED),
     # no calendar date, no time of day
     ("2026-02-30", "gives year 2026, month 2, day 30, which is no calendar date"),
     ("2027-02-29", "gives year 2027, month 2, day 29, which is no calendar date"),
@@ -2201,6 +2427,8 @@ REJECTED = [
     ("2026-06-21T00:00:00.0000000001", TOO_FINE),
     ("2026-06-21T00:00:00,000000000000", TOO_FINE),
     ("20260621T000000.0000000000", TOO_FINE),
+    ("20260621T000000.0000000001", TOO_FINE),
+    ("21 Jun 2026 000000.0000000001", TOO_FINE),
     # a zone with no time of day
     ("2026-06-21Z", NO_TIME),
     ("2026-06-21 UTC", NO_TIME),
@@ -2212,6 +2440,12 @@ REJECTED = [
     ("2026-06-21,-00:00", NO_TIME),
     ("21 Jun 2026 -00:00", NO_TIME),
     ("June 21, 2026, -00:00", NO_TIME),
+    ("2026-06-21 - 00:00", NO_TIME),
+    ("2026/06/21-00:00", NO_TIME),
+    ("2026-06-21 -0:00", NO_TIME),
+    ("2026-06-21 -0:0", NO_TIME),
+    ("2026-06-21 -00:00:00.0", NO_TIME),
+    ("2026-06-21 -00:00 Sunday", NO_TIME),
     # a zone name with an offset, and other zone names
     ("2026-06-21 00:00 UTC+12:00", AMBIGUOUS_SIGN),
     ("2026-06-21 03:00 UTC+03:00", AMBIGUOUS_SIGN),
@@ -2253,10 +2487,12 @@ REJECTED = [
     ("2026-06-21 00:00 Sunday -0300", NOT_IN_A_FORM),
     ("2026-06-21 -0000/Sunday", NOT_IN_A_FORM),
     ("2026-06-21 00:00+12:00 (UTC)", NOT_IN_A_FORM),
-    ("2026 - 06 - 21", NOT_IN_A_FORM),
     ("Jun 21 -2026", NOT_IN_A_FORM),
-    ("2026-06 -1", NOT_IN_A_FORM),
-    ("2262-04-12 00:00:00.000000001", "lies outside the range pandas.Timestamp holds at its resolution"),
+    ("June 2026 GMT", NOT_IN_A_FORM),
+    ("21 Jun 26 -0300", FOUR_DIGITS),
+    ("21 - Jun - 2026", SPACED),
+    ("2262-04-12 00:00:00.000000001", NANOSECOND_RANGE),
+    ("1677-09-21 00:00:00.000000001", NANOSECOND_RANGE),
     # a named-month date joined by both a space and '-'
     ("21 JUNE-2026", MIXED),
     ("21-Jun 2026", MIXED),
@@ -2322,15 +2558,115 @@ def test_a_start_time_string_in_no_accepted_form_is_a_named_value_error(text, re
 
 
 def test_the_listed_forms_name_every_date_time_and_zone_form():
-    """The forms the message lists are those the grammar reads."""
+    """The forms the message lists are those the grammar reads, and the list is public."""
+    from enex_analysis import solar_site
     from enex_analysis.solar_site import START_TIME_FORMS
 
-    for form in ["YYYY-MM-DD", "YYYYMMDD", "YYYY/MM/DD", "YYYY.MM.DD", "DD.MM.YYYY", "'21 Jun 2026'"]:
+    assert "START_TIME_FORMS" in solar_site.__all__
+    for form in ["YYYY-MM-DD", "YYYYMMDD", "YYYY/MM/DD", "YYYY.MM.DD", "D.M.YYYY", "'21 Jun 2026'"]:
         assert form in START_TIME_FORMS
     for form in ["'21-Jun-2026'", "'June 21, 2026'", "HH:MM[:SS[.f]]", "HHMM[SS[.f]]", "h[:MM[:SS]] AM/PM"]:
         assert form in START_TIME_FORMS
-    for form in ["Z, UTC, GMT", "+HH:MM", "+HHMM", "+HH"]:
+    for form in ["Z, UTC, GMT", "±HH:MM", "±HHMM", "±HH"]:
         assert form in START_TIME_FORMS
+
+
+#: What the list must say about each form beyond naming it, and the readings that show the grammar holds to it.
+FORM_CONSTRAINTS = [
+    (
+        "D.M.YYYY (a day and month of one or two digits)",
+        [("1.6.2026", at(2026, 6, 1)), ("01.06.2026", at(2026, 6, 1)), ("21.6.2026", at(2026, 6, 21))],
+    ),
+    (
+        "a signed offset ±HH:MM, ±HHMM or ±HH",
+        [
+            ("2026-06-21 00:00-03:30", at(2026, 6, 21, tz=offset(-3, -30))),
+            ("2026-06-21 00:00-0330", at(2026, 6, 21, tz=offset(-3, -30))),
+            ("2026-06-21 00:00-03", at(2026, 6, 21, tz=offset(-3))),
+            ("2026-06-21 00:00+03", at(2026, 6, 21, tz=offset(3))),
+        ],
+    ),
+    (
+        "whose fraction f has 1 to 9 digits after '.' or ','",
+        [
+            ("2026-06-21 00:00:00.5", at(2026, 6, 21, ns=500_000_000)),
+            ("2026-06-21 00:00:00,5", at(2026, 6, 21, ns=500_000_000)),
+            ("2026-06-21 00:00:00,000000001", at(2026, 6, 21, ns=1)),
+            ("2026-06-21 00:00:00.0000000001", TOO_FINE),
+            ("2026-06-21 00:00:00.", NOT_IN_A_FORM),
+        ],
+    ),
+    (
+        "'T' joins only an ISO date (YYYY-MM-DD or YYYYMMDD) to a 24-hour time",
+        [
+            ("2026-06-21T13:45", at(2026, 6, 21, 13, 45)),
+            ("20260621T1345", at(2026, 6, 21, 13, 45)),
+            ("2026-06-21 12 AM", at(2026, 6, 21)),
+            ("2026-06-21T12 AM", NOT_IN_A_FORM),
+            ("2026/06/21T13:45", NOT_IN_A_FORM),
+            ("21 Jun 2026T00:00", NOT_IN_A_FORM),
+        ],
+    ),
+    ("joined by a space or ', '", [("21 Jun 2026, 13:45", at(2026, 6, 21, 13, 45))]),
+]
+
+
+@pytest.mark.parametrize(("wording", "cases"), FORM_CONSTRAINTS, ids=["D.M.YYYY", "offset", "fraction", "T", "join"])
+def test_the_listed_forms_state_each_constraint_the_grammar_holds_to(wording, cases):
+    """The list states the signed offsets, the fraction syntax, where 'T' may stand and the dotted day-first digits.
+
+    Each statement is checked in the wording of the list and against the
+    grammar: the strings it allows read as their fields, the ones it
+    excludes are rejected.
+    """
+    from enex_analysis.solar_site import START_TIME_FORMS
+
+    assert wording in START_TIME_FORMS
+    for text, expected in cases:
+        read = string_result(text)
+        if isinstance(expected, str):
+            assert isinstance(read, str) and read.startswith(f"start_time = {text!r} {expected}")
+        else:
+            assert read == expected and read.tzinfo == expected.tzinfo
+
+
+#: The statements of the list each guide must make, in its own markup (backquotes and line breaks dropped).
+GUIDE_STATEMENTS = {
+    "README.md": [
+        "D.M.YYYY (a day and month of one or two digits)",
+        "whose fraction f has 1 to 9 digits after . or ,",
+        "T joins only an ISO date (YYYY-MM-DD or YYYYMMDD) to a 24-hour time",
+        "a signed offset ±HH:MM, ±HHMM or ±HH",
+    ],
+    "docs/source/guides/io-guide.md": [
+        "D.M.YYYY (a day and month of one or two digits)",
+        "whose fraction f has 1 to 9 digits after . or ,",
+        "T joins only an ISO date (YYYY-MM-DD or YYYYMMDD) to a 24-hour time",
+        "a signed offset ±HH:MM, ±HHMM or ±HH",
+    ],
+    "docs/source/theory/components/solar_thermal.rst": [
+        "D.M.YYYY (a day and month of one or two digits)",
+        "whose fraction f has 1 to 9 digits after . or ,",
+        "T joins only an ISO date (YYYY-MM-DD or YYYYMMDD) to a 24-hour time",
+        "a signed offset ±HH:MM, ±HHMM or ±HH",
+    ],
+    "IO_DOCS.md": [
+        "D.M.YYYY(일과 월은 한두 자리)",
+        "소수 f 는 . 또는 , 뒤 1~9 자리",
+        "T 는 ISO 날짜(YYYY-MM-DD·YYYYMMDD)와 24시간 시각 사이에만 씁니다",
+        "부호 있는 시차 ±HH:MM·±HHMM·±HH",
+    ],
+}
+
+
+@pytest.mark.parametrize("path", list(GUIDE_STATEMENTS))
+def test_every_guide_states_the_constraints_of_the_listed_forms(path):
+    """README, IO_DOCS, the I/O guide and the collector theory page say what the list says, and no DD.MM.YYYY."""
+    root = Path(__file__).resolve().parents[1]
+    text = " ".join((root / path).read_text(encoding="utf-8").replace("`", "").split())
+    for statement in GUIDE_STATEMENTS[path]:
+        assert statement in text, statement
+    assert "DD.MM.YYYY" not in text
 
 
 @pytest.mark.parametrize("value", [pd.NaT, None], ids=["pd.NaT", "None"])

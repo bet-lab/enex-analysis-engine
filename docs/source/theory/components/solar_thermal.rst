@@ -26,30 +26,34 @@ inputs of the models, with no default:
   timezone-aware value is converted to the site's standard time first, so
   daylight saving time does not move it. A ``numpy.datetime64`` of any
   unit is read exactly, a multiplied one such as ``15m`` included, although
-  pandas rejects a multiplied unit. Leave the collector at TMHP's default
+  pandas rejects a multiplied unit (in the finest resolution that keeps it
+  exact, so ``2262-04-12`` in ``1000ns`` is read in microseconds). Leave the collector at TMHP's default
   clock: TMHP reads a device's own ``start_time`` with pandas when it is
   built, so a multiplied unit there is TMHP's error. A string is read with
   the package's own grammar in these forms
   (``enex_analysis.solar_site.START_TIME_FORMS``):
 
   - date: ``YYYY-MM-DD``, ``YYYYMMDD``, ``YYYY/MM/DD``, ``YYYY.MM.DD``,
-    ``DD.MM.YYYY``, ``21 Jun 2026``, ``21-Jun-2026`` or ``June 21, 2026``,
+    ``D.M.YYYY`` (a day and month of one or two digits), ``21 Jun 2026``,
+    ``21-Jun-2026`` or ``June 21, 2026``,
     with a four-digit year, English month names (full or three-letter, any
     case), an optional ordinal day (``21st``) and an optional leading
     weekday, which must fit the date; ``YYYY`` or ``YYYY-MM`` alone is the
     first day;
-  - time (optional, before or after the date, after a space, a comma and a
-    space or, after an ISO date, ``T``; none is 00:00): ``HH:MM[:SS[.f]]``,
-    ``HHMM[SS[.f]]`` (up to nine fraction digits after ``.`` or ``,``) or
-    ``h[:MM[:SS]] AM``/``PM``;
+  - time (optional, before or after the date, joined by a space or a comma
+    and a space; none is 00:00): a 24-hour ``HH:MM[:SS[.f]]`` or
+    ``HHMM[SS[.f]]``, whose fraction ``f`` has 1 to 9 digits after ``.`` or
+    ``,``, or a 12-hour ``h[:MM[:SS]] AM``/``PM``; ``T`` joins only an ISO
+    date (``YYYY-MM-DD`` or ``YYYYMMDD``) to a 24-hour time;
   - zone (optional, right after the time): ``Z``, ``UTC`` or ``GMT``, any
-    case, or ``±HH:MM``, ``±HHMM``, ``±HH``.
+    case, or a signed offset ``±HH:MM``, ``±HHMM`` or ``±HH``.
 
   Any other string raises a ``ValueError`` that lists the forms and names a
   common near miss (a zone name with an offset such as ``UTC+03:00``, whose
   sign is ambiguous; another zone name; a zone without a time; a slashed
-  date that is not year first; a year without four digits; a date without
-  its year or day; more than nine fraction digits).
+  date that is not year first; a year without four digits; a space inside
+  a date; a date without its year or day; ``YYYY`` or ``YYYY-MM`` with a
+  time or zone; more than nine fraction digits).
 
 At each step the collector places the sun at the midpoints of equal sub-samples
 across the step, :math:`n = \min(12, \lceil \Delta t / 600\,\text{s} \rceil)` of
