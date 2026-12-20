@@ -68,6 +68,8 @@ The library provides models for a wide range of energy conversion systems, organ
 - **`PhotovoltaicSystem`** and **`EnergyStorageSystem`** (`tmhp.subsystems`): PV array on its own tilted plane with charge controller, and battery storage; `EB_PV_ESS` couples them to an electric boiler
 - **`SolarThermalCollector`** (`tmhp.subsystems`): ISO 9806 flat-plate collector (`A_stc`, `eta0_stc`, `a1_stc`, `a2_stc`, `b0_stc`, tilt and azimuth) with its loop controller and protections; `EB_STC_tank`, `EB_STC_preheat`, `GasBoilerTank` and `SolarAssistedGasBoiler` place it in the tank loop or on the mains
 
+The models take the collector and the PV array as TMHP's own classes: an instance of a subclass is a `TypeError`.
+
 ### Dynamic System Models
 
 - **`ElectricHeater`**: Dynamic heat transfer analysis for electric heating elements

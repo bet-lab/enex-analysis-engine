@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from typing import Any
 
 import numpy as np
 import pytest
@@ -439,13 +440,19 @@ def test_invalid_pv_and_battery_ratings_are_named(device, attr, value, when):
         one_step(m, T_init=45.0)
 
 
-class _BadPV(PhotovoltaicSystem):
-    def __init__(self, key, value):
-        super().__init__()
-        self.key, self.value = key, value
+def _bad_pv(monkeypatch: pytest.MonkeyPatch, key: str, value: Any) -> PhotovoltaicSystem:
+    """A TMHP PV array whose performance reports ``key`` as ``value`` (TMHP's method, patched for one test).
 
-    def calc_performance(self, I_DN, I_dH, T0_K, **kw):
-        return {**super().calc_performance(I_DN, I_dH, T0_K, **kw), self.key: self.value}
+    The models take TMHP's own class only, so the double patches the class
+    method instead of subclassing it.
+    """
+    calc = PhotovoltaicSystem.calc_performance
+
+    def calc_performance(self: PhotovoltaicSystem, *args: Any, **kw: Any) -> dict:
+        return {**calc(self, *args, **kw), key: value}
+
+    monkeypatch.setattr(PhotovoltaicSystem, "calc_performance", calc_performance)
+    return PhotovoltaicSystem()
 
 
 class _BadESS(EnergyStorageSystem):
@@ -460,18 +467,18 @@ class _BadESS(EnergyStorageSystem):
 @pytest.mark.parametrize(
     "make, name",
     [
-        (lambda: EB_PV_ESS(pv=_BadPV("X_c_ctrl", -1.0), **BASE), "X_c_ctrl"),
-        (lambda: EB_PV_ESS(pv=_BadPV("X_c_pv", float("nan")), **BASE), "X_c_pv"),
-        (lambda: pv_model(ess=_BadESS(float("nan"), SOC_init=0.8)), "SOC_ess"),
-        (lambda: pv_model(ess=_BadESS(1.2, SOC_init=0.8)), "SOC_ess"),
-        (lambda: pv_model(ess=_BadESS(0.05, SOC_init=0.8)), "SOC_ess"),
+        (lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "X_c_ctrl", -1.0), **BASE), "X_c_ctrl"),
+        (lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "X_c_pv", float("nan")), **BASE), "X_c_pv"),
+        (lambda mp: pv_model(ess=_BadESS(float("nan"), SOC_init=0.8)), "SOC_ess"),
+        (lambda mp: pv_model(ess=_BadESS(1.2, SOC_init=0.8)), "SOC_ess"),
+        (lambda mp: pv_model(ess=_BadESS(0.05, SOC_init=0.8)), "SOC_ess"),
     ],
     ids=["negative-ctrl", "nan-pv", "nan-soc", "soc-above-max", "soc-below-min"],
 )
-def test_invalid_ledger_outputs_are_not_published(make, name):
+def test_invalid_ledger_outputs_are_not_published(make, name, monkeypatch):
     """At night the load discharges the battery; in sun the PV ledger is published."""
     with pytest.raises(ValueError, match=name):
-        one_step(make(), T_init=45.0, I_DN=0.0 if name == "SOC_ess" else 800.0)
+        one_step(make(monkeypatch), T_init=45.0, I_DN=0.0 if name == "SOC_ess" else 800.0)
 
 
 @pytest.mark.parametrize("I", [0.0, 1e-6, 1e-4, 1.0, 100.0, 800.0, 1200.0])

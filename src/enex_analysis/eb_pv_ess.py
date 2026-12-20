@@ -33,7 +33,7 @@ from .dynamic_context import (
     store_real_numbers,
 )
 from .electric_boiler import ElectricBoiler
-from .solar_site import BeamLog, Site
+from .solar_site import BeamLog, Site, check_device_type
 from .tmhp import calc_util as cu
 from .tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
 
@@ -205,8 +205,10 @@ class EB_PV_ESS(ElectricBoiler):
     Raises
     ------
     TypeError
-        If ``pv`` is not a ``PhotovoltaicSystem``, or if ``site`` is neither
-        ``None`` nor a :class:`~enex_analysis.solar_site.Site` (checked before
+        If ``pv`` is not TMHP's ``PhotovoltaicSystem`` itself (a subclass is
+        rejected too, :func:`~enex_analysis.solar_site.check_device_type`), or
+        if ``site`` is neither ``None`` nor a
+        :class:`~enex_analysis.solar_site.Site` (checked before
         ``start_time``).
     MissingSolarClockError
         If ``site`` or ``start_time`` is ``None``, after a given ``site`` and
@@ -303,9 +305,8 @@ class EB_PV_ESS(ElectricBoiler):
         Raises
         ------
         TypeError
-            If ``pv`` is not a ``PhotovoltaicSystem`` or ``ess`` not an
-            ``EnergyStorageSystem``, or the PV array cannot be copied for
-            placement (:func:`~enex_analysis.solar_site.device_copy`).
+            If ``pv`` is not TMHP's ``PhotovoltaicSystem`` itself (a
+            subclass included) or ``ess`` not an ``EnergyStorageSystem``.
         MissingSolarClockError
             If ``site`` or ``start_time`` is ``None``.
         ValueError
@@ -322,8 +323,7 @@ class EB_PV_ESS(ElectricBoiler):
             (``float(value)``, the same value for every NumPy float).
         """
         super()._validate_parameters()
-        if not isinstance(self.pv, PhotovoltaicSystem):
-            raise TypeError(f"pv must be a PhotovoltaicSystem instance, got {type(self.pv)!r}")
+        check_device_type("pv", self.pv, PhotovoltaicSystem)
         if not isinstance(self.ess, EnergyStorageSystem):
             raise TypeError(f"ess must be an EnergyStorageSystem instance, got {type(self.ess)!r}")
         if not 0 < self.eta_inv <= 1:

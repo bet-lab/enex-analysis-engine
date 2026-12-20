@@ -68,6 +68,7 @@ differences.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import math
 import numbers
@@ -89,8 +90,7 @@ from .solar_site import (
     SolarClock,
     _check_site,
     calendar_time,
-    device_clock,
-    device_copy,
+    check_device_type,
     local_midnight,
 )
 from .tmhp import calc_util as cu
@@ -102,7 +102,6 @@ from .tmhp._stc_scenarios import (
     TANK_LIMIT_RESTART_K,
     WATER_FREEZE_K,
 )
-from .tmhp._validation import validate_ctor
 from .tmhp.constants import c_w, rho_w
 from .tmhp.subsystems import SolarThermalCollector, UVLamp
 
@@ -2302,8 +2301,9 @@ def check_live_collector(
 ) -> Any:
     """Check a TMHP collector's current (live) values before it is placed; shared by the models and helpers.
 
-    ``collector`` must be a TMHP ``SolarThermalCollector`` (the caller checks
-    the type and names its own argument).  The parameters of the former
+    ``collector`` must be TMHP's ``SolarThermalCollector`` itself (the
+    caller checks the type, :func:`~enex_analysis.solar_site.check_device_type`,
+    and names its own argument).  The parameters of the former
     lumped model (:data:`COLLECTOR_REMOVED`) must be unset; the numbers of
     :data:`COLLECTOR_NUMBERS` and :data:`COLLECTOR_OPTIONAL` are checked as
     given (real numbers; the optional ones may be ``None``), with a positive
@@ -2313,46 +2313,28 @@ def check_live_collector(
     stored: placement compares them with the site and replaces them on its
     own copy, :meth:`SolarClock.place`) and a ``start_time`` that is not
     ``None`` is read as a checked Timestamp (:func:`calendar_time`, the
-    reading the PV array's clock gets in placement), then ``check`` (the
+    reading the PV array's clock gets in placement; placement compares it
+    with the model's clock at the site's offset), then ``check`` (the
     caller's own checks on the converted values) and ``placement`` (on the
-    converted copy) run; last, TMHP's constructor checks (and a subclass's
-    own ``__post_init__``) run on a further copy of it, which is dropped.
+    converted copy) run; last, TMHP's constructor checks run on a further
+    copy without a clock, which is dropped: its range checks first, then its
+    sky model and protections.  TMHP would read a clock there at the
+    collector's own ``utc_offset_h``, adding the offset in pandas, which
+    overflows for a valid instant near an end of a unit's range
+    (``2262-04-11 15:00Z`` held in nanoseconds at UTC+9); placement sets the
+    model's clock on its own copy and runs TMHP's constructor there.
 
-    That last copy is the collector as configured, at its own site and
-    clock, checked in TMHP's constructor's order.  TMHP's range checks come
-    first (``validate_ctor``, on the value of every field, so a subclass
-    that keeps fields in slots, out of ``vars()``, is checked too; and on
-    the checked float of ``utc_offset_h`` the clock is shifted by), so an
-    offset out of its range is reported as such; then its sky-model check,
-    which TMHP runs before it reads the clock; then its constructor with the
-    clock as TMHP reads it at the collector's own ``utc_offset_h``, computed
-    exactly (:func:`~enex_analysis.solar_site.device_clock`): a naive time
-    as it is, an aware one as its naive local standard time there, which
-    TMHP reads without adding the offset in pandas (that addition overflowed
-    for a valid instant near an end of a unit's range, ``2262-04-11
-    15:00Z`` held in nanoseconds at UTC+9, and refused an offset of another
-    real type, a ``Fraction``).  Nothing that constructor or a subclass's
-    ``__post_init__`` sets there reaches a run: both copies are independent
-    (:func:`~enex_analysis.solar_site.device_copy`), so not even a mutable
-    attribute is shared, and placement starts from the returned copy and
-    initializes the collector at the model's site and clock
-    (:meth:`SolarClock.place`).
-
-    Result: an independent copy of ``collector`` whose numbers are the checked
+    Result: a shallow copy of ``collector`` whose numbers are the checked
     Python floats (:func:`store_real_numbers` with ``device`` on the copy:
     a plain Python ``float`` or ``int`` is kept) and whose ``start_time`` is
-    the checked Timestamp; callers place and compute with it, passing the
-    given ``start_time`` to :meth:`SolarClock.place`, which compares it
-    with the model's clock at the site's offset.  ``collector`` itself is
-    not changed.
+    the checked Timestamp; callers place and compute with it (passing the
+    given ``start_time`` to :meth:`SolarClock.place` for its messages).
+    ``collector`` itself is not changed.
 
     Raises
     ------
     ValueError
         For any of these values (the message names it).
-    TypeError
-        If the collector cannot be copied
-        (:func:`~enex_analysis.solar_site.device_copy`).
     """
     removed = [name for name in COLLECTOR_REMOVED if getattr(collector, name, None) is not None]
     if removed:
@@ -2377,42 +2359,25 @@ def check_live_collector(
         if check is not None:
             check(values)
 
-    # Checked before TMHP's constructor checks on the copy, whose float() of an integer beyond float64
-    # escapes as an unnamed OverflowError; placement compares them with the site (SolarClock.place).
-    site = {name: real_number(f"collector {name}", getattr(collector, name)) for name in SITE_FIELDS}
+    for name in SITE_FIELDS:
+        # Checked before TMHP's constructor checks on the copy, whose float() of an integer beyond float64
+        # escapes as an unnamed OverflowError; placement compares them with the site (SolarClock.place).
+        real_number(f"collector {name}", getattr(collector, name))
     start_time = getattr(collector, "start_time", None)
     # Read before TMHP's constructor checks hand it to pandas (a float16 overflows there, a timedelta64 escapes
     # as a TypeError, and pandas 3.1, so the TMHP constructor, rejects a 15m datetime64, which calendar_time
     # reads exactly); placement compares it with the model's clock at the site's offset (SolarClock.place).
     timestamp = None if start_time is None else calendar_time(start_time, "collector start_time")
-    checked = device_copy(collector, "collector")
+    checked = copy.copy(collector)
     if timestamp is not None:
         checked.start_time = timestamp
     store_real_numbers(checked, fields, optional=COLLECTOR_OPTIONAL, check=check_values, device=True)
     if placement is not None:
         placement(checked)
-    configured = device_copy(checked, "collector")  # dropped: placement initializes its own copy
-    # TMHP's constructor checks vars(self), which misses a field a slotted subclass keeps in a slot.
-    validate_ctor("STC", {**vars(configured), **device_fields(configured)})
-    if timestamp is not None:
-        offset = site["utc_offset_h"]
-        validate_ctor("STC", {"utc_offset_h": offset})  # the float device_clock shifts by
-        configured.start_time = None  # TMHP checks the sky model before it reads the clock
-        SolarThermalCollector._check_site(configured)
-        configured.start_time = device_clock(timestamp, offset, start_time, "collector start_time")
+    configured = copy.copy(checked)  # dropped: placement runs TMHP's constructor on its own copy
+    configured.start_time = None  # placement compares the clock with the model's, at the site's offset
     configured.__post_init__()
     return checked
-
-
-def device_fields(device: Any) -> dict[str, Any]:
-    """``{field: value}`` of every dataclass field ``device`` holds, in its ``__dict__`` or in a slot.
-
-    A field declared with ``init=False`` and no default holds no value until
-    the device sets one; it is left out, as ``vars()`` leaves it out.
-    """
-    unset = object()
-    values = {field.name: getattr(device, field.name, unset) for field in dataclasses.fields(device)}
-    return {name: value for name, value in values.items() if value is not unset}
 
 
 PREHEAT_UNUSED: tuple[str, ...] = ("dT_stc_on", "dT_stc_off", "T_stc_lockout", "E_stc_pump", "dV_stc_w")
@@ -2438,8 +2403,27 @@ COLLECTOR_PERFORMANCE_KEYS: tuple[str, ...] = (
 
 
 def is_solar_collector(obj: object) -> bool:
-    """Whether ``obj`` is a TMHP ``SolarThermalCollector`` (the ISO 9806 collector)."""
+    """Whether ``obj`` is a TMHP ``SolarThermalCollector`` (the ISO 9806 collector) or claims to be one.
+
+    The models route such a value to a collector placement, which accepts
+    only TMHP's class itself (:func:`check_solar_collector`); a subclass or
+    a proxy is rejected there by name.
+    """
     return isinstance(obj, SolarThermalCollector)
+
+
+def check_solar_collector(name: str, obj: object) -> None:
+    """Reject ``obj`` unless it is TMHP's ``SolarThermalCollector`` itself.
+
+    A subclass is rejected too (:func:`~enex_analysis.solar_site.check_device_type`).
+
+    Raises
+    ------
+    TypeError
+        If ``obj``'s own type is not ``SolarThermalCollector`` (a subclass
+        included); the message names ``name``.
+    """
+    check_device_type(name, obj, SolarThermalCollector)
 
 
 def collector_context(ctx: StepContext) -> StepContext:
@@ -2618,12 +2602,12 @@ class _SolarCollectorAdapter:
         Raises
         ------
         TypeError
-            If ``collector`` is not a TMHP ``SolarThermalCollector``.
+            If ``collector`` is not TMHP's ``SolarThermalCollector`` itself
+            (a subclass included, :func:`check_solar_collector`).
         ValueError
             As :meth:`check_ratings`.
         """
-        if not is_solar_collector(collector):
-            raise TypeError(f"stc must be a SolarThermalCollector, got {type(collector)!r}")
+        check_solar_collector("stc", collector)
         self.collector = collector
         self.schedule = list(schedule) if schedule is not None else None
         self._checked: Any = None
@@ -2640,16 +2624,16 @@ class _SolarCollectorAdapter:
         are checked as given (real numbers; the optional ones may be
         ``None``) and converted to Python floats on a copy of the collector
         (:func:`check_live_collector`); the collector itself is not changed.
-        TMHP's range checks and constructor then run on a further copy, at
-        the collector's own site and clock, which is dropped; the host places
-        the checked copy once per run, at its current site and clock
-        (:meth:`bind_clock`), where TMHP's constructor runs again.
+        TMHP's constructor checks then run on a further copy without a clock,
+        which is dropped; the host places the checked copy once per run, at
+        its current site and clock (:meth:`bind_clock`), where TMHP's
+        constructor runs again.
 
         Raises
         ------
         TypeError
-            If the collector is no longer a TMHP ``SolarThermalCollector``,
-            or cannot be copied (:func:`~enex_analysis.solar_site.device_copy`).
+            If the collector is no longer TMHP's ``SolarThermalCollector``
+            itself (:func:`check_solar_collector`).
         ValueError
             For a value that is not a real number, a parameter of the former
             lumped model (:data:`COLLECTOR_REMOVED`) set on the collector, a
@@ -2661,8 +2645,7 @@ class _SolarCollectorAdapter:
             value TMHP rejects (the message names it).
         """
         collector = self.collector
-        if not is_solar_collector(collector):
-            raise TypeError(f"stc must be a SolarThermalCollector, got {type(collector)!r}")
+        check_solar_collector("stc", collector)
 
         def check(values: dict[str, float]) -> None:
             if self.schedule is not None:
@@ -3156,7 +3139,7 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
       each edge rounded to the nearest microsecond
       (:func:`hour_window_schedule`), the step split by the float
       comparisons of :data:`BREAKPOINT_TOL_S`, each piece's midpoint
-      compared in seconds with the placed copy's Python-float hours;
+      compared in seconds with the checked copy's Python-float hours;
       ``is_preheat_on`` compares the midpoint hour with the hours stored on
       the device, so the two can differ near an edge or with NumPy hours of
       lower precision);
@@ -3202,17 +3185,12 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         window follows TMHP's ``SolarThermalCollector.is_preheat_on``: the ordered
         half-open interval ``start <= hour < end``, so a pair with
         ``start >= end`` (18–06 h) is never open, and its breakpoints are
-        those of ``(start, end)`` only when ``start < end``; they are the
-        hours of the placed collector, so the window is known once the model
-        has bound its clock (:attr:`placed`).  Like every
+        those of ``(start, end)`` only when ``start < end``.  Like every
         window each edge is rounded to the nearest microsecond
         (:func:`hour_window_schedule`), a step is split only by the float
         comparisons of :data:`BREAKPOINT_TOL_S`, and each piece is read at its
         midpoint, compared in seconds with the rounded edges of these
-        Python-float hours of the placed copy (:meth:`_place` checks them
-        there: the hours are those of the collector placed at the model's
-        site and clock, as TMHP's constructor and a subclass's
-        ``__post_init__`` leave them).  TMHP's ``is_preheat_on``
+        Python-float hours of the checked copy.  TMHP's ``is_preheat_on``
         compares the midpoint in hours with the hours as stored on the device:
         the two can differ, in either direction, for a midpoint at an edge or
         within its rounding, and more widely when the device's hours are NumPy
@@ -3220,8 +3198,8 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         """
         if self.schedule is not None:
             return self.schedule
-        placed = self.placed
-        start, end = placed.preheat_start_hour, placed.preheat_end_hour
+        checked = self.checked
+        start, end = checked.preheat_start_hour, checked.preheat_end_hour
         return [(start, end)] if start < end else []
 
     def _check_placement_settings(self, collector: Any) -> None:
@@ -3244,34 +3222,9 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
                 )
 
     def _place(self, clock: SolarClock) -> Any:
-        """The collector placed at ``clock`` with no pump: the mains pressure drives it (TMHP's ``STCPreheat``).
-
-        Without ``schedule`` the placed copy's ``preheat_start_hour`` and
-        ``preheat_end_hour`` are the window (:meth:`_windows`); they are
-        checked there, after TMHP's constructor and a subclass's own
-        initialization ran, as :meth:`check_ratings` checks the collector's
-        own (real numbers within TMHP's 0–24 h), and kept as Python floats.
-
-        Raises
-        ------
-        ValueError
-            As :meth:`SolarClock.place`, or for a window hour of the placed
-            copy that is not a real number in TMHP's 0–24 h (the message
-            names it).
-        TypeError
-            As :meth:`SolarClock.place`.
-        """
+        """The collector placed at ``clock`` with no pump: the mains pressure drives it (TMHP's ``STCPreheat``)."""
         placed = clock.place(self.checked, "collector", self._given_start_time)
         placed.E_stc_pump = 0.0
-        if self.schedule is None:
-            hours = {name: f"collector {name}" for name in ("preheat_start_hour", "preheat_end_hour")}
-
-            def check(values: dict[str, float]) -> None:
-                window = (values["preheat_start_hour"], values["preheat_end_hour"])
-                check_hour_windows("collector preheat_start_hour/preheat_end_hour", [window])
-                validate_ctor("STC", values)  # TMHP's 0–24 h, which a subclass's own initialization may leave
-
-            store_real_numbers(placed, hours, check=check, device=True)
         return placed
 
     def _in_line(self, ctx: StepContext, plane: dict, T_mains_K: float, dV_in: float) -> tuple[float, float, dict]:

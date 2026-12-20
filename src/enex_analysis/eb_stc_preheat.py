@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .dynamic_context import SolarCollectorMainsPreheat, is_solar_collector
+from .dynamic_context import SolarCollectorMainsPreheat, check_solar_collector
 from .electric_boiler import ElectricBoiler
 from .solar_site import Site
 
@@ -74,9 +74,10 @@ class EB_STC_preheat(ElectricBoiler):
     Raises
     ------
     TypeError
-        If ``stc`` is not a TMHP ``SolarThermalCollector``, or if ``site`` is
-        neither ``None`` nor a :class:`~enex_analysis.solar_site.Site`
-        (checked before ``start_time``).
+        If ``stc`` is not TMHP's ``SolarThermalCollector`` itself (a subclass
+        is rejected too), or if ``site`` is neither ``None`` nor a
+        :class:`~enex_analysis.solar_site.Site` (checked before
+        ``start_time``).
     MissingSolarClockError
         If ``site`` or ``start_time`` is ``None``, after a given ``site`` and
         ``start_time`` pass their own checks: a ``start_time`` that is not
@@ -91,8 +92,7 @@ class EB_STC_preheat(ElectricBoiler):
 
     def __init__(self, *, stc: Any, site: Site | None, start_time: Any, **kwargs: Any) -> None:
         """Register the preheat collector and build the electric boiler."""
-        if not is_solar_collector(stc):
-            raise TypeError(f"stc must be a SolarThermalCollector instance, got {type(stc)!r}")
+        check_solar_collector("stc", stc)
         self.stc = stc
         super().__init__(site=site, start_time=start_time, **kwargs)
 
@@ -102,7 +102,7 @@ class EB_STC_preheat(ElectricBoiler):
         Raises
         ------
         TypeError
-            If ``stc`` is no longer a TMHP ``SolarThermalCollector``.
+            If ``stc`` is no longer TMHP's ``SolarThermalCollector`` itself.
         ValueError
             If ``subsystems`` contains ``"stc"``, or for invalid collector values.
         """

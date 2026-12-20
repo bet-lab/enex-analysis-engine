@@ -8,14 +8,12 @@ unrestricted run the case must equal.
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import datetime
 import itertools
 import math
 import os
 import re
 import sys
-import threading
 import time
 import warnings
 import weakref
@@ -32,8 +30,15 @@ import pytest
 from tank_checks import noon_sun_clock
 from test_tank_solar_pv import BASE
 
+from enex_analysis.dynamic_context import SolarCollectorMainsPreheat, SolarCollectorTankLoop
+from enex_analysis.eb_pv_ess import EB_PV_ESS
+from enex_analysis.eb_stc_preheat import EB_STC_preheat
+from enex_analysis.eb_stc_tank import EB_STC_tank
+from enex_analysis.electric_boiler import ElectricBoiler
+from enex_analysis.enex_functions import calc_stc_performance
 from enex_analysis.gas_boiler_tank import GasBoilerTank
-from enex_analysis.tmhp.subsystems import SolarThermalCollector
+from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
+from enex_analysis.tmhp.subsystems import PhotovoltaicSystem, SolarThermalCollector
 
 HOUR = 3600
 
@@ -124,17 +129,11 @@ def test_an_explicit_overnight_preheat_schedule_still_runs_over_midnight():
     ids=["implicit-18-06", "implicit-06-18", "implicit-00-24", "explicit-18-06"],
 )
 def test_the_preheat_window_breakpoints_follow_the_window_in_force(schedule, hours, expected_h):
-    """Over one day the implicit 18–06 h window never opens (no breakpoint); an explicit one opens at 18 h.
-
-    The implicit window is the placed collector's: the adapter is placed at a
-    model clock first.
-    """
+    """Over one day the implicit 18–06 h window never opens (no breakpoint); an explicit one opens at 18 h."""
     from enex_analysis.dynamic_context import SolarCollectorMainsPreheat
-    from enex_analysis.solar_site import Site, SolarClock
 
     stc = SolarThermalCollector(preheat_start_hour=hours[0], preheat_end_hour=hours[1])
     adapter = SolarCollectorMainsPreheat(stc, schedule)
-    adapter.bind_clock(SolarClock.require(Site(37.57, 126.98, 9.0), "2026-06-21", "test"))
     assert adapter.breakpoints(0.0, 24 * HOUR) == [h * HOUR for h in expected_h]
 
 
@@ -2100,57 +2099,6 @@ def test_a_device_clock_in_nanoseconds_is_compared_at_a_midnight_past_the_nanose
     pd.testing.assert_frame_equal(own, one_sunny_minute(EB_STC_tank(stc=SolarThermalCollector(), **clock)))
 
 
-class DatedCollector(SolarThermalCollector):
-    """A collector subclass whose own initialization needs its clock: without one it falls back to a lower rating."""
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        if self.start_time is None:
-            self.eta0_stc = 0.55
-
-
-@pytest.mark.parametrize("mode", ["tank_circuit", "mains_preheat"])
-def test_a_collector_subclass_is_initialized_with_its_own_clock_in_both_placements_and_the_helper(mode):
-    """The subclass runs the frame and the helper row of the same collector without a subclass, bit for bit.
-
-    Its own ``__post_init__`` sees the clock it carries at every check, so
-    it keeps its rating; the live check's placement hook sees that clock
-    too.
-    """
-    from enex_analysis.dynamic_context import check_live_collector
-    from enex_analysis.enex_functions import calc_stc_performance
-    from enex_analysis.solar_site import Site
-
-    start = pd.Timestamp("2026-06-21")
-    site = Site(37.57, 126.98, 9.0)
-
-    def results(collector: SolarThermalCollector) -> tuple[pd.DataFrame, dict]:
-        model = GasBoilerTank(stc=collector, stc_mode=mode, site=site, start_time=start, dV_mix_w_out_max=1e-4)
-        frame = model.analyze_dynamic(
-            13 * HOUR,
-            HOUR,
-            45.0,
-            [("12:00", "13:00", 0.5)],
-            [20.0] * 13,
-            I_DN_schedule=[0.0] * 12 + [800.0],
-            I_dH_schedule=[0.0] * 12 + [100.0],
-        )
-        row: dict = calc_stc_performance(
-            800.0, 100.0, 313.0, 293.15, collector=collector, time_s=12.0 * HOUR, site=site, start_time=start
-        )
-        return frame, row
-
-    dated = DatedCollector(start_time=start, eta0_stc=0.8)
-    seen: list[Any] = []
-    assert check_live_collector(dated, placement=lambda copy: seen.append(copy.start_time)).eta0_stc == 0.8
-    assert seen == [start]
-    frame, row = results(dated)
-    stock_frame, stock_row = results(SolarThermalCollector(start_time=start, eta0_stc=0.8))
-    pd.testing.assert_frame_equal(frame, stock_frame, check_exact=True)
-    assert same_row(row, stock_row)
-    assert dated.eta0_stc == 0.8 and dated.start_time is start
-
-
 @pytest.mark.parametrize(("instant", "site_args", "ymd", "day"), NANOSECOND_EDGE_MIDNIGHTS, ids=["upper", "lower"])
 def test_a_collector_clock_set_in_nanoseconds_after_construction_is_compared_at_the_site_offset(
     instant, site_args, ymd, day
@@ -2193,13 +2141,13 @@ def test_a_collector_clock_set_in_nanoseconds_after_construction_is_compared_at_
 
 
 #: A collector clock set after construction whose instant pandas cannot shift by the collector's own offset, in
-#: the unit it adds in: ``(UTC instant, site and collector utc_offset_h, local date)``.  Each site's longitude is
-#: 180° from its offset's meridian, so the sun is near solar noon at local midnight.
+#: the unit it adds in: ``(UTC instant, site and collector utc_offset_h)``.  Each site's longitude is 180° from its
+#: offset's meridian, so the sun is near solar noon at local midnight.
 LIVE_CLOCK_EDGES = [
-    (pd.Timestamp("2262-04-11 14:51:25.714285715Z"), 9 + 1 / 7, "2262-04-12"),  # nanoseconds and offset
-    (pd.Timestamp("1677-09-21 09:08:34.285714285Z"), -9 - 1 / 7, "1677-09-21"),
-    (pd.Timestamp("2262-04-11 14:59:59.99999999Z"), 9.000000000002778, "2262-04-12"),  # a 10 ns offset part
-    (pd.Timestamp(np.datetime64("309999-12-31T15", "s")).tz_localize("UTC"), 9.0, "310000-01-01"),  # s past us
+    (pd.Timestamp("2262-04-11 14:51:25.714285715Z"), 9 + 1 / 7),  # nanoseconds and offset
+    (pd.Timestamp("1677-09-21 09:08:34.285714285Z"), -9 - 1 / 7),
+    (pd.Timestamp("2262-04-11 14:59:59.99999999Z"), 9.000000000002778),  # a 10 ns offset part
+    (pd.Timestamp(np.datetime64("309999-12-31T15", "s")).tz_localize("UTC"), 9.0),  # seconds past microseconds
 ]
 
 
@@ -2210,26 +2158,30 @@ def gas_sunny_hour(model: Any) -> pd.DataFrame:
     )
 
 
-@pytest.mark.parametrize(("stamp", "offset", "day"), LIVE_CLOCK_EDGES, ids=["upper", "lower", "offset-ns", "seconds"])
-def test_a_live_collector_clock_is_handed_to_tmhp_as_its_local_midnight_where_pandas_cannot_shift_it(
-    stamp, offset, day
-):
+def edge_site(offset: float) -> Any:
+    """A site at ``offset`` whose longitude is 180° from the offset's meridian: the sun is up at local midnight."""
+    from enex_analysis.solar_site import Site
+
+    return Site(0.0, 15.0 * offset - math.copysign(180.0, offset), offset)
+
+
+@pytest.mark.parametrize(("stamp", "offset"), LIVE_CLOCK_EDGES, ids=["upper", "lower", "offset-ns", "seconds"])
+def test_a_live_collector_clock_pandas_cannot_shift_runs_as_a_collector_without_one(stamp, offset):
     """A matching clock set on a built collector runs both placements and the helper as a collector without one.
 
-    TMHP reads an aware clock by adding the collector's offset in pandas, in
-    the finer unit of the two, which overflows for these valid midnights
-    (nanoseconds past 2262-04-11 23:47:16.854775807 or before 1677-09-21
-    00:12:43.145224193, seconds past the microsecond range).  TMHP's
-    constructor reads it instead as the local midnight, naive
-    (``device_clock``), without adding the offset; the frames and the
-    helper's row are those of a collector without a clock, bit for bit, and
-    the collector keeps its value.
+    TMHP would read an aware clock by adding the collector's offset in
+    pandas, in the finer unit of the two, which overflows for these valid
+    midnights (nanoseconds past 2262-04-11 23:47:16.854775807 or before
+    1677-09-21 00:12:43.145224193, seconds past the microsecond range).
+    TMHP's constructor checks the collector without its clock, and placement
+    compares the clock with the model's at the site's offset, exactly; the
+    frames and the helper's row are those of a collector without a clock,
+    bit for bit, and the collector keeps its value.
     """
     from enex_analysis.dynamic_context import check_live_collector
     from enex_analysis.enex_functions import calc_stc_performance
-    from enex_analysis.solar_site import Site, device_clock
 
-    site = Site(0.0, 15.0 * offset - math.copysign(180.0, offset), offset)
+    site = edge_site(offset)
 
     def helper(collector: Any) -> dict:
         row: dict = calc_stc_performance(
@@ -2248,124 +2200,63 @@ def test_a_live_collector_clock_is_handed_to_tmhp_as_its_local_midnight_where_pa
         live.start_time = None
     live.start_time = stamp
     assert check_live_collector(live).start_time == stamp
-    local = device_clock(stamp, offset, stamp, "collector start_time")
-    assert local == pd.Timestamp(np.datetime64(day, "s")) and local.tzinfo is None
     assert same_row(helper(live), helper(SolarThermalCollector()))
     assert live.start_time is stamp and live.utc_offset_h == offset
 
 
-def test_a_live_collector_clock_no_timestamp_holds_at_the_collectors_own_offset_is_a_named_error():
-    """1 ns after a local midnight past the nanosecond range: TMHP's reading of it needs nanoseconds there.
+def test_a_collector_at_tmhps_default_offset_with_the_model_clock_runs_as_one_without_a_clock():
+    """The collector keeps TMHP's default offset (9 h), which placement replaces with the site's.
 
-    The same holds at TMHP's default offset for a clock that is midnight at
-    a site with another one; leaving the collector's clock unset runs.
+    Its clock is the model's midnight at the site's offset; at 9 h it is
+    past the nanosecond range, where pandas cannot add the offset, but the
+    clock is compared at the site's offset only.  Both placements and the
+    helper run as a collector without a clock, bit for bit.
     """
+    from enex_analysis.enex_functions import calc_stc_performance
+
+    stamp, offset = LIVE_CLOCK_EDGES[0]
+    site = edge_site(offset)
+    other = SolarThermalCollector()
+    other.start_time = stamp
+    for mode in ("tank_circuit", "mains_preheat"):
+        clock = {"site": site, "start_time": stamp, "stc_mode": mode, "dV_mix_w_out_max": 1e-4}
+        reference = gas_sunny_hour(GasBoilerTank(stc=SolarThermalCollector(), **clock))
+        pd.testing.assert_frame_equal(gas_sunny_hour(GasBoilerTank(stc=other, **clock)), reference, check_exact=True)
+
+    def helper(collector: Any) -> dict:
+        row: dict = calc_stc_performance(
+            800.0, 100.0, 313.0, 293.15, collector=collector, time_s=0.0, site=site, start_time=stamp
+        )
+        return row
+
+    assert same_row(helper(other), helper(SolarThermalCollector()))
+
+
+def test_a_collector_clock_a_nanosecond_after_the_model_midnight_is_no_midnight():
+    """1 ns after a local midnight past the nanosecond range: placement reads it at the site's offset and names it."""
     from enex_analysis.dynamic_context import check_live_collector
     from enex_analysis.enex_functions import calc_stc_performance
-    from enex_analysis.solar_site import Site
 
-    message = (
-        r"collector start_time = Timestamp\('2262-04-11 1[45]:[^)]*\) is a local standard time at utc_offset_h = 9.0 h, "
-        r"where TMHP reads it, that needs nanoseconds and lies outside the dates a pandas.Timestamp holds in "
-        r"nanoseconds; leave it unset, as the model's start_time places the device"
-    )
+    site = edge_site(9.0)
+    start = "2262-04-11 15:00Z"
     off = SolarThermalCollector()
     off.start_time = pd.Timestamp("2262-04-11 15:00:00.000000001Z")
-    with pytest.raises(ValueError, match=message):
-        check_live_collector(off)
-    stamp, offset, _ = LIVE_CLOCK_EDGES[0]
-    site = Site(0.0, 15.0 * offset - 180.0, offset)
-    other = SolarThermalCollector()  # TMHP's default utc_offset_h, 9 h
-    other.start_time = stamp
+    check_live_collector(off)
+    message = re.escape(
+        "collector start_time must be local standard midnight (00:00:00 at utc_offset_h = 9 h), got "
+        "Timestamp('2262-04-11 15:00:00.000000001+0000', tz='UTC'), which is 00:00:00.000000001 local standard time"
+    )
     for build in (
-        lambda: GasBoilerTank(stc=other, site=site, start_time=stamp, dV_mix_w_out_max=1e-4),
+        lambda: GasBoilerTank(stc=off, site=site, start_time=start, dV_mix_w_out_max=1e-4),
+        lambda: GasBoilerTank(stc=off, site=site, start_time=start, stc_mode="mains_preheat"),
         lambda: calc_stc_performance(
-            800.0, 100.0, 313.0, 293.15, collector=other, time_s=0.0, site=site, start_time=stamp
+            800.0, 100.0, 313.0, 293.15, collector=off, time_s=0.0, site=site, start_time=start
         ),
     ):
         with pytest.raises(ValueError, match=message):
             build()
-    other.start_time = None
-    GasBoilerTank(stc=other, site=site, start_time=stamp, dV_mix_w_out_max=1e-4)
 
 
-def test_a_live_collector_clock_read_at_the_int64_minimum_is_no_time():
-    """One nanosecond below pandas' first instant is the count NumPy writes NaT with: a named error, never NaT.
-
-    The instant one nanosecond later, pandas' first, is read exactly.
-    """
-    from enex_analysis.dynamic_context import check_live_collector
-    from enex_analysis.solar_site import device_clock
-
-    first = SolarThermalCollector(utc_offset_h=-1.0)
-    first.start_time = pd.Timestamp("1677-09-21 01:12:43.145224193Z")
-    assert device_clock(first.start_time, -1.0, first.start_time, "collector start_time") == pd.Timestamp.min
-    check_live_collector(first)
-    before = SolarThermalCollector(utc_offset_h=-1.0)
-    before.start_time = pd.Timestamp("1677-09-21 01:12:43.145224192Z")
-    with pytest.raises(ValueError, match="at utc_offset_h = -1.0 h, where TMHP reads it, that needs nanoseconds"):
-        check_live_collector(before)
-
-
-def test_a_live_clock_error_shows_the_collectors_offset_exactly():
-    """Two offsets that read alike at six digits: the one 10 ns past 9 h is shown in full, and 9 h reads the clock."""
-    from enex_analysis.dynamic_context import check_live_collector
-
-    stamp = pd.Timestamp("2262-04-11 15:00Z").as_unit("ns")
-    whole = SolarThermalCollector(utc_offset_h=9.0)
-    whole.start_time = stamp
-    assert check_live_collector(whole).start_time == stamp
-    past = SolarThermalCollector(utc_offset_h=9.000000000002778)
-    past.start_time = stamp
-    with pytest.raises(ValueError, match=re.escape("at utc_offset_h = 9.000000000002778 h, where TMHP reads it")):
-        check_live_collector(past)
-
-
-@dataclasses.dataclass(slots=True)
-class SerialCollector(SolarThermalCollector):
-    """A slotted collector subclass: its fields are held in slots, out of ``vars()``, where TMHP's own check looks."""
-
-    serial: str = "STC-1"
-
-
-@dataclasses.dataclass
-class TaggedCollector(SolarThermalCollector):
-    """A collector subclass with a field it sets only when asked (``init=False``, no default): unset here."""
-
-    tag: str = dataclasses.field(init=False)
-
-
-@dataclasses.dataclass(slots=True)
-class SlottedTaggedCollector(SolarThermalCollector):
-    """The same field on a slotted subclass: an empty slot."""
-
-    tag: str = dataclasses.field(init=False)
-
-
-@pytest.mark.parametrize("cls", [TaggedCollector, SlottedTaggedCollector], ids=["dict", "slotted"])
-def test_a_collector_field_that_holds_no_value_yet_is_left_out_of_the_checks(cls):
-    """A declared field with no value yet is not checked: both placements and the helper run as the stock collector."""
-    from enex_analysis.enex_functions import calc_stc_performance
-
-    live = cls()
-    assert not hasattr(live, "tag")
-    clock = noon_sun_clock()
-    for mode in ("tank_circuit", "mains_preheat"):
-        options = {"stc_mode": mode, "dV_mix_w_out_max": 1e-4}
-        reference = gas_sunny_hour(GasBoilerTank(stc=SolarThermalCollector(), **clock, **options))
-        pd.testing.assert_frame_equal(
-            gas_sunny_hour(GasBoilerTank(stc=live, **clock, **options)), reference, check_exact=True
-        )
-
-    def helper(collector: Any) -> dict:
-        row: dict = calc_stc_performance(800.0, 100.0, 313.0, 293.15, collector=collector, time_s=0.0, **clock)
-        return row
-
-    assert same_row(helper(live), helper(SolarThermalCollector()))
-    assert not hasattr(live, "tag")
-
-
-@pytest.mark.parametrize("cls", [SolarThermalCollector, SerialCollector], ids=["stock", "slotted"])
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
@@ -2377,24 +2268,18 @@ def test_a_collector_field_that_holds_no_value_yet_is_left_out_of_the_checks(cls
     ],
     ids=["offset-15", "offset-nan", "offset-1e100", "rating", "sky-model"],
 )
-def test_tmhps_checks_before_its_clock_read_come_before_the_collector_clock(cls, field, value, message, monkeypatch):
-    """What TMHP checks before it reads the clock is its error, in both placements and the helper; no clock is shifted.
+def test_tmhps_constructor_checks_are_its_errors_whatever_the_collector_clock(field, value, message):
+    """TMHP's range and sky-model checks name the value, in both placements and the helper, before placement.
 
-    The clock is midnight at the model's offset; at the collector's own
-    offset (TMHP's default 9 h, or the invalid one) no Timestamp in
-    nanoseconds holds its local standard time.  A slotted subclass keeps
-    its fields out of ``vars()``, which TMHP's own range check reads, and is
-    checked the same.
+    The collector's clock is the model's midnight at the site's offset; at
+    the collector's own offset (TMHP's default 9 h, or the invalid one)
+    pandas could not shift it, and TMHP's checks run without it.
     """
-    import enex_analysis.dynamic_context as dc
     from enex_analysis.enex_functions import calc_stc_performance
-    from enex_analysis.solar_site import Site
 
-    shifted: list = []
-    monkeypatch.setattr(dc, "device_clock", lambda *args: shifted.append(args))
-    stamp, offset, _ = LIVE_CLOCK_EDGES[2]
-    site = Site(0.0, 15.0 * offset - 180.0, offset)
-    collector = cls()
+    stamp, offset = LIVE_CLOCK_EDGES[2]
+    site = edge_site(offset)
+    collector = SolarThermalCollector()
     setattr(collector, field, value)
     collector.start_time = stamp
     for build in (
@@ -2406,197 +2291,81 @@ def test_tmhps_checks_before_its_clock_read_come_before_the_collector_clock(cls,
     ):
         with pytest.raises(ValueError, match=re.escape(message)):
             build()
-    assert shifted == []
 
 
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [("preheat_start_hour", 0.0), ("preheat_end_hour", 24.0), ("preheat_start_hour", -1.0), ("preheat_end_hour", 25.0)],
-    ids=["start-0", "end-24", "start-minus-1", "end-25"],
-)
-def test_a_preheat_hour_a_subclass_sets_at_placement_is_held_to_tmhps_range(field, value):
-    """The implicit window's hours, set by a subclass after TMHP's checks once it has a clock, are TMHP's 0–24 h.
-
-    The edges run as the stock collector with that hour; an hour outside is
-    TMHP's range error at validation, as it is for the collector's own hour.
-    """
-
-    class LateHour(SolarThermalCollector):
-        def __post_init__(self) -> None:
-            super().__post_init__()
-            if self.start_time is not None:
-                setattr(self, field, value)
-
-    clock = noon_sun_clock() | {"stc_mode": "mains_preheat", "dV_mix_w_out_max": 1e-4}
-    live = LateHour()
-    if 0.0 <= value <= 24.0:
-        reference = gas_sunny_hour(GasBoilerTank(stc=SolarThermalCollector(**{field: value}), **clock))
-        pd.testing.assert_frame_equal(gas_sunny_hour(GasBoilerTank(stc=live, **clock)), reference, check_exact=True)
-    else:
-        with pytest.raises(ValueError, match=re.escape(f"{field} must be a finite number in [0, 24], got {value}")):
-            GasBoilerTank(stc=live, **clock).validate_configuration()
+class OwnCollector(SolarThermalCollector):
+    """A collector subclass: the models take TMHP's own class only."""
 
 
-@dataclasses.dataclass
-class JuneCapped(SolarThermalCollector):
-    """A collector subclass whose rating is a cap it keeps in a dict, lowered to 0.55 in June."""
-
-    caps: dict[str, float] = dataclasses.field(default_factory=lambda: {"eta0_stc": 0.8})
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        if self.start_time is not None and self.start_time.month == 6:
-            self.caps["eta0_stc"] = 0.55
-        self.eta0_stc = self.caps["eta0_stc"]
+class OwnPV(PhotovoltaicSystem):
+    """A PV array subclass: the models take TMHP's own class only."""
 
 
-def test_no_copy_shares_a_mutable_attribute_with_the_users_collector():
-    """A July run of a collector whose clock reads June at its own offset: its dict stays its own on every copy.
-
-    TMHP's constructor checks the collector at its own clock (June 30, 23 h
-    at TMHP's default 9 h) on a copy that lowers its cap; that copy, the
-    checked one and the placed one each hold their own dict, so the user's
-    collector keeps 0.8 after the check, both placements and the helper, and
-    each run is the stock collector's at 0.8.
-    """
-    from enex_analysis.dynamic_context import check_live_collector
-    from enex_analysis.enex_functions import calc_stc_performance
-    from enex_analysis.solar_site import Site
-
-    site = Site(0.0, -30.0, 10.0)  # 180° from the offset's meridian: the sun is near solar noon at local midnight
-    stamp = pd.Timestamp("2026-07-01 00:00+10:00")
-    live = JuneCapped(start_time=stamp, preheat_start_hour=0.0)
-    stock = SolarThermalCollector(eta0_stc=0.8, preheat_start_hour=0.0)
-    assert check_live_collector(live).caps is not live.caps and live.caps == {"eta0_stc": 0.8}
-    for mode in ("tank_circuit", "mains_preheat"):
-        clock = {"site": site, "start_time": stamp, "stc_mode": mode, "dV_mix_w_out_max": 1e-4}
-        model = GasBoilerTank(stc=live, **clock)
-        frame = gas_sunny_hour(model)
-        assert model._subsystems["stc"].placed.caps is not live.caps and live.caps == {"eta0_stc": 0.8}
-        pd.testing.assert_frame_equal(frame, gas_sunny_hour(GasBoilerTank(stc=stock, **clock)), check_exact=True)
-
-    def helper(collector: Any) -> dict:
-        row: dict = calc_stc_performance(
-            800.0, 100.0, 313.0, 293.15, collector=collector, time_s=0.0, site=site, start_time=stamp
-        )
-        return row
-
-    assert same_row(helper(live), helper(stock)) and live.caps == {"eta0_stc": 0.8}
+def subclass_message(name: str, kind: str, own: str) -> str:
+    """The pattern of the TypeError for an instance of ``own``, a subclass of the TMHP class ``kind``."""
+    return (
+        re.escape(f"{name} must be TMHP's {kind} itself, got an instance of its subclass <class '") + rf"[\w.]*{own}'>"
+    )
 
 
-def test_placement_never_shares_a_mutable_attribute_with_the_users_pv_array():
-    """A PV subclass that logs every initialization in a list: placing and running it leaves the user's list alone."""
-    from enex_analysis.eb_pv_ess import EB_PV_ESS
-    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
-
-    @dataclasses.dataclass
-    class LoggedPV(PhotovoltaicSystem):
-        inits: list = dataclasses.field(default_factory=list)
-
-        def __post_init__(self) -> None:
-            super().__post_init__()
-            self.inits.append(self.start_time)
-
-    pv = LoggedPV()
-    model = EB_PV_ESS(pv=pv, **BASE)
-    model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0])
-    assert pv.inits == [None]
-
-
-def test_a_device_that_cannot_be_copied_is_a_named_type_error():
-    """The models check and place copies of the device; one that ``copy.deepcopy`` refuses is named."""
-    from enex_analysis.eb_pv_ess import EB_PV_ESS
-    from enex_analysis.enex_functions import calc_stc_performance
-    from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
-
-    collector = SolarThermalCollector()
-    collector.lock = threading.Lock()
-    message = "collector cannot be copied with copy.deepcopy (TypeError)"
-    for build in (
-        lambda: GasBoilerTank(stc=collector, **noon_sun_clock()),
-        lambda: calc_stc_performance(800.0, 100.0, 313.0, 293.15, collector=collector, time_s=0.0, **noon_sun_clock()),
-    ):
-        with pytest.raises(TypeError, match=re.escape(message)) as caught:
-            build()
-        assert isinstance(caught.value.__cause__, TypeError)
-    pv = PhotovoltaicSystem()
-    pv.lock = threading.Lock()
-    with pytest.raises(TypeError, match=re.escape("pv cannot be copied with copy.deepcopy (TypeError)")):
-        EB_PV_ESS(pv=pv, **BASE)
+#: Every path that takes a collector: ``(build, argument name)``.
+COLLECTOR_PATHS = {
+    "EB_STC_tank": (lambda stc: EB_STC_tank(stc=stc, **BASE), "stc"),
+    "EB_STC_preheat": (lambda stc: EB_STC_preheat(stc=stc, **BASE), "stc"),
+    "gas-loop": (lambda stc: GasBoilerTank(stc=stc, dV_mix_w_out_max=1e-4, **noon_sun_clock()), "stc"),
+    "gas-preheat": (
+        lambda stc: GasBoilerTank(stc=stc, stc_mode="mains_preheat", dV_mix_w_out_max=1e-4, **noon_sun_clock()),
+        "stc",
+    ),
+    "solar-gas": (lambda stc: SolarAssistedGasBoiler(stc=stc, dV_mix_w_out_max=1e-4, **noon_sun_clock()), "stc"),
+    "subsystem": (lambda stc: ElectricBoiler(subsystems={"solar": stc}, **BASE), "stc"),
+    "tank-loop-adapter": (lambda stc: SolarCollectorTankLoop(stc), "stc"),
+    "preheat-adapter": (lambda stc: SolarCollectorMainsPreheat(stc), "stc"),
+    "helper": (
+        lambda stc: calc_stc_performance(800.0, 100.0, 313.0, 293.15, collector=stc, time_s=0.0, **noon_sun_clock()),
+        "collector",
+    ),
+}
 
 
-class MonthlyWindow(SolarThermalCollector):
-    """A collector subclass that sets its preheat window from its own clock: from 2 h in June, else from 0 h."""
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        if self.start_time is not None:
-            self.preheat_start_hour = 2.0 if self.start_time.month == 6 else 0.0
-
-
-class JuneDerated(SolarThermalCollector):
-    """A collector subclass that derates itself from its own clock: ``eta0_stc`` 0.55 in June."""
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        if self.start_time is not None and self.start_time.month == 6:
-            self.eta0_stc = 0.55
+@pytest.mark.parametrize("path", list(COLLECTOR_PATHS))
+def test_a_collector_subclass_or_proxy_is_a_named_type_error_in_every_path(path):
+    """Every model, adapter and the helper take TMHP's own collector class: a subclass or a proxy is named."""
+    build, name = COLLECTOR_PATHS[path]
+    with pytest.raises(TypeError, match=subclass_message(name, "SolarThermalCollector", "OwnCollector")):
+        build(OwnCollector())
+    referent = SolarThermalCollector()
+    with pytest.raises(TypeError, match=re.escape(f"{name} must be a SolarThermalCollector, got <class 'weakref.")):
+        build(weakref.proxy(referent))
+    build(SolarThermalCollector())
 
 
-@pytest.mark.parametrize("month", [6, 7])
-@pytest.mark.parametrize("own_clock", [False, True], ids=["unset", "aware"])
-@pytest.mark.parametrize(
-    ("subclass", "settings"),
-    [
-        (MonthlyWindow, lambda june: {"preheat_start_hour": 2.0 if june else 0.0}),
-        (JuneDerated, lambda june: {"eta0_stc": 0.55 if june else 0.8}),
-    ],
-    ids=["window", "rating"],
-)
-def test_a_collector_subclass_runs_as_initialized_at_the_model_clock(subclass, settings, own_clock, month):
-    """What a subclass's ``__post_init__`` sets from the clock follows the model's clock in a run, bit for bit.
+def test_a_pv_subclass_is_a_named_type_error():
+    """EB_PV_ESS takes TMHP's own PV class: a subclass is named at construction and at the next run."""
+    with pytest.raises(TypeError, match=subclass_message("pv", "PhotovoltaicSystem", "OwnPV")):
+        EB_PV_ESS(pv=OwnPV(), **BASE)
+    model = EB_PV_ESS(pv=PhotovoltaicSystem(), **BASE)
+    model.pv = OwnPV()
+    with pytest.raises(TypeError, match=subclass_message("pv", "PhotovoltaicSystem", "OwnPV")):
+        model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0])
 
-    The model starts at local midnight on the 1st at UTC+10; the collector
-    keeps TMHP's default offset, 9 h, at which its own aware clock reads the
-    last day of the month before.  TMHP's constructor checks the collector
-    at that reading on a copy that is dropped: what the subclass sets there
-    (the window from 0 h, or no derating, in a June run; from 2 h, derated,
-    in a July run) reaches neither the run nor the window.  The placed
-    collector is initialized at the model's clock, so each run is the stock
-    collector with the settings of the model's month (the window from 0 h
-    is open in the sunny first hour, TMHP's default from 6 h is not; the
-    derated collector preheats from 0 h, so its rating counts in both
-    placements).
-    """
-    from enex_analysis.enex_functions import calc_stc_performance
-    from enex_analysis.solar_site import Site
 
-    site = Site(0.0, -30.0, 10.0)  # 180° from the offset's meridian: the sun is near solar noon at local midnight
-    stamp = pd.Timestamp(f"2026-{month:02d}-01 00:00+10:00")
-    rating = {"eta0_stc": 0.8, "preheat_start_hour": 0.0} if subclass is JuneDerated else {}
-    live = subclass(start_time=stamp if own_clock else None, **rating)
-    stock = SolarThermalCollector(**(rating | settings(month == 6)))
-
-    def helper(collector: Any) -> dict:
-        row: dict = calc_stc_performance(
-            800.0, 100.0, 313.0, 293.15, collector=collector, time_s=0.0, site=site, start_time=stamp
-        )
-        return row
-
-    for mode in ("tank_circuit", "mains_preheat"):
-        clock = {"site": site, "start_time": stamp, "stc_mode": mode, "dV_mix_w_out_max": 1e-4}
-        reference = gas_sunny_hour(GasBoilerTank(stc=stock, **clock))
-        pd.testing.assert_frame_equal(gas_sunny_hour(GasBoilerTank(stc=live, **clock)), reference, check_exact=True)
-    assert same_row(helper(live), helper(stock))
+@pytest.mark.parametrize("make", [EB_STC_tank, EB_STC_preheat], ids=["EB_STC_tank", "EB_STC_preheat"])
+def test_a_collector_subclass_set_after_construction_is_named_at_the_next_run(make):
+    """The collector's type is checked at every run, as its values are."""
+    model = make(stc=SolarThermalCollector(), **BASE)
+    model.stc = OwnCollector()
+    with pytest.raises(TypeError, match=subclass_message("stc", "SolarThermalCollector", "OwnCollector")):
+        model.analyze_dynamic(600, 600, 40.0, [], [20.0], I_DN_schedule=[800.0])
 
 
 @pytest.mark.parametrize("offset", [Fraction(9), 9, 9.0, np.float32(9.0)], ids=["Fraction", "int", "float", "float32"])
 def test_a_collector_offset_of_any_real_type_reads_a_live_clock_and_is_shown_as_given(offset):
-    """The checked float of the collector's offset reads its clock; a conflicting one is shown as the user gave it.
+    """A collector offset of any real type with an aware clock runs; a conflicting one is shown as the user gave it.
 
     pandas takes no ``Fraction`` as hours, so TMHP could not add it to an
-    aware clock; its constructor reads the clock's local standard time
-    instead.
+    aware clock; TMHP's constructor checks the collector without its clock,
+    and placement compares the clock with the model's at the site's offset.
     """
     from enex_analysis.enex_functions import calc_stc_performance
     from enex_analysis.solar_site import Site

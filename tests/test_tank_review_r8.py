@@ -440,17 +440,18 @@ def test_a_former_lumped_parameter_on_the_collector_is_rejected(name, value):
         EB_STC_tank(stc=collector, **BASE)
 
 
-class _NanCollector(SolarThermalCollector):
-    """A collector whose performance is not finite: it must not read as a collector without sun."""
+def test_a_collector_performance_that_is_not_finite_is_named(monkeypatch):
+    """A collector performance that is not finite (TMHP's method, patched for this test) must not read as a
+    collector without sun."""
+    calc = SolarThermalCollector.calc_performance
 
-    def calc_performance(self, *args: Any, **kw: Any) -> dict:
-        perf: dict = super().calc_performance(*args, **kw)
+    def calc_performance(self: SolarThermalCollector, *args: Any, **kw: Any) -> dict:
+        perf: dict = calc(self, *args, **kw)
         perf["Q_sol_stc"] = math.nan
         return perf
 
-
-def test_a_collector_performance_that_is_not_finite_is_named():
-    m = EB_STC_tank(stc=_NanCollector(preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=1e-4), **BASE)
+    monkeypatch.setattr(SolarThermalCollector, "calc_performance", calc_performance)
+    m = EB_STC_tank(stc=SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=1e-4), **BASE)
     with pytest.raises(ValueError, match=r"collector performance Q_sol_stc is not finite"):
         one_step(m, T_init=45.0)
 
@@ -614,8 +615,7 @@ class _PlainCollector:
 
 
 def test_a_duck_typed_collector_is_rejected():
-    """The collector must be TMHP's SolarThermalCollector (or a subclass): its sky model and controller fields
-    are read from it."""
+    """The collector must be TMHP's SolarThermalCollector: its sky model and controller fields are read from it."""
     with pytest.raises(TypeError, match=r"SolarThermalCollector"):
         EB_STC_tank(stc=_PlainCollector(), **BASE)
 
@@ -722,34 +722,39 @@ def test_the_step_inputs_and_plan_need_a_positive_finite_width(dt):
         plan.outflow_capacity(0.5, 0.1, 0.2, dt)
 
 
-class _NotedCollector(SolarThermalCollector):
-    """A collector that adds metadata and an unread NaN to its performance, or drops a key it must report."""
+def _stc() -> EB_STC_tank:
+    return EB_STC_tank(stc=SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=1e-4), **BASE)
 
-    def __init__(self, *args: Any, drop: str | None = None, **kw: Any) -> None:
-        super().__init__(*args, **kw)
-        self.drop = drop
 
-    def calc_performance(self, *args: Any, **kw: Any) -> dict:
-        perf: dict = super().calc_performance(*args, **kw)
+def _note_performance(monkeypatch: pytest.MonkeyPatch, drop: str | None = None) -> None:
+    """Make TMHP's collector add metadata and an unread NaN to its performance, or drop a key it must report.
+
+    TMHP's method is patched for one test: the models take TMHP's own class
+    only.
+    """
+    calc = SolarThermalCollector.calc_performance
+
+    def calc_performance(self: SolarThermalCollector, *args: Any, **kw: Any) -> dict:
+        perf: dict = calc(self, *args, **kw)
         perf.update(note="catalog 2024", ksi_stc=math.nan)
-        if self.drop:
-            del perf[self.drop]
+        if drop:
+            del perf[drop]
         return perf
 
-
-def _stc(**kw: Any) -> EB_STC_tank:
-    return EB_STC_tank(stc=_NotedCollector(preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=1e-4, **kw), **BASE)
+    monkeypatch.setattr(SolarThermalCollector, "calc_performance", calc_performance)
 
 
-def test_collector_metadata_the_adapter_does_not_read_is_left_alone():
+def test_collector_metadata_the_adapter_does_not_read_is_left_alone(monkeypatch):
     """Every performance value was checked, so a text note or an unread NaN stopped a valid run."""
-    ref = EB_STC_tank(stc=SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=1e-4), **BASE)
-    assert one_step(_stc(), T_init=45.0).equals(one_step(ref, T_init=45.0))
+    reference = one_step(_stc(), T_init=45.0)
+    _note_performance(monkeypatch)
+    assert one_step(_stc(), T_init=45.0).equals(reference)
 
 
-def test_a_collector_performance_without_a_read_value_is_named():
+def test_a_collector_performance_without_a_read_value_is_named(monkeypatch):
+    _note_performance(monkeypatch, drop="T_stc_K")
     with pytest.raises(ValueError, match=r"collector performance lacks T_stc_K"):
-        one_step(_stc(drop="T_stc_K"), T_init=45.0)
+        one_step(_stc(), T_init=45.0)
 
 
 HUGE = 10**400

@@ -814,7 +814,9 @@ def _local_standard(ts: pd.Timestamp, utc_offset_h: float) -> tuple[pd.Timestamp
         pass
     else:
         return local, _time_of_day(local)
-    day, time_of_day = divmod(_shifted_count(utc, shift), _DAY_NS)
+    count = int(utc.to_datetime64().astype(np.int64)) * _UNIT_NS[utc.unit]
+    count += int(shift.to_timedelta64().astype(np.int64)) * _UNIT_NS[shift.unit]
+    day, time_of_day = divmod(count, _DAY_NS)
     if time_of_day:
         return None, time_of_day
     try:
@@ -823,88 +825,29 @@ def _local_standard(ts: pd.Timestamp, utc_offset_h: float) -> tuple[pd.Timestamp
         return None, 0
 
 
-def _shifted_count(utc: pd.Timestamp, shift: pd.Timedelta) -> int:
-    """``utc + shift`` in integer nanoseconds after the epoch, exactly (no pandas arithmetic)."""
-    count = int(utc.to_datetime64().astype(np.int64)) * _UNIT_NS[utc.unit]
-    return count + int(shift.to_timedelta64().astype(np.int64)) * _UNIT_NS[shift.unit]
+def check_device_type(name: str, device: Any, kind: type) -> None:
+    """Reject ``device`` unless its own type is the TMHP class ``kind`` itself.
 
-
-def device_clock(timestamp: pd.Timestamp, utc_offset_h: float, start_time: Any, name: str) -> pd.Timestamp:
-    """The checked ``timestamp`` (read from a device's own ``start_time``) as TMHP reads it at ``utc_offset_h``.
-
-    TMHP reads a naive time as local standard time at the device's
-    ``utc_offset_h``, so a naive ``timestamp`` is returned as it is.  An
-    aware one is returned as its local standard time at ``utc_offset_h``,
-    naive: TMHP's own reading of it (``start_day_of_year`` converts it to
-    UTC and adds ``pandas.Timedelta(hours=utc_offset_h)``), computed here
-    exactly.  pandas adds in the finer unit of the two and overflows where
-    the sum does not fit that unit although a coarser one holds it
-    (``2262-04-11 15:00Z`` in nanoseconds at UTC+9, or a time in seconds
-    past the microsecond range); the sum is then taken in integer
-    nanoseconds and held in the coarsest of s, ms, us and ns that holds it
-    exactly, the unit with the widest range.  ``utc_offset_h`` is the
-    device's checked Python float, which TMHP's range check has accepted
-    (finite, within 14 h of UTC): callers run that check first, as TMHP's
-    constructor does, so an offset out of its range is reported as such.
-
-    Raises
-    ------
-    ValueError
-        If no :class:`pandas.Timestamp` holds that local standard time: it
-        needs a unit (nanoseconds, say) whose range it lies outside (the
-        message names ``name`` and shows ``start_time``).
-    """
-    if timestamp.tzinfo is None:
-        return timestamp
-    shift = pd.Timedelta(hours=utc_offset_h)
-    utc = timestamp.tz_convert("UTC").tz_localize(None)
-    try:
-        return utc + shift
-    except (OverflowError, pd.errors.OutOfBoundsDatetime):
-        pass
-    count = _shifted_count(utc, shift)
-    unit = next(unit for unit in ("s", "ms", "us", "ns") if count % _UNIT_NS[unit] == 0)
-    try:
-        local = pd.Timestamp(np.datetime64(count // _UNIT_NS[unit], unit))
-    except (OverflowError, pd.errors.OutOfBoundsDatetime):
-        pass
-    else:
-        if local is not pd.NaT:  # NumPy's NaT is the int64 minimum: that count holds no time
-            return local
-    raise ValueError(
-        f"{name} = {_shown(start_time)} is a local standard time at utc_offset_h = {utc_offset_h!r} h, where "
-        f"TMHP reads it, that needs {_UNIT_WORDS[unit]} and lies outside the dates a pandas.Timestamp holds in "
-        f"{_UNIT_WORDS[unit]}; leave it unset, as the model's start_time places the device"
-    )
-
-
-def device_copy(device: Any, name: str) -> Any:
-    """An independent copy of a TMHP device (``copy.deepcopy``), for the checks and the placement.
-
-    A shallow copy would share the device's mutable attributes, such as a
-    dict or list a subclass keeps: what TMHP's constructor or a subclass's
-    ``__post_init__`` changes there on one copy would change the user's
-    device and every other copy.  So the models check and place the device
-    on copies of their own, and the user's device is never changed.
+    The models check a solar device's values and place copies of it at the
+    model's site and clock (:meth:`SolarClock.place`) as TMHP's own class
+    builds it; what a subclass adds (its own initialization, attributes or
+    methods) is outside those checks, so a subclass is rejected too.
 
     Raises
     ------
     TypeError
-        If ``copy.deepcopy`` fails on the device (an attribute that cannot
-        be copied, such as a lock); the message names ``name`` and the
-        error is chained.
+        If ``type(device)`` is not ``kind``; the message names ``name`` and
+        says when the device is an instance of a subclass of ``kind``.
     """
-    try:
-        return copy.deepcopy(device)
-    except Exception as err:
+    own = type(device)
+    if own is kind:
+        return
+    if issubclass(own, kind):
         raise TypeError(
-            f"{name} cannot be copied with copy.deepcopy ({type(err).__name__}); the model checks and places its "
-            "own copies of the device, so every attribute of it must be deep-copyable"
-        ) from err
-
-
-#: The unit names of :data:`_UNIT_NS` in messages.
-_UNIT_WORDS = {"s": "seconds", "ms": "milliseconds", "us": "microseconds", "ns": "nanoseconds"}
+            f"{name} must be TMHP's {kind.__name__} itself, got an instance of its subclass {own!r}; the models "
+            f"check and place the device as TMHP's own class, so give its values to {kind.__name__}"
+        )
+    raise TypeError(f"{name} must be a {kind.__name__}, got {own!r}")
 
 
 #: Default of :meth:`SolarClock.place`'s ``given_start_time``: show the device's ``start_time`` as stored.
@@ -961,18 +904,15 @@ class SolarClock:
     def place(self, device: Any, name: str, given_start_time: Any = _AS_STORED) -> Any:
         """A copy of the TMHP collector or PV array ``device`` at this site and clock.
 
-        The copy is an independent copy (:func:`device_copy`: a subclass keeps
-        its own attributes, and a mutable one is the copy's own, so nothing
-        TMHP's constructor or a subclass's ``__post_init__`` changes on it
-        reaches the device) whose site is set, whose ``start_time`` is the model's local standard
-        :attr:`midnight` (naive, so TMHP reads it at the placed site's
-        ``utc_offset_h`` without shifting it), and whose TMHP checks are run
-        again.  The device
-        itself is not changed.  The device's own ``start_time`` is read with
+        ``device`` is TMHP's own class (:func:`check_device_type`, which the
+        models run first).  The copy is a shallow copy whose site is set,
+        whose ``start_time`` is the model's local standard :attr:`midnight`
+        (naive, so TMHP reads it at the placed site's ``utc_offset_h``
+        without shifting it), and whose TMHP checks are run again.  The
+        device itself is not changed.  The device's own ``start_time`` is read with
         :func:`calendar_time`; ``given_start_time``, when passed, is the value
-        the caller gave for it, read and shown in its place (a checked copy
-        carries its reading, a Timestamp, and is shown as given,
-        :func:`~enex_analysis.dynamic_context.check_live_collector`).
+        the caller gave for it, shown in messages instead (a checked copy
+        carries its Timestamp, :func:`~enex_analysis.dynamic_context.check_live_collector`).
 
         Raises
         ------
@@ -985,8 +925,6 @@ class SolarClock:
             site's local standard time, so ``'2026-06-20 15:00+00:00'`` and
             ``'2026-06-21 00:00'`` agree at UTC+9; the message names the field
             and ``name``); or for a value TMHP rejects.
-        TypeError
-            If the device cannot be copied (:func:`device_copy`).
         """
         from .dynamic_context import real_number  # imported here: dynamic_context imports this module
 
@@ -1001,18 +939,19 @@ class SolarClock:
                     f"{name} {field} = {_shown(given)} differs from the model's site.{field} = {wanted!r}; "
                     "give the site once, as the model's site"
                 )
-        own_start = getattr(device, "start_time", None) if given_start_time is _AS_STORED else given_start_time
+        own_start = getattr(device, "start_time", None)
         if own_start is not None:
+            shown = own_start if given_start_time is _AS_STORED else given_start_time
             offset = self.site.utc_offset_h
             field = f"{name} start_time"
             # Both read in the site's local standard time (full calendar timestamps, year included).
-            own_local = _midnight(calendar_time(own_start, field), own_start, offset, field)
+            own_local = _midnight(calendar_time(own_start, field), shown, offset, field)
             if own_local != self.midnight:
                 raise ValueError(
-                    f"{name} start_time = {_shown(own_start)} differs from the model's start_time = "
+                    f"{name} start_time = {_shown(shown)} differs from the model's start_time = "
                     f"{_shown(self.start_time)}; give the clock once, as the model's start_time"
                 )
-        placed = device_copy(device, name)
+        placed = copy.copy(device)
         for field in SITE_FIELDS:
             setattr(placed, field, getattr(self.site, field))
         placed.start_time = self.midnight
