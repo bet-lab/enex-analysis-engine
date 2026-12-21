@@ -1078,65 +1078,78 @@ def _class_method(cls: type, attr: str) -> bool:
 
     Looked up along the MRO in the class namespaces, read through
     ``type``'s own descriptors (:func:`_namespace`, :func:`_mro`), so no
-    code of the class or its metaclass runs.  A slot's member descriptor
-    is the instance's own value, not a method, and is passed over, unless
-    the class holding it declares ``attr`` its own dataclass field of
-    instances with a default that is not what the classes after it supply
-    under the name (``@dataclass(slots=True)`` keeps the default only in
-    the field) and the dataclass fields of ``cls`` still declare ``attr``
-    a field of instances: the slot then holds the device's value, as the
-    same field without slots does (a field with no default, or with the
-    inherited method as its default, still passes over to that method); a
-    data
-    descriptor with a getter (a ``property``, :func:`_decides_reads`) is
-    not covered by an instance value, while one that only takes
-    assignments (no ``__get__``) is, as any other class attribute.  An
-    object a class holds is followed to the class that first supplied it,
-    the last along the MRO holding that same object under the name: when
-    that class declares it as the default of its own dataclass field of
-    instances (not a ``ClassVar``, :func:`_field_default`) and the
-    dataclass fields of ``cls`` still declare ``attr`` a field of
-    instances (:func:`_dataclass_fields`: a dataclass subclass that
-    declares it a ``ClassVar``, with that default or none, makes it a
-    method again), it is a value of the device, not a method (also when a
-    subclass repeats that default); a field declared without a default, or
-    with an inherited method as its default, holds the method its base
-    class supplied, which stays a method.
+    code of the class or its metaclass runs, and with a dataclass field
+    read as the same field without slots (:func:`_unslotted_entry`):
+    ``@dataclass(slots=True)`` keeps a field's default only in the field,
+    leaving a slot's member descriptor, or nothing when a base class has
+    the slot, where the class would otherwise hold the default.  A slot
+    that no dataclass field gives a default (a field with none, a
+    ``default_factory``, a slot of ``__slots__``) is the instance's own
+    value, not a method, and is passed over.  A data descriptor with a
+    getter (a ``property``, :func:`_decides_reads`) is not covered by an
+    instance value, while one that only takes assignments (no
+    ``__get__``) is, as any other class attribute.  An object a class
+    holds is followed to the class that first supplied it, the last along
+    the whole MRO holding that same object under the name: when that class
+    declares it as the default of its own dataclass field of instances
+    (not a ``ClassVar``, :func:`_field_default`) and the dataclass fields
+    of ``cls`` still declare ``attr`` a field of instances
+    (:func:`_dataclass_fields`: a dataclass subclass that declares it a
+    ``ClassVar``, with that default or none, makes it a method again), it
+    is a value of the device, not a method (also when a subclass repeats
+    that default); a field declared without a default, or with an
+    inherited method as its default (also past a class that overrides
+    that method), holds the method its base class supplied, which stays a
+    method.  Both storage forms of a field are so read alike.
     """
     mro = _mro(cls)
     for at, klass in enumerate(mro):
-        found = _namespace(klass).get(attr, _NOT_FOUND)
+        found = _unslotted_entry(mro, at, attr)
         if found is _NOT_FOUND:
-            continue
-        if type(found) is types.MemberDescriptorType:
-            default = _field_default(klass, attr)
-            if (
-                default is not _NOT_FOUND
-                and default is not dataclasses.MISSING
-                and default is not _supplied_after(mro[at + 1 :], attr)
-                and _instance_field(_dataclass_fields(cls), attr) is not _NOT_FOUND
-            ):
-                return False
             continue
         if _decides_reads(found):
             return False
         origin = klass
-        for later in mro[at + 1 :]:
-            if _namespace(later).get(attr, _NOT_FOUND) is found:
-                origin = later
+        for later in range(at + 1, len(mro)):
+            if _unslotted_entry(mro, later, attr) is found:
+                origin = mro[later]
         if _field_default(origin, attr) is found and _instance_field(_dataclass_fields(cls), attr) is not _NOT_FOUND:
             return False
         return callable(found) or _type_defines(type(found), "__get__")
     return False
 
 
-def _supplied_after(mro: tuple[type, ...] | list[type], attr: str) -> Any:
-    """What the first of the classes ``mro`` holding ``attr`` other than as a slot holds under it, else absent."""
-    for klass in mro:
-        found = _namespace(klass).get(attr, _NOT_FOUND)
-        if found is not _NOT_FOUND and type(found) is not types.MemberDescriptorType:
-            return found
+def _declared_field(klass: type, attr: str) -> Any:
+    """The entry ``attr`` of the dataclass fields class ``klass`` holds itself (a field of any kind), else absent."""
+    fields = _namespace(klass).get("__dataclass_fields__", _NOT_FOUND)
+    if type(fields) is dict:
+        for name, found in [*dict.items(fields)]:  # stored pairs: no key code runs
+            if type(name) is str and name == attr:
+                return found
     return _NOT_FOUND
+
+
+def _unslotted_entry(mro: tuple[type, ...], at: int, attr: str) -> Any:
+    """What class ``mro[at]`` would hold under ``attr`` with its dataclass fields not in slots, else absent.
+
+    What its namespace holds there, other than a slot's member descriptor;
+    else, when it declares ``attr`` itself a dataclass field of instances
+    with a default (not a ``default_factory``), that default
+    (:func:`_field_default`): ``@dataclass(slots=True)`` leaves a slot, or
+    nothing when a base class has the slot, where the class without slots
+    holds the default.  A field it only inherits (the same field a class
+    after it in ``mro`` holds) gives nothing, as ``@dataclass`` sets no
+    class attribute for it.
+    """
+    klass = mro[at]
+    found = _namespace(klass).get(attr, _NOT_FOUND)
+    if found is not _NOT_FOUND and type(found) is not types.MemberDescriptorType:
+        return found
+    declared = _declared_field(klass, attr)
+    if declared is _NOT_FOUND or [later for later in mro[at + 1 :] if _declared_field(later, attr) is declared]:
+        return _NOT_FOUND
+    default = _field_default(klass, attr)
+    return _NOT_FOUND if default is dataclasses.MISSING else default
 
 
 _OBJECT_GETATTRIBUTE = vars(object)["__getattribute__"]
@@ -1151,6 +1164,19 @@ def _vars_gives_dictionary(cls: type) -> bool:
         type(_first_in_mro(cls, "__dict__")) is types.GetSetDescriptorType
         and _first_in_mro(cls, "__getattribute__") is _OBJECT_GETATTRIBUTE
     )
+
+
+def _dictionary_kind(obj: Any) -> type:
+    """The class of the instance dictionary ``obj`` holds, read through Python's own ``__dict__`` descriptor (as
+    :func:`_instance_dictionary` reads it, so no code of ``obj`` runs): ``dict``, or a subclass given as ``obj.__dict__``,
+    whose own ``__delitem__`` decides what ``del vars(obj)[attr]`` does (Python's own deletion of the attribute
+    does not call it)."""
+    cls = type(obj)
+    for klass in _mro(cls):
+        found = _namespace(klass).get("__dict__", _NOT_FOUND)
+        if type(found) is types.GetSetDescriptorType:
+            return type(found.__get__(obj, cls))
+    return dict
 
 
 def reject_own_methods(name: str, device: Any) -> None:
@@ -1183,7 +1209,10 @@ def reject_own_methods(name: str, device: Any) -> None:
         ``__delattr__``, which decides what ``del`` does; when the class defines its
         own ``__dict__`` or ``__getattribute__``, ``vars`` may not give that
         dictionary, so the advice is to delete it there or give a device
-        built without it, :func:`_vars_gives_dictionary`), one in a slot
+        built without it, :func:`_vars_gives_dictionary`, and when the
+        dictionary is a ``dict`` subclass, whose own ``__delitem__`` decides
+        what that ``del`` does, to delete it as that class supports or give a
+        device built without it, :func:`_dictionary_kind`), one in a slot
         cannot be (an empty slot still hides the method), so the class must
         lose the slot; also if the instance dictionary or a class namespace
         cannot be read (:func:`_instance_dictionary`, :func:`_namespace`).
@@ -1205,14 +1234,22 @@ def reject_own_methods(name: str, device: Any) -> None:
             and _first_in_mro(cls, "__delattr__") is _OBJECT_DELATTR
         ):
             remove = f"delete it, e.g. del {name}.{over[0]}"
-        elif _vars_gives_dictionary(cls):
-            remove = f"delete it, e.g. del vars({name})[{over[0]!r}]"
-        else:
+        elif not _vars_gives_dictionary(cls):
             remove = (
                 f"delete it from {name}'s instance dictionary (its class defines its own __dict__ or "
                 f"__getattribute__, so vars({name}) may not give that dictionary), or give a new {name} built "
                 "without it"
             )
+        elif (kind := _dictionary_kind(device)) is not dict:
+            from .tdma import _type_name  # imported here, as in check_device_type
+
+            remove = (
+                f"delete it from {name}'s instance dictionary as that dictionary's class, {_type_name(kind)}, "
+                f"supports (its own deletion decides what del vars({name})[{over[0]!r}] does), or give a new {name} "
+                "built without it"
+            )
+        else:
+            remove = f"delete it, e.g. del vars({name})[{over[0]!r}]"
         problems.append(
             f"{name} has its own {', '.join(over)} over its class's method (the models compute with a copy, which "
             f"would call it on the {name} given): {remove}"

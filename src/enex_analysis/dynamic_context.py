@@ -81,7 +81,7 @@ import weakref
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from functools import partial
+from functools import partial, partialmethod
 from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
@@ -4150,19 +4150,25 @@ _FUNCTION_DICT = vars(types.FunctionType)["__dict__"]
 """Python's own reader of a function's attribute dictionary (where :func:`functools.wraps` puts ``__wrapped__``)."""
 
 
-def _own_check_codes(model: Any) -> list[types.CodeType]:
-    """The code of the model's own ``validate_configuration``: what a run or snapshot calls as its check.
+def _own_checks(model: Any) -> dict[int, list[tuple[types.FunctionType, Any]]]:
+    """The functions of the model's own ``validate_configuration``, what a run or snapshot calls as its check, as
+    ``{id(code): [(function, receiver), ...]}``.
 
     The functions found under that name in the model's instance dictionary
     and in the classes along its MRO (a subclass's override, the base
-    check), a bound method's function, and the function a decorator's
-    wrapper wraps: the ``__wrapped__`` it stores itself, as
-    :func:`functools.wraps` sets it on a Python wrapper and
-    :func:`functools.lru_cache` on its C wrapper.  A function defined inside
+    check), a bound method's function, the function a decorator's wrapper
+    wraps (the ``__wrapped__`` it stores itself, as :func:`functools.wraps`
+    sets it on a Python wrapper and :func:`functools.lru_cache` on its C
+    wrapper), the function a :class:`functools.partialmethod` binds (its
+    stored ``func``), and the ``__call__`` a callable wrapper object's
+    class defines as a Python function, whose receiver must be that
+    wrapper (``receiver``; otherwise absent).  A function defined inside
     any of them is not among them (:func:`_called_by_own_check`).  Read
     through Python's own descriptors (:func:`_instance_dictionary`,
     :func:`_namespace`), so no code of the model, its class or a wrapper
-    runs; an instance dictionary that cannot be read gives no function.
+    runs; an instance dictionary or class that cannot be read gives no
+    function.  The functions are held by the result, so each key names its
+    function's code while the result lasts.
     """
     pending: list[Any] = []
     with contextlib.suppress(TypeError):  # an instance dictionary that cannot be read
@@ -4172,7 +4178,7 @@ def _own_check_codes(model: Any) -> list[types.CodeType]:
     pending.extend([_namespace(klass).get("validate_configuration", _NOT_FOUND) for klass in _mro(type(model))])
     seen: list[Any] = []  # kept alive, so the ids in done stay theirs
     done: set[int] = set()
-    codes: list[types.CodeType] = []
+    owners: dict[int, list[tuple[types.FunctionType, Any]]] = {}
     while pending:
         found = pending.pop()
         if type(found) is types.MethodType:
@@ -4182,15 +4188,19 @@ def _own_check_codes(model: Any) -> list[types.CodeType]:
         seen.append(found)
         done.add(id(found))
         if type(found) is types.FunctionType:
-            codes.append(found.__code__)
+            owners.setdefault(id(found.__code__), []).append((found, _NOT_FOUND))
             attributes = [*dict.items(_FUNCTION_DICT.__get__(found))]  # stored pairs: no key code runs
-        else:  # a wrapper that is no Python function (functools.lru_cache's): the attributes it stores itself
+        else:  # a wrapper that is no Python function: its class's __call__ and the attributes it stores itself
             try:
+                call = _first_in_mro(type(found), "__call__")
                 attributes = [*_instance_dictionary(found).items()]
-            except TypeError:  # its stored attributes cannot be read
+            except TypeError:  # its class or its stored attributes cannot be read
                 continue
-        pending.extend([value for name, value in attributes if type(name) is str and name == "__wrapped__"])
-    return codes
+            if type(call) is types.FunctionType:  # a Python __call__ (a C wrapper's, lru_cache's, has no frame)
+                owners.setdefault(id(call.__code__), []).append((call, found))
+        follow = "func" if type(found) is partialmethod else "__wrapped__"
+        pending.extend([value for name, value in attributes if type(name) is str and name == follow])
+    return owners
 
 
 def _called_by_own_check(claim: _Claim, caller: types.FrameType | None) -> bool:
@@ -4198,32 +4208,60 @@ def _called_by_own_check(claim: _Claim, caller: types.FrameType | None) -> bool:
 
     Every Python frame from ``caller`` back to the frame of
     :meth:`StorageTankModel._checked_within` that holds ``claim`` must run
-    the code of the model's own ``validate_configuration``
-    (:func:`_own_check_codes`): the run calls it, and it calls the base
-    check, directly or through ``super()``, a parent's override, or a
-    decorator that stores ``__wrapped__`` (a C wrapper, such as
-    :func:`functools.lru_cache`'s, has no frame).  Code that a hook, a
-    callback or a finalizer runs in between has a frame of its own there,
-    so it is not the model's check, and neither is a helper function the
-    override calls, a function defined inside the override (one kept from
-    an earlier call can be installed as a hook) or a decorator's wrapper
-    that only holds the function: a Python frame does not tell a helper
-    from a hook that the interpreter called while the override was calling
-    something else, or before its first line.
-    A C callable that the interpreter calls directly as a callback has no
-    frame, so it counts as the code it interrupted.
+    one of the functions of the model's own ``validate_configuration``
+    (:func:`_own_checks`): the run calls it, and it calls the base check,
+    directly or through ``super()``, a parent's override, a decorator that
+    stores ``__wrapped__`` (a C wrapper, such as
+    :func:`functools.lru_cache`'s, has no frame), a callable wrapper
+    object or a :class:`functools.partialmethod` (whose binding has no
+    frame).  A frame runs such a function when it runs its code with the
+    values that function captured (its closure's cells, so another closure
+    of the same code, as a decorator factory makes for a hook, is not it)
+    and, for a wrapper's ``__call__``, with that wrapper as its first
+    argument.  Code that a hook, a callback or a finalizer runs in between
+    has a frame of its own there, so it is not the model's check, and
+    neither is a helper function the override calls, a function defined
+    inside the override (one kept from an earlier call can be installed as
+    a hook) or a decorator's wrapper that only holds the function: a
+    Python frame does not tell a helper from a hook that the interpreter
+    called while the override was calling something else, or before its
+    first line.  A C callable that the interpreter calls directly as a
+    callback has no frame, so it counts as the code it interrupted.
     """
-    codes = _own_check_codes(claim.model)  # kept alive, so the ids below stay theirs
-    own = {id(code) for code in codes}
+    owners = _own_checks(claim.model)  # held, so the ids below stay their code's
     frame = caller
     while frame is not None:
         code = frame.f_code
         if code is _CHECKED_WITHIN_CODE:
             return frame.f_locals.get("claim") is claim
-        if id(code) not in own:
+        for function, receiver in owners.get(id(code), ()):
+            if _runs(frame, function, receiver):
+                break
+        else:
             return False
         frame = frame.f_back
     return False
+
+
+def _runs(frame: types.FrameType, function: types.FunctionType, receiver: Any) -> bool:
+    """Whether ``frame``, which runs the code of ``function``, runs ``function`` itself: with the values it captured
+    (its closure's cells, as the frame's locals give its free variables) and, for a wrapper's ``__call__``
+    (:func:`_own_checks`), with ``receiver`` as its first argument.  The frame's locals are read only then."""
+    cells = function.__closure__
+    if cells is None and receiver is _NOT_FOUND:
+        return True
+    local = frame.f_locals
+    code = frame.f_code
+    for name, cell in zip(code.co_freevars, cells or (), strict=True):
+        try:
+            captured = cell.cell_contents
+        except ValueError:  # an empty cell, which the frame's locals leave out
+            captured = _NOT_FOUND
+        if local.get(name, _NOT_FOUND) is not captured:
+            return False
+    if receiver is _NOT_FOUND:
+        return True
+    return code.co_argcount > 0 and local.get(code.co_varnames[0], _NOT_FOUND) is receiver
 
 
 def _take_own_check(model: Any, check: types.FrameType) -> _Claim | None:
@@ -5392,10 +5430,11 @@ class StorageTankModel:
         replace it other than by overriding this method.  Within a run or
         snapshot it takes the work's turn only when the model's own check
         calls it (the override, directly or through ``super()``, a parent's
-        override or a decorator that stores ``__wrapped__``,
-        :func:`_take_own_check`), so code a hook, a callback, a helper
-        function or a function defined inside the override runs cannot take
-        it before the override reads the settings.
+        override, a decorator that stores ``__wrapped__`` or a
+        :class:`functools.partialmethod`, :func:`_take_own_check`), so code
+        a hook, a callback, a helper function, a function defined inside the
+        override or another closure or wrapper object of the same code runs
+        cannot take it before the override reads the settings.
         Effects: replaces the numbers of :meth:`_number_fields` by their
         Python floats (one the model's class defines as a property only
         through its setter, when it does not give a float), and a UV lamp's number that is not a plain Python
