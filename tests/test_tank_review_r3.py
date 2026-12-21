@@ -200,9 +200,9 @@ def test_ratio_of_a_split_row_is_never_an_average_of_piece_ratios():
     """A zero-denominator piece made the averaged ratio NaN; the step ratio is 0.4594."""
     model = ElectricBoiler(**{**BASE, "on_schedule": {"winter": [(0.0, 100.0 / 3600.0)]}})
     df = model.analyze_dynamic(*SPLIT_RUN)
-    assert df["X_eff_sys [-]"].iloc[0] == pytest.approx(0.459408, abs=5e-7)
-    assert model.pieces["X_eff_sys [-]"].isna().any()
-    assert df["X_eff_sys [-]"].iloc[0] == df["X_mix_w_out [W]"].iloc[0] / df["X_tot [W]"].iloc[0]
+    assert df["X_ratio_mix_out_gross [-]"].iloc[0] == pytest.approx(0.459408, abs=5e-7)
+    assert model.pieces["X_ratio_mix_out_gross [-]"].isna().any()
+    assert df["X_ratio_mix_out_gross [-]"].iloc[0] == df["X_mix_w_out [W]"].iloc[0] / df["X_tot [W]"].iloc[0]
 
 
 @pytest.mark.parametrize("name", list(MODELS))

@@ -72,6 +72,7 @@ _RUN_OUTPUTS = (
     "T_hb_next",
     "h_cp",
     "X_eff",
+    "X_ratio_out_gross",
     "energy_balance",
     "entropy_balance",
     "exergy_balance",
@@ -221,14 +222,14 @@ class ElectricHeater:
         layer between the body and the surface belongs to the surface control
         volume.
 
-        ``X_eff = (X_rad_hs + X_conv) / E_heater`` is the *gross* outward
-        exergy (surface radiation plus convection) per electrical watt of the
-        final step.  ``X_rad_hs`` is all the radiation the surface emits, which
-        includes the room radiation ``X_rad_rs`` it receives and re-emits, so
-        the ratio can exceed 1 at low power: 2.414 at 10 W, ``T0 = -20`` °C and
-        20 °C room surfaces.  The net outward exergy per electrical watt is
-        ``(X_rad_hs + X_conv - X_rad_rs) / E_heater`` (0.138 there); it is not
-        stored.  Which ratio is the efficiency is decided in issue #17.
+        ``X_eff = (X_rad_hs + X_conv - X_rad_rs) / E_heater`` is the *net*
+        exergy the heater delivers to the room per electrical watt of the
+        final step: surface radiation plus convection minus the room
+        radiation ``X_rad_rs`` the surface receives (service-based definition,
+        enex-analysis-engine#17); 0.138 at 10 W, ``T0 = -20`` °C and 20 °C room
+        surfaces.  ``X_ratio_out_gross = (X_rad_hs + X_conv) / E_heater`` is
+        the former ``X_eff``: ``X_rad_hs`` includes the room radiation the
+        surface re-emits, so it can exceed 1 at low power (2.414 there).
 
         The history lists hold one sample per implicit (backward Euler) step:
         ``time[k] = (k + 1) * dt`` is the end of step ``k``, ``T_hb_list[k]``
@@ -971,21 +972,28 @@ class ElectricHeater:
             if index >= _MAX_STEPS:
                 raise RuntimeError(self._no_steady_state_message(a, body_residual, steady_residual))
 
-        # Gross outward exergy per electrical watt (see the system_update docstring); it counts
-        # re-emitted room radiation, so it can exceed 1.  Net: (X_rad_hs + X_conv - X_rad_rs) / X_heater.
-        X_eff = (self.X_rad_hs + self.X_conv) / self.X_heater
-        if not math.isfinite(X_eff):
-            self._raise_first_non_finite(
-                [
-                    (
-                        "X_eff = (X_rad_hs + X_conv) / X_heater",
-                        f"({self.X_rad_hs!r} W + {self.X_conv!r} W) / {self.X_heater!r} W",
-                        X_eff,
-                        self._SCALAR_INPUTS,
-                    )
-                ],
-                f"after the steady step {index}; the run is not returned as a success",
-            )
+        # Net exergy delivered to the room per electrical watt (see the system_update docstring);
+        # the gross ratio counts the re-emitted room radiation and can exceed 1.
+        X_ratio_out_gross = (self.X_rad_hs + self.X_conv) / self.X_heater
+        X_eff = (self.X_rad_hs + self.X_conv - self.X_rad_rs) / self.X_heater
+        for formula, terms, value in (
+            (
+                "X_ratio_out_gross = (X_rad_hs + X_conv) / X_heater",
+                f"({self.X_rad_hs!r} W + {self.X_conv!r} W) / {self.X_heater!r} W",
+                X_ratio_out_gross,
+            ),
+            (
+                "X_eff = (X_rad_hs + X_conv - X_rad_rs) / X_heater",
+                f"({self.X_rad_hs!r} W + {self.X_conv!r} W - {self.X_rad_rs!r} W) / {self.X_heater!r} W",
+                X_eff,
+            ),
+        ):
+            if not math.isfinite(value):
+                self._raise_first_non_finite(
+                    [(formula, terms, value, self._SCALAR_INPUTS)],
+                    f"after the steady step {index}; the run is not returned as a success",
+                )
+        self.X_ratio_out_gross = X_ratio_out_gross
         self.X_eff = X_eff
         self.energy_balance = {}
         self.energy_balance["heater body"] = {

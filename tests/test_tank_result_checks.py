@@ -407,11 +407,11 @@ def test_a_split_ledger_within_the_float_range_is_published():
 
 
 def test_undefined_temperatures_and_efficiencies_stay_nan():
-    """Columns outside [W] are not checked: no draw leaves T_mix_w_out and X_eff_sys NaN."""
+    """Columns outside [W] are not checked: no draw leaves T_mix_w_out and the ratio X_ratio_mix_out_gross NaN."""
     model = _boiler()
     df = model.analyze_dynamic(1200, 600, 70.0, [], [20.0, 20.0])
     assert df["T_mix_w_out [°C]"].isna().all()
-    assert df["X_eff_sys [-]"].isna().all()
+    assert df["X_ratio_mix_out_gross [-]"].isna().all()
 
 
 # ----------------------------------------------------- D5 masked schedules

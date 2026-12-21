@@ -23,7 +23,8 @@ def test_response_labels_respect_sign_and_deadband(load, mode):
     assert result["Hour"] == 8
     assert result["Mode"] == mode
     assert "Error" not in result
-    assert result["X_Eff_percent"] == pytest.approx(result["X_eff"] * 100)
+    assert result["X_Eff_percent"] == pytest.approx(result["X_eff"] * 100, nan_ok=True)
+    assert math.isnan(result["X_eff"]) == (mode == "Off")  # no input when Off, no efficiency (#17)
 
 
 def test_numerical_failure_returns_error_row():
@@ -47,9 +48,12 @@ def test_requested_load_reaches_the_model(load):
 def test_off_rows_report_zero_power_and_exergy(load):
     row = simulate_ashp_step((0, load, 20.0))
     assert row["Mode"] == "Off"
-    for key in ("Q_r_int", "E_cmp", "E_fan_int", "E_fan_ext", "E_tot", "X_in_tot", "X_out_tot", "X_eff"):
+    for key in ("Q_r_int", "E_cmp", "E_fan_int", "E_fan_ext", "E_tot", "X_in_tot", "X_out_tot"):
         assert row[key] == 0, key
-    assert all(not (isinstance(v, float) and math.isnan(v)) for v in row.values())
+    # No exergy input, so the efficiency is undefined (#17); nothing else is NaN.
+    assert math.isnan(row["X_eff"]) and math.isnan(row["X_Eff_percent"])
+    nan_keys = {k for k, v in row.items() if isinstance(v, float) and math.isnan(v)}
+    assert nan_keys == {"X_eff", "X_Eff_percent"}
 
 
 @pytest.mark.parametrize(("load", "outdoor"), [(5000.0, 32.0), (-5000.0, 0.0), (100.0, 20.0), (-100.0, 20.0)])
@@ -84,7 +88,8 @@ def test_row_does_not_depend_on_the_numeric_input_type(kind, load):
     row = simulate_ashp_step((0, kind(load), kind(20)))
     assert "Error" not in row
     assert set(row) == set(reference)
-    assert row == reference
+    same = {k: (v, reference[k]) for k, v in row.items()}
+    assert all(a == b or (a != a and b != b) for a, b in same.values())  # NaN X_eff of Off rows (#17)
     assert "Q_r_int" in row and "hp_is_on" in row
     for key, value in row.items():
         assert type(value) in (bool, int, float, str), (key, type(value))

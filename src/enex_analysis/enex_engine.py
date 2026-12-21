@@ -920,7 +920,10 @@ def _air_exergy_and_balance(hp, X_r_int, X_r_ext, D_int, D_ext):
     two flow balances (positive when the coil heats the air).
     Components: internal unit, refrigerant loop, external unit and the mixing
     of the outdoor exhaust air with the environment.  Their destructions add
-    up to ``X_c = X_in - X_out``.  ``X_eff = X_out / X_in`` is unchanged.
+    up to ``X_c = X_in - X_out``.  ``X_eff = X_out / X_in`` is the signed
+    exergy change of the indoor air per electrical watt (the service-based
+    definition of enex-analysis-engine#17): cooling air towards ``T0`` gives a
+    negative value, which is kept; a unit that is off has ``X_eff = NaN``.
 
     The exergy an air stream gains in a coil (``X_out_int``, which is also
     ``X_out``, and ``X_out_ext``, which is also the exhaust destruction
@@ -985,11 +988,16 @@ def _air_exergy_and_balance(hp, X_r_int, X_r_ext, D_int, D_ext):
     terms["X_in"] = X_in = hp.E_fan_int + hp.E_cmp + hp.E_fan_ext
     terms["X_out"] = X_out = X_out_int
     terms["X_c"] = X_in - X_out
-    terms["X_eff"] = X_out / X_in if hp.hp_is_on else 0.0
+    # A unit that is off takes in no exergy, so its efficiency is undefined: NaN, not 0
+    # (enex-analysis-engine#17).  A negative product (cooling air towards T0) is kept as it is.
+    terms["X_eff"] = X_out / X_in if hp.hp_is_on else math.nan
 
     # Nothing of the balance is published unless every result of the run is finite.
     computed = [name for name in _ASHP_RESULT_FORMULAS if name not in terms]
-    _require_finite_results(hp, {name: getattr(hp, name) for name in computed} | terms)
+    checked = {name: getattr(hp, name) for name in computed} | terms
+    if not hp.hp_is_on:
+        del checked["X_eff"]
+    _require_finite_results(hp, checked)
     for name, value in terms.items():
         setattr(hp, name, value)
 

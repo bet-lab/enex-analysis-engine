@@ -241,7 +241,7 @@ def test_battery_only_supply_imports_nothing(frac):
     assert r["E_grid_import [W]"] == 0.0
     assert r["X_tot_sys [W]"] == 0.0
     assert np.isnan(r["cop_grid [-]"])
-    assert np.isnan(r["ex_eff_sys [-]"])
+    assert np.isnan(r["X_ratio_store_mix_out [-]"])
     assert r["E_inv_out [W]"] == pytest.approx(1002.0, rel=1e-12)
 
 

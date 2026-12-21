@@ -259,12 +259,14 @@ def test_exergy_balance_dictionary_closes_with_inlet_air_as_input(cls):
 
 @pytest.mark.parametrize("cls", MODELS)
 def test_off_state_is_all_zero_and_finite(cls):
+    """Off: every output is 0, except the efficiency, which has no input and is NaN (#17)."""
     model = _solved(cls, load=0.0)
     assert model.hp_is_on is False
     for name in ("E_cmp", "E_fan_int", "E_fan_ext", "E_tot", "Q_r_ext", "Q_a_int", "Q_a_ext", "dV_int", "dV_ext"):
         assert getattr(model, name) == 0.0, name
-    for name in ("X_in", "X_out", "X_c", "X_c_int", "X_c_r", "X_c_ext", "X_c_exh", "X_eff", "COP", "COP_sys"):
+    for name in ("X_in", "X_out", "X_c", "X_c_int", "X_c_r", "X_c_ext", "X_c_exh", "COP", "COP_sys"):
         assert getattr(model, name) == 0.0, name
+    assert math.isnan(model.X_eff)
     values = [v for ledger in model.exergy_balance.values() for part in ledger.values() for v in part.values()]
     assert values
     assert all(v == 0.0 for v in values)
@@ -732,8 +734,9 @@ def test_off_at_a_large_finite_temperature_is_all_zero(cls, outdoor):
     domain error", so the runner returned an error row instead of Off.  A stream with no flow carries no exergy;
     this is a finite input, separate from the NaN and infinite ones rejected above."""
     model = _solved(cls, T0=outdoor, load=0.0)
-    for name in ("X_a_int_in", "X_a_int_out", "X_a_ext_in", "X_a_ext_out", "X_in", "X_out", "X_c", "X_eff"):
+    for name in ("X_a_int_in", "X_a_int_out", "X_a_ext_in", "X_a_ext_out", "X_in", "X_out", "X_c"):
         assert getattr(model, name) == 0.0, name
+    assert math.isnan(model.X_eff)  # no exergy input, no efficiency (#17)
     values = [v for ledger in model.exergy_balance.values() for part in ledger.values() for v in part.values()]
     assert all(v == 0.0 for v in values)
 
@@ -1565,7 +1568,7 @@ def test_a_run_that_fails_at_input_conversion_keeps_no_run_output(cls, before):
         model.Q_r_int = 0.0
     if before != "fresh":
         model.system_update()
-        assert math.isfinite(model.X_eff)
+        assert math.isfinite(model.X_eff) == (before != "after Off")
     else:
         assert hasattr(model, "T_r_ext_K")
     model.T0 = None
@@ -1576,13 +1579,13 @@ def test_a_run_that_fails_at_input_conversion_keeps_no_run_output(cls, before):
 
 @pytest.mark.parametrize("cls", MODELS)
 def test_a_run_after_off_that_fails_before_derivation_keeps_no_run_output(cls):
-    """An Off run leaves ``hp_is_on = False``, ``X_eff = 0`` and the four-component Off balance.  Clearing only when the
+    """An Off run leaves ``hp_is_on = False``, ``X_eff = NaN`` (#17) and the four-component Off balance.  Clearing only when the
     previous run was On kept all of them beside the ``ValueError`` of a rerun with ``Q_r_max = -1``."""
     from enex_analysis.enex_engine import _ASHP_RUN_OUTPUTS
 
     model = _model(cls, {"Q_r_int": 0.0})
     model.system_update()
-    assert model.hp_is_on is False and model.X_eff == 0.0 and len(model.exergy_balance) == 4
+    assert model.hp_is_on is False and math.isnan(model.X_eff) and len(model.exergy_balance) == 4
     model.Q_r_max = -1.0
     with pytest.raises(ValueError, match=re.escape("Q_r_max=-1.0 W must be a positive rated capacity")):
         model.system_update()

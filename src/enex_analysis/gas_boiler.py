@@ -209,7 +209,13 @@ class GasBoiler:
 
         # Total exergy consumption
         X_c_tot = X_c_comb + X_c_mix
-        X_eff = X_w_serv / X_NG if X_NG > 0 else 0.0
+        # Service-based exergy efficiency (enex-analysis-engine#17): the product is the
+        # service water minus all mains water fed to the burner and the valve.
+        # Without fuel the ratio is undefined (NaN).  X_ratio_serv_gross is the
+        # former X_eff, which does not subtract the feed.
+        X_feed_w = X_w_sup + X_w_sup_mix
+        X_eff = (X_w_serv - X_feed_w) / X_NG if X_NG > 0 else math.nan
+        X_ratio_serv_gross = X_w_serv / X_NG if X_NG > 0 else math.nan
 
         # --- Build result dictionary ---
         result = {
@@ -250,7 +256,9 @@ class GasBoiler:
             "X_w_serv [W]": X_w_serv,
             "X_c_mix [W]": X_c_mix,
             "X_c_tot [W]": X_c_tot,
+            "X_feed_w [W]": X_feed_w,
             "X_eff [-]": X_eff,
+            "X_ratio_serv_gross [-]": X_ratio_serv_gross,
         }
 
         # Balance dictionaries (for print_balance utility)
@@ -330,6 +338,8 @@ class GasBoiler:
 
         result["is_on"] = False
         result["converged"] = True
+        result["X_eff [-]"] = math.nan
+        result["X_ratio_serv_gross [-]"] = math.nan
 
         result["T0 [°C]"] = T0
         result["T_serv_w [°C]"] = cu.K2C(flow_state["T_serv_w_actual_K"])

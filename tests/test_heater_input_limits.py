@@ -758,7 +758,7 @@ def test_an_overflow_inside_the_net_radiation_is_named_as_that_term():
 
 
 def test_a_steady_run_whose_exergy_ratio_is_not_finite_is_not_a_success(monkeypatch):
-    """``X_eff`` divides the gross outward exergy by ``E_heater``.  No ordinary input was found where that alone
+    """``X_ratio_out_gross`` divides the gross outward exergy by ``E_heater`` (checked before ``X_eff``, #17).  No ordinary input was found where that alone
     overflows (the stored ``X_c_hs`` overflows first with the same sum), so the tolerances are opened to stop after
     one step of a 5e-324 W heater whose gross exergy is a few watts."""
     import enex_analysis.components.electric_heater as module
@@ -767,10 +767,11 @@ def test_a_steady_run_whose_exergy_ratio_is_not_finite_is_not_a_success(monkeypa
     monkeypatch.setattr(module, "_BODY_RTOL", math.inf)
     heater = ElectricHeater()
     heater.E_heater = 5e-324
-    with pytest.raises(ValueError, match=re.escape("X_eff = (X_rad_hs + X_conv) / X_heater = (")) as raised:
+    with pytest.raises(ValueError, match=re.escape("X_ratio_out_gross = (X_rad_hs + X_conv) / X_heater = (")) as raised:
         heater.system_update()
     assert "W) / 5e-324 W = inf is not a finite float64 after the steady step 1" in str(raised.value)
     assert not hasattr(heater, "X_eff")
+    assert not hasattr(heater, "X_ratio_out_gross")
     _assert_complete_samples(heater, 1)
 
 

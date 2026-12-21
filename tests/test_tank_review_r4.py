@@ -233,7 +233,8 @@ def test_steady_snapshot_carries_its_exergy(name):
     assert list(row) == list(frame.columns)
     assert row["Xst_tank [W]"] == 0.0
     assert row["X_tot [W]"] > 0
-    assert "X_eff_sys [-]" in row
+    assert any(c.startswith("X_ratio_") for c in row)
+    assert "X_serv_net [W]" in row and "X_grid_fuel [W]" in row and "X_natural_in [W]" in row
     pd.testing.assert_frame_equal(frame, pd.DataFrame([row]), check_exact=True)
 
 

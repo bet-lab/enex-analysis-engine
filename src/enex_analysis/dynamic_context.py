@@ -224,13 +224,19 @@ class SubsystemExergy:
         that publishes a system destruction total adds it there exactly once
         per piece (``EB_PV_ESS``: ``Xc_sub``, then ``Xc_sys_tot``).
     X_tot_add : pd.Series | float
-        Purchased exergy added to the system input ``X_tot [W]`` (e.g. pump electricity).
+        Grid electricity or fuel exergy added to the system input ``X_tot [W]`` (e.g. pump electricity).
     X_in_tank_add : pd.Series | float
         Exergy entering the tank boundary (e.g. collector return flow).
     X_out_tank_add : pd.Series | float
         Exergy leaving the tank boundary (e.g. water drawn to the collector).
+    X_natural_add : pd.Series | float
+        Exergy the device takes from the natural environment (e.g. sunlight on
+        a collector, ``X_sol_stc``), added to the system input
+        ``X_natural_in [W]``.  It is not part of ``X_tot``; the period
+        efficiency ``X_eff_sys`` counts it as a fuel, ``X_eff_grid_fuel``
+        does not.
 
-    The three ledger terms are signed (a device may return exergy) but
+    The four ledger terms are signed (a device may return exergy) but
     must be finite real numbers or Series of them on the piece rows; the
     host checks them on every run before it sums them, naming the
     subsystem and the term.
@@ -241,9 +247,10 @@ class SubsystemExergy:
     X_tot_add: object = 0.0
     X_in_tank_add: object = 0.0
     X_out_tank_add: object = 0.0
+    X_natural_add: object = 0.0
 
 
-LEDGER_TERMS: tuple[str, ...] = ("X_tot_add", "X_in_tank_add", "X_out_tank_add")
+LEDGER_TERMS: tuple[str, ...] = ("X_tot_add", "X_in_tank_add", "X_out_tank_add", "X_natural_add")
 """The signed exergy terms a :class:`SubsystemExergy` adds to the host ledgers."""
 
 
@@ -290,7 +297,7 @@ class Subsystem(Protocol):
       callable's result) must be a finite real number; the solver checks
       every value it evaluates and stops with a ``ValueError`` naming the
       subsystem and the term.
-    - ``"E_subsystem"``: purchased electricity [W], a number or a callable
+    - ``"E_subsystem"``: electricity the device draws [W], a number or a callable
       ``f(T_tank_K, dV_tank_w_in) -> W`` (e.g. a pump whose running time
       depends on the makeup flow).  It enters the input ledgers
       ``E_tot``/``X_tot`` once and never the tank energy balance directly;
@@ -1173,6 +1180,8 @@ class TankStepState:
     r_energy: float
     r_mass: float
     source_cut_off: bool = False
+    T_makeup_K: float = math.nan
+    """Makeup water temperature before any device on the makeup line (the mains) [K]."""
 
     def solved(self) -> dict:
         """Solved values handed to subsystems before ``assemble_results``."""
@@ -1357,6 +1366,7 @@ def _tank_residual(T_end_K: float, inputs: TankStepInputs, Q_source: float, alp:
         dV_mix_cold=cold,
         T_sup_K=inputs.T_sup_K,
         T_in_K=T_in,
+        T_makeup_K=inputs.T_makeup_K,
         T_mix_K=T_mix,
         T_amb_K=inputs.T_amb_K,
         Q_source=Q_source,
@@ -1626,8 +1636,15 @@ def _tank_core_exergy(df: pd.DataFrame, tank_wall_C: float, V_full: float, *, sn
     and therefore ``Xst_tank = 0``.
     Result: ``df`` (modified in place and returned) with ``X_tank_w_in``,
     ``X_tank_w_out``, ``X_mix_sup_w_in``, ``X_mix_w_out``, ``X_tank_loss``,
-    ``Xst_tank`` (exact inventory difference), ``Xc_mix`` and the service
-    heat ``Q_tank_w_out`` (relative to the mains) [W].
+    ``Xst_tank`` (exact inventory difference), ``Xc_mix``, the service
+    heat ``Q_tank_w_out`` (relative to the mains), the feed ``X_feed_w`` and
+    the net service ``X_serv_net`` [W].
+
+    ``X_feed_w`` is the exergy of all mains water entering the system: the
+    makeup at its mains temperature ``T_makeup_w`` (before a preheater on the
+    makeup line, so a preheater's gain stays inside the system) plus the
+    valve's cold bypass.  ``X_serv_net = X_mix_w_out - X_feed_w`` is the
+    product of the service-based exergy efficiency (enex-analysis-engine#17).
     """
     T0 = cu.C2K(df["T0 [°C]"])
     T1 = cu.C2K(df["T_tank_w [°C]"])
@@ -1642,6 +1659,8 @@ def _tank_core_exergy(df: pd.DataFrame, tank_wall_C: float, V_full: float, *, sn
     df["X_tank_w_out [W]"] = flow_exergy(G_out, T1, T0)
     df["X_mix_sup_w_in [W]"] = flow_exergy(G_cold, T_sup, T0)
     df["X_mix_w_out [W]"] = flow_exergy(G_mix, T_mix, T0)
+    df["X_feed_w [W]"] = flow_exergy(G_in, cu.C2K(df["T_makeup_w [°C]"]), T0) + df["X_mix_sup_w_in [W]"]
+    df["X_serv_net [W]"] = df["X_mix_w_out [W]"] - df["X_feed_w [W]"]
     df["Q_tank_w_out [W]"] = (G_mix * (T_mix - T_sup)).where(G_mix > 0, 0.0)
     df["X_tank_loss [W]"] = heat_exergy(df["Q_tank_loss [W]"], df["T_tank_w [°C]"], df["T0 [°C]"])
 
@@ -1784,7 +1803,7 @@ def _aggregate_subsystem_exergy(
     T0_K: pd.Series,
     reserved: frozenset[str],
     columns: _RunColumns,
-) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series]:
+) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series, pd.Series]:
     """Merge subsystem exergy columns into the run's piece rows and sum their ledger contributions.
 
     ``columns.result`` maps each subsystem result column to its subsystem;
@@ -1792,8 +1811,8 @@ def _aggregate_subsystem_exergy(
     electricity column (:meth:`StorageTankModel._electricity_exergy`) to the
     owner of that electricity column (``None`` for the host).
 
-    Result: ``(X_tot_add, X_in_tank_add, X_out_tank_add, Xc)`` as Series
-    [W], ``Xc`` the sum of the subsystems' declared destructions (each added
+    Result: ``(X_tot_add, X_in_tank_add, X_out_tank_add, X_natural_add, Xc)``
+    as Series [W], ``Xc`` the sum of the subsystems' declared destructions (each added
     once; a subsystem without ``calc_exergy`` adds none, its destruction is
     inside ``Xc_tank``).
     Effects: subsystem columns are written into ``df``; ``columns.exergy``
@@ -1805,7 +1824,7 @@ def _aggregate_subsystem_exergy(
         If a subsystem without its own exergy model reports heat different from
         its electricity (the default in-tank electrical-load rule cannot apply),
         if its declared destruction is invalid (:func:`_declared_destruction`)
-        or a ledger term ``X_tot_add``/``X_in_tank_add``/``X_out_tank_add``
+        or a ledger term ``X_tot_add``/``X_in_tank_add``/``X_out_tank_add``/``X_natural_add``
         is not a finite real number or Series of them on the rows
         (:func:`_declared_series`; signed values are allowed),
         if its ``calc_exergy`` reads a column nobody reported
@@ -1820,7 +1839,7 @@ def _aggregate_subsystem_exergy(
     result_owners = columns.result
     converted_owners = columns.converted
     zero = pd.Series(0.0, index=df.index)
-    tot, xin, xout, xc = zero.copy(), zero.copy(), zero.copy(), zero.copy()
+    tot, xin, xout, xnat, xc = zero.copy(), zero.copy(), zero.copy(), zero.copy(), zero.copy()
     written: dict[str, str] = {}
     for name, sub in subsystems.items():
         ex = _device_exergy(name, sub, df, T0_K)
@@ -1868,9 +1887,10 @@ def _aggregate_subsystem_exergy(
         tot = tot + ledger["X_tot_add"]
         xin = xin + ledger["X_in_tank_add"]
         xout = xout + ledger["X_out_tank_add"]
+        xnat = xnat + ledger["X_natural_add"]
         xc = xc + destruction
     columns.exergy.update(written)
-    return tot, xin, xout, xc
+    return tot, xin, xout, xnat, xc
 
 
 ELECTRICITY_COLUMNS: tuple[str, ...] = ("E_heater [W]", "E_uv [W]", "E_stc_pump [W]")
@@ -2300,6 +2320,7 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
             X_tot_add=df["E_stc_pump [W]"],
             X_in_tank_add=cols["X_stc_pump_w_out [W]"],
             X_out_tank_add=cols["X_stc_w_in [W]"],
+            X_natural_add=df["X_sol_stc [W]"],
         )
 
 
@@ -2385,7 +2406,9 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
     def calc_exergy(self, df: pd.DataFrame, T0_K: pd.Series) -> SubsystemExergy:
         """Collector destruction; the tank sees the preheated makeup as its inlet."""
         cols = self._exergy(df, T0_K)
-        return SubsystemExergy(columns=cols, Xc=cols["Xc_stc [W]"], X_tot_add=df["E_stc_pump [W]"])
+        return SubsystemExergy(
+            columns=cols, Xc=cols["Xc_stc [W]"], X_tot_add=df["E_stc_pump [W]"], X_natural_add=df["X_sol_stc [W]"]
+        )
 
 
 def make_solar_subsystem(
@@ -2885,6 +2908,7 @@ CORE_ROW_COLUMNS: frozenset[str] = frozenset(
         "tank_level [-]",
         "T_sup_w [°C]",
         "T_tank_w_in [°C]",
+        "T_makeup_w [°C]",
         "T_mix_w_out [°C]",
         "dV_mix_w_out_req [m3/s]",
         "dV_mix_w_out [m3/s]",
@@ -2913,9 +2937,21 @@ CORE_EXERGY_COLUMNS: frozenset[str] = frozenset(
         "X_tank_loss [W]",
         "Xst_tank [W]",
         "Xc_mix [W]",
+        "X_feed_w [W]",
+        "X_serv_net [W]",
     }
 )
 """Columns :func:`_tank_core_exergy` writes (reserved for the host)."""
+
+SYSTEM_INPUT_COLUMNS: frozenset[str] = frozenset({"X_grid_fuel [W]", "X_natural_in [W]"})
+"""System exergy inputs every tank model writes (reserved for the host).
+
+``X_grid_fuel`` is the grid electricity and fuel chemical exergy the system
+takes in; ``X_natural_in`` the exergy it takes from the natural environment
+(sunlight on a collector or a PV array, ground heat), which ``X_grid_fuel``
+does not count.  :func:`enex_analysis.exergy_efficiency.period_exergy_efficiency`
+reads them as the fuels of the period efficiencies.
+"""
 
 CORE_AGGREGATION: dict = {
     "time [s]": "first",
@@ -2927,6 +2963,7 @@ CORE_AGGREGATION: dict = {
     "T_tank_w [°C]": "last",
     "tank_level [-]": "last",
     "T_tank_w_in [°C]": ("flow", "dV_tank_w_in [m3/s]"),
+    "T_makeup_w [°C]": ("flow", "dV_tank_w_in [m3/s]"),
     "T_tank_w_out [°C]": ("flow", "dV_tank_w_out [m3/s]"),
     "T_mix_w_out [°C]": ("flow", "dV_mix_w_out [m3/s]"),
     "r_energy_tank [J]": "sum",
@@ -3511,7 +3548,7 @@ class StorageTankModel:
 
     def _host_columns(self) -> frozenset[str]:
         """Every result column the host model writes itself (reserved for it)."""
-        names = set(CORE_ROW_COLUMNS) | set(CORE_EXERGY_COLUMNS)
+        names = set(CORE_ROW_COLUMNS) | set(CORE_EXERGY_COLUMNS) | set(SYSTEM_INPUT_COLUMNS)
         names |= set(self._SOURCE_COLUMNS) | set(self._LEDGER_COLUMNS) | set(self._AUGMENT_COLUMNS)
         for name in self._subsystems:
             names |= set(subsystem_columns(name))
@@ -3655,11 +3692,16 @@ class StorageTankModel:
     ) -> tuple[pd.Series, pd.Series, pd.Series]:
         """:func:`_aggregate_subsystem_exergy` with the host's reserved columns and the run's column owners.
 
-        Result: ``(X_tot_add, X_in_tank_add, X_out_tank_add)``.  Effects: a
-        model with :attr:`_SUBSYSTEM_DESTRUCTION_COLUMN` gets the sum of the
+        Result: ``(X_tot_add, X_in_tank_add, X_out_tank_add)``.  Effects:
+        ``X_natural_in [W]`` of ``df`` receives the subsystems' natural
+        exergy (``X_natural_add``), and a model with
+        :attr:`_SUBSYSTEM_DESTRUCTION_COLUMN` gets the sum of the
         subsystems' declared destructions in that column of ``df``.
         """
-        tot, xin, xout, xc = _aggregate_subsystem_exergy(df, self._subsystems, T0_K, self._host_columns(), columns)
+        tot, xin, xout, xnat, xc = _aggregate_subsystem_exergy(
+            df, self._subsystems, T0_K, self._host_columns(), columns
+        )
+        df["X_natural_in [W]"] = xnat
         if self._SUBSYSTEM_DESTRUCTION_COLUMN is not None:
             df[self._SUBSYSTEM_DESTRUCTION_COLUMN] = xc
         return tot, xin, xout
@@ -4128,6 +4170,7 @@ class StorageTankModel:
             "tank_level [-]": state.level_end,
             "T_sup_w [°C]": cu.K2C(state.T_sup_K),
             "T_tank_w_in [°C]": cu.K2C(state.T_in_K),
+            "T_makeup_w [°C]": cu.K2C(state.T_makeup_K),
             "T_tank_w_out [°C]": cu.K2C(state.T_end_K),
             "T_mix_w_out [°C]": cu.K2C(state.T_mix_K),
             "dV_mix_w_out_req [m3/s]": state.dV_mix_req,
