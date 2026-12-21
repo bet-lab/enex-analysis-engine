@@ -112,7 +112,6 @@ import numbers
 import re
 import types
 import warnings
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -898,9 +897,31 @@ _CLASS_MRO = type.__dict__["__mro__"]
 _CLASS_DICT_OFFSET = type.__dict__["__dictoffset__"]
 
 
-def _namespace(klass: type) -> Mapping[str, Any]:
-    """The namespace class ``klass`` holds itself (read through ``type``'s own descriptor, not a metaclass's)."""
-    return _CLASS_NAMESPACE.__get__(klass)  # type: ignore[no-any-return]
+def _namespace(klass: type) -> dict[str, Any]:
+    """The namespace class ``klass`` holds itself, read through ``type``'s own descriptor (not a metaclass's).
+
+    Its entries are taken as they are stored and their keys checked before
+    a dictionary is built from them, so looking a name up in it runs no
+    code: Python's own lookup of a name in a namespace holding a key that
+    is not a plain ``str`` may call that key's ``__eq__`` to compare them.
+
+    Raises
+    ------
+    TypeError
+        If the namespace holds a key that is not a plain ``str`` (a ``str``
+        subclass included): what Python's lookup finds there cannot be
+        read without running that key's code.
+    """
+    entries = [*_CLASS_NAMESPACE.__get__(klass).items()]  # the stored pairs: nothing is hashed or compared
+    if not all(type(key) is str for key, _ in entries):
+        from .tdma import _type_name  # imported here, as in check_device_type
+
+        raise TypeError(
+            f"{_type_name(klass)} holds a class attribute whose name is not a plain str (a str subclass included), so "
+            "the attributes found on its objects cannot be read: give an object whose classes have plain attribute "
+            "names"
+        )
+    return dict(entries)
 
 
 def _mro(cls: type) -> tuple[type, ...]:
@@ -1016,20 +1037,40 @@ _INSTANCE_FIELD = vars(dataclasses)["_FIELD"]
 ``ClassVar`` or ``InitVar`` pseudo-field is of another kind)."""
 
 
-def _field_default(klass: type, attr: str) -> Any:
-    """The default the dataclass field ``attr`` that class ``klass`` declares itself gives, else absent.
+def _instance_field(fields: Any, attr: str) -> Any:
+    """The field of instances ``attr`` among the dataclass fields ``fields`` (a ``__dataclass_fields__``), else absent.
 
     Only a field of instances counts, as :func:`dataclasses.fields` selects
-    it: a ``ClassVar`` or ``InitVar`` pseudo-field gives no default here,
-    so a method it holds stays a method of the class.
+    it: a ``ClassVar`` or ``InitVar`` pseudo-field is absent here.  The
+    fields are read from their stored pairs, so a name that is not a plain
+    ``str`` is passed over without its code running.
     """
-    fields = _namespace(klass).get("__dataclass_fields__", _NOT_FOUND)
     if type(fields) is not dict:
         return _NOT_FOUND
-    found = fields.get(attr, _NOT_FOUND)
-    if type(found) is not dataclasses.Field or getattr(found, "_field_type", None) is not _INSTANCE_FIELD:
-        return _NOT_FOUND
-    return found.default
+    for name, found in [*dict.items(fields)]:
+        if type(name) is str and name == attr:
+            if type(found) is dataclasses.Field and getattr(found, "_field_type", None) is _INSTANCE_FIELD:
+                return found
+            return _NOT_FOUND
+    return _NOT_FOUND
+
+
+def _dataclass_fields(cls: type) -> Any:
+    """The dataclass fields of class ``cls``: what the first class along its MRO holding a ``__dataclass_fields__``
+    holds there, as :func:`dataclasses.fields` reads it (so a subclass's declarations decide), else absent."""
+    for klass in _mro(cls):
+        fields = _namespace(klass).get("__dataclass_fields__", _NOT_FOUND)
+        if fields is not _NOT_FOUND:
+            return fields
+    return _NOT_FOUND
+
+
+def _field_default(klass: type, attr: str) -> Any:
+    """The default the dataclass field of instances ``attr`` that class ``klass`` declares itself gives, else absent
+    (:func:`_instance_field`: a ``ClassVar`` or ``InitVar`` pseudo-field gives none, so a method it holds stays a
+    method of the class)."""
+    found = _instance_field(_namespace(klass).get("__dataclass_fields__", _NOT_FOUND), attr)
+    return _NOT_FOUND if found is _NOT_FOUND else found.default
 
 
 def _class_method(cls: type, attr: str) -> bool:
@@ -1045,11 +1086,14 @@ def _class_method(cls: type, attr: str) -> bool:
     object a class holds is followed to the class that first supplied it,
     the last along the MRO holding that same object under the name: when
     that class declares it as the default of its own dataclass field of
-    instances (not a ``ClassVar``, :func:`_field_default`), it
-    is a value of the device, not a method (also when a subclass repeats
-    that default); a field declared without a default, or with an
-    inherited method as its default, holds the method its base class
-    supplied, which stays a method.
+    instances (not a ``ClassVar``, :func:`_field_default`) and the
+    dataclass fields of ``cls`` still declare ``attr`` a field of
+    instances (:func:`_dataclass_fields`: a dataclass subclass that
+    declares it a ``ClassVar``, with that default or none, makes it a
+    method again), it is a value of the device, not a method (also when a
+    subclass repeats that default); a field declared without a default, or
+    with an inherited method as its default, holds the method its base
+    class supplied, which stays a method.
     """
     mro = _mro(cls)
     for at, klass in enumerate(mro):
@@ -1062,10 +1106,23 @@ def _class_method(cls: type, attr: str) -> bool:
         for later in mro[at + 1 :]:
             if _namespace(later).get(attr, _NOT_FOUND) is found:
                 origin = later
-        if _field_default(origin, attr) is found:
+        if _field_default(origin, attr) is found and _instance_field(_dataclass_fields(cls), attr) is not _NOT_FOUND:
             return False
         return callable(found) or _type_defines(type(found), "__get__")
     return False
+
+
+_OBJECT_GETATTRIBUTE = vars(object)["__getattribute__"]
+
+
+def _vars_gives_dictionary(cls: type) -> bool:
+    """Whether ``vars`` gives the instance dictionary of an object of class ``cls``: the first ``__dict__`` along its
+    MRO is Python's own descriptor (not one the class defines, as :func:`_instance_dictionary` passes over) and its
+    ``__getattribute__`` is ``object``'s, so reading ``__dict__`` runs no code of the class."""
+    return (
+        type(_first_in_mro(cls, "__dict__")) is types.GetSetDescriptorType
+        and _first_in_mro(cls, "__getattribute__") is _OBJECT_GETATTRIBUTE
+    )
 
 
 def reject_own_methods(name: str, device: Any) -> None:
@@ -1094,10 +1151,13 @@ def reject_own_methods(name: str, device: Any) -> None:
         Naming ``name`` and the attributes: one in the instance dictionary
         is deleted to use the method again (from the dictionary itself,
         ``del vars(device)[attr]``, when the class's member of that name
-        takes assignments and so ``del`` too), one in a slot cannot be (an
-        empty slot still hides the method), so the class must lose the slot;
-        also if the instance dictionary cannot be read
-        (:func:`_instance_dictionary`).
+        takes assignments and so ``del`` too; when the class defines its
+        own ``__dict__`` or ``__getattribute__``, ``vars`` may not give that
+        dictionary, so the advice is to delete it there or give a device
+        built without it, :func:`_vars_gives_dictionary`), one in a slot
+        cannot be (an empty slot still hides the method), so the class must
+        lose the slot; also if the instance dictionary or a class namespace
+        cannot be read (:func:`_instance_dictionary`, :func:`_namespace`).
     """
     cls = type(device)
     held = _held_values(device)
@@ -1110,14 +1170,19 @@ def reject_own_methods(name: str, device: Any) -> None:
     problems = []
     if over:
         # A class member that takes assignments (a descriptor with __set__ but no __get__) also takes `del`.
-        remove = (
-            f"del vars({name})[{over[0]!r}]"
-            if _is_data_descriptor(_first_in_mro(cls, over[0]))
-            else f"del {name}.{over[0]}"
-        )
+        if not _is_data_descriptor(_first_in_mro(cls, over[0])):
+            remove = f"delete it, e.g. del {name}.{over[0]}"
+        elif _vars_gives_dictionary(cls):
+            remove = f"delete it, e.g. del vars({name})[{over[0]!r}]"
+        else:
+            remove = (
+                f"delete it from {name}'s instance dictionary (its class defines its own __dict__ or "
+                f"__getattribute__, so vars({name}) may not give that dictionary), or give a new {name} built "
+                "without it"
+            )
         problems.append(
             f"{name} has its own {', '.join(over)} over its class's method (the models compute with a copy, which "
-            f"would call it on the {name} given): delete it, e.g. {remove}"
+            f"would call it on the {name} given): {remove}"
         )
     if slotted:
         problems.append(

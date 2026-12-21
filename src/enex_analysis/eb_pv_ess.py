@@ -54,6 +54,10 @@ SYSTEM_DESTRUCTION_COLUMNS: tuple[str, ...] = (
     "X_c_inv [W]",
 )
 
+#: Methods whose receiver identifies the battery behind a live weak proxy given as ``ess`` (:func:`_own_object`):
+#: the methods every object has, then the battery's own.
+_BATTERY_METHODS: tuple[str, ...] = ("__sizeof__", "__reduce_ex__", "charge", "discharge")
+
 GRID_REL_TOL: float = 1e-9
 """Relative tolerance of the grid import against the AC load [-]."""
 
@@ -339,7 +343,9 @@ class EB_PV_ESS(ElectricBoiler):
         """Electric-boiler parameters plus the PV, battery and inverter settings (at every run).
 
         ``pv`` and ``ess`` are each read once here and type-checked (a live
-        weak proxy given as ``ess`` stands for the battery it refers to), and
+        weak proxy given as ``ess`` stands for the battery it refers to, as
+        the receiver of its object methods or its ``charge`` or
+        ``discharge`` identifies it), and
         the model then works on its own shallow copies of them (:func:`_own_copy`):
         their numbers are checked as given, range-checked as floats and
         stored on the copies as Python floats (:func:`store_real_numbers`
@@ -367,7 +373,7 @@ class EB_PV_ESS(ElectricBoiler):
             [SOC_min, SOC_max].
         """
         super()._validate_parameters()
-        pv, ess = self.pv, _own_object(self.ess)  # a live weak proxy stands for the battery it refers to
+        pv, ess = self.pv, _own_object(self.ess, _BATTERY_METHODS)  # a live weak proxy stands for its battery
         check_device_type("pv", pv, PhotovoltaicSystem)
         if _is_weak_proxy(type(ess)):
             raise TypeError(
