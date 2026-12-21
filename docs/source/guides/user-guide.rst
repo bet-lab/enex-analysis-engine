@@ -75,7 +75,11 @@ so that it does not depend on the default.
        T0_schedule=np.full(120, 10.0),
    )
    print(f"Final tank temperature: {df['T_tank_w [°C]'].iloc[-1]:.1f} °C")
-   print(f"Mean system exergy efficiency: {df['X_eff_sys [-]'].mean():.3f}")
+
+   from enex_analysis.exergy_efficiency import period_exergy_efficiency
+
+   eff = period_exergy_efficiency(df)
+   print(f"Exergy efficiency over the run: {eff.X_eff_sys:.3f}")
 
 ``analyze_steady`` is a snapshot: ``Q_heat_target > 0`` switches the
 fixed-capacity heater fully on, the tank loss is reported as zero, and no tank
@@ -212,7 +216,7 @@ Understanding Results
 ---------------------
 
 Time-stepping models return the energy and exergy flows as columns of the result
-(for example ``E_tot [W]``, ``X_tot [W]`` and ``X_eff_sys [-]`` for the electric
+(for example ``E_tot [W]``, ``X_tot [W]`` and ``X_serv_net [W]`` for the electric
 boiler). Attribute-based models expose balance mappings of the form
 ``{subsystem: {"in": ..., "out": ..., "con": ..., "gen": ...}}`` that
 ``print_balance`` formats:
@@ -262,10 +266,18 @@ Exergy destruction is related to entropy generation:
 Key Performance Indicators
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-* **Exergy efficiency** (for example ``X_eff_sys [-]``): ratio of an exergy
-  output to an exergy input. In a dynamic run it is an instantaneous ratio and
-  can fall outside 0 to 1 when stored or incoming-water exergy is involved;
-  define fuel and product for the service you evaluate before comparing models.
+* **Exergy efficiency** of a hot-water system (decided in issue #17): a period
+  value from ``enex_analysis.exergy_efficiency.period_exergy_efficiency(df)``.
+  The product is the service water's exergy minus that of all mains water fed
+  to the system; a store (tank, battery) whose exergy grew over the period adds
+  to the product, one whose exergy fell adds to the fuel. ``X_eff_sys`` counts
+  every exergy input as fuel (grid electricity, fuel, sunlight, ground heat) and
+  stays within 0 to 1; ``X_eff_grid_fuel`` counts only grid electricity and fuel.
+  The instantaneous ``X_ratio_* [-]`` columns are not efficiencies: they count
+  feed water or stored exergy as product and can exceed 1. Steady models
+  (``GasBoiler``, ``ElectricHeater``, the air-source heat pumps) report the same
+  service-based ratio as ``X_eff``; it is NaN when the unit takes in no exergy,
+  and a cooling unit that moves room air towards ``T0`` reports it negative.
 * **COP** (heat pumps): coefficient of performance.
 * **Energy efficiency**: ratio of useful energy output to energy input.
 

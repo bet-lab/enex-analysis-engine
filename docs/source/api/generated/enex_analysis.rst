@@ -22,6 +22,14 @@ enex\_analysis.dynamic\_context module
    :show-inheritance:
    :undoc-members:
 
+enex\_analysis.exergy\_efficiency module
+-----------------------------------------
+
+.. automodule:: enex_analysis.exergy_efficiency
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 enex\_analysis.eb\_pv\_ess module
 ---------------------------------
 
