@@ -103,13 +103,14 @@ warns once per device with the number of steps and the first one
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
 import datetime
-import inspect
 import math
 import numbers
 import re
+import types
 import warnings
 from dataclasses import dataclass
 from typing import Any
@@ -888,37 +889,78 @@ def check_device_type(name: str, device: Any, kind: type) -> None:
 _ABSENT: Any = object()
 
 
+def _own_attributes(device: Any) -> dict[str, Any]:
+    """The attributes ``device`` holds itself: its slots that are set and its instance dictionary.
+
+    Read without the device's own lookup (``__getattribute__``): a slot
+    through its member descriptor, the dictionary through
+    :meth:`object.__getattribute__`.
+    """
+    cls = type(device)
+    own: dict[str, Any] = {}
+    for klass in cls.__mro__:
+        for attr, member in vars(klass).items():
+            if type(member) is types.MemberDescriptorType and attr not in own:
+                with contextlib.suppress(AttributeError):  # an empty slot
+                    own[attr] = member.__get__(device, cls)
+    try:
+        state = object.__getattribute__(device, "__dict__")
+    except AttributeError:  # no instance dictionary
+        return own
+    if isinstance(state, dict):
+        own.update(state)
+    return own
+
+
+def _class_method(cls: type, attr: str) -> bool:
+    """Whether class ``cls`` defines ``attr`` as a method: a callable or a descriptor an instance value can cover.
+
+    Looked up along the MRO in the class dictionaries, so no code runs.  A
+    slot's member descriptor is the instance's own value, not a method,
+    and is passed over; a data descriptor (a ``property``) is not covered by
+    an instance value, and a dataclass field's default is a value of the
+    device, not a method.
+    """
+    for klass in cls.__mro__:
+        found = vars(klass).get(attr, _ABSENT)
+        if found is _ABSENT or type(found) is types.MemberDescriptorType:
+            continue
+        kind = type(found)
+        if hasattr(kind, "__set__") or hasattr(kind, "__delete__"):
+            return False
+        if dataclasses.is_dataclass(cls) and any(
+            field.name == attr and field.default is found for field in dataclasses.fields(cls)
+        ):
+            return False
+        return callable(found) or hasattr(kind, "__get__")
+    return False
+
+
 def reject_own_methods(name: str, device: Any) -> None:
-    """Reject ``device`` if an attribute of its own covers a method of its class.
+    """Reject ``device`` if a callable it holds itself covers a method of its class.
 
     The models compute with shallow copies of a solar device or battery
-    (``copy.copy``), which share the device's own attributes.  One over a
-    method of the class, such as a saved bound method set back
-    (``c.plane_irradiance = c.plane_irradiance``, ``ess.discharge = saved``),
-    would make the copy call that method on the device given, with that
-    device's clock, ratings and state.  A class attribute (looked up without
-    running code, :func:`inspect.getattr_static`) counts as a method when it
-    is callable or a descriptor (its type has ``__get__``: a function, a
-    ``functools.partialmethod`` or ``singledispatchmethod``, a property); a
-    dataclass field is the device's own number or name, so it stays.
+    (``copy.copy``), which share the device's own attributes, its slots
+    included.  A callable of its own over a method of the class, such as a
+    saved bound method set back (``c.plane_irradiance = c.plane_irradiance``,
+    ``ess.discharge = saved``, also in a slot or a dataclass field), would
+    make the copy call it on the device given, with that device's clock,
+    ratings and state.  A class attribute counts as a method when it is
+    callable or a descriptor an instance value covers (a function, a
+    ``functools.partialmethod``, ``singledispatchmethod`` or
+    ``cached_property``; :func:`_class_method`).  An own value that is not
+    callable, such as the value a ``functools.cached_property`` saved, is
+    the device's data and stays.
 
     Raises
     ------
     TypeError
         Naming ``name`` and the attributes.
     """
-    try:
-        own = vars(device)
-    except TypeError:  # no __dict__: nothing of its own
-        return
     cls = type(device)
-    fields = {field.name for field in dataclasses.fields(cls)} if dataclasses.is_dataclass(cls) else set()
-
-    def covers_method(attr: str) -> bool:
-        found = inspect.getattr_static(cls, attr, _ABSENT)
-        return found is not _ABSENT and (callable(found) or hasattr(type(found), "__get__"))
-
-    over = sorted(attr for attr in own if attr not in fields and covers_method(attr))
+    over = sorted(
+        attr for attr, value in _own_attributes(device).items() if callable(value) and _class_method(cls, attr)
+    )
     if over:
         raise TypeError(
             f"{name} has its own {', '.join(over)} over its class's method (the models compute with a copy, which would "

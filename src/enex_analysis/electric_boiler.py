@@ -21,7 +21,6 @@ import pandas as pd
 from .dynamic_context import (
     StepContext,
     StorageTankModel,
-    _claim_model,
     _release_model,
     _RunColumns,
     _tank_core_exergy,
@@ -347,12 +346,12 @@ class ElectricBoiler(StorageTankModel):
             code that set or deleted a setting of the model, or checked or
             ran it.  The snapshot claims the model from its check to its
             result, so no thread can set a setting, or check or run the
-            model, in between.
+            model, in between; the check is the model's own
+            ``validate_configuration``, a subclass's override included.
         """
-        # From the check to the result the model is claimed: its settings cannot be set (_claim_model, _refuse_setting).
-        _claim_model(self, "takes its steady snapshot")
+        # From the check to the result the model is claimed: its settings cannot be set (_checked_within, _refuse_setting).
+        self._checked_within("takes its steady snapshot")
         try:
-            self._check_configuration()
             T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
             result: dict = self._calc_state(T_tank_w, T0, Q_heat_target > 0)
             result["Q_tank_loss [W]"] = 0.0

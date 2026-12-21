@@ -132,10 +132,11 @@ def _own_copy(name: str, device: Any) -> Any:
     Raises
     ------
     TypeError
-        If the device, or its copy, holds an attribute of its own over a
+        If the device, or its copy, holds a callable of its own over a
         method of its class (such as a saved bound method set back as
-        ``ess.discharge = saved``, which the shallow copy shares, also over a
-        ``functools.partialmethod`` or ``singledispatchmethod``,
+        ``ess.discharge = saved``, which the shallow copy shares, also in a
+        slot or a dataclass field, or over a ``functools.partialmethod`` or
+        ``singledispatchmethod``,
         :func:`~enex_analysis.solar_site.reject_own_methods`), or the copy is
         ``device`` itself or an object of another class (a class's own
         ``__copy__`` can return either), named by ``name``: the model would
