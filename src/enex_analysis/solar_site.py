@@ -1011,13 +1011,25 @@ def _held_values(obj: Any) -> dict[str, tuple[bool, Any]]:
     return held
 
 
+_INSTANCE_FIELD = vars(dataclasses)["_FIELD"]
+"""The kind :mod:`dataclasses` gives a field of instances, the fields :func:`dataclasses.fields` selects (a
+``ClassVar`` or ``InitVar`` pseudo-field is of another kind)."""
+
+
 def _field_default(klass: type, attr: str) -> Any:
-    """The default the dataclass field ``attr`` that class ``klass`` declares itself gives, else absent."""
+    """The default the dataclass field ``attr`` that class ``klass`` declares itself gives, else absent.
+
+    Only a field of instances counts, as :func:`dataclasses.fields` selects
+    it: a ``ClassVar`` or ``InitVar`` pseudo-field gives no default here,
+    so a method it holds stays a method of the class.
+    """
     fields = _namespace(klass).get("__dataclass_fields__", _NOT_FOUND)
     if type(fields) is not dict:
         return _NOT_FOUND
     found = fields.get(attr, _NOT_FOUND)
-    return found.default if type(found) is dataclasses.Field else _NOT_FOUND
+    if type(found) is not dataclasses.Field or getattr(found, "_field_type", None) is not _INSTANCE_FIELD:
+        return _NOT_FOUND
+    return found.default
 
 
 def _class_method(cls: type, attr: str) -> bool:
@@ -1032,7 +1044,8 @@ def _class_method(cls: type, attr: str) -> bool:
     assignments (no ``__get__``) is, as any other class attribute.  An
     object a class holds is followed to the class that first supplied it,
     the last along the MRO holding that same object under the name: when
-    that class declares it as the default of its own dataclass field, it
+    that class declares it as the default of its own dataclass field of
+    instances (not a ``ClassVar``, :func:`_field_default`), it
     is a value of the device, not a method (also when a subclass repeats
     that default); a field declared without a default, or with an
     inherited method as its default, holds the method its base class

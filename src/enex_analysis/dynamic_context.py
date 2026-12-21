@@ -3636,9 +3636,12 @@ def _is_weak_proxy(own: type) -> bool:
 
 _IDENTIFYING_METHODS = ("__sizeof__", "__reduce_ex__", "step", "check_ratings", "mro")
 """Methods whose ``__self__`` :func:`_own_object` tries, in order, as a weak proxy's referent."""
-_MODEL_METHODS = ("validate_configuration", "analyze_steady", "analyze_dynamic", "__sizeof__", "__reduce_ex__")
-"""The methods :func:`_own_object` tries for a model given as ``self`` behind a weak proxy: first the model's own
-(:class:`StorageTankModel`'s), which a model that disables pickling and size reporting still hands back."""
+_MODEL_METHODS = ("__sizeof__", "__reduce_ex__", "analyze_steady", "analyze_dynamic", "_run_dynamic")
+"""The methods :func:`_own_object` tries for a model given as ``self`` behind a weak proxy: the two every object
+inherits, as for a device, then the model's work methods, which a model that disables pickling and size reporting
+still hands back, last the private run both works' classes share, which no instance attribute of a public name hides.
+Its check, ``validate_configuration``, is not among them: it is looked up only within the claim, so an error its
+lookup raises is the check's error."""
 
 
 def _own_object(sub: Any, methods: tuple[str, ...] = _IDENTIFYING_METHODS) -> Any:
@@ -3652,7 +3655,9 @@ def _own_object(sub: Any, methods: tuple[str, ...] = _IDENTIFYING_METHODS) -> An
     whose lookup runs no code of an ordinary object, then ``step`` and
     ``check_ratings``, and last ``mro``, which a class object hands back
     bound to itself (its inherited methods and a static ``step`` come back
-    unbound); for a model (:data:`_MODEL_METHODS`) its own methods first.
+    unbound); for a model (:data:`_MODEL_METHODS`) the same first two, then
+    its ``analyze_steady``, ``analyze_dynamic`` and private ``_run_dynamic``
+    (never its check).
     A candidate is accepted only if the proxy is one of its weak references
     (:func:`weakref.getweakrefs`, compared by identity), so neither a
     claimed class nor a method bound to another object decides.  A proxy

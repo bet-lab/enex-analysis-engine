@@ -29,7 +29,7 @@ from collections.abc import Callable
 from fractions import Fraction
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -8189,3 +8189,104 @@ def test_an_attribute_name_of_a_str_subclass_is_rejected_without_its_code_runnin
         reject_own_methods("pv", array)
     with pytest.raises(TypeError, match=message):
         EB_PV_ESS(pv=array, **BASE)
+
+
+@pytest.mark.parametrize("work", ["steady", "dynamic"])
+@pytest.mark.parametrize("bare", [False, True], ids=["stock", "no-pickling-or-size"])
+@pytest.mark.parametrize("kind", [ElectricBoiler, GasBoilerTank], ids=["electric", "gas"])
+def test_a_weak_proxy_given_to_the_class_is_resolved_without_looking_up_the_check(kind, bare, work):
+    """A weak proxy given as ``self`` to the class's ``analyze_steady`` or ``analyze_dynamic`` is resolved to its
+    model without looking up the model's check, also when the class turns off pickling and size reporting: the check
+    is looked up only within the claim, so an error its lookup raises (here once, from ``__getattribute__``) is the
+    work's error and does not vanish into the resolution of the proxy.  Nothing is left claimed or marked."""
+    from enex_analysis.dynamic_context import _CLAIMED, _MODEL_WORK, _SETTING
+
+    armed = [False]
+
+    def __getattribute__(self: Any, name: str) -> Any:
+        if name == "validate_configuration" and armed[0]:
+            armed[0] = False
+            raise RuntimeError("the check was looked up")
+        return object.__getattribute__(self, name)
+
+    body: dict[str, Any] = {"__getattribute__": __getattribute__}
+    if bare:
+        body |= {"__sizeof__": None, "__reduce_ex__": None}
+    looking = type(kind.__name__, (kind,), body)
+    model = looking(**(BASE if issubclass(kind, ElectricBoiler) else {}))
+    proxy = weakref.proxy(model)
+    armed[0] = True
+    with pytest.raises(RuntimeError, match="^the check was looked up$"):
+        if work == "steady":
+            looking.analyze_steady(proxy, 45.0, 20.0, 1000.0)
+        else:
+            looking.analyze_dynamic(proxy, 60, 60, 45.0, [("00:00", "24:00", 0.5)], [20.0])
+    assert not armed[0] and _CLAIMED == {} and _SETTING == {} and _MODEL_WORK.running is None
+    assert same_result(looking.analyze_steady(proxy, 45.0, 20.0, 1000.0), steady_of(model))
+
+
+def test_a_method_a_dataclass_holds_as_a_class_variable_stays_a_method():
+    """A dataclass battery whose ``discharge`` is a ``ClassVar`` holding a function has it as a method of the class,
+    not as a field default (``dataclasses.fields`` does not list it).  A saved bound method put back on such a battery
+    is rejected on the battery, its copy and at ``EB_PV_ESS`` construction, since the copy would discharge the
+    battery given, and the battery keeps its state of charge; once it is deleted the battery runs as a stock one."""
+    import dataclasses
+
+    from enex_analysis.solar_site import reject_own_methods
+
+    def logged_discharge(self: Any, *args: Any, **kwargs: Any) -> Any:
+        return EnergyStorageSystem.discharge(self, *args, **kwargs)
+
+    @dataclasses.dataclass
+    class Reporting(EnergyStorageSystem):
+        """A battery whose ``discharge`` is a class variable."""
+
+        discharge: ClassVar[Any] = logged_discharge
+
+    battery = Reporting(SOC_init=0.5)
+    assert "discharge" not in [field.name for field in dataclasses.fields(battery)]
+    battery.discharge = battery.discharge
+    message = "^ess has its own discharge over its class's method .*: delete it, e.g. del ess.discharge$"
+    for device in (battery, copy.copy(battery)):
+        with pytest.raises(TypeError, match=message):
+            reject_own_methods("ess", device)
+    with pytest.raises(TypeError, match=message):
+        EB_PV_ESS(pv=PhotovoltaicSystem(), ess=battery, **BASE)
+    assert battery.SOC_ess == 0.5
+    del battery.discharge
+    stock = EB_PV_ESS(pv=PhotovoltaicSystem(), ess=EnergyStorageSystem(SOC_init=0.5), **BASE)
+    model = EB_PV_ESS(pv=PhotovoltaicSystem(), ess=battery, **BASE)
+    assert same_result(one_sunny_minute(model), one_sunny_minute(stock)) and battery.SOC_ess == 0.5
+
+
+@pytest.mark.parametrize("kind", [ElectricBoiler, GasBoilerTank], ids=["electric", "gas"])
+def test_a_weak_proxy_given_to_the_class_finds_a_model_whose_instance_covers_its_methods(kind):
+    """A model whose class turns off pickling and size reporting and whose instance covers its check and work
+    methods with partials of them, as main ran it, is still found behind a weak proxy given to the class's
+    ``analyze_steady`` or ``analyze_dynamic``: the private run its classes share identifies it, and no public
+    attribute hides that."""
+    bare = type(kind.__name__, (kind,), {"__sizeof__": None, "__reduce_ex__": None})
+    model = bare(**(BASE if issubclass(kind, ElectricBoiler) else {}))
+    for name in ("validate_configuration", "analyze_steady", "analyze_dynamic"):
+        setattr(model, name, partial(getattr(model, name)))
+    proxy = weakref.proxy(model)
+    assert same_result(bare.analyze_steady(proxy, 45.0, 20.0, 1000.0), steady_of(model))
+    assert same_result(bare.analyze_dynamic(proxy, 60, 60, 45.0, [("00:00", "24:00", 0.5)], [20.0]), minutes(model))
+    model.validate_configuration()
+
+
+def test_a_battery_given_behind_a_weak_proxy_is_copied_and_left_unchanged():
+    """A battery given as ``ess`` behind a live weak proxy stands for the battery it refers to, as main ran it: the
+    model copies that battery, runs as with the battery itself and leaves it charged as given.  An expired proxy is a
+    ``TypeError`` naming ``ess``."""
+    battery = EnergyStorageSystem(SOC_init=0.5)
+    expected = one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(), ess=EnergyStorageSystem(SOC_init=0.5), **BASE))
+    model = EB_PV_ESS(pv=PhotovoltaicSystem(), ess=weakref.proxy(battery), **BASE)
+    for _ in range(2):
+        assert same_result(one_sunny_minute(model), expected)
+    assert battery.SOC_ess == 0.5
+    gone = EnergyStorageSystem(SOC_init=0.5)
+    expired = weakref.proxy(gone)
+    del gone
+    with pytest.raises(TypeError, match="^ess is a weak proxy whose battery cannot be established "):
+        EB_PV_ESS(pv=PhotovoltaicSystem(), ess=expired, **BASE)

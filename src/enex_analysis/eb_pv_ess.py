@@ -29,6 +29,8 @@ from .dynamic_context import (
     DESTRUCTION_TOL_W,
     StepContext,
     TankStepState,
+    _is_weak_proxy,
+    _own_object,
     _RunColumns,
     finite_float,
     store_real_numbers,
@@ -336,8 +338,9 @@ class EB_PV_ESS(ElectricBoiler):
     def _validate_parameters(self) -> None:
         """Electric-boiler parameters plus the PV, battery and inverter settings (at every run).
 
-        ``pv`` and ``ess`` are each read once here and type-checked, and the
-        model then works on its own shallow copies of them (:func:`_own_copy`):
+        ``pv`` and ``ess`` are each read once here and type-checked (a live
+        weak proxy given as ``ess`` stands for the battery it refers to), and
+        the model then works on its own shallow copies of them (:func:`_own_copy`):
         their numbers are checked as given, range-checked as floats and
         stored on the copies as Python floats (:func:`store_real_numbers`
         with ``device``), the PV copy is placed at the model's site and
@@ -350,7 +353,8 @@ class EB_PV_ESS(ElectricBoiler):
         ------
         TypeError
             If ``pv`` is not TMHP's ``PhotovoltaicSystem`` itself (a
-            subclass is rejected too) or ``ess`` not an ``EnergyStorageSystem``,
+            subclass is rejected too) or ``ess`` not an ``EnergyStorageSystem``
+            (a weak proxy whose battery cannot be established included),
             or if either does not copy to a new object of its own class or
             holds an attribute of its own over a method of its class
             (:func:`_own_copy`), before any of its numbers is checked.
@@ -363,8 +367,13 @@ class EB_PV_ESS(ElectricBoiler):
             [SOC_min, SOC_max].
         """
         super()._validate_parameters()
-        pv, ess = self.pv, self.ess
+        pv, ess = self.pv, _own_object(self.ess)  # a live weak proxy stands for the battery it refers to
         check_device_type("pv", pv, PhotovoltaicSystem)
+        if _is_weak_proxy(type(ess)):
+            raise TypeError(
+                "ess is a weak proxy whose battery cannot be established (an expired proxy, or a battery whose methods "
+                "do not identify it): give the battery itself"
+            )
         if not isinstance(ess, EnergyStorageSystem):
             raise TypeError(f"ess must be an EnergyStorageSystem instance, got {type(ess)!r}")
         if not 0 < self.eta_inv <= 1:
