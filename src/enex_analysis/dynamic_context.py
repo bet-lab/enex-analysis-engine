@@ -4948,6 +4948,8 @@ class StorageTankModel:
     """Public attributes being set or deleted now, in any thread (:func:`_refuse_setting`, :func:`_end_setting`)."""
     _RESULTS: tuple[str, ...] = ("pieces", "time", "dt", "w_use_frac")
     """The results a dynamic run publishes together, in this order."""
+    _CLAIM: tuple[str, ...] = ("_busy", "_busy_thread", "_frozen", "_setting")
+    """The claim and the settings in progress, which a copy or pickle of the model leaves out (:meth:`__getstate__`)."""
 
     def __setattr__(self, name: str, value: Any) -> None:
         """Set attribute ``name``, unless it is a setting and the model refuses it (:func:`_refuse_setting`).
@@ -4980,15 +4982,20 @@ class StorageTankModel:
         finally:
             _end_setting(self)
 
-    def __getstate__(self) -> dict[str, Any]:
-        """The model's attributes without a claim or settings in progress, which belong to this object's work only.
+    def __getstate__(self) -> Any:
+        """The state :meth:`object.__getstate__` gives, its instance attributes without a claim or settings in progress.
 
         A copy or pickle of a model taken while it is claimed (by code its
         run calls) would otherwise stay claimed, and refuse every check,
-        run and setting, for good.
+        run and setting, for good.  The claim belongs to this object's work
+        only; everything else is kept, a subclass's ``__slots__`` values
+        included (the state is then ``(instance attributes, slot values)``).
         """
-        claim = ("_busy", "_busy_thread", "_frozen", "_setting")
-        return {attr: value for attr, value in vars(self).items() if attr not in claim}
+        state = super().__getstate__()
+        own, slots = state if isinstance(state, tuple) else (state, None)
+        if isinstance(own, dict):
+            own = {attr: value for attr, value in own.items() if attr not in self._CLAIM}
+        return own if slots is None else (own, slots)
 
     @property
     def C_tank(self) -> float:

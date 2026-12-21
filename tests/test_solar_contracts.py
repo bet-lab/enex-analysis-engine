@@ -4213,18 +4213,28 @@ class Saving:
         return {"E_subsystem": 0.0, "Q_contribution": 0.0}
 
 
+class SlottedBoiler(ElectricBoiler):
+    """An electric boiler whose class keeps a value of its own in a slot."""
+
+    __slots__ = ("tag",)
+
+
+@pytest.mark.parametrize("kind", [ElectricBoiler, SlottedBoiler], ids=["plain", "slotted"])
 @pytest.mark.parametrize("ends", ["succeeds", "fails"])
 @pytest.mark.parametrize("how", ["copy", "deepcopy", "pickle"])
-def test_a_copy_of_a_model_taken_during_its_run_is_free(how, ends, monkeypatch):
+def test_a_copy_of_a_model_taken_during_its_run_is_free(how, ends, kind, monkeypatch):
     """A copy or pickle of a model that code its run calls takes is not claimed with it, whether the run then
-    succeeds or fails: afterwards the copy can be checked, run and set like any model, and runs as the model does."""
+    succeeds or fails: afterwards the copy can be checked, run and set like any model, and runs as the model does.
+    Everything else of the model is copied, the values of a subclass's slots included."""
 
     def run(on: ElectricBoiler) -> pd.DataFrame:
         frame: pd.DataFrame = on.analyze_dynamic(120, 60, 45.0, [("00:00", "24:00", 0.5)], [20.0, 20.0])
         return frame
 
     device = Saving(how)
-    model = ElectricBoiler(subsystems={"saving": device}, **BASE)
+    model = kind(subsystems={"saving": device}, **BASE)
+    if kind is SlottedBoiler:
+        model.tag = "kept"
     device.model = model
     monkeypatch.setattr(Saving, "failing", ends == "fails")
     if ends == "fails":
@@ -4234,7 +4244,9 @@ def test_a_copy_of_a_model_taken_during_its_run_is_free(how, ends, monkeypatch):
         run(model)
     monkeypatch.setattr(Saving, "failing", False)
     (twin,) = device.copies
-    assert not {"_busy", "_busy_thread", "_frozen", "_setting"} & set(vars(twin))
+    claim = {attr: getattr(twin, attr) for attr in ("_busy", "_busy_thread", "_frozen", "_setting")}
+    assert claim == {"_busy": None, "_busy_thread": None, "_frozen": False, "_setting": 0}
+    assert type(twin) is kind and getattr(twin, "tag", None) == ("kept" if kind is SlottedBoiler else None)
     twin.validate_configuration()
     pd.testing.assert_frame_equal(run(twin), run(model), check_exact=True)
     twin.heater_capacity = 2000.0
