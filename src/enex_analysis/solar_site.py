@@ -913,7 +913,7 @@ def _namespace(klass: type) -> dict[str, Any]:
         read without running that key's code.
     """
     entries = [*_CLASS_NAMESPACE.__get__(klass).items()]  # the stored pairs: nothing is hashed or compared
-    if not all(type(key) is str for key, _ in entries):
+    if [key for key, _ in entries if type(key) is not str]:  # a comprehension: no frame of its own
         from .tdma import _type_name  # imported here, as in check_device_type
 
         raise TypeError(
@@ -986,7 +986,7 @@ def _instance_dictionary(obj: Any) -> dict[str, Any]:
         found = _namespace(klass).get("__dict__", _NOT_FOUND)
         if type(found) is types.GetSetDescriptorType:
             entries = [*dict.items(found.__get__(obj, cls))]  # the stored pairs: nothing is hashed or compared
-            if not all(type(key) is str for key, _ in entries):
+            if [key for key, _ in entries if type(key) is not str]:  # a comprehension: no frame of its own
                 raise TypeError(
                     f"{_type_name(cls)} holds an instance attribute whose name is not a plain str (a str subclass "
                     "included), so the attributes its objects hold cannot be read: give an object whose attributes "

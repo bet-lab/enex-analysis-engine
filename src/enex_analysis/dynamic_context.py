@@ -4166,24 +4166,28 @@ def _own_check_codes(model: Any) -> list[types.CodeType]:
     pending: list[Any] = []
     with contextlib.suppress(TypeError):  # an instance dictionary that cannot be read
         pending.append(_instance_dictionary(model).get("validate_configuration", _NOT_FOUND))
-    pending.extend(_namespace(klass).get("validate_configuration", _NOT_FOUND) for klass in _mro(type(model)))
+    # Comprehensions and identities (ids of objects the lists keep alive), not generator expressions: the check
+    # runs in every snapshot and run, so it adds no frames of its own to what a profile or trace hook sees.
+    pending.extend([_namespace(klass).get("validate_configuration", _NOT_FOUND) for klass in _mro(type(model))])
     seen: list[types.FunctionType] = []
     codes: list[types.CodeType] = []
+    known: set[int] = set()
     while pending:
         function = pending.pop()
         if type(function) is types.MethodType:
             function = function.__func__
-        if type(function) is not types.FunctionType or any(function is done for done in seen):
+        if type(function) is not types.FunctionType or id(function) in {id(done) for done in seen}:
             continue
         seen.append(function)
         nested = [function.__code__]
         while nested:
             code = nested.pop()
-            if not any(code is known for known in codes):
+            if id(code) not in known:
                 codes.append(code)
-                nested.extend(const for const in code.co_consts if type(const) is types.CodeType)
+                known.add(id(code))
+                nested.extend([const for const in code.co_consts if type(const) is types.CodeType])
         attributes = [*dict.items(_FUNCTION_DICT.__get__(function))]  # stored pairs: no key code runs
-        pending.extend(value for name, value in attributes if type(name) is str and name == "__wrapped__")
+        pending.extend([value for name, value in attributes if type(name) is str and name == "__wrapped__"])
     return codes
 
 
@@ -4205,13 +4209,14 @@ def _called_by_own_check(claim: _Claim, caller: types.FrameType | None) -> bool:
     A C callable that the interpreter calls directly as a callback has no
     frame, so it counts as the code it interrupted.
     """
-    codes = _own_check_codes(claim.model)
+    codes = _own_check_codes(claim.model)  # kept alive, so the ids below stay theirs
+    own = {id(code) for code in codes}
     frame = caller
     while frame is not None:
         code = frame.f_code
         if code is _CHECKED_WITHIN_CODE:
             return frame.f_locals.get("claim") is claim
-        if not any(code is own for own in codes):
+        if id(code) not in own:
             return False
         frame = frame.f_back
     return False
