@@ -8988,22 +8988,27 @@ def test_a_field_a_battery_only_inherits_is_the_method_of_a_class_that_overrides
         reject_own_methods("ess", battery)
 
 
-def test_a_field_whose_default_was_deleted_from_its_class_leaves_the_name_to_the_inherited_method():
-    """A dataclass battery without slots declares ``discharge`` a field with ``print`` as its default, and the default
-    is then deleted from the class.  Python's lookup then finds TMHP's method under the name, so a bound method of it
-    saved in the field is rejected: only ``@dataclass(slots=True)`` keeps a default out of the class's namespace."""
+@pytest.mark.parametrize("slots", ["none", "empty"])
+def test_a_field_whose_default_was_deleted_from_its_class_leaves_the_name_to_the_inherited_method(slots):
+    """A dataclass battery without slots for its fields (none, or an empty ``__slots__`` written by hand) declares
+    ``discharge`` a field with ``print`` as its default, and the default is then deleted from the class.  Python's
+    lookup then finds TMHP's method under the name, so a bound method of it saved in the field is rejected, at
+    inspection and when a model is made, and the battery given is left as it was: only a field kept in a slot
+    (``@dataclass(slots=True)``) has its default read in place of the class attribute."""
     import dataclasses
 
     from enex_analysis.solar_site import reject_own_methods
 
-    @dataclasses.dataclass
-    class Battery(EnergyStorageSystem):
-        """A battery whose ``discharge`` field gives ``print``."""
-
-        discharge: Callable[..., Any] = print  # type: ignore[assignment]
-
-    del Battery.discharge
-    battery = Battery(SOC_init=0.5)
+    namespace: dict[str, Any] = {"__slots__": ()} if slots == "empty" else {}
+    namespace |= {"__annotations__": {"discharge": Callable[..., Any]}, "discharge": print}
+    battery_class: Any = dataclasses.dataclass(type("Battery", (EnergyStorageSystem,), namespace))
+    del battery_class.discharge
+    battery = battery_class(SOC_init=0.5)
     battery.discharge = EnergyStorageSystem.discharge.__get__(battery)
-    with pytest.raises(TypeError, match="^ess has its own discharge over its class's method "):
+    assert copy.copy(battery).discharge.__self__ is battery
+    message = "^ess has its own discharge over its class's method "
+    with pytest.raises(TypeError, match=message):
         reject_own_methods("ess", battery)
+    with pytest.raises(TypeError, match=message):
+        EB_PV_ESS(pv=PhotovoltaicSystem(), ess=battery, **BASE)
+    assert battery.SOC_ess == 0.5
