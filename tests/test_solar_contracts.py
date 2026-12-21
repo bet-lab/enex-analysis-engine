@@ -8499,18 +8499,26 @@ def test_a_hook_cannot_take_the_check_before_the_model_s_own_check_reads_its_set
 
 
 @pytest.mark.parametrize("work", ["steady", "dynamic"])
-@pytest.mark.parametrize("route", ["parent", "decorated", "instance", "helper"])
+@pytest.mark.parametrize("route", ["parent", "decorated", "closure", "nested", "instance", "helper"])
 def test_the_model_s_own_check_takes_the_turn_through_a_parent_a_decorator_or_its_instance(route, work):
     """Within a run or snapshot, the base check takes the work's turn when the model's own ``validate_configuration``
-    calls it: through a parent's override, through a decorator that sets ``__wrapped__``, or as a function the
-    model holds itself.  Each runs as the stock boiler and keeps the subclass's rule.  A function the override calls
-    that is not the model's check (a helper) is refused, and the run raises that refusal."""
+    calls it: through a parent's override, through a decorator that sets ``__wrapped__``, through a function defined
+    inside the override, or as a function the model holds itself.  Each runs as the stock boiler and keeps the
+    subclass's rule.  A function the override calls that is not the model's check (a helper, or a decorator's wrapper
+    that only holds the function in its closure) is refused, and the run raises that refusal."""
     import functools
 
     calls: list[str] = []
 
     def logged(check: Callable[[Any], None]) -> Callable[[Any], None]:
         @functools.wraps(check)
+        def wrapper(self: Any) -> None:
+            calls.append("decorator")
+            check(self)
+
+        return wrapper
+
+    def plain(check: Callable[[Any], None]) -> Callable[[Any], None]:
         def wrapper(self: Any) -> None:
             calls.append("decorator")
             check(self)
@@ -8536,10 +8544,18 @@ def test_the_model_s_own_check_takes_the_turn_through_a_parent_a_decorator_or_it
 
         def validate_configuration(self) -> None:
             calls.append("child")
-            super().validate_configuration()
+            if route != "nested":
+                super().validate_configuration()
+                return
 
-    if route == "decorated":
-        Child.validate_configuration = logged(Child.validate_configuration)  # type: ignore[method-assign]
+            def delegate() -> None:
+                super(Child, self).validate_configuration()
+
+            delegate()
+
+    if route in ("decorated", "closure"):
+        wrap = logged if route == "decorated" else plain
+        Child.validate_configuration = wrap(Child.validate_configuration)  # type: ignore[method-assign]
     if route == "instance":
         model: Any = Parent(**BASE)
         model.validate_configuration = lambda: Parent.validate_configuration(model)
@@ -8547,14 +8563,14 @@ def test_the_model_s_own_check_takes_the_turn_through_a_parent_a_decorator_or_it
         model = Child(**BASE)
     expected = steady_of(ElectricBoiler(**BASE)) if work == "steady" else minutes(ElectricBoiler(**BASE))
     calls.clear()
-    if route == "helper":
+    if route in ("helper", "closure"):
         doing = "takes its steady snapshot" if work == "steady" else "runs"
         with pytest.raises(RuntimeError, match=f"^Child cannot be checked here while it {doing}: within the work "):
             steady_of(model) if work == "steady" else minutes(model)
         return
     got = steady_of(model) if work == "steady" else minutes(model)
     assert same_result(got, expected)
-    assert calls == {"parent": ["child"], "decorated": ["decorator", "child"], "instance": []}[route]
+    assert calls == {"decorated": ["decorator", "child"], "instance": []}.get(route, ["child"])
     model.UA_tank = 7.0
     with pytest.raises(ValueError, match="^UA exceeds approved range$"):
         steady_of(model) if work == "steady" else minutes(model)
