@@ -4206,7 +4206,11 @@ class Saving:
 
     def step(self, ctx: Any, ctrl: Any, dt: float, T_tank_w_in_K: float) -> dict:
         if not self.copies:
-            copier = {"copy": copy.copy, "deepcopy": copy.deepcopy, "pickle": lambda m: pickle.loads(pickle.dumps(m))}
+            copier: dict[str, Callable[[Any], Any]] = {
+                "copy": copy.copy,
+                "deepcopy": copy.deepcopy,
+                "pickle": lambda m: pickle.loads(pickle.dumps(m)),
+            }
             self.copies.append(copier[self.how](self.model))
         if Saving.failing and ctx.current_time_s >= 60:
             raise RuntimeError("the device fails")
