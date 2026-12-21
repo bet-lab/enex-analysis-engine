@@ -455,13 +455,22 @@ def _bad_pv(monkeypatch: pytest.MonkeyPatch, key: str, value: Any) -> Photovolta
     return PhotovoltaicSystem()
 
 
-class _BadESS(EnergyStorageSystem):
-    def __init__(self, soc, **kwargs):
-        super().__init__(**kwargs)
-        self.bad_soc = soc
+def _bad_ess(monkeypatch, soc, **kwargs):
+    """A TMHP battery whose discharge reports the state of charge it holds as ``bad_soc`` (``soc`` at first).
 
-    def discharge(self, E_req_dis, dt, T0_K):
-        return {**super().discharge(E_req_dis, dt, T0_K), "SOC_ess": self.bad_soc}
+    The models accept TMHP's battery class itself only, so the class's ``discharge`` is patched for the test: it
+    reports ``bad_soc`` for a battery holding one (the model's copy shares it) and its own result otherwise.
+    """
+    discharge = EnergyStorageSystem.discharge
+
+    def reporting(self, E_req_dis, dt, T0_K):
+        result = discharge(self, E_req_dis, dt, T0_K)
+        return {**result, "SOC_ess": self.bad_soc} if "bad_soc" in vars(self) else result
+
+    monkeypatch.setattr(EnergyStorageSystem, "discharge", reporting)
+    ess = EnergyStorageSystem(**kwargs)
+    ess.bad_soc = soc
+    return ess
 
 
 @pytest.mark.parametrize(
@@ -469,9 +478,9 @@ class _BadESS(EnergyStorageSystem):
     [
         (lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "X_c_ctrl", -1.0), **BASE), "X_c_ctrl"),
         (lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "X_c_pv", float("nan")), **BASE), "X_c_pv"),
-        (lambda mp: pv_model(ess=_BadESS(float("nan"), SOC_init=0.8)), "SOC_ess"),
-        (lambda mp: pv_model(ess=_BadESS(1.2, SOC_init=0.8)), "SOC_ess"),
-        (lambda mp: pv_model(ess=_BadESS(0.05, SOC_init=0.8)), "SOC_ess"),
+        (lambda mp: pv_model(ess=_bad_ess(mp, float("nan"), SOC_init=0.8)), "SOC_ess"),
+        (lambda mp: pv_model(ess=_bad_ess(mp, 1.2, SOC_init=0.8)), "SOC_ess"),
+        (lambda mp: pv_model(ess=_bad_ess(mp, 0.05, SOC_init=0.8)), "SOC_ess"),
     ],
     ids=["negative-ctrl", "nan-pv", "nan-soc", "soc-above-max", "soc-below-min"],
 )

@@ -54,10 +54,6 @@ SYSTEM_DESTRUCTION_COLUMNS: tuple[str, ...] = (
     "X_c_inv [W]",
 )
 
-#: Methods whose receiver identifies the battery behind a live weak proxy given as ``ess`` (:func:`_own_object`):
-#: the methods every object has, then the battery's own.
-_BATTERY_METHODS: tuple[str, ...] = ("__sizeof__", "__reduce_ex__", "charge", "discharge")
-
 GRID_REL_TOL: float = 1e-9
 """Relative tolerance of the grid import against the AC load [-]."""
 
@@ -135,19 +131,20 @@ def _own_copy(name: str, device: Any) -> Any:
     Result: a new object of the device's own class, so the model can check,
     place and charge it without changing ``device``.
 
+    ``device`` is an object of TMHP's class itself
+    (:func:`~enex_analysis.solar_site.check_device_type`).
+
     Raises
     ------
     TypeError
-        If the device, or its copy, holds a callable of its own over a
-        method of its class (such as a saved bound method set back as
-        ``ess.discharge = saved``, which the shallow copy shares, also in a
-        slot or a dataclass field, or over a ``functools.partialmethod`` or
-        ``singledispatchmethod``,
-        :func:`~enex_analysis.solar_site.reject_own_methods`), or the copy is
-        ``device`` itself or an object of another class (a class's own
-        ``__copy__`` can return either), named by ``name``: the model would
-        then change the device given, or compute with a device it did not
-        check.
+        If the device, or its copy, holds a value of its own under a name
+        its class defines other than a field (such as a saved bound method
+        set back as ``ess.discharge = saved``, which the shallow copy
+        shares, :func:`~enex_analysis.solar_site.reject_own_methods`), or
+        the copy is ``device`` itself or an object of another class (a
+        reducer registered for the class with :mod:`copyreg` can return
+        either), named by ``name``: the model would then change the device
+        given, or compute with a device it did not check.
     """
     reject_own_methods(name, device)
     copied = copy.copy(device)
@@ -215,9 +212,11 @@ class EB_PV_ESS(ElectricBoiler):
         :mod:`enex_analysis.solar_site` states; it must be local standard
         midnight.
     ess : EnergyStorageSystem, optional
-        Battery; by default a TMHP battery starting at its minimum state of
-        charge.  Its ``SOC_init`` must lie in ``[SOC_min, SOC_max]``; the state
-        of charge is reset to ``SOC_init`` at the start of every run.
+        Battery, TMHP's ``EnergyStorageSystem`` itself (a subclass is
+        rejected, as for ``pv``); by default one starting at its minimum
+        state of charge.  Its ``SOC_init`` must lie in ``[SOC_min, SOC_max]``;
+        the state of charge is reset to ``SOC_init`` at the start of every
+        run.
     eta_inv : float
         Inverter efficiency in (0, 1].
     T_inv_K : float
@@ -242,8 +241,9 @@ class EB_PV_ESS(ElectricBoiler):
     Raises
     ------
     TypeError
-        If ``pv`` is not TMHP's ``PhotovoltaicSystem`` itself (a subclass is
-        rejected too, :func:`~enex_analysis.solar_site.check_device_type`), or
+        If ``pv`` is not TMHP's ``PhotovoltaicSystem`` itself or ``ess`` not
+        TMHP's ``EnergyStorageSystem`` itself (a subclass is rejected too,
+        :func:`~enex_analysis.solar_site.check_device_type`), or
         if ``site`` is neither ``None`` nor a
         :class:`~enex_analysis.solar_site.Site` (checked before
         ``start_time``).
@@ -344,8 +344,7 @@ class EB_PV_ESS(ElectricBoiler):
 
         ``pv`` and ``ess`` are each read once here and type-checked (a live
         weak proxy given as ``ess`` stands for the battery it refers to, as
-        the receiver of its object methods or its ``charge`` or
-        ``discharge`` identifies it), and
+        the receiver of its object methods identifies it), and
         the model then works on its own shallow copies of them (:func:`_own_copy`):
         their numbers are checked as given, range-checked as floats and
         stored on the copies as Python floats (:func:`store_real_numbers`
@@ -358,12 +357,13 @@ class EB_PV_ESS(ElectricBoiler):
         Raises
         ------
         TypeError
-            If ``pv`` is not TMHP's ``PhotovoltaicSystem`` itself (a
-            subclass is rejected too) or ``ess`` not an ``EnergyStorageSystem``
-            (a weak proxy whose battery cannot be established included),
+            If ``pv`` is not TMHP's ``PhotovoltaicSystem`` itself or ``ess``
+            not TMHP's ``EnergyStorageSystem`` itself (a subclass is rejected
+            too; a weak proxy whose battery cannot be established included),
             or if either does not copy to a new object of its own class or
-            holds an attribute of its own over a method of its class
-            (:func:`_own_copy`), before any of its numbers is checked.
+            holds a value of its own under a name its class defines other
+            than a field (:func:`_own_copy`), before any of its numbers is
+            checked.
         MissingSolarClockError
             If ``site`` or ``start_time`` is ``None``.
         ValueError
@@ -373,15 +373,14 @@ class EB_PV_ESS(ElectricBoiler):
             [SOC_min, SOC_max].
         """
         super()._validate_parameters()
-        pv, ess = self.pv, _own_object(self.ess, _BATTERY_METHODS)  # a live weak proxy stands for its battery
+        pv, ess = self.pv, _own_object(self.ess)  # a live weak proxy stands for its battery
         check_device_type("pv", pv, PhotovoltaicSystem)
         if _is_weak_proxy(type(ess)):
             raise TypeError(
                 "ess is a weak proxy whose battery cannot be established (an expired proxy, or a battery whose methods "
                 "do not identify it): give the battery itself"
             )
-        if not isinstance(ess, EnergyStorageSystem):
-            raise TypeError(f"ess must be an EnergyStorageSystem instance, got {type(ess)!r}")
+        check_device_type("ess", ess, EnergyStorageSystem)
         if not 0 < self.eta_inv <= 1:
             raise ValueError(f"eta_inv must be in (0, 1], got {self.eta_inv}")
         pv, ess = _own_copy("pv", pv), _own_copy("ess", ess)  # the checks, placement and run use these

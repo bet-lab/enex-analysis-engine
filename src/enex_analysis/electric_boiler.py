@@ -350,8 +350,8 @@ class ElectricBoiler(StorageTankModel):
             code that set or deleted a setting of the model, or checked or
             ran it.  The snapshot claims the model from its check to its
             result, so no thread can set a setting, or check or run the
-            model, in between; the check is the model's own
-            ``validate_configuration``, a subclass's override included.
+            model, in between; the check is the base check of
+            ``validate_configuration``, which a subclass cannot override.
         """
         # From the check to the result the model is claimed: its settings cannot be set (_checked_within, _refuse_setting).
         claim = _new_claim(_own_object(self, _MODEL_METHODS), "takes its steady snapshot")

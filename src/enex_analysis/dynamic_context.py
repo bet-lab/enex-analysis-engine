@@ -74,14 +74,13 @@ import dataclasses
 import math
 import numbers
 import struct
-import sys
 import threading
 import types
 import weakref
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from functools import partial, partialmethod
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
@@ -2439,10 +2438,11 @@ def is_solar_collector(obj: object) -> bool:
 
 
 def check_solar_collector(name: str, obj: object) -> None:
-    """Reject ``obj`` unless it is TMHP's ``SolarThermalCollector`` itself, with no attribute over a method.
+    """Reject ``obj`` unless it is TMHP's ``SolarThermalCollector`` itself, with no value of its own over its class's.
 
     A subclass is rejected too (:func:`~enex_analysis.solar_site.check_device_type`), and so
-    is a collector holding a callable of its own over a method of its class
+    is a collector holding a value of its own under a name its class defines
+    other than a field, such as a saved bound method
     (:func:`~enex_analysis.solar_site.reject_own_methods`), which the checked and placed
     copies would share.
 
@@ -2450,8 +2450,8 @@ def check_solar_collector(name: str, obj: object) -> None:
     ------
     TypeError
         If ``obj``'s own type is not ``SolarThermalCollector`` (a subclass
-        included), or it holds a callable of its own over a method of the
-        class; the message names ``name``.
+        included), or it holds a value of its own under a name its class
+        defines other than a field; the message names ``name``.
     """
     check_device_type(name, obj, SolarThermalCollector)
     reject_own_methods(name, obj)
@@ -3645,8 +3645,8 @@ _MODEL_METHODS = ("__sizeof__", "__reduce_ex__", "analyze_steady", "analyze_dyna
 """The methods :func:`_own_object` tries for a model given as ``self`` behind a weak proxy: the two every object
 inherits, as for a device, then the model's work methods, which a model that disables pickling and size reporting
 still hands back, last the private run both works' classes share, which no instance attribute of a public name hides.
-Its check, ``validate_configuration``, is not among them: it is looked up only within the claim, so an error its
-lookup raises is the check's error."""
+Its check, ``validate_configuration``, is not among them: the works call the base check itself, never one looked up
+on the model."""
 
 
 def _own_object(sub: Any, methods: tuple[str, ...] = _IDENTIFYING_METHODS) -> Any:
@@ -4006,13 +4006,10 @@ class _Claim:
     thread: int
     """The claiming thread (:func:`threading.get_ident`)."""
     check: str = "pending"
-    """Where the model's base check is: ``"pending"`` (made, or taken but not yet admitted: no check takes a turn or
-    starts, :func:`_claim_model`), ``"waiting"`` (a run or snapshot was admitted; its first ``validate_configuration``
-    takes the turn, :func:`_take_own_check`), ``"due"`` (the base check may start, once, :func:`_start_check`),
-    ``"checking"``, ``"checked"`` (it passed and built the devices) or ``"failed"``.  The caller that made the claim
-    moves it from ``"pending"`` once :func:`_claim_model` has admitted it (and a run has marked itself running)."""
-    failure: BaseException | None = None
-    """What the base check raised; a run or snapshot raises it again, also when an override caught it."""
+    """Where the model's base check is: ``"pending"`` (made, or taken but not yet admitted: no check starts,
+    :func:`_claim_model`), ``"due"`` (the base check may start, once, :func:`_start_check`), ``"checking"``,
+    ``"checked"`` (it passed and built the devices) or ``"failed"``.  The caller that made the claim moves it from
+    ``"pending"`` to ``"due"`` once :func:`_claim_model` has admitted it (and a run has marked itself running)."""
     running: bool = False
     """Whether this claim marked its thread running (``_MODEL_WORK.running``, :meth:`StorageTankModel._checked_within`):
     the caller ends the mark only then, so a nested run that is refused leaves the outer run's mark."""
@@ -4058,8 +4055,7 @@ def _new_claim(model: Any, work: str) -> _Claim:
     (:func:`_claim_model`) and ends it in its ``finally`` (:data:`_CLAIMED`).
 
     The claim is ``"pending"``: once :func:`_claim_model` has admitted it,
-    the caller sets ``check`` to ``"due"`` for a check of its own or
-    ``"waiting"`` for a run or snapshot.
+    the caller sets ``check`` to ``"due"``.
 
     Raises
     ------
@@ -4089,8 +4085,8 @@ def _claim_model(claim: _Claim) -> None:
     is on its way in, and of a claim and a set that start at once in two
     threads, at least one is refused.  From the claim on the model's
     settings are frozen in this thread too (:func:`_refuse_setting`), a
-    subclass's ``validate_configuration`` included, so nothing can change a
-    value once an override or the base check has read it.  Code that the
+    subclass's ``_validate_parameters`` included, so nothing can change a
+    value once the base check has read it.  Code that the
     work calls (a number's conversion, a device's method, ``step`` or
     property, a warning filter, a finalizer) could otherwise check the
     model again, which replaces the devices and copies its run uses (a
@@ -4099,15 +4095,12 @@ def _claim_model(claim: _Claim) -> None:
     the outer check takes it or the placement the run reads.  The claim
     stays ``"pending"`` here: the caller admits it only after this returns
     (and a run after marking itself running), setting ``check`` to
-    ``"due"`` for a check of its own or ``"waiting"`` for a run or
-    snapshot, whose next ``validate_configuration`` of the model in this
-    thread then checks it within this claim (:func:`_take_own_check`), so a
-    subclass's own check runs as it does for a direct call.  A callback
-    Python runs while the claim is pending (one at the return of
-    ``setdefault``, before the claim has looked for a set on its way in)
-    finds the model claimed: its check is refused and takes no turn, so no
-    check reads a setting before the claim is admitted.  The claim is kept
-    outside the model
+    ``"due"``, and then runs the base check within this claim
+    (:meth:`StorageTankModel._check_claimed`).  A callback Python runs
+    while the claim is pending (one at the return of ``setdefault``, before
+    the claim has looked for a set on its way in) finds the model claimed:
+    its check is refused, so no check reads a setting before the claim is
+    admitted.  The claim is kept outside the model
     (:data:`_CLAIMED`): no code of the model runs while it is tested, taken
     or ended (a name is read only for an error, and then through
     ``type``'s own descriptor, :func:`~enex_analysis.tdma._type_name`).  A
@@ -4146,159 +4139,6 @@ def _claim_model(claim: _Claim) -> None:
     )
 
 
-_FUNCTION_DICT = vars(types.FunctionType)["__dict__"]
-"""Python's own reader of a function's attribute dictionary (where :func:`functools.wraps` puts ``__wrapped__``)."""
-
-
-def _own_checks(model: Any) -> dict[int, list[tuple[types.FunctionType, Any]]]:
-    """The functions of the model's own ``validate_configuration``, what a run or snapshot calls as its check, as
-    ``{id(code): [(function, receiver), ...]}``.
-
-    The functions found under that name in the model's instance dictionary
-    and in the classes along its MRO (a subclass's override, the base
-    check), a bound method's function, the function a decorator's wrapper
-    wraps (the ``__wrapped__`` it stores itself, as :func:`functools.wraps`
-    sets it on a Python wrapper and :func:`functools.lru_cache` on its C
-    wrapper), the function a :class:`functools.partialmethod` binds (its
-    stored ``func``), and the ``__call__`` a callable wrapper object's
-    class defines as a Python function, whose receiver must be that
-    wrapper (``receiver``; otherwise absent).  A function defined inside
-    any of them is not among them (:func:`_called_by_own_check`).  Read
-    through Python's own descriptors (:func:`_instance_dictionary`,
-    :func:`_namespace`), so no code of the model, its class or a wrapper
-    runs; an instance dictionary or class that cannot be read gives no
-    function.  The functions are held by the result, so each key names its
-    function's code while the result lasts.
-    """
-    pending: list[Any] = []
-    with contextlib.suppress(TypeError):  # an instance dictionary that cannot be read
-        pending.append(_instance_dictionary(model).get("validate_configuration", _NOT_FOUND))
-    # Comprehensions and identities (ids of objects the lists keep alive), not generator expressions: the check
-    # runs in every snapshot and run, so it adds no frames of its own to what a profile or trace hook sees.
-    pending.extend([_namespace(klass).get("validate_configuration", _NOT_FOUND) for klass in _mro(type(model))])
-    seen: list[Any] = []  # kept alive, so the ids in done stay theirs
-    done: set[int] = set()
-    owners: dict[int, list[tuple[types.FunctionType, Any]]] = {}
-    while pending:
-        found = pending.pop()
-        if type(found) is types.MethodType:
-            found = found.__func__
-        if found is _NOT_FOUND or id(found) in done:
-            continue
-        seen.append(found)
-        done.add(id(found))
-        if type(found) is types.FunctionType:
-            owners.setdefault(id(found.__code__), []).append((found, _NOT_FOUND))
-            attributes = [*dict.items(_FUNCTION_DICT.__get__(found))]  # stored pairs: no key code runs
-        else:  # a wrapper that is no Python function: its class's __call__ and the attributes it stores itself
-            try:
-                call = _first_in_mro(type(found), "__call__")
-                attributes = [*_instance_dictionary(found).items()]
-            except TypeError:  # its class or its stored attributes cannot be read
-                continue
-            if type(call) is types.FunctionType:  # a Python __call__ (a C wrapper's, lru_cache's, has no frame)
-                owners.setdefault(id(call.__code__), []).append((call, found))
-        follow = "func" if type(found) is partialmethod else "__wrapped__"
-        pending.extend([value for name, value in attributes if type(name) is str and name == follow])
-    return owners
-
-
-def _called_by_own_check(claim: _Claim, caller: types.FrameType | None) -> bool:
-    """Whether ``caller``, the frame that calls the base check of ``claim``'s model, is the model's own check.
-
-    Every Python frame from ``caller`` back to the frame of
-    :meth:`StorageTankModel._checked_within` that holds ``claim`` must run
-    one of the functions of the model's own ``validate_configuration``
-    (:func:`_own_checks`): the run calls it, and it calls the base check,
-    directly or through ``super()``, a parent's override, a decorator that
-    stores ``__wrapped__`` (a C wrapper, such as
-    :func:`functools.lru_cache`'s, has no frame), a callable wrapper
-    object or a :class:`functools.partialmethod` (whose binding has no
-    frame).  A frame runs such a function when it runs its code with the
-    values that function captured (its closure's cells, so another closure
-    of the same code, as a decorator factory makes for a hook, is not it)
-    and, for a wrapper's ``__call__``, with that wrapper as its first
-    argument.  Code that a hook, a callback or a finalizer runs in between
-    has a frame of its own there, so it is not the model's check, and
-    neither is a helper function the override calls, a function defined
-    inside the override (one kept from an earlier call can be installed as
-    a hook) or a decorator's wrapper that only holds the function: a
-    Python frame does not tell a helper from a hook that the interpreter
-    called while the override was calling something else, or before its
-    first line.  A C callable that the interpreter calls directly as a
-    callback has no frame, so it counts as the code it interrupted.
-    """
-    owners = _own_checks(claim.model)  # held, so the ids below stay their code's
-    frame = caller
-    while frame is not None:
-        code = frame.f_code
-        if code is _CHECKED_WITHIN_CODE:
-            return frame.f_locals.get("claim") is claim
-        for function, receiver in owners.get(id(code), ()):
-            if _runs(frame, function, receiver):
-                break
-        else:
-            return False
-        frame = frame.f_back
-    return False
-
-
-def _runs(frame: types.FrameType, function: types.FunctionType, receiver: Any) -> bool:
-    """Whether ``frame``, which runs the code of ``function``, runs ``function`` itself: with the values it captured
-    (its closure's cells, as the frame's locals give its free variables) and, for a wrapper's ``__call__``
-    (:func:`_own_checks`), with ``receiver`` as its first argument.  The frame's locals are read only then."""
-    cells = function.__closure__
-    if cells is None and receiver is _NOT_FOUND:
-        return True
-    local = frame.f_locals
-    code = frame.f_code
-    for name, cell in zip(code.co_freevars, cells or (), strict=True):
-        try:
-            captured = cell.cell_contents
-        except ValueError:  # an empty cell, which the frame's locals leave out
-            captured = _NOT_FOUND
-        if local.get(name, _NOT_FOUND) is not captured:
-            return False
-    if receiver is _NOT_FOUND:
-        return True
-    return code.co_argcount > 0 and local.get(code.co_varnames[0], _NOT_FOUND) is receiver
-
-
-def _take_own_check(model: Any, check: types.FrameType) -> _Claim | None:
-    """This thread's run or snapshot claim of ``model`` if its check is ``"waiting"``, taking that turn; else ``None``.
-
-    :meth:`StorageTankModel.validate_configuration` asks first, giving its
-    own frame as ``check``: when it is the run's or snapshot's turn and the
-    model's own check called it (the caller, ``check.f_back``, read only
-    then, :func:`_called_by_own_check`), it checks the model within that
-    claim instead of claiming it.  A check with no turn waiting, such as
-    one a thread starts with no Python frame below it, does not look at
-    its caller.  The turn
-    is taken once, so a second check within the work is refused as any
-    check of a claimed model is.
-
-    Raises
-    ------
-    RuntimeError
-        If it is the turn but other code called the base check (a hook, a
-        callback or a helper the override calls): the turn is kept, so the
-        base check runs after the model's own check if that never reaches
-        it, and that code cannot change a setting before the override reads
-        it.
-    """
-    claim = _CLAIMED.get(id(model))
-    if claim is None or claim.thread != threading.get_ident() or claim.check != "waiting" or claim.model is not model:
-        return None
-    if not _called_by_own_check(claim, check.f_back):
-        raise RuntimeError(
-            f"{tdma._type_name(type(model))} cannot be checked here while it {claim.work}: within the work its base "
-            "check is called only by its own validate_configuration (an override, directly or through super()), not "
-            "by code a hook, a callback or a helper runs"
-        )
-    claim.check = "due"
-    return claim
-
-
 def _start_check(claim: _Claim, model: Any) -> str:
     """Start the base check of ``model``, which ``claim`` holds and is due once; return the work to give back after it.
 
@@ -4307,10 +4147,10 @@ def _start_check(claim: _Claim, model: Any) -> str:
     RuntimeError
         If ``claim`` does not hold ``model`` (a claim of another model
         cannot pass for this one), ``claim`` is not the model's entry in
-        :data:`_CLAIMED` now (a claim that has ended, whose turn could
+        :data:`_CLAIMED` now (a claim that has ended, whose check could
         otherwise rebuild the devices of another claim's work), the check
         is not due (it is entered again from code the check or the work
-        calls, or after the turn was used), ``claim`` is another thread's,
+        calls, or after it has run), ``claim`` is another thread's,
         or a model in this thread is checking its configuration or
         running, other than the run's own check.
     """
@@ -4406,8 +4246,8 @@ def _refuse_setting(model: Any, name: str, token: object) -> None:
     A model reads its settings live as it checks them, runs and takes a
     steady snapshot, so code these call (a number's conversion, a device's
     method, ``step`` or property, an input's conversion, a subclass's
-    ``validate_configuration``) that set one would put a value the check
-    never saw, or one an override had approved, in the result, also when
+    ``_validate_parameters``) that set one would put a value the check
+    never saw, or one a check had approved, in the result, also when
     it set the setting back later; and another thread that set one would
     do the same.  Private attributes (``_name``) are the model's own state
     and are not refused (callers pass public names only; a public property
@@ -5269,6 +5109,53 @@ def _check_finite_ledger(frame: pd.DataFrame, columns: _RunColumns, where: Calla
             )
 
 
+def _reject_replaced_check(cls: type, model: Any = _NOT_FOUND) -> None:
+    """Refuse model class ``cls`` (and ``model``, one of its objects) unless ``validate_configuration`` is the base check.
+
+    Every check, dynamic run and steady snapshot runs
+    :meth:`StorageTankModel.validate_configuration` itself, the base check
+    (:meth:`StorageTankModel._checked_within`), and a subclass adds its own
+    checks in :meth:`StorageTankModel._validate_parameters`, which the base
+    check calls once the numbers are stored as floats, with the settings
+    frozen.  So Python's lookup of the name from ``cls`` must find the base
+    check, and ``model`` must not hold one of its own (an attribute in its
+    instance dictionary, which a lookup finds first): a run would otherwise
+    leave out a check that ``model.validate_configuration()`` makes.  The
+    class is checked when it is made (:meth:`StorageTankModel.__init_subclass__`)
+    and, with the model, at every run and steady snapshot.  Read through
+    ``type``'s own descriptors (:func:`_first_in_mro`,
+    :func:`_instance_dictionary`), so no code of the class or the model
+    runs; an instance dictionary that cannot be read so (its class defines
+    its own ``__dict__``, or it holds a name that is not a plain ``str``) is
+    not looked at: the run checks the model with the base check all the same.
+
+    Raises
+    ------
+    TypeError
+        Naming the class, if a class along its MRO holds another
+        ``validate_configuration`` (an override, or one set on the class
+        later) or ``model`` holds one itself, or if a class along its MRO
+        holds a name that is not a plain ``str`` (:func:`_namespace`).
+    """
+    name = tdma._type_name(cls)
+    if _first_in_mro(cls, "validate_configuration") is not _namespace(StorageTankModel)["validate_configuration"]:
+        raise TypeError(
+            f"{name} overrides validate_configuration, which is the base check every check, dynamic run and steady "
+            "snapshot runs: put the model's own checks in _validate_parameters, which the base check calls once the "
+            "numbers are stored as floats"
+        )
+    if model is _NOT_FOUND:
+        return
+    held: dict[str, Any] = {}
+    with contextlib.suppress(TypeError):  # an instance dictionary Python's own descriptor cannot read
+        held = _instance_dictionary(model)
+    if "validate_configuration" in held:
+        raise TypeError(
+            f"the {name} holds its own validate_configuration, which a dynamic run or steady snapshot would not run "
+            "(they run the base check): delete it from the model and put its checks in _validate_parameters"
+        )
+
+
 class StorageTankModel:
     """Time-stepping driver shared by the dynamic tank models.
 
@@ -5292,6 +5179,9 @@ class StorageTankModel:
     :meth:`validate_configuration` (construction, every dynamic run and every
     steady snapshot) into ``_subsystems``; nothing is kept from an earlier
     call except the read-only results of the last successful run.
+    :meth:`validate_configuration` is the class's own: a subclass adds its
+    checks in :meth:`_validate_parameters`, which it calls, and one that
+    overrides it is a ``TypeError`` (:func:`_reject_replaced_check`).
     """
 
     _progress_desc: str = "Tank simulating"
@@ -5325,6 +5215,17 @@ class StorageTankModel:
 
     _RESULTS: tuple[str, ...] = ("pieces", "time", "dt", "w_use_frac")
     """The results a dynamic run publishes together, in this order."""
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Refuse a subclass whose ``validate_configuration`` is not the class's own (:func:`_reject_replaced_check`).
+
+        Raises
+        ------
+        TypeError
+            As :func:`_reject_replaced_check`, when the class is made.
+        """
+        super().__init_subclass__(**kwargs)
+        _reject_replaced_check(cls)
 
     def __setattr__(self, name: str, value: Any) -> None:
         """Set attribute ``name``, unless it is a setting and the model refuses it (:func:`_refuse_setting`).
@@ -5416,25 +5317,19 @@ class StorageTankModel:
         back, and one that does not is given the float through its own
         setter, which runs with the settings frozen
         (:func:`_write_own_number`).  A dynamic run and a steady snapshot
-        check the model with this method, a subclass's override included,
-        within their own claim (:meth:`_checked_within`), which freezes the
-        settings from its start, the override's code included; an override
-        that never calls this base check has it run after it there, and one
-        that catches its error does not keep the work from raising it.  The
-        claim is kept outside the model, so taking and ending it runs no
-        code of the model (its attribute lookup included), and it takes no
-        lock: code Python runs between its steps (a finalizer, a profile or
-        audit hook) holds up no other thread, and a hook that raises there
-        leaves the model unclaimed (:data:`_CLAIMED`).  The base check is the
-        class's own and checks the model its claim holds: a subclass cannot
-        replace it other than by overriding this method.  Within a run or
-        snapshot it takes the work's turn only when the model's own check
-        calls it (the override, directly or through ``super()``, a parent's
-        override, a decorator that stores ``__wrapped__`` or a
-        :class:`functools.partialmethod`, :func:`_take_own_check`), so code
-        a hook, a callback, a helper function, a function defined inside the
-        override or another closure or wrapper object of the same code runs
-        cannot take it before the override reads the settings.
+        run the same base check within their own claim
+        (:meth:`_checked_within`), which freezes the settings from its start,
+        so no code the check or the work runs can check the model again
+        there.  This method is the class's own: a subclass adds its checks in
+        :meth:`_validate_parameters`, which this method calls once the
+        numbers are stored as floats, and a subclass that overrides it, or a
+        model that holds one of its own, is refused
+        (:func:`_reject_replaced_check`).  The claim is kept outside the
+        model, so taking and ending it runs no code of the model (its
+        attribute lookup included), and it takes no lock: code Python runs
+        between its steps (a finalizer, a profile or audit hook) holds up no
+        other thread, and a hook that raises there leaves the model unclaimed
+        (:data:`_CLAIMED`).
         Effects: replaces the numbers of :meth:`_number_fields` by their
         Python floats (one the model's class defines as a property only
         through its setter, when it does not give a float), and a UV lamp's number that is not a plain Python
@@ -5502,13 +5397,8 @@ class StorageTankModel:
             (:func:`store_real_numbers`); or from code the check ran that set
             a setting (:func:`_refuse_setting`) or checked or placed a
             collector adapter (:func:`_refuse_during_model_work`); within a
-            run or snapshot, if code other than the model's own check calls
-            it (:func:`_take_own_check`).
+            run or snapshot, as any check of a claimed model.
         """
-        claim = _take_own_check(self, sys._getframe())
-        if claim is not None:  # a run's or snapshot's check: within its claim
-            StorageTankModel._check_claimed(self, claim)
-            return
         claim = _new_claim(self, "checks its configuration")
         try:
             _claim_model(claim)
@@ -5520,49 +5410,44 @@ class StorageTankModel:
 
     @staticmethod
     def _checked_within(claim: _Claim, *, running: bool = False) -> None:
-        """Take ``claim`` (a run's or snapshot's, :func:`_new_claim`) and check its model with :meth:`validate_configuration`.
+        """Take ``claim`` (a run's or snapshot's, :func:`_new_claim`) and check its model with the base check.
 
         The claim holds from here until the caller that made it ends it in
         its ``finally`` (:data:`_CLAIMED`), so nothing can start between the
-        check and what follows, and the settings are frozen from here, so a
-        value an override has approved stays as it was.  The check is the
-        model's own ``validate_configuration``, a subclass's override
-        included; the work goes on only once the base check has passed: if
-        the override never reached it, the base check runs after it, and if
-        it failed, its error is raised, also when the override caught it.
-        So the work always uses settings the base check passed and devices
-        it built.  A dynamic run passes ``running``: it marks itself running
-        in this thread from here (``_MODEL_WORK.running``, recorded in
-        ``claim.running``; the caller ends the mark), so the override's own
-        code is code the run calls and cannot check or run a model or check
-        or place a collector adapter (:func:`_claim_model`,
-        :func:`_refuse_during_model_work`), before or after the base check.
-        Called as ``StorageTankModel._checked_within``, never through the
-        model, so a subclass method of that name is never called.  The
-        caller makes the claim of the model itself: for a weak proxy given
-        as ``self`` (``ElectricBoiler.analyze_steady(proxy, ...)``), of the
-        model it refers to (:func:`_own_object`), which is claimed, marked
-        and checked.
+        check and what follows, and the settings are frozen from here.  The
+        check is :meth:`validate_configuration`'s own (:meth:`_check_claimed`),
+        called here directly, so the work goes on only once it has passed and
+        always uses settings it passed and devices it built; a model whose
+        class overrides :meth:`validate_configuration` or that holds one of
+        its own is refused first (:func:`_reject_replaced_check`), as that
+        method would not be what the work runs.  A dynamic run passes
+        ``running``: it marks itself running in this thread from here
+        (``_MODEL_WORK.running``, recorded in ``claim.running``; the caller
+        ends the mark), so code the check calls is code the run calls and
+        cannot check or run a model or check or place a collector adapter
+        (:func:`_claim_model`, :func:`_refuse_during_model_work`).  Called as
+        ``StorageTankModel._checked_within``, never through the model, so a
+        subclass method of that name is never called.  The caller makes the
+        claim of the model itself: for a weak proxy given as ``self``
+        (``ElectricBoiler.analyze_steady(proxy, ...)``), of the model it
+        refers to (:func:`_own_object`), which is claimed, marked and
+        checked.
 
         Raises
         ------
+        TypeError
+            As :func:`_reject_replaced_check`, before the model is claimed.
         RuntimeError
-            As :func:`_claim_model`, or if the base check did not pass.
+            As :func:`_claim_model`.
         """
-        model, work = claim.model, claim.work
+        model = claim.model
+        _reject_replaced_check(type(model), model)
         _claim_model(claim)
         if running:
             claim.running = True
             _MODEL_WORK.running = model
-        claim.check = "waiting"  # admitted (and marked running): the model's next check here takes the turn
-        model.validate_configuration()
-        if claim.check == "waiting":  # an override that never reached the base check
-            claim.check = "due"
-            StorageTankModel._check_claimed(model, claim)
-        if claim.failure is not None:  # the base check failed and an override went on
-            raise claim.failure
-        if claim.check != "checked":
-            raise RuntimeError(f"{tdma._type_name(type(model))} was not checked before it {work}: check it again")
+        claim.check = "due"  # admitted (and marked running): the base check may start
+        StorageTankModel._check_claimed(model, claim)
 
     def _check_claimed(self, claim: _Claim) -> None:
         """The base check of :meth:`validate_configuration`, on the model ``claim`` holds (:func:`_claim_model`).
@@ -5573,7 +5458,7 @@ class StorageTankModel:
         The model stores its numbers' floats with its own write
         (:func:`_write_own_number`: an attribute or slot directly, a
         property through its setter only when it does not give a float).  The claim records the outcome: ``"checked"``
-        once the devices are built, else ``"failed"`` with the error.
+        once the devices are built, else ``"failed"``.
         """
         work = _start_check(claim, self)
         try:
@@ -5594,8 +5479,8 @@ class StorageTankModel:
             self._validate_parameters()
             self._subsystems, self._subsystem_types = self._build_subsystems()
             claim.check = "checked"
-        except BaseException as exc:
-            claim.check, claim.failure = "failed", exc
+        except BaseException:
+            claim.check = "failed"
             raise
         finally:
             _MODEL_WORK.checking = None
@@ -6124,11 +6009,10 @@ class StorageTankModel:
         (:func:`_claim_model`): it cannot start while the model is claimed
         or a setting of it is being set, and meanwhile no other thread can
         check or run the model or set or delete its public attributes.  The
-        check is the model's own :meth:`validate_configuration` (a
-        subclass's override included, with the base check after it if the
-        override skips it, and the base check's error raised if the
-        override caught it; :meth:`_checked_within`).
-        From the start of the run (a subclass's ``validate_configuration``
+        check is :meth:`validate_configuration`'s own, which a subclass
+        cannot override (a model whose class overrides it, or that holds one
+        of its own, is a ``TypeError``; :meth:`_checked_within`).
+        From the start of the run (a subclass's ``_validate_parameters``
         included) until its results are published,
         no other model can be checked or run and no collector adapter
         checked or placed in this thread either (``RuntimeError``,
@@ -6515,8 +6399,3 @@ class StorageTankModel:
         row["r_mass_tank [m3]"] = state.r_mass
         row["solver_converged [-]"] = True
         return row
-
-
-_CHECKED_WITHIN_CODE = vars(StorageTankModel)["_checked_within"].__func__.__code__
-"""The code of :meth:`StorageTankModel._checked_within`, whose frame ends the chain of the model's own check
-(:func:`_called_by_own_check`)."""

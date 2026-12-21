@@ -122,9 +122,9 @@ Renewable and Storage Components
   ``EnergyStorageSystem`` (battery) and ``SolarThermalCollector`` (ISO 9806
   collector with its controller and protections)
 
-The models take the collector and the PV array as TMHP's own classes: an
-instance of a subclass of ``SolarThermalCollector`` or ``PhotovoltaicSystem`` is
-a ``TypeError``.
+The models take the collector, the PV array and the battery as TMHP's own
+classes: an instance of a subclass of ``SolarThermalCollector``,
+``PhotovoltaicSystem`` or ``EnergyStorageSystem`` is a ``TypeError``.
 
 A model that evaluates a collector or a PV array needs the place and the clock
 of the sun: ``site=enex_analysis.solar_site.Site(latitude, longitude,
