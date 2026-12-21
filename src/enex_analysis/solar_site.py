@@ -889,27 +889,56 @@ def check_device_type(name: str, device: Any, kind: type) -> None:
 _ABSENT: Any = object()
 
 
-def _own_attributes(device: Any) -> dict[str, Any]:
-    """The attributes ``device`` holds itself: its slots that are set and its instance dictionary.
-
-    Read without the device's own lookup (``__getattribute__``): a slot
-    through its member descriptor, the dictionary through
-    :meth:`object.__getattribute__`.
-    """
-    cls = type(device)
+def _slot_values(obj: Any) -> dict[str, Any]:
+    """The slots of ``obj`` that are set, read through their member descriptors along the MRO (no code of ``obj`` runs)."""
+    cls = type(obj)
     own: dict[str, Any] = {}
     for klass in cls.__mro__:
         for attr, member in vars(klass).items():
             if type(member) is types.MemberDescriptorType and attr not in own:
                 with contextlib.suppress(AttributeError):  # an empty slot
-                    own[attr] = member.__get__(device, cls)
-    try:
-        state = object.__getattribute__(device, "__dict__")
-    except AttributeError:  # no instance dictionary
-        return own
-    if isinstance(state, dict):
-        own.update(state)
+                    own[attr] = member.__get__(obj, cls)
     return own
+
+
+def _instance_dictionary(obj: Any) -> dict[str, Any]:
+    """The instance dictionary of ``obj`` (empty if it has none), read through Python's own ``__dict__`` descriptor.
+
+    That descriptor is the first ``__dict__`` along the MRO that Python
+    made for an instance dictionary; a ``__dict__`` a class defines itself
+    (a ``property``) is passed over, so no code of ``obj`` runs and what it
+    holds cannot be hidden.
+
+    Raises
+    ------
+    TypeError
+        If ``obj`` has an instance dictionary but its class defines
+        ``__dict__`` where Python would have put its own, so it cannot be
+        read.
+    """
+    cls = type(obj)
+    for klass in cls.__mro__:
+        found = vars(klass).get("__dict__", _ABSENT)
+        if type(found) is types.GetSetDescriptorType:
+            state = found.__get__(obj, cls)
+            return dict(dict.items(state))
+    if cls.__dictoffset__ == 0:  # no instance dictionary: slots only
+        return {}
+    raise TypeError(
+        f"{cls.__name__} defines its own __dict__ over the instance dictionary, so the attributes its objects hold "
+        "cannot be read: give the object of a class that keeps Python's __dict__"
+    )
+
+
+def _own_attributes(device: Any) -> dict[str, Any]:
+    """The attributes ``device`` holds itself: its slots that are set and its instance dictionary.
+
+    Read without the device's own lookup (``__getattribute__``) or a
+    ``__dict__`` of its class (:func:`_slot_values`,
+    :func:`_instance_dictionary`); an instance value is listed over a slot
+    of the same name.
+    """
+    return _slot_values(device) | _instance_dictionary(device)
 
 
 def _class_method(cls: type, attr: str) -> bool:
@@ -918,18 +947,26 @@ def _class_method(cls: type, attr: str) -> bool:
     Looked up along the MRO in the class dictionaries, so no code runs.  A
     slot's member descriptor is the instance's own value, not a method,
     and is passed over; a data descriptor (a ``property``) is not covered by
-    an instance value, and a dataclass field's default is a value of the
-    device, not a method.
+    an instance value.  The default a dataclass field of the class that
+    declares it gives is a value of the device, not a method, unless it is
+    the object a later class of the MRO holds under that name: a field
+    declared without a default, or with the inherited method as its
+    default, takes the method of a base class, which stays a method.
     """
-    for klass in cls.__mro__:
+    mro = cls.__mro__
+    for at, klass in enumerate(mro):
         found = vars(klass).get(attr, _ABSENT)
         if found is _ABSENT or type(found) is types.MemberDescriptorType:
             continue
         kind = type(found)
         if hasattr(kind, "__set__") or hasattr(kind, "__delete__"):
             return False
-        if dataclasses.is_dataclass(cls) and any(
-            field.name == attr and field.default is found for field in dataclasses.fields(cls)
+        fields = vars(klass).get("__dataclass_fields__")
+        if (
+            isinstance(fields, dict)
+            and attr in fields
+            and fields[attr].default is found
+            and not any(vars(later).get(attr, _ABSENT) is found for later in mro[at + 1 :])
         ):
             return False
         return callable(found) or hasattr(kind, "__get__")
@@ -950,22 +987,39 @@ def reject_own_methods(name: str, device: Any) -> None:
     ``functools.partialmethod``, ``singledispatchmethod`` or
     ``cached_property``; :func:`_class_method`).  An own value that is not
     callable, such as the value a ``functools.cached_property`` saved, is
-    the device's data and stays.
+    the device's data and stays.  The instance dictionary is read through
+    Python's own descriptor (:func:`_instance_dictionary`), so a ``__dict__``
+    the class defines cannot hide such a value.
 
     Raises
     ------
     TypeError
-        Naming ``name`` and the attributes.
+        Naming ``name`` and the attributes: one in the instance dictionary
+        is deleted to use the method again, one in a slot cannot be (an
+        empty slot still hides the method), so the class must lose the slot;
+        also if the instance dictionary cannot be read
+        (:func:`_instance_dictionary`).
     """
     cls = type(device)
-    over = sorted(
-        attr for attr, value in _own_attributes(device).items() if callable(value) and _class_method(cls, attr)
+    slots, state = _slot_values(device), _instance_dictionary(device)
+    over = sorted(attr for attr, value in state.items() if callable(value) and _class_method(cls, attr))
+    slotted = sorted(
+        attr for attr, value in slots.items() if attr not in state and callable(value) and _class_method(cls, attr)
     )
+    problems = []
     if over:
-        raise TypeError(
-            f"{name} has its own {', '.join(over)} over its class's method (the models compute with a copy, which would "
-            f"call it on the {name} given): delete it, e.g. del {name}.{over[0]}"
+        problems.append(
+            f"{name} has its own {', '.join(over)} over its class's method (the models compute with a copy, which "
+            f"would call it on the {name} given): delete it, e.g. del {name}.{over[0]}"
         )
+    if slotted:
+        problems.append(
+            f"{name} holds {', '.join(slotted)} in a slot over its class's method (the models compute with a copy, "
+            f"which would call it on the {name} given): an empty slot still hides the method, so build the {name} "
+            "from a class without that slot"
+        )
+    if problems:
+        raise TypeError("; ".join(problems))
 
 
 #: Default of :meth:`SolarClock.place`'s ``given_start_time``: show the device's ``start_time`` as stored.

@@ -319,13 +319,14 @@ class GasBoilerTank(StorageTankModel):
 
         The value is kept in a private attribute, so the setter itself
         refuses it while the model is claimed (:func:`_refuse_setting`), also
-        when it is called directly (``fset``, ``__set__``).
+        when it is called directly (``fset``, ``__set__``); called so, it
+        takes the model itself (``TypeError`` for a weak proxy).
         """
-        _refuse_setting(self, "T_tank_w_in_K")
+        key = _refuse_setting(self, "T_tank_w_in_K")
         try:
             self._T_makeup_K = real_number("T_tank_w_in_K", value)
         finally:
-            _end_setting(self)
+            _end_setting(key)
 
     @property
     def T_mix_w_out_K(self) -> float:
@@ -418,7 +419,7 @@ class GasBoilerTank(StorageTankModel):
             ``validate_configuration``, a subclass's override included.
         """
         # From the check to the result the model is claimed: its settings cannot be set (_checked_within, _refuse_setting).
-        self._checked_within("takes its steady snapshot")
+        claim = self._checked_within("takes its steady snapshot")
         try:
             T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
             on = Q_heat_target > 0
@@ -442,7 +443,7 @@ class GasBoilerTank(StorageTankModel):
             result["E_tot [W]"] = result["E_NG [W]"]
             return self._steady_result(result, return_dict)
         finally:
-            _release_model(self)
+            _release_model(claim)
 
     # =============================================================
     # Dynamic hooks

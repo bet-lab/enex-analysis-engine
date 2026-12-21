@@ -350,7 +350,7 @@ class ElectricBoiler(StorageTankModel):
             ``validate_configuration``, a subclass's override included.
         """
         # From the check to the result the model is claimed: its settings cannot be set (_checked_within, _refuse_setting).
-        self._checked_within("takes its steady snapshot")
+        claim = self._checked_within("takes its steady snapshot")
         try:
             T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
             result: dict = self._calc_state(T_tank_w, T0, Q_heat_target > 0)
@@ -358,7 +358,7 @@ class ElectricBoiler(StorageTankModel):
             result["tank_level [-]"] = 1.0
             return self._steady_result(result, return_dict)
         finally:
-            _release_model(self)
+            _release_model(claim)
 
     # ------------------------------------------------------------------
     # Dynamic simulation hooks

@@ -20,6 +20,7 @@ import pickle
 import re
 import struct
 import sys
+import textwrap
 import threading
 import time
 import warnings
@@ -45,7 +46,7 @@ from enex_analysis.electric_boiler import ElectricBoiler
 from enex_analysis.enex_functions import calc_stc_performance
 from enex_analysis.gas_boiler_tank import GasBoilerTank
 from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
-from enex_analysis.tmhp.subsystems import PhotovoltaicSystem, SolarThermalCollector, UVLamp
+from enex_analysis.tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem, SolarThermalCollector, UVLamp
 
 HOUR = 3600
 
@@ -7122,12 +7123,22 @@ def test_a_battery_holding_a_bound_method_in_a_slot_or_field_is_rejected(holder)
     battery = Holding(SOC_init=0.5)
     model = EB_PV_ESS(pv=PhotovoltaicSystem(), ess=battery, **BASE)
     battery.discharge = EnergyStorageSystem.discharge.__get__(battery)
-    with pytest.raises(TypeError, match="^ess has its own discharge over its class's method"):
+    message = {
+        "slot": "^ess holds discharge in a slot over its class's method .*: an empty slot still hides the method, "
+        "so build the ess from a class without that slot$",
+        "field": "^ess has its own discharge over its class's method .*: delete it, e.g. del ess.discharge$",
+    }[holder]
+    with pytest.raises(TypeError, match=message) as raised:
         one_sunny_minute(model)
     assert battery.SOC_ess == 0.5
     if holder == "field":
         del battery.discharge
         one_sunny_minute(model)
+    else:  # the advice for an instance value does not apply: an empty slot hides the method
+        assert "del ess" not in str(raised.value)
+        del battery.discharge
+        with pytest.raises(AttributeError, match="discharge"):
+            one_sunny_minute(model)
         assert battery.SOC_ess == 0.5
 
 
@@ -7227,3 +7238,386 @@ def test_a_subclass_check_a_run_calls_cannot_place_the_runs_collector_elsewhere(
         one_sunny_minute(model)
     model.how = None
     pd.testing.assert_frame_equal(one_sunny_minute(model), reference, check_exact=True)
+
+
+@pytest.mark.parametrize("work", ["steady", "dynamic"])
+@pytest.mark.parametrize("override", ["catches", "replaces-private"])
+def test_a_run_or_snapshot_raises_the_base_checks_error_whatever_an_override_does(override, work):
+    """A subclass whose ``validate_configuration`` catches the base check's error, or that defines a private method
+    of the same name as a step of the check, does not get a run or snapshot of a rejected configuration: the work
+    raises the base check's own error (a negative heater) and computes nothing."""
+    caught: list[str] = []
+
+    class Catching(ElectricBoiler):
+        """A boiler whose own check swallows the base check's error."""
+
+        def validate_configuration(self) -> None:
+            try:
+                super().validate_configuration()
+            except ValueError as error:
+                caught.append(str(error))
+
+    class Replacing(ElectricBoiler):
+        """A boiler that defines the base check's private name as a method doing nothing."""
+
+        def _check_claimed(self, claim: Any) -> None:
+            caught.append("replaced")
+
+        def _check_configuration(self) -> None:
+            caught.append("replaced")
+
+    model = (Catching if override == "catches" else Replacing)(**BASE)
+    model.heater_capacity = -400.0
+    with pytest.raises(ValueError, match="^heater_capacity must be finite and >= 0, got -400.0$"):
+        steady_of(model) if work == "steady" else minutes(model)
+    assert caught == (["heater_capacity must be finite and >= 0, got -400.0"] if override == "catches" else [])
+    model.heater_capacity = 3000.0
+    got = steady_of(model) if work == "steady" else minutes(model)
+    expected = steady_of(ElectricBoiler(**BASE)) if work == "steady" else minutes(ElectricBoiler(**BASE))
+    assert same_result(got, expected)
+
+
+def test_a_battery_made_invalid_after_a_run_fails_the_next_run_of_a_catching_subclass():
+    """After a successful run, a battery whose state of charge is set outside its limits fails the next run also
+    when the model's own check catches the base check's error: the run raises it instead of computing with the
+    devices the first run checked."""
+
+    class Catching(EB_PV_ESS):
+        """A PV-battery boiler whose own check swallows the base check's error."""
+
+        def validate_configuration(self) -> None:
+            with contextlib.suppress(ValueError):
+                super().validate_configuration()
+
+    model = Catching(pv=PhotovoltaicSystem(), ess=EnergyStorageSystem(SOC_init=0.5), **BASE)
+    first = one_sunny_minute(model)
+    model.ess.SOC_init = 1.1
+    with pytest.raises(ValueError, match="^ess.SOC_init \\(1.1\\) must lie in \\[SOC_min, SOC_max\\]"):
+        one_sunny_minute(model)
+    model.ess.SOC_init = 0.5
+    pd.testing.assert_frame_equal(one_sunny_minute(model), first, check_exact=True)
+
+
+@pytest.mark.parametrize("work", ["steady", "dynamic"])
+def test_a_subclass_check_cannot_change_a_setting_once_a_run_or_snapshot_claims_the_model(work):
+    """A run or snapshot freezes the model's settings from its claim, so code a subclass's ``validate_configuration``
+    calls (here after the subclass has approved the heater) cannot set one: the work fails, naming the setting, and
+    the heater keeps the value the subclass approved."""
+
+    class Approving(ElectricBoiler):
+        """A boiler whose own check limits the heater to 4 kW, then runs a callback."""
+
+        callback: Callable[[], object] | None = None
+
+        def validate_configuration(self) -> None:
+            if self.heater_capacity > 4000.0:
+                raise ValueError("capacity over 4 kW")
+            if self.callback is not None:
+                self.callback()
+            super().validate_configuration()
+
+    model = Approving(**BASE)
+    model.callback = lambda: setattr(model, "heater_capacity", 7100.0)
+    doing = "takes its steady snapshot" if work == "steady" else "runs"
+    with pytest.raises(RuntimeError, match=f"^Approving.heater_capacity cannot be set while the model {doing} \\("):
+        steady_of(model) if work == "steady" else minutes(model)
+    assert model.heater_capacity == 3000.0
+    model.callback = None
+    got = steady_of(model) if work == "steady" else minutes(model)
+    expected = steady_of(ElectricBoiler(**BASE)) if work == "steady" else minutes(ElectricBoiler(**BASE))
+    assert same_result(got, expected)
+
+
+@pytest.mark.parametrize("path", ["fset", "__set__"])
+def test_a_weak_proxy_given_to_the_makeup_setter_is_refused(path):
+    """The makeup temperature's setter called directly with a weak proxy in place of the model is a ``TypeError``,
+    also from an input's conversion during a snapshot (the snapshot's ``ValueError`` carrying it): the snapshot never
+    sees a 5 °C makeup.  Assigning through the proxy reaches the model and is checked as any assignment."""
+    inlet = GasBoilerTank.T_tank_w_in_K
+    write = inlet.fset if path == "fset" else inlet.__set__
+    model = GasBoilerTank(T_sup_w=15.0, T_mix_w_out=40.0)
+    proxy = weakref.proxy(model)
+
+    class Reading(float):
+        """A tank temperature whose conversion sets the makeup below the mains through the proxy."""
+
+        def __float__(self) -> float:
+            write(proxy, 278.15)
+            return super().__float__()
+
+    with pytest.raises(ValueError, match="^T_tank_w must be a real number") as raised:
+        model.analyze_steady(Reading(45.0), 20.0, 1000.0)
+    assert isinstance(raised.value.__cause__, TypeError)
+    assert re.match("T_tank_w_in_K is set on a model itself, got a \\w+ object: ", str(raised.value.__cause__))
+    assert steady_of(model)["T_tank_w_in [°C]"] == 15.0
+    proxy.T_tank_w_in_K = 293.15
+    assert steady_of(model)["T_tank_w_in [°C]"] == pytest.approx(20.0)
+
+
+@pytest.mark.parametrize("kind", [ElectricBoiler, GasBoilerTank], ids=["electric", "gas"])
+def test_a_snapshot_or_check_called_through_a_weak_proxy_leaves_the_model_free(kind):
+    """A snapshot taken through a weak proxy, bound (``proxy.analyze_steady``) or given to the class's method
+    (``Kind.analyze_steady(proxy, ...)``), gives the model's snapshot and leaves the model free: it can be checked,
+    run and set afterwards.  The class's base check given the proxy as ``self`` is a ``TypeError``; the proxy's own
+    ``validate_configuration`` reaches the model."""
+    model = kind(**(BASE if kind is ElectricBoiler else {}))
+    proxy = weakref.proxy(model)
+    expected = steady_of(model)
+    assert same_result(proxy.analyze_steady(45.0, 20.0, 1000.0), expected)
+    assert same_result(kind.analyze_steady(proxy, 45.0, 20.0, 1000.0), expected)
+    with pytest.raises(TypeError, match="^a model is checked and run as itself, got a \\w+ object: "):
+        kind.validate_configuration(proxy)
+    proxy.validate_configuration()
+    model.validate_configuration()
+    minutes(model)
+    model.UA_tank = 2.5
+    assert model.UA_tank == 2.5 and same_result(kind.analyze_steady(proxy, 45.0, 20.0, 1000.0), steady_of(model))
+
+
+def test_a_finalizer_of_a_number_a_plain_attribute_held_cannot_set_a_setting():
+    """A subclass whose lookup of the mains temperature returns a float, so the check's first read is not the
+    object it replaces, does not open its write to code letting go of that object runs: a weak reference's callback
+    that sets the heater is refused, and the run computes with the 3 kW heater checked."""
+    events: list[str] = []
+
+    class ReadingFloat(ElectricBoiler):
+        """A boiler whose lookup of ``T_sup_w`` gives the float of the value it holds."""
+
+        def __getattribute__(self, name: str) -> Any:
+            value = super().__getattribute__(name)
+            return float(value) if name == "T_sup_w" else value
+
+    class Reading(float):
+        """A mains temperature watched by a weak reference."""
+
+    model = ReadingFloat(**BASE)
+
+    def callback(_: object) -> None:
+        try:
+            model.heater_capacity = 7100.0
+            events.append("set")
+        except RuntimeError as error:
+            events.append(str(error))
+
+    reading = Reading(model.T_sup_w)
+    watch = weakref.ref(reading, callback)
+    model.T_sup_w = reading
+    del reading
+    frame = minutes(model)
+    assert watch() is None and len(events) == 1
+    assert events[0].startswith("ReadingFloat.heater_capacity cannot be set while the model checks its configuration")
+    assert frame["E_heater [W]"].iat[0] == 3000.0 and model.heater_capacity == 3000.0
+
+
+@pytest.mark.parametrize("declared", ["annotation", "inherited-default"])
+def test_a_dataclass_field_taking_the_inherited_method_as_its_default_stays_a_method(declared):
+    """A battery dataclass that declares ``discharge`` as a field without a default of its own (an annotation, or the
+    inherited method given as the default) takes the base class's method, which stays a method: an instance holding
+    it, or a bound method set over it, is rejected and the battery keeps its state of charge; deleted, the class's
+    method runs."""
+    import dataclasses
+
+    if declared == "annotation":
+
+        @dataclasses.dataclass
+        class Declaring(EnergyStorageSystem):
+            """A battery declaring its method's name as a field with no default."""
+
+            discharge: Any
+
+    else:
+
+        @dataclasses.dataclass
+        class Declaring(EnergyStorageSystem):  # type: ignore[no-redef]
+            """A battery declaring its method's name as a field whose default is the inherited method."""
+
+            discharge: Any = dataclasses.field(default=EnergyStorageSystem.discharge)
+
+    battery = Declaring(SOC_init=0.5)
+    for held in (battery.discharge, EnergyStorageSystem.discharge.__get__(battery)):
+        battery.discharge = held
+        with pytest.raises(TypeError, match="^ess has its own discharge over its class's method"):
+            one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(), ess=battery, **BASE))
+        assert battery.SOC_ess == 0.5
+    del battery.discharge
+    stock = one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(), ess=EnergyStorageSystem(SOC_init=0.5), **BASE))
+    pd.testing.assert_frame_equal(
+        one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(), ess=battery, **BASE)), stock, check_exact=True
+    )
+
+
+def test_a_dataclass_field_with_a_callable_default_of_its_own_is_the_batterys_data():
+    """A battery dataclass field whose own default is an unrelated callable (``print``) is the battery's data, not a
+    method of its class: the battery runs as the stock battery."""
+    import dataclasses
+
+    @dataclasses.dataclass
+    class Reporting(EnergyStorageSystem):
+        """A battery with a callable field of its own."""
+
+        progress: Any = print
+
+    stock = one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(), ess=EnergyStorageSystem(SOC_init=0.5), **BASE))
+    battery = Reporting(SOC_init=0.5)
+    pd.testing.assert_frame_equal(
+        one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(), ess=battery, **BASE)), stock, check_exact=True
+    )
+
+
+def test_a_battery_whose_class_defines_its_dictionary_cannot_hide_a_saved_method():
+    """A battery class whose ``__dict__`` is a property giving another mapping cannot hide a saved bound method: the
+    inspection reads the instance dictionary through Python's own descriptor without running the property, rejects
+    the saved method and keeps the state of charge, and runs the battery that saved none as the stock battery.  An
+    object whose class defines ``__dict__`` where Python would put its own cannot be inspected: ``TypeError``."""
+    from collections import ChainMap
+
+    from enex_analysis.solar_site import reject_own_methods
+
+    looked: list[str] = []
+
+    class Mapping(EnergyStorageSystem):
+        """A battery whose ``__dict__`` is a chain over its instance dictionary."""
+
+        @property  # type: ignore[misc]
+        def __dict__(self) -> Any:  # type: ignore[override]
+            looked.append("dict")
+            return ChainMap(super().__dict__)
+
+    plain, saving = Mapping(SOC_init=0.5), Mapping(SOC_init=0.5)
+    saving.discharge = saving.discharge  # type: ignore[method-assign]
+    looked.clear()
+    reject_own_methods("ess", plain)
+    with pytest.raises(TypeError, match="^ess has its own discharge over its class's method"):
+        reject_own_methods("ess", saving)
+    assert looked == []
+    with pytest.raises(TypeError, match="^ess has its own discharge over its class's method"):
+        one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(), ess=saving, **BASE))
+    assert saving.SOC_ess == 0.5
+    stock = one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(), ess=EnergyStorageSystem(SOC_init=0.5), **BASE))
+    pd.testing.assert_frame_equal(
+        one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(), ess=plain, **BASE)), stock, check_exact=True
+    )
+
+    class Opaque:
+        """An object whose class defines ``__dict__`` itself."""
+
+        @property  # type: ignore[misc]
+        def __dict__(self) -> Any:  # type: ignore[override]
+            return {}
+
+    with pytest.raises(TypeError, match="^Opaque defines its own __dict__ over the instance dictionary"):
+        reject_own_methods("ess", Opaque())
+
+
+def test_code_that_letting_go_of_the_last_results_runs_cannot_run_another_model_or_place_an_adapter():
+    """Code that letting go of a run's previous results runs (a weak reference's callback) is still code the run
+    calls: running another model or checking a collector adapter there is refused, naming the running model, and the
+    other model is left without results."""
+    model, other = ElectricBoiler(**BASE), ElectricBoiler(**BASE)
+    adapter = SolarCollectorTankLoop(SolarThermalCollector())
+    minutes(model)
+    refused: list[str] = []
+
+    def release(_: object) -> None:
+        for attempt in (partial(minutes, other), adapter.check_ratings):
+            try:
+                attempt()
+                refused.append("allowed")
+            except RuntimeError as error:
+                refused.append(str(error))
+
+    watch = weakref.ref(model.pieces, release)
+    minutes(model, steps=2)
+    assert watch() is None and other.pieces is None
+    assert refused[0].startswith("ElectricBoiler cannot be checked or run while a model (ElectricBoiler) runs in this")
+    assert refused[1].startswith("a collector adapter cannot be checked or placed while a model (ElectricBoiler) runs")
+
+
+REENTRY = """
+import sys
+from enex_analysis import dynamic_context as dc
+from enex_analysis.electric_boiler import ElectricBoiler
+from enex_analysis.gas_boiler_tank import GasBoilerTank
+
+kw = dict(heater_capacity=3000.0, V_tank_full=0.2, T_sup_w_C=15.0, T_tank_w_lower_bound_C=50.0,
+          T_tank_w_upper_bound_C=60.0, T_tank_w_in_C=15.0, T_mix_w_out_C=40.0, dV_mix_w_out_max=1e-4, UA_tank=2.0)
+model, other = ElectricBoiler(**kw), ElectricBoiler(**kw)
+"""
+
+
+def run_isolated(code: str) -> str:
+    """Run ``code`` after :data:`REENTRY` in a new interpreter (a hook it adds stays in that process); its output."""
+    import subprocess
+
+    done = subprocess.run(
+        [sys.executable, "-c", REENTRY + textwrap.dedent(code)], capture_output=True, text=True, timeout=120
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def test_a_callback_python_runs_while_a_model_is_claimed_checks_or_sets_another_model():
+    """A callback that Python runs as a claim of a model is taken or ended (here a profile hook on the call that
+    gives back the registry's lock) can set and check another model: it takes its own step in the same thread
+    instead of waiting for itself, and both models are free afterwards."""
+    out = run_isolated(
+        """
+        seen = []
+        def hook(frame, event, arg):
+            if event == "c_call" and not seen and dc._CLAIMS._is_owned():
+                seen.append(True)
+                other.UA_tank = 3.0
+                other.validate_configuration()
+        sys.setprofile(hook)
+        model.validate_configuration()
+        sys.setprofile(None)
+        model.validate_configuration()
+        model.UA_tank = 2.5
+        print(seen, other.UA_tank, model.UA_tank, dc._CLAIMED, dc._SETTING)
+        """
+    )
+    assert out.strip() == "[True] 3.0 2.5 {} {}"
+
+
+def test_an_audit_hook_on_id_neither_holds_up_nor_strands_a_model():
+    """An audit hook on ``id`` that sets another model's setting runs outside the registry's lock, and one armed
+    to raise during a snapshot or an assignment never fires before they end: ending a claim or a set takes no ``id``,
+    so neither leaves a claim or a setting marked."""
+    out = run_isolated(
+        """
+        armed = []
+        def hook(event, args):
+            if event == "builtins.id" and armed:
+                what = armed.pop()
+                if what == "set":
+                    other.UA_tank = 3.0
+                else:
+                    raise KeyboardInterrupt("audit")
+        sys.addaudithook(hook)
+
+        class Gate(float):
+            def __float__(self):
+                armed.append("raise")
+                return float.__float__(self)
+
+        armed.append("set")
+        model.validate_configuration()
+        print("set", other.UA_tank)
+        gas = GasBoilerTank()
+        snapshot = lambda: model.analyze_steady(Gate(45.0), 20.0, 1000.0)
+        makeup = lambda: setattr(gas, "T_tank_w_in_K", Gate(290.0))
+        for attempt in (snapshot, makeup):
+            try:
+                attempt()
+                outcome = "done"
+            except KeyboardInterrupt:
+                outcome = "interrupted"
+            armed.clear()
+            print(outcome, dc._CLAIMED, dc._SETTING)
+        model.validate_configuration()
+        gas.validate_configuration()
+        model.UA_tank = 2.5
+        print("free", model.UA_tank)
+        """
+    )
+    assert out.splitlines() == ["set 3.0", "done {} {}", "done {} {}", "free 2.5"]
