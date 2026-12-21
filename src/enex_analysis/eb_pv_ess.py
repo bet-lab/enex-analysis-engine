@@ -17,6 +17,7 @@ denominator lies within that tolerance are NaN.
 from __future__ import annotations
 
 import copy
+import inspect
 import math
 from collections.abc import Mapping
 from functools import partial
@@ -133,15 +134,24 @@ def _own_copy(name: str, device: Any) -> Any:
     ------
     TypeError
         If the copy is ``device`` itself or an object of another class (a
-        class's own ``__copy__`` can return either), named by ``name``: the
-        model would then change the device given, or compute with a device
-        it did not check.
+        class's own ``__copy__`` can return either), or holds an attribute of
+        its own over a method of its class (such as a saved bound method set
+        back as ``ess.discharge = saved``, which the shallow copy shares),
+        named by ``name``: the model would then change the device given, or
+        compute with a device it did not check.
     """
     copied = copy.copy(device)
     if copied is device:
         raise TypeError(f"{name} must copy to a new object (copy.copy), got the {name} itself")
     if type(copied) is not type(device):
         raise TypeError(f"{name} must copy to a new {type(device).__name__} (copy.copy), got {type(copied)!r}")
+    own = vars(copied) if hasattr(copied, "__dict__") else {}
+    over = sorted(attr for attr in own if callable(inspect.getattr_static(type(copied), attr, None)))
+    if over:
+        raise TypeError(
+            f"{name} has its own {', '.join(over)} over its class's method (the model calls its class's methods on its "
+            f"own copy; one set on the {name} itself may act on the {name} given): delete it, e.g. del {name}.{over[0]}"
+        )
     return copied
 
 
@@ -343,7 +353,8 @@ class EB_PV_ESS(ElectricBoiler):
         TypeError
             If ``pv`` is not TMHP's ``PhotovoltaicSystem`` itself (a
             subclass is rejected too) or ``ess`` not an ``EnergyStorageSystem``,
-            or if either does not copy to a new object of its own class
+            or if either does not copy to a new object of its own class or
+            holds an attribute of its own over a method of its class
             (:func:`_own_copy`), before any of its numbers is checked.
         MissingSolarClockError
             If ``site`` or ``start_time`` is ``None``.

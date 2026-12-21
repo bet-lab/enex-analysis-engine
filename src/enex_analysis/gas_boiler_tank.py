@@ -397,29 +397,37 @@ class GasBoilerTank(StorageTankModel):
             standard midnight, or is timezone-aware while ``site`` is
             ``None``, included), ``T_tank_w`` or ``T0`` is not finite and
             above 0 K, or ``Q_heat_target`` is not finite.
+        RuntimeError
+            As ``validate_configuration``; or if converting the inputs ran
+            code that set or deleted a setting of the model, or checked or
+            ran it (no setting can be set from the check to the result).
         """
         self.validate_configuration()
-        T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
-        on = Q_heat_target > 0
-        result = {
-            "burner_is_on": on,
-            "T_tank_w [°C]": T_tank_w,
-            "T_sup_w [°C]": self.T_sup_w,
-            "T_tank_w_in [°C]": cu.K2C(self.T_tank_w_in_K),
-            "T_mix_w_out [°C]": np.nan,
-            "dV_mix_w_out [m3/s]": np.nan,
-            "dV_tank_w_out [m3/s]": np.nan,
-            "dV_tank_w_in [m3/s]": np.nan,
-            "dV_mix_sup_w_in [m3/s]": np.nan,
-            "T_exh [°C]": self.T_exh,
-            "T0 [°C]": T0,
-            "T_NG [K]": cu.C2K(T0) / (1.0 - ex_eff_NG),
-            "Q_tank_loss [W]": 0.0,
-            "tank_level [-]": 1.0,
-        }
-        result.update(self._combustion(self.burner_capacity if on else 0.0))
-        result["E_tot [W]"] = result["E_NG [W]"]
-        return self._steady_result(result, return_dict)
+        self._busy = "takes its steady snapshot"  # the inputs' conversion cannot set a setting (_refuse_setting)
+        try:
+            T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
+            on = Q_heat_target > 0
+            result = {
+                "burner_is_on": on,
+                "T_tank_w [°C]": T_tank_w,
+                "T_sup_w [°C]": self.T_sup_w,
+                "T_tank_w_in [°C]": cu.K2C(self.T_tank_w_in_K),
+                "T_mix_w_out [°C]": np.nan,
+                "dV_mix_w_out [m3/s]": np.nan,
+                "dV_tank_w_out [m3/s]": np.nan,
+                "dV_tank_w_in [m3/s]": np.nan,
+                "dV_mix_sup_w_in [m3/s]": np.nan,
+                "T_exh [°C]": self.T_exh,
+                "T0 [°C]": T0,
+                "T_NG [K]": cu.C2K(T0) / (1.0 - ex_eff_NG),
+                "Q_tank_loss [W]": 0.0,
+                "tank_level [-]": 1.0,
+            }
+            result.update(self._combustion(self.burner_capacity if on else 0.0))
+            result["E_tot [W]"] = result["E_NG [W]"]
+            return self._steady_result(result, return_dict)
+        finally:
+            self._busy = None
 
     # =============================================================
     # Dynamic hooks
@@ -512,7 +520,10 @@ class GasBoilerTank(StorageTankModel):
             timezone-aware while ``site`` is ``None``, included) or an
             invalid input.
         RuntimeError
-            If a step cannot be solved within tolerance.
+            If a step cannot be solved within tolerance; or as
+            ``validate_configuration`` and ``_run_dynamic``, for code the run
+            calls that checks or runs a model, checks or places a collector
+            adapter, or sets or deletes a setting of the model.
         """
         return self._run_dynamic(
             simulation_period_sec,

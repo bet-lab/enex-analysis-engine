@@ -3061,12 +3061,11 @@ def test_a_model_places_a_given_adapter_at_its_own_clock_whatever_bind_clock_doe
 @pytest.mark.parametrize(
     "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
 )
-def test_a_run_uses_one_checked_copy_whatever_the_adapter_rechecks_during_the_models_check(adapter, wrap, changes):
-    """An override that changes the collector, or the checked copy it was handed, and checks and places again
-    leaves the model's result whole."""
-
-    def rated(eta: float, start_hour: float) -> SolarThermalCollector:
-        return SolarThermalCollector(eta0_stc=eta, preheat_start_hour=start_hour, preheat_end_hour=20.0)
+def test_an_adapter_that_checks_or_places_itself_again_in_the_models_check_fails_the_check(adapter, wrap, changes):
+    """An override that changes the collector, or the checked copy it was handed, and checks and places the adapter
+    again in the model's call is refused: the model's check fails, the adapter keeps the check and placement it had
+    from before, and nothing ran with the changed copy."""
+    from enex_analysis.solar_site import SolarClock
 
     class Rechecking(adapter):  # type: ignore[valid-type, misc]
         """An adapter whose armed ``check_ratings`` changes its collector, or its checked copy in place, then
@@ -3087,38 +3086,31 @@ def test_a_run_uses_one_checked_copy_whatever_the_adapter_rechecks_during_the_mo
                     self.check_ratings()
                 self.bind_clock(SolarClock.require(BASE["site"], BASE["start_time"], "test"))
 
-    def run(model: ElectricBoiler) -> pd.DataFrame:
-        frame: pd.DataFrame = model.analyze_dynamic(
-            600, 600, 45.0, [("00:00", "24:00", 0.5)], [20.0], I_DN_schedule=[900.0], I_dH_schedule=[100.0]
-        )
-        return frame
-
-    from enex_analysis.solar_site import SolarClock
-
-    built = Rechecking(rated(0.8, 7.0))
+    built = Rechecking(rated_window(0.8, 7.0))
     model = ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
+    state = (built._checked, built._given_start_time, built._placed)
     Rechecking.armed = True
-    got = run(model)
+    with pytest.raises(RuntimeError, match=r"cannot be checked or placed while a model \(ElectricBoiler\) checks"):
+        midnight_draw(model)
+    after = (built._checked, built._given_start_time, built._placed)
+    assert all(now is then for now, then in zip(after, state, strict=True))
     for device in (built.checked, built.placed):
         assert (device.eta0_stc, device.preheat_start_hour) == (0.8, 7.0)
-    fresh = ElectricBoiler(subsystems={"east": adapter(rated(0.8, 7.0))}, **BASE)
-    pd.testing.assert_frame_equal(got, run(fresh), check_exact=True)
 
 
 @pytest.mark.parametrize("receiver", ["adapter", "given-proxy", "other-proxy"])
 @pytest.mark.parametrize(
     "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
 )
-def test_the_base_check_through_any_alias_takes_the_innermost_models_result(adapter, receiver):
+def test_the_base_check_through_any_alias_takes_the_models_result(adapter, receiver):
     """During a model's check the base check, called on the adapter or any proxy to it, reads nothing and takes
-    the result of the innermost model checking the adapter."""
+    the model's result."""
     from enex_analysis.dynamic_context import _SolarCollectorAdapter
 
     class Delegating(adapter):  # type: ignore[valid-type, misc]
-        """An adapter whose collector is a one-shot sample once armed, and whose ``check_ratings`` builds an
-        inner model in the outer model's call, then delegates the base check to an alias of itself."""
+        """An adapter whose collector is a one-shot sample once armed, and whose ``check_ratings`` delegates the
+        base check to an alias of itself in the model's call."""
 
-        phase = "standalone"
         samples: Any = None
         seen: list[float]
         alias: Any
@@ -3132,14 +3124,9 @@ def test_the_base_check_through_any_alias_takes_the_innermost_models_result(adap
             self._own = value
 
         def check_ratings(self) -> None:
-            if self.phase == "standalone":
+            if self.samples is None:
                 super().check_ratings()
                 return
-            if self.phase == "outer":
-                self.phase = "inner"
-                self.samples = iter([SolarThermalCollector(eta0_stc=0.6)])
-                ElectricBoiler(subsystems={"inner": self}, **BASE)
-                self.phase = "after inner"
             _SolarCollectorAdapter.check_ratings(self.alias)
             self.seen.append(self.checked.eta0_stc)
 
@@ -3150,10 +3137,55 @@ def test_the_base_check_through_any_alias_takes_the_innermost_models_result(adap
     ]
     built.seen = []
     built.samples = iter([SolarThermalCollector(eta0_stc=0.8)])
-    built.phase = "outer"
     ElectricBoiler(subsystems={"outer": given}, **BASE)
-    assert built.seen == [0.6, 0.8]
+    assert built.seen == [0.8]
     assert (built.checked.eta0_stc, built.placed.eta0_stc) == (0.8, 0.8)
+
+
+@pytest.mark.parametrize("during", ["adapter-check", "number-conversion"])
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_a_model_built_or_checked_inside_another_models_check_is_refused(adapter, during):
+    """Code a model's check runs (an adapter's ``check_ratings``, a number's conversion) cannot build or check a
+    model, also one with the same adapter: the outer check fails naming both models (a conversion that raises is
+    reported as the number's, with the refusal as its cause), and the adapter keeps its check and placement from
+    before."""
+
+    class Nesting(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose armed ``check_ratings`` builds an inner model with itself."""
+
+        armed = False
+
+        def check_ratings(self) -> None:
+            super().check_ratings()
+            if type(self).armed:
+                type(self).armed = False
+                ElectricBoiler(subsystems={"inner": self}, **BASE)
+
+    class Nested(float):
+        """A number whose conversion checks the model again."""
+
+        def __float__(self) -> float:
+            model.validate_configuration()
+            return super().__float__()
+
+    built = Nesting(rated_window(0.8, 7.0))
+    model = ElectricBoiler(subsystems={"east": built}, **BASE)
+    state = (built._checked, built._given_start_time, built._placed)
+    if during == "adapter-check":
+        Nesting.armed = True
+    else:
+        model.heater_capacity = Nested(model.heater_capacity)
+    expected = RuntimeError if during == "adapter-check" else ValueError
+    with pytest.raises(expected) as raised:
+        model.validate_configuration()
+    refusal = raised.value if during == "adapter-check" else raised.value.__cause__
+    assert isinstance(refusal, RuntimeError) and str(refusal).startswith(
+        "ElectricBoiler cannot be checked or run while a model (ElectricBoiler) checks its configuration"
+    )
+    after = (built._checked, built._given_start_time, built._placed)
+    assert all(now is then for now, then in zip(after, state, strict=True))
 
 
 def rated_window(eta: float, start_hour: float) -> SolarThermalCollector:
@@ -3170,12 +3202,12 @@ def midnight_draw(model: ElectricBoiler) -> pd.DataFrame:
 
 
 def tried(call: Callable[[], object]) -> str:
-    """``"refused"`` if ``call`` raises the error refusing to check or place an adapter while a model sets its state,
-    else ``"done"``."""
+    """``"refused"`` if ``call`` raises the error refusing to check or place an adapter while a model checks its
+    configuration or runs, else ``"done"``."""
     try:
         call()
     except RuntimeError as error:
-        if "while a model sets its checked copy and placement" not in str(error):
+        if "cannot be checked or placed while a model" not in str(error):
             raise
         return "refused"
     return "done"
@@ -3225,8 +3257,8 @@ def test_a_run_reads_the_models_placement_whatever_releasing_the_checks_copy_run
 )
 def test_a_rejection_whose_message_checks_the_adapter_leaves_it_as_it_was(adapter, wrap):
     """An adapter's own check rejects the model's build with an error whose message, made when the model names the
-    subsystem in it, checks a new collector through the base method: the adapter still ends with its three objects
-    from before the build, which the model sets back after the message is made."""
+    subsystem in it, tries to check a new collector through the base method: that check is refused, and the adapter
+    still ends with its three objects from before the build, which the model sets back after the message is made."""
     made: list[str] = []
 
     class Refusal(ValueError):
@@ -3254,7 +3286,7 @@ def test_a_rejection_whose_message_checks_the_adapter_leaves_it_as_it_was(adapte
     Rejecting.armed = True
     with pytest.raises(ValueError, match="subsystem 'east': rejected by the adapter's own rule"):
         ElectricBoiler(subsystems={"east": receiver}, **BASE)
-    assert made == ["done"]
+    assert made == ["refused"]
     after = (built._checked, built._given_start_time, built._placed)
     assert all(now is then for now, then in zip(after, state, strict=True))
     assert built.checked.eta0_stc == 0.6
@@ -3267,9 +3299,9 @@ def test_a_rejection_whose_message_checks_the_adapter_leaves_it_as_it_was(adapte
 )
 def test_an_adapter_that_rejects_the_build_is_set_back_with_every_other(adapter, wrap, action):
     """Two adapters: the first passes its check and sets a finalizer on the copy it was handed, the second rejects
-    its own check.  The finalizer, run when the failed build lets go of the first adapter's objects, checks or
-    places the second adapter; the second still ends with its three objects from before the build (it was never
-    placed, so it stays unplaced)."""
+    its own check.  The finalizer, run when the failed build lets go of the first adapter's objects, tries to check
+    or place the second adapter and is refused; the second still ends with its three objects from before the build
+    (it was never placed, so it stays unplaced)."""
     import gc
 
     from enex_analysis.solar_site import MissingSolarClockError, SolarClock
@@ -3312,7 +3344,7 @@ def test_an_adapter_that_rejects_the_build_is_set_back_with_every_other(adapter,
     with pytest.raises(ValueError, match="subsystem 'west': rejected by the adapter's own rule"):
         ElectricBoiler(subsystems={"east": wrap(earlier), "west": target}, **BASE)
     gc.collect()
-    assert len(ran) == 1
+    assert ran == ["refused"]
     after = (later._checked, later._given_start_time, later._placed)
     assert all(now is then for now, then in zip(after, state, strict=True))
     assert later.checked.eta0_stc == 0.6
@@ -3331,7 +3363,7 @@ def test_a_build_the_adapter_rejects_leaves_its_check_and_placement_as_they_were
     were: an unplaced adapter stays unplaced, a placed one keeps its own placement.  The code may raise after the
     base check in the model's call, also after arranging for the copy it was handed to check the adapter again
     when let go of (a finalizer, which the model then refuses as it sets the adapter back), or when the model reads
-    its collector, after checking and placing the adapter itself."""
+    its collector, after trying to check and place the adapter itself (refused too)."""
     from enex_analysis.solar_site import MissingSolarClockError, SolarClock
 
     day = SolarClock.require(DAY["site"], DAY["start_time"], "test")
@@ -3347,8 +3379,7 @@ def test_a_build_the_adapter_rejects_leaves_its_check_and_placement_as_they_were
         def collector(self) -> Any:
             if type(self).armed and rejects == "reading-collector":
                 type(self).armed = False
-                self.check_ratings()
-                self.bind_clock(day)
+                ran.extend([tried(self.check_ratings), tried(partial(self.bind_clock, day))])
                 raise ValueError("rejected by the adapter's own rule")
             return self._own
 
@@ -3375,7 +3406,10 @@ def test_a_build_the_adapter_rejects_leaves_its_check_and_placement_as_they_were
     Rejecting.armed = True
     with pytest.raises(ValueError, match="rejected by the adapter's own rule"):
         ElectricBoiler(subsystems={"east": wrap(built)}, **BASE)
-    assert ran == (["refused"] if rejects == "after-check-with-finalizer" else [])
+    assert (
+        ran
+        == {"after-check": [], "after-check-with-finalizer": ["refused"], "reading-collector": ["refused"] * 2}[rejects]
+    )
     after = (built._checked, built._given_start_time, built._placed)
     assert all(now is then for now, then in zip(after, state, strict=True))
     if before == "placed":
@@ -3434,9 +3468,9 @@ def test_an_adapter_given_twice_to_a_failed_build_is_set_back_whatever_its_first
 ):
     """An adapter given twice to one model is checked twice, and the build fails: the registration rejects the
     second entry, or the adapter's own code rejects its second check.  A finalizer of the copy its first check took,
-    which checks a new collector and places the adapter when let go of, runs before the model sets the adapter back
-    (the model lets go of that copy, which it took as the adapter's state before the second check, first): the
-    adapter keeps its three objects from before the build."""
+    which tries to check a new collector and place the adapter when let go of, runs before the model sets the
+    adapter back (the model lets go of that copy, which it took as the adapter's state before the second check,
+    first) and is refused: the adapter keeps its three objects from before the build."""
     import gc
 
     from enex_analysis.solar_site import SolarClock
@@ -3477,7 +3511,7 @@ def test_an_adapter_given_twice_to_a_failed_build_is_set_back_whatever_its_first
     with pytest.raises(ValueError, match="are both a" if fails == "registration" else "the adapter's own rule"):
         ElectricBoiler(subsystems={"east": wrap(built), "west": wrap(built)}, **BASE)
     gc.collect()
-    assert ran == ["done"]
+    assert ran == ["refused"]
     after = (built._checked, built._given_start_time, built._placed)
     assert all(now is then for now, then in zip(after, state, strict=True))
 
@@ -3533,7 +3567,7 @@ def test_a_check_or_placement_tried_while_a_model_sets_the_adapter_is_refused(ad
     start time and placement, to its result or, after a failed build, back to the three from before, cannot check
     or place the adapter.  Each such callback is refused, so none makes a copy whose own finalizer would replace the
     state the model set once it is let go of in turn, and the adapter is checked as usual after the build."""
-    from enex_analysis.dynamic_context import _MODEL_CHECKS
+    from enex_analysis.dynamic_context import _MODEL_WORK
     from enex_analysis.solar_site import MissingSolarClockError, SolarClock
 
     day = SolarClock.require(DAY["site"], DAY["start_time"], "test")
@@ -3572,7 +3606,7 @@ def test_a_check_or_placement_tried_while_a_model_sets_the_adapter_is_refused(ad
         with pytest.raises(error, match=match):
             ElectricBoiler(subsystems=subsystems, **BASE)
     assert outcomes == ["refused"]
-    assert not _MODEL_CHECKS.setting
+    assert (_MODEL_WORK.checking, _MODEL_WORK.adapter, _MODEL_WORK.constructing) == (None, None, [])
     if build == "succeeds":
         for device in (built.checked, built.placed):
             assert (device.eta0_stc, device.preheat_start_hour) == (0.8, 5.0)
@@ -3764,11 +3798,19 @@ def test_a_number_whose_type_only_compares_equal_to_float_is_stored_as_its_float
     assert not got.equals(midnight_draw(changed))
 
 
+def refusal_of_setting(raised: pytest.ExceptionInfo[ValueError]) -> str:
+    """The refusal to set a model's setting that a number's conversion met, which its ``ValueError`` holds as cause."""
+    cause = raised.value.__cause__
+    assert isinstance(cause, RuntimeError)
+    return str(cause)
+
+
 @pytest.mark.parametrize("swapped_in", ["PhotovoltaicSystem", "subclass"])
-def test_the_pv_array_a_model_places_is_the_one_it_checked(swapped_in):
-    """A PV number whose conversion gives the model another PV array during the model's checks does not get that
-    array placed unchecked: the run computes with the array checked, and the next check checks the other one (a
-    subclass of TMHP's class is then rejected)."""
+def test_a_pv_array_that_code_the_check_runs_gives_the_model_is_refused(swapped_in):
+    """A PV number whose conversion tries to give the model another PV array during the model's check is refused,
+    naming ``pv``: the conversion fails (the number's error holds the refusal as its cause) and the model keeps its
+    array, which a check with a plain number passes; set outside a check, the other array is checked (a subclass of
+    TMHP's class is then rejected)."""
 
     class Derived(PhotovoltaicSystem):
         """A subclass of TMHP's PV class, which the models reject."""
@@ -3785,12 +3827,13 @@ def test_the_pv_array_a_model_places_is_the_one_it_checked(swapped_in):
             return super().__float__()
 
     first.eta_pv = Swapping(0.2)
-    got = one_sunny_minute(model)
-    assert model.pv is second
-    pd.testing.assert_frame_equal(
-        got, one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(eta_pv=0.2), **BASE)), check_exact=True
-    )
-    assert not got.equals(one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(eta_pv=0.1), **BASE)))
+    with pytest.raises(ValueError, match=r"^pv\.eta_pv must be a real number float\(\) can convert") as raised:
+        one_sunny_minute(model)
+    assert refusal_of_setting(raised).startswith("EB_PV_ESS.pv cannot be set while the model checks its configuration")
+    assert model.pv is first
+    first.eta_pv = 0.2
+    model.validate_configuration()
+    model.pv = second
     if swapped_in == "subclass":
         with pytest.raises(TypeError, match="pv must be TMHP's PhotovoltaicSystem itself"):
             model.validate_configuration()
@@ -3799,11 +3842,9 @@ def test_the_pv_array_a_model_places_is_the_one_it_checked(swapped_in):
         assert model._pv_placed.eta_pv == 0.1
 
 
-@pytest.mark.parametrize("run", ["succeeds", "fails"])
-def test_the_battery_a_run_charges_is_a_copy_of_the_one_the_model_checked(run, tmp_path):
-    """A battery number whose conversion gives the model another battery during the model's checks does not get that
-    battery charged unchecked: the run charges the model's copy of the battery it checked, neither battery changes,
-    whether the run succeeds or fails, and the next check takes the other one."""
+def test_a_battery_that_code_the_check_runs_gives_the_model_is_refused():
+    """A battery number whose conversion tries to give the model another battery during the model's check is
+    refused, naming ``ess``: the conversion fails, the model keeps its battery, and neither battery changes."""
     from enex_analysis.tmhp.subsystems import EnergyStorageSystem
 
     first, second = EnergyStorageSystem(SOC_init=0.5), EnergyStorageSystem(SOC_init=0.9)
@@ -3818,19 +3859,324 @@ def test_the_battery_a_run_charges_is_a_copy_of_the_one_the_model_checked(run, t
 
     first.SOC_init = Swapping(0.5)
     before = (first.SOC_ess, second.SOC_ess)
-    if run == "succeeds":
-        got = one_sunny_minute(model)
-        control = EB_PV_ESS(pv=PhotovoltaicSystem(), ess=EnergyStorageSystem(SOC_init=0.5), **BASE)
-        pd.testing.assert_frame_equal(got, one_sunny_minute(control), check_exact=True)
-        assert got["SOC_ess [-]"].iat[-1] != 0.5
+    with pytest.raises(ValueError, match=r"^ess\.SOC_init must be a real number float\(\) can convert") as raised:
+        one_sunny_minute(model)
+    assert refusal_of_setting(raised).startswith("EB_PV_ESS.ess cannot be set while the model checks its configuration")
+    assert model.ess is first and (first.SOC_ess, second.SOC_ess) == before
+
+
+@pytest.mark.parametrize(
+    "again",
+    [
+        "validate",
+        "steady",
+        "dynamic",
+        "validate-in-another-thread",
+        "other-model",
+        "own-adapter-check",
+        "own-adapter-place",
+        "other-adapter-check",
+    ],
+)
+def test_code_a_run_calls_cannot_check_or_run_a_model_or_check_or_place_an_adapter(again):
+    """A device's ``step`` that checks or runs the running model again (also from another thread), builds another
+    model, or checks or places a collector adapter, the model's own or another, is refused: the run's battery copy
+    is not replaced by a new one at the state of charge it started from (which would let the battery supply the
+    same energy twice), the run reads one placement, and it computes as a run without the call."""
+    from enex_analysis.solar_site import SolarClock
+    from enex_analysis.tmhp.subsystems import EnergyStorageSystem
+
+    clock = SolarClock.require(BASE["site"], BASE["start_time"], "test")
+    outcomes: list[str] = []
+    own, other = SolarCollectorTankLoop(rated_window(0.8, 0.0)), SolarCollectorTankLoop(rated_window(0.6, 0.0))
+
+    def validate_in_another_thread() -> None:
+        errors: list[RuntimeError] = []
+
+        def check() -> None:
+            try:
+                model.validate_configuration()
+            except RuntimeError as error:
+                errors.append(error)
+
+        thread = threading.Thread(target=check)
+        thread.start()
+        thread.join()
+        if errors:
+            raise errors[0]
+
+    calls: dict[str, Callable[[], object]] = {
+        "validate": lambda: model.validate_configuration(),
+        "steady": lambda: model.analyze_steady(45.0, 20.0, 1000.0),
+        "dynamic": lambda: run(model),
+        "validate-in-another-thread": validate_in_another_thread,
+        "other-model": lambda: ElectricBoiler(**BASE),
+        "own-adapter-check": own.check_ratings,
+        "own-adapter-place": partial(own.bind_clock, clock),
+        "other-adapter-check": other.check_ratings,
+    }
+
+    class Load:
+        """A device drawing 3 kW whose first step from 600 s on makes the call (when ``calling``)."""
+
+        def __init__(self, calling: bool) -> None:
+            self.calling = calling
+
+        def step(self, ctx: Any, ctrl: Any, dt: float, T_tank_w_in_K: float) -> dict:
+            if self.calling and ctx.current_time_s >= 600 and not outcomes:
+                own.collector, other.collector = rated_window(0.5, 0.0), rated_window(0.5, 0.0)
+                try:
+                    calls[again]()
+                except RuntimeError as error:
+                    outcomes.append(str(error))
+                else:
+                    outcomes.append("done")
+            return {"E_subsystem": 3000.0, "Q_contribution": 3000.0}
+
+    def built(calling: bool) -> EB_PV_ESS:
+        collector = own if calling else SolarCollectorTankLoop(rated_window(0.8, 0.0))
+        return EB_PV_ESS(
+            pv=PhotovoltaicSystem(),
+            ess=EnergyStorageSystem(SOC_init=0.5),
+            subsystems={"load": Load(calling), "east": collector},
+            **BASE,
+        )
+
+    def run(model: EB_PV_ESS) -> pd.DataFrame:
+        frame: pd.DataFrame = model.analyze_dynamic(
+            1200,
+            600,
+            55.0,
+            [("00:00", "24:00", 0.5)],
+            [20.0, 20.0],
+            I_DN_schedule=[800.0] * 2,
+            I_dH_schedule=[100.0] * 2,
+        )
+        return frame
+
+    model = built(calling=True)
+    got = run(model)
+    assert len(outcomes) == 1 and outcomes[0] != "done"
+    busy = "it runs" if again in ("validate", "steady", "dynamic", "validate-in-another-thread") else "EB_PV_ESS"
+    assert busy in outcomes[0]
+    pd.testing.assert_frame_equal(got, run(built(calling=False)), check_exact=True)
+    assert (own.checked.eta0_stc, own.placed.eta0_stc, other.checked.eta0_stc) == (0.8, 0.8, 0.6)
+
+
+@pytest.mark.parametrize("method", ["discharge", "charge", "reset", "calc_performance"])
+def test_a_pv_array_or_battery_with_its_own_method_over_its_class_is_rejected(method):
+    """A PV array or battery holding a method of its own over its class's, such as a saved bound method set back
+    after instrumenting it, is rejected before any check: the model's copy would share it, and charging or
+    computing through it would act on the device given.  The device is unchanged; without it the model runs."""
+    from enex_analysis.tmhp.subsystems import EnergyStorageSystem
+
+    name = "pv" if method == "calc_performance" else "ess"
+    model = EB_PV_ESS(pv=PhotovoltaicSystem(), ess=EnergyStorageSystem(SOC_init=0.5), **BASE)
+    device = getattr(model, name)
+    saved = getattr(device, method)
+    setattr(device, method, saved)
+    before = dict(vars(device))
+    with pytest.raises(TypeError, match=f"{name} has its own {method} over its class's method"):
+        one_sunny_minute(model)
+    assert vars(device) == before
+    delattr(device, method)
+    one_sunny_minute(model)
+    assert device.SOC_ess == 0.5 if name == "ess" else True
+
+
+@pytest.mark.parametrize("setting", ["eta_inv", "T_inv_K", "heater_capacity"])
+def test_a_model_setting_that_code_the_check_runs_sets_is_refused(setting):
+    """A PV number whose conversion, run as the model checks its devices after its own settings, tries to set one of
+    those settings (the inverter's efficiency or temperature, the heater's capacity) is refused, naming it: the check
+    fails instead of leaving the run a value it did not check, and the setting keeps its value."""
+    model = EB_PV_ESS(pv=PhotovoltaicSystem(), **BASE)
+    kept = getattr(model, setting)
+    value = {"eta_inv": 0.5, "T_inv_K": 300.0, "heater_capacity": 500.0}[setting]
+
+    class Setting(float):
+        """A number whose conversion sets the model's setting."""
+
+        def __float__(self) -> float:
+            setattr(model, setting, value)
+            return super().__float__()
+
+    model.pv.latitude = Setting(model.pv.latitude)
+    with pytest.raises(ValueError, match="^pv latitude must be a real number") as raised:
+        one_sunny_minute(model)
+    refusal = refusal_of_setting(raised)
+    assert refusal.startswith(f"EB_PV_ESS.{setting} cannot be set while the model checks its configuration")
+    assert getattr(model, setting) is kept
+
+
+@pytest.mark.parametrize("how", ["set", "delete"])
+@pytest.mark.parametrize("setting", ["heater_capacity", "eta_inv"])
+@pytest.mark.parametrize("during", ["run", "steady-snapshot"])
+def test_a_model_setting_that_code_a_run_or_snapshot_calls_sets_is_refused(during, setting, how):
+    """A device's ``step`` during a run, or an input's conversion during a steady snapshot, that tries to set or
+    delete one of the model's settings is refused, naming the setting, instead of putting a value the check never
+    saw in the result (also if it would set the value back later): the run publishes nothing, and the setting keeps
+    its value."""
+    from enex_analysis.tmhp.subsystems import EnergyStorageSystem
+
+    value = {"heater_capacity": 500.0, "eta_inv": 0.5}[setting]
+    armed: list[bool] = []
+
+    def change() -> None:
+        if how == "set":
+            setattr(model, setting, value)
+        else:
+            delattr(model, setting)
+
+    class Load:
+        """A device drawing 3 kW whose first step from 600 s on sets the setting, once armed."""
+
+        def step(self, ctx: Any, ctrl: Any, dt: float, T_tank_w_in_K: float) -> dict:
+            if armed and ctx.current_time_s >= 600:
+                armed.clear()
+                change()
+            return {"E_subsystem": 3000.0, "Q_contribution": 3000.0}
+
+    class Setting(float):
+        """A tank temperature whose conversion sets the setting."""
+
+        def __float__(self) -> float:
+            change()
+            return super().__float__()
+
+    def run() -> pd.DataFrame:
+        frame: pd.DataFrame = model.analyze_dynamic(
+            1200,
+            600,
+            55.0,
+            [("00:00", "24:00", 0.5)],
+            [20.0, 20.0],
+            I_DN_schedule=[800.0] * 2,
+            I_dH_schedule=[100.0] * 2,
+        )
+        return frame
+
+    model = EB_PV_ESS(
+        pv=PhotovoltaicSystem(), ess=EnergyStorageSystem(SOC_init=0.5), subsystems={"load": Load()}, **BASE
+    )
+    kept = getattr(model, setting)
+    run()
+    published = (model.pieces, model.time)
+    if during == "run":
+        armed.append(True)
+        with pytest.raises(RuntimeError, match=f"^EB_PV_ESS.{setting} cannot be set while the model runs "):
+            run()
     else:
-        with pytest.raises(OSError):  # the CSV path is a directory: the run fails after charging
-            model.analyze_dynamic(
-                60, 60, 45.0, [("00:00", "24:00", 0.5)], [20.0], I_DN_schedule=[800.0], result_save_csv_path=tmp_path
-            )
-    assert model.ess is second and (first.SOC_ess, second.SOC_ess) == before
+        with pytest.raises(ValueError, match="^T_tank_w must be a real number") as raised:
+            model.analyze_steady(Setting(45.0), 20.0, 1000.0)
+        refusal = refusal_of_setting(raised)
+        assert refusal.startswith(f"EB_PV_ESS.{setting} cannot be set while the model takes its steady snapshot")
+    assert model.pieces is published[0] and model.time is published[1]
+    assert getattr(model, setting) is kept
+
+
+def test_a_number_that_another_numbers_conversion_sets_fails_the_check():
+    """A model number whose conversion sets another number of the same check fails the check, naming the number
+    set, and stores none of them: storing would replace the value set, keeping it would leave it unchecked."""
+    model = ElectricBoiler(**BASE)
+
+    class Setting(float):
+        """A number whose conversion sets the heater's capacity."""
+
+        def __float__(self) -> float:
+            model.heater_capacity = 500.0
+            return super().__float__()
+
+    bound = Setting(60.0)
+    model.T_tank_w_upper_bound = bound
+    with pytest.raises(RuntimeError, match="^heater_capacity changed while the numbers were checked"):
+        model.validate_configuration()
+    assert model.T_tank_w_upper_bound is bound and model.heater_capacity == 500.0
+
+
+@pytest.mark.parametrize("build", ["succeeds", "fails"])
+@pytest.mark.parametrize("calls", ["check", "place"])
+@pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
+@pytest.mark.parametrize(
+    "adapter", [SolarCollectorTankLoop, SolarCollectorMainsPreheat], ids=["tank-loop", "mains-preheat"]
+)
+def test_code_the_model_runs_before_it_takes_an_adapter_cannot_check_or_place_it(adapter, wrap, calls, build):
+    """A ``step`` property the model reads as it adapts the device, or an earlier lamp's check, tries to check or
+    place a collector adapter before the model takes the adapter's state: it is refused, so the state the model
+    takes, and sets back when the build fails, is the adapter's own from before the build."""
+    from enex_analysis.solar_site import MissingSolarClockError, SolarClock
+
+    day = SolarClock.require(DAY["site"], DAY["start_time"], "test")
+    ran: list[str] = []
+
+    def touch(target: Any) -> None:
+        ran.append(tried(target.check_ratings if calls == "check" else partial(target.bind_clock, day)))
+
+    class Looked(adapter):  # type: ignore[valid-type, misc]
+        """An adapter whose armed ``step`` property checks or places it before returning the regular step."""
+
+        armed = False
+
+        @property
+        def step(self) -> Any:
+            if type(self).armed:
+                type(self).armed = False
+                touch(self)
+            return super().step
+
+    class Lamp(UVLampAdapter):
+        """A lamp adapter whose armed check checks or places the collector adapter given after it."""
+
+        armed = False
+
+        def check_ratings(self) -> None:
+            super().check_ratings()
+            if type(self).armed:
+                type(self).armed = False
+                touch(target)
+
+    built = Looked(rated_window(0.6, 7.0))
+    target = wrap(built)
+    state = (built._checked, built._given_start_time, built._placed)
+    built.collector = rated_window(0.8, 5.0)
+    lamp = Lamp(idle_lamp())
+    Looked.armed = Lamp.armed = True
+    subsystems = {"lamp": lamp, "east": target} | ({"west": object()} if build == "fails" else {})
+    if build == "succeeds":
+        ElectricBoiler(subsystems=subsystems, **BASE)
+    else:
+        with pytest.raises(TypeError, match="'west'"):
+            ElectricBoiler(subsystems=subsystems, **BASE)
+    assert ran == ["refused", "refused"]
+    if build == "succeeds":
+        assert (built.checked.eta0_stc, built.placed.eta0_stc, built.placed.preheat_start_hour) == (0.8, 0.8, 5.0)
+    else:
+        after = (built._checked, built._given_start_time, built._placed)
+        assert all(now is then for now, then in zip(after, state, strict=True))
+        assert built.checked.eta0_stc == 0.6
+        with pytest.raises(MissingSolarClockError):
+            _ = built.placed
+
+
+@pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])
+def test_an_adapter_built_during_a_models_check_checks_its_own_collector(wrap):
+    """An adapter constructed by code a model's check runs (here a number's conversion) still checks its collector
+    in its constructor, and is checked by that model like any other when given to it later."""
+    made: list[Any] = []
+
+    class Making(float):
+        """A number whose conversion builds a collector adapter."""
+
+        def __float__(self) -> float:
+            made.append(SolarCollectorTankLoop(rated_window(0.7, 7.0)))
+            return super().__float__()
+
+    model = ElectricBoiler(**BASE)
+    model.heater_capacity = Making(3000.0)
     model.validate_configuration()
-    assert model._battery is not second and model._battery.SOC_init == 0.9
+    (fresh,) = made
+    assert fresh.checked.eta0_stc == 0.7
+    ElectricBoiler(subsystems={"east": wrap(fresh)}, **BASE)
+    assert fresh.placed.eta0_stc == 0.7
 
 
 @pytest.mark.parametrize("changed", ["number", "bool"])
@@ -3979,7 +4325,8 @@ def test_a_collector_that_is_not_tmhps_is_named_before_the_schedule_is_read(call
 )
 def test_an_adapter_that_is_a_weak_reference_to_the_checked_one_checks_its_own_collector(adapter, wrap):
     """A ``weakref.ref`` subclass that is an adapter too is its own object: checked in a model's call of the
-    adapter it refers to, it checks its own collector (a valid one is taken, an invalid one is rejected)."""
+    adapter it refers to, it is refused as any other adapter is (it does not take the model's result), and checked
+    after it, it checks its own collector (a valid one is taken, an invalid one is rejected)."""
 
     class Observer(weakref.ref, adapter):  # type: ignore[valid-type, misc]
         """A weak reference to another adapter, and an adapter of its own collector."""
@@ -4004,11 +4351,15 @@ def test_an_adapter_that_is_a_weak_reference_to_the_checked_one_checks_its_own_c
     observer = Observer(primary, SolarThermalCollector(eta0_stc=0.6))
     assert observer() is primary
     primary.observer = observer
-    ElectricBoiler(subsystems={"east": wrap(primary)}, **BASE)
+    observer.collector = SolarThermalCollector(eta0_stc=0.7)
+    with pytest.raises(RuntimeError, match="cannot be checked or placed while a model"):
+        ElectricBoiler(subsystems={"east": wrap(primary)}, **BASE)
     assert (observer.checked.eta0_stc, primary.checked.eta0_stc) == (0.6, 0.8)
+    observer.check_ratings()
+    assert observer.checked.eta0_stc == 0.7
     observer.collector.eta0_stc = 2.0
     with pytest.raises(ValueError, match="eta0_stc"):
-        ElectricBoiler(subsystems={"east": wrap(primary)}, **BASE)
+        observer.check_ratings()
 
 
 @pytest.mark.parametrize("wrap", [lambda adapter: adapter, weakref.proxy], ids=["direct", "proxy"])

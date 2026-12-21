@@ -2529,7 +2529,7 @@ class _ModelCheck:
     proxy to it, :func:`_identified_object`); ``checked``, ``start_time``
     and ``placed`` are the result of the model's check of its one read of
     the adapter's ``collector`` and its placement at the model's clock.  The
-    model keeps the record in :data:`_MODEL_CHECKS` only while it calls the
+    model keeps the record in :data:`_MODEL_WORK` only while it calls the
     adapter's ``check_ratings`` (:func:`_check_and_place_given_collector`),
     never on the adapter.
     """
@@ -2543,26 +2543,36 @@ class _ModelCheck:
         self.placed = placed
 
 
-class _ModelChecks(threading.local):
-    """The model checks in progress in the current thread, innermost last, and the adapters being set.
+class _ModelWork(threading.local):
+    """The model checking its configuration or running in the current thread, its check of an adapter, new adapters.
 
-    ``setting`` holds the ``id`` of each collector adapter whose checked
-    copy, given start time and placement a model is setting in this thread
-    (:func:`_set_collector_states`); checking or placing one of them then is
-    refused (:func:`_refuse_while_set`).
+    ``checking`` is the model whose configuration check
+    (:meth:`StorageTankModel.validate_configuration`) is in progress in this
+    thread, else ``None``, and ``running`` the model whose dynamic run
+    (:meth:`StorageTankModel._run_dynamic`) is, after its check; no other
+    check of a model can start in either (:func:`_refuse_model_check`), so
+    there is at most one of the two.  ``adapter``
+    is that model's check of a collector adapter while it calls the
+    adapter's ``check_ratings`` (:func:`_check_and_place_given_collector`),
+    else ``None``: the model checks one adapter at a time.
+    ``constructing`` holds the collector adapters whose constructor is
+    checking them, innermost last: that check is not refused
+    (:func:`_refuse_during_model_work`).
     """
 
     def __init__(self) -> None:
-        self.stack: list[_ModelCheck] = []
-        self.setting: set[int] = set()
+        self.checking: Any = None
+        self.running: Any = None
+        self.adapter: _ModelCheck | None = None
+        self.constructing: list[Any] = []
 
 
-_MODEL_CHECKS = _ModelChecks()
-"""Model checks in progress, per thread (:func:`_check_and_place_given_collector`)."""
+_MODEL_WORK = _ModelWork()
+"""Model checks and runs in progress, per thread (:func:`_refuse_model_check`, :func:`_refuse_during_model_work`)."""
 
 
 def _model_check_of(receiver: Any) -> _ModelCheck | None:
-    """The innermost model check in progress in this thread of the adapter ``receiver`` is, else ``None``.
+    """The model check in progress in this thread of the adapter ``receiver`` is, else ``None``.
 
     ``receiver`` is that adapter if it is the adapter itself or a weak
     proxy among its weak references (:func:`weakref.getweakrefs` of the
@@ -2574,10 +2584,13 @@ def _model_check_of(receiver: Any) -> _ModelCheck | None:
     is an adapter too).  Only the receiver's type is read, by
     :func:`type`, so no code of the receiver runs.
     """
-    proxy = _is_weak_proxy(type(receiver))
-    for check in reversed(_MODEL_CHECKS.stack):
-        if check.adapter is receiver or (proxy and any(ref is receiver for ref in weakref.getweakrefs(check.adapter))):
-            return check
+    check = _MODEL_WORK.adapter
+    if check is None:
+        return None
+    if check.adapter is receiver:
+        return check
+    if _is_weak_proxy(type(receiver)) and any(ref is receiver for ref in weakref.getweakrefs(check.adapter)):
+        return check
     return None
 
 
@@ -2704,7 +2717,11 @@ class _SolarCollectorAdapter:
         self._placed: Any = None
         self.beam_log = BeamLog("solar collector")
         self._controller: dict[str, bool] = dict(STC_CONTROLLER_STATE0)
-        self.check_ratings()
+        _MODEL_WORK.constructing.append(self)  # its own first check is not refused during a model's check
+        try:
+            self.check_ratings()
+        finally:
+            _MODEL_WORK.constructing.pop()
 
     def check_ratings(self) -> None:
         """Check the collector's current values.
@@ -2749,11 +2766,12 @@ class _SolarCollectorAdapter:
             For a weak proxy whose adapter cannot be established, also an
             expired one (:func:`_receiving_adapter`).
         RuntimeError
-            While a model sets the adapter's state (:func:`_refuse_while_set`).
+            While a model checks its configuration or runs in this thread,
+            other than in that model's own check of this adapter or in the
+            adapter's constructor (:func:`_refuse_during_model_work`).
         """
         model_check = _model_check_of(self)
         if model_check is not None:
-            _refuse_while_set(model_check.adapter)
             self._checked, self._given_start_time, self._placed = (
                 copy.copy(model_check.checked),
                 model_check.start_time,
@@ -2761,7 +2779,7 @@ class _SolarCollectorAdapter:
             )
             return
         adapter = _receiving_adapter(self)
-        _refuse_while_set(adapter)
+        _refuse_during_model_work(adapter)
         collector = adapter.collector
         check_solar_collector(adapter._collector_name, collector)
         adapter._checked, adapter._given_start_time = _checked_collector(type(adapter), adapter.schedule, collector)
@@ -2791,10 +2809,11 @@ class _SolarCollectorAdapter:
             For a weak proxy whose adapter cannot be established, also an
             expired one (:func:`_receiving_adapter`).
         RuntimeError
-            While a model sets the adapter's state (:func:`_refuse_while_set`).
+            While a model checks its configuration or runs in this thread
+            (:func:`_refuse_during_model_work`).
         """
         adapter = _receiving_adapter(self)
-        _refuse_while_set(adapter)
+        _refuse_during_model_work(adapter)
         adapter._placed = _placed_collector(type(adapter), clock, adapter.checked, adapter._given_start_time)
 
     @property
@@ -3848,7 +3867,7 @@ def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[
     read and the moment the model sets its result, so no code of the
     adapter holds the objects it keeps or its clock.  Only then does it call
     the adapter's ``check_ratings``, with this result in progress for the
-    adapter in this thread (:data:`_MODEL_CHECKS`), so the base method
+    adapter in this thread (:data:`_MODEL_WORK`), so the base method
     reads nothing and takes further copies of the result.
 
     Result: the model's own three (checked copy, given start time,
@@ -3876,10 +3895,7 @@ def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[
     ValueError
         As :meth:`_SolarCollectorAdapter.check_ratings` and
         :meth:`SolarClock.place`.
-    RuntimeError
-        While a model sets the adapter's state (:func:`_refuse_while_set`).
     """
-    _refuse_while_set(adapter)
     collector = adapter.collector
     check_solar_collector(label, collector)
     schedule = adapter.schedule
@@ -3887,11 +3903,11 @@ def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[
     site_clock = clock()  # held until the model has set its result (letting go of an object may run code)
     placed = _placed_collector(type(adapter), site_clock, checked, start_time)
     model_check = _ModelCheck(adapter, checked, start_time, placed)
-    _MODEL_CHECKS.stack.append(model_check)
+    _MODEL_WORK.adapter = model_check
     try:
         adapter.check_ratings()
     finally:
-        _MODEL_CHECKS.stack.remove(model_check)
+        _MODEL_WORK.adapter = None
     return checked, start_time, placed
 
 
@@ -3901,43 +3917,101 @@ def _set_collector_states(states: Sequence[tuple[Any, tuple[Any, Any, Any]]]) ->
     ``states`` holds ``(adapter, (checked, given start time, placed))``,
     each adapter once.  Every adapter's earlier three are let go of first,
     and the states are set after: letting go of an object may run code (a
-    finalizer, which may check or place an adapter), and the states set
-    here come after it.  The caller lets go of any other object of the
-    adapters it holds before calling.  While the states are set, checking or
-    placing a listed adapter is refused (:func:`_refuse_while_set`), so such
-    code cannot replace them, also when the objects it would create are let
-    go of in turn.
+    finalizer), and the states set here come after it.  The caller lets go
+    of any other object of the adapters it holds before calling.  This runs
+    only in a model's configuration check, where code that checks or places
+    another collector adapter is refused (:func:`_refuse_during_model_work`), so
+    such code cannot replace the states, also when the objects it would
+    create are let go of in turn.
     """
-    setting = {id(adapter) for adapter, _ in states} - _MODEL_CHECKS.setting
-    _MODEL_CHECKS.setting |= setting
-    try:
-        for adapter, _ in states:
-            adapter._checked = adapter._given_start_time = adapter._placed = None
-        for adapter, (checked, start_time, placed) in states:
-            adapter._checked, adapter._given_start_time, adapter._placed = checked, start_time, placed
-    finally:
-        _MODEL_CHECKS.setting -= setting
+    for adapter, _ in states:
+        adapter._checked = adapter._given_start_time = adapter._placed = None
+    for adapter, (checked, start_time, placed) in states:
+        adapter._checked, adapter._given_start_time, adapter._placed = checked, start_time, placed
 
 
-def _refuse_while_set(adapter: Any) -> None:
-    """Refuse to check or place collector adapter ``adapter`` (itself) while a model in this thread sets its state.
+def _refuse_during_model_work(adapter: Any) -> None:
+    """Refuse to check or place collector adapter ``adapter`` (itself) while a model in this thread checks or runs.
 
-    Only code that letting go of an object runs (a finalizer) can run then.
-    Refusing it means the state the model sets, its result or the state
-    from before a failed build, is the state the adapter keeps, however many
-    such callbacks follow one another; the callback can check or place the
-    adapter after the model's build.
+    Code that a model's check or run calls (a number's conversion, a
+    device's method, ``step`` or property, a warning filter, a finalizer)
+    could otherwise check or place an adapter of that check before the
+    model takes its state or after it has set its result, or replace the
+    placement a run reads at every step.  The model's own check of the
+    adapter (the record path of :meth:`_SolarCollectorAdapter.check_ratings`)
+    and the adapter's constructor checking the new adapter are not refused.
+    The code can check or place the adapter before or after the model's
+    check or run.
 
     Raises
     ------
     RuntimeError
-        If a model in this thread is setting ``adapter``'s state
-        (:func:`_set_collector_states`).
+        If a model in this thread is checking its configuration
+        (:meth:`StorageTankModel.validate_configuration`) or running
+        (:meth:`StorageTankModel._run_dynamic`).
     """
-    if id(adapter) in _MODEL_CHECKS.setting:
+    checking, running = _MODEL_WORK.checking, _MODEL_WORK.running
+    model, work = (checking, "checks its configuration") if checking is not None else (running, "runs")
+    if model is not None and not any(new is adapter for new in _MODEL_WORK.constructing):
         raise RuntimeError(
-            "a collector adapter cannot be checked or placed while a model sets its checked copy and placement "
-            "(code run by letting go of an object, such as a finalizer): check or place it after the model's build"
+            f"a collector adapter cannot be checked or placed while a model ({type(model).__name__}) {work} in this "
+            "thread, other than by the model's own check: check or place it before or after"
+        )
+
+
+def _refuse_model_check(model: Any) -> None:
+    """Refuse to start ``model``'s configuration check while it is busy or a model in this thread checks or runs.
+
+    Code that a model's check or run calls (a number's conversion, a
+    device's method, ``step`` or property, a warning filter, a finalizer)
+    could otherwise check the model again, which replaces the devices and
+    copies its run uses (a second battery copy at the state of charge it
+    started from), or check another model with the same adapters, which
+    replaces their state before the outer check takes it or the placement
+    the run reads.
+
+    Raises
+    ------
+    RuntimeError
+        If ``model`` is busy (``_busy``, in any thread: checking its
+        configuration from when its numbers are stored, running or taking a
+        steady snapshot), or a model in this thread is checking its
+        configuration or running.
+    """
+    own = vars(model).get("_busy")
+    if own is not None:
+        raise RuntimeError(f"{type(model).__name__} cannot be checked or run while it {own}: check or run it after")
+    checking, running = _MODEL_WORK.checking, _MODEL_WORK.running
+    busy, work = (checking, "checks its configuration") if checking is not None else (running, "runs")
+    if busy is not None:
+        raise RuntimeError(
+            f"{type(model).__name__} cannot be checked or run while a model ({type(busy).__name__}) {work} in this "
+            "thread: check or run it before or after"
+        )
+
+
+def _refuse_setting(model: Any, name: str) -> None:
+    """Refuse to set or delete ``model``'s public attribute ``name`` while the model is busy (``_busy``).
+
+    A model reads its settings live as it checks them, runs and takes a
+    steady snapshot, so code these call (a number's conversion, a device's
+    method, ``step`` or property, an input's conversion) that set one would
+    put a value the check never saw in the result, also when it set the
+    setting back later.  Private attributes (``_name``) are the model's own
+    state and are not refused.
+
+    Raises
+    ------
+    RuntimeError
+        Naming the setting and what the model is doing, if ``name`` is
+        public and the model is checking its configuration (from when its
+        numbers are stored), running or taking a steady snapshot.
+    """
+    busy = vars(model).get("_busy")
+    if busy is not None and not name.startswith("_"):
+        raise RuntimeError(
+            f"{type(model).__name__}.{name} cannot be set while the model {busy} (code the model calls, such as a "
+            "number's conversion or a device's method or step, must not set its settings): set it before or after"
         )
 
 
@@ -4272,9 +4346,19 @@ def store_real_numbers(
     ValueError
         For the first attribute that is not a real number (the message names
         it), or from ``check``.
+    RuntimeError
+        If an attribute is no longer the object read when every value has
+        been converted (a value's conversion, such as a float subclass's
+        ``__float__``, set it), naming each; nothing is stored.
     """
     given = {attr: getattr(owner, attr) for attr in fields if not (attr in optional and getattr(owner, attr) is None)}
     values = {attr: real_number(fields[attr], value) for attr, value in given.items()}
+    moved = [fields[attr] for attr in given if getattr(owner, attr) is not given[attr]]
+    if moved:  # a conversion set another number: storing would replace that value, keeping it would leave it unchecked
+        raise RuntimeError(
+            f"{', '.join(moved)} changed while the numbers were checked (code a number's conversion runs must not "
+            "set them); check again"
+        )
     if check is not None:
         check(values)
     for attr, value in values.items():
@@ -4762,6 +4846,19 @@ class StorageTankModel:
 
     # -- configuration -----------------------------------------------------
 
+    _busy: str | None = None
+    """What the model is doing while code it calls could set its settings, else ``None`` (:func:`_refuse_setting`)."""
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Set attribute ``name``, unless it is a setting and the model is busy (:func:`_refuse_setting`)."""
+        _refuse_setting(self, name)
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name: str) -> None:
+        """Delete attribute ``name``, unless it is a setting and the model is busy (:func:`_refuse_setting`)."""
+        _refuse_setting(self, name)
+        object.__delattr__(self, name)
+
     @property
     def C_tank(self) -> float:
         """Total heat capacity of the full tank ``C_wall + ρ c V_full`` [J/K]."""
@@ -4797,6 +4894,17 @@ class StorageTankModel:
         lamp switching, subsystem names and kinds).  Called at construction and again at every
         dynamic run and steady snapshot, so a value changed after
         construction is checked, and used, from the next call on.
+
+        The check does not let code it runs change what it checks.  While it
+        runs, no other model can be checked or run in this thread and no
+        collector adapter can be checked or placed other than by this check
+        (:func:`_refuse_model_check`, :func:`_refuse_during_model_work`),
+        and it cannot start while the model is busy (in any thread) or while
+        a model in this thread runs.  From when its numbers are stored to its
+        end, no public attribute of the model can be set or deleted
+        (:func:`_refuse_setting`): a number's conversion or a device's method
+        that sets one fails the check instead of leaving the run a value it
+        did not check.
         Effects: replaces the numbers of :meth:`_number_fields` by their
         Python floats, and a UV lamp's number that is not a plain Python
         ``float`` or ``int`` by its float (:func:`store_real_numbers`; a
@@ -4842,17 +4950,30 @@ class StorageTankModel:
             or ``start_time`` is ``None``, after the ``start_time`` checks
             (so an aware ``start_time`` without ``site`` is the
             ``ValueError``).
+        RuntimeError
+            If the model is busy, or a model in this thread is checking its
+            configuration or running (:func:`_refuse_model_check`); for a
+            number set while the numbers were converted
+            (:func:`store_real_numbers`); or from code the check ran that set
+            a setting (:func:`_refuse_setting`) or checked or placed a
+            collector adapter (:func:`_refuse_during_model_work`).
         """
-        store_real_numbers(self, self._number_fields(), optional=("dV_tank_w_in_refill",))
-        self.tank_properties()
-        self.refill_policy()
-        self.validate_temperatures()
-        if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
-            raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
-        check_hour_windows("on_schedule", self._source_windows())
-        self._check_clock()
-        self._validate_parameters()
-        self._subsystems, self._subsystem_types = self._build_subsystems()
+        _refuse_model_check(self)
+        _MODEL_WORK.checking = self
+        try:
+            store_real_numbers(self, self._number_fields(), optional=("dV_tank_w_in_refill",))
+            self._busy = "checks its configuration"  # from here no code the check calls can set a setting
+            self.tank_properties()
+            self.refill_policy()
+            self.validate_temperatures()
+            if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
+                raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
+            check_hour_windows("on_schedule", self._source_windows())
+            self._check_clock()
+            self._validate_parameters()
+            self._subsystems, self._subsystem_types = self._build_subsystems()
+        finally:
+            self._busy, _MODEL_WORK.checking = None, None
 
     def _check_clock(self) -> None:
         """A given ``site`` must be a Site and a given ``start_time`` local standard midnight, with or without a device
@@ -4914,7 +5035,7 @@ class StorageTankModel:
         return {}
 
     def _build_subsystems(self) -> tuple[dict, dict]:
-        """Adapt, check and register the configured devices (see :meth:`_configured_subsystems`).
+        """Adapt, check and register the configured devices (see :meth:`_configured_subsystems`), last in the check.
 
         Result: the devices ``{name: device}`` and their own classes
         ``{name: class}``, each looked up once (:func:`_identified_object`)
@@ -4928,11 +5049,12 @@ class StorageTankModel:
         ``check_ratings`` does (:func:`_check_and_place_given_collector`).
         An adapter is known by its own class, also behind a live weak proxy
         (:func:`_own_object`).  Before the model checks a collector adapter,
-        it takes the adapter's checked copy, given start time and placement
-        (a check that the adapter refuses because a model sets its state is
-        not taken, :func:`_refuse_while_set`).  The model's results are set
-        on the collector adapters once every device has passed and the names
-        are registered; if anything fails, every collector adapter taken in
+        it takes the adapter's checked copy, given start time and placement;
+        no other code can check or place an adapter while the model checks
+        its configuration (:func:`_refuse_during_model_work`), so that is
+        the adapter's state from before the check.  Once every device has
+        passed and the names are registered, the model's results are set
+        on the collector adapters.  If anything fails, every collector adapter taken in
         this build, also the one whose check failed, is set back to its
         three from before the build (for an adapter given twice, from
         before its first check), after the failure's message is made and
@@ -4951,6 +5073,11 @@ class StorageTankModel:
             collector is not TMHP's class itself, named by the entry's key;
             or for a live weak proxy whose referent's own class cannot be
             established (:func:`_identified_type`).
+        RuntimeError
+            From code the build ran that set a setting of the model, checked
+            or placed a collector adapter or checked a model
+            (:func:`_refuse_setting`, :func:`_refuse_during_model_work`,
+            :func:`_refuse_model_check`).
         """
         built: dict = {}
         types: dict = {}
@@ -4964,7 +5091,6 @@ class StorageTankModel:
                     itself = _identified_object(sub, label)
                     own = type(itself)
                     if issubclass(own, _SolarCollectorAdapter):
-                        _refuse_while_set(itself)  # refused before it is taken: the model setting it keeps it
                         taken.append((itself, (itself._checked, itself._given_start_time, itself._placed)))
                         clock = partial(self._solar_clock, f"{label} (a solar collector)")
                         results.append((itself, _check_and_place_given_collector(itself, label, clock)))
@@ -5366,23 +5492,40 @@ class StorageTankModel:
         :class:`~enex_analysis.solar_site.BeamBelowHorizonWarning` is issued
         before the CSV is written and the results are published, so a
         warning filter that turns it into an error fails the run in the same
-        way (nothing written or published).
+        way (nothing written or published).  From the end of the check until
+        the rows are computed and written, the model refuses to be checked
+        or run again, in any
+        thread, and no other model can be checked or run and no collector
+        adapter checked or placed in this thread (``RuntimeError``,
+        :func:`_refuse_model_check`, :func:`_refuse_during_model_work`): code
+        the run calls, such as a device's ``step``, a warning filter or a CSV
+        path's ``__fspath__``, cannot replace the devices, copies and
+        placements the run uses, nor set or delete a public attribute of
+        the model (:func:`_refuse_setting`), so the rows use the checked
+        settings only; the results are published after that.
         """
         self.validate_configuration()
-        columns = self._declare_columns()
-        self._aggregation_rules(columns)  # host-column and duplicate rules fail before the run
-        raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
-        pieces = self._ratio_columns(self._postprocess(raw, columns))
-        step, time = pieces["step [-]"].to_numpy(), pieces["time [s]"].to_numpy()
-        _check_finite_ledger(pieces, columns, lambda i: f"the piece starting at {time[i]} s of step {step[i]}")
-        steps = self._steps(pieces, float(dt_s), columns)
-        numbers = step[np.flatnonzero(np.r_[True, step[1:] != step[:-1]])]
-        _check_finite_ledger(steps, columns, lambda i: f"step {numbers[i]}")
-        # Before the CSV and the results: a warning filter that raises it fails the run like any error.
-        for log in self._beam_logs():
-            log.warn(stacklevel=3)
-        if result_save_csv_path:
-            steps.to_csv(result_save_csv_path, index=False)
+        # Until the rows are computed and written, no model is checked or run and no collector adapter checked or
+        # placed in this thread, and this model is not checked or run in any, nor its settings set
+        # (_refuse_model_check, _refuse_during_model_work, _refuse_setting).
+        self._busy, _MODEL_WORK.running = "runs", self
+        try:
+            columns = self._declare_columns()
+            self._aggregation_rules(columns)  # host-column and duplicate rules fail before the run
+            raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
+            pieces = self._ratio_columns(self._postprocess(raw, columns))
+            step, time = pieces["step [-]"].to_numpy(), pieces["time [s]"].to_numpy()
+            _check_finite_ledger(pieces, columns, lambda i: f"the piece starting at {time[i]} s of step {step[i]}")
+            steps = self._steps(pieces, float(dt_s), columns)
+            numbers = step[np.flatnonzero(np.r_[True, step[1:] != step[:-1]])]
+            _check_finite_ledger(steps, columns, lambda i: f"step {numbers[i]}")
+            # Before the CSV and the results: a warning filter that raises it fails the run like any error.
+            for log in self._beam_logs():
+                log.warn(stacklevel=3)
+            if result_save_csv_path:
+                steps.to_csv(result_save_csv_path, index=False)
+        finally:
+            self._busy, _MODEL_WORK.running = None, None
         self.pieces = pieces.copy()
         self.time, self.dt, self.w_use_frac = run
         return steps
