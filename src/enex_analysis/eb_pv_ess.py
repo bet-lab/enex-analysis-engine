@@ -17,7 +17,6 @@ denominator lies within that tolerance are NaN.
 from __future__ import annotations
 
 import copy
-import inspect
 import math
 from collections.abc import Mapping
 from functools import partial
@@ -35,7 +34,7 @@ from .dynamic_context import (
     store_real_numbers,
 )
 from .electric_boiler import ElectricBoiler
-from .solar_site import BeamLog, Site, check_device_type
+from .solar_site import BeamLog, Site, check_device_type, reject_own_methods
 from .tmhp import calc_util as cu
 from .tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
 
@@ -133,25 +132,23 @@ def _own_copy(name: str, device: Any) -> Any:
     Raises
     ------
     TypeError
-        If the copy is ``device`` itself or an object of another class (a
-        class's own ``__copy__`` can return either), or holds an attribute of
-        its own over a method of its class (such as a saved bound method set
-        back as ``ess.discharge = saved``, which the shallow copy shares),
-        named by ``name``: the model would then change the device given, or
-        compute with a device it did not check.
+        If the device, or its copy, holds an attribute of its own over a
+        method of its class (such as a saved bound method set back as
+        ``ess.discharge = saved``, which the shallow copy shares, also over a
+        ``functools.partialmethod`` or ``singledispatchmethod``,
+        :func:`~enex_analysis.solar_site.reject_own_methods`), or the copy is
+        ``device`` itself or an object of another class (a class's own
+        ``__copy__`` can return either), named by ``name``: the model would
+        then change the device given, or compute with a device it did not
+        check.
     """
+    reject_own_methods(name, device)
     copied = copy.copy(device)
     if copied is device:
         raise TypeError(f"{name} must copy to a new object (copy.copy), got the {name} itself")
     if type(copied) is not type(device):
         raise TypeError(f"{name} must copy to a new {type(device).__name__} (copy.copy), got {type(copied)!r}")
-    own = vars(copied) if hasattr(copied, "__dict__") else {}
-    over = sorted(attr for attr in own if callable(inspect.getattr_static(type(copied), attr, None)))
-    if over:
-        raise TypeError(
-            f"{name} has its own {', '.join(over)} over its class's method (the model calls its class's methods on its "
-            f"own copy; one set on the {name} itself may act on the {name} given): delete it, e.g. del {name}.{over[0]}"
-        )
+    reject_own_methods(name, copied)
     return copied
 
 

@@ -72,6 +72,7 @@ import copy
 import dataclasses
 import math
 import numbers
+import struct
 import threading
 import weakref
 from collections.abc import Mapping
@@ -96,6 +97,7 @@ from .solar_site import (
     check_device_type,
     local_midnight,
     plain_sky_model,
+    reject_own_methods,
 )
 from .tmhp import calc_util as cu
 from .tmhp._stc_scenarios import (
@@ -2427,17 +2429,22 @@ def is_solar_collector(obj: object) -> bool:
 
 
 def check_solar_collector(name: str, obj: object) -> None:
-    """Reject ``obj`` unless it is TMHP's ``SolarThermalCollector`` itself.
+    """Reject ``obj`` unless it is TMHP's ``SolarThermalCollector`` itself, with no attribute over a method.
 
-    A subclass is rejected too (:func:`~enex_analysis.solar_site.check_device_type`).
+    A subclass is rejected too (:func:`~enex_analysis.solar_site.check_device_type`), and so
+    is a collector with an attribute of its own over a method of its class
+    (:func:`~enex_analysis.solar_site.reject_own_methods`), which the checked and placed
+    copies would share.
 
     Raises
     ------
     TypeError
         If ``obj``'s own type is not ``SolarThermalCollector`` (a subclass
-        included); the message names ``name``.
+        included), or it has its own attribute over a method of the class;
+        the message names ``name``.
     """
     check_device_type(name, obj, SolarThermalCollector)
+    reject_own_methods(name, obj)
 
 
 def collector_context(ctx: StepContext) -> StepContext:
@@ -2550,7 +2557,7 @@ class _ModelWork(threading.local):
     (:meth:`StorageTankModel.validate_configuration`) is in progress in this
     thread, else ``None``, and ``running`` the model whose dynamic run
     (:meth:`StorageTankModel._run_dynamic`) is, after its check; no other
-    check of a model can start in either (:func:`_refuse_model_check`), so
+    check of a model can start in either (:func:`_claim_model`), so
     there is at most one of the two.  ``adapter``
     is that model's check of a collector adapter while it calls the
     adapter's ``check_ratings`` (:func:`_check_and_place_given_collector`),
@@ -2568,7 +2575,7 @@ class _ModelWork(threading.local):
 
 
 _MODEL_WORK = _ModelWork()
-"""Model checks and runs in progress, per thread (:func:`_refuse_model_check`, :func:`_refuse_during_model_work`)."""
+"""Model checks and runs in progress, per thread (:func:`_claim_model`, :func:`_refuse_during_model_work`)."""
 
 
 def _model_check_of(receiver: Any) -> _ModelCheck | None:
@@ -3959,60 +3966,108 @@ def _refuse_during_model_work(adapter: Any) -> None:
         )
 
 
-def _refuse_model_check(model: Any) -> None:
-    """Refuse to start ``model``'s configuration check while it is busy or a model in this thread checks or runs.
+_CLAIMS = threading.Lock()
+"""Guards every test and change of a model's claim and of the settings being set on it (:func:`_claim_model`,
+:func:`_start_setting`); held only while those private attributes are read and written, never while other code runs."""
 
-    Code that a model's check or run calls (a number's conversion, a
-    device's method, ``step`` or property, a warning filter, a finalizer)
-    could otherwise check the model again, which replaces the devices and
-    copies its run uses (a second battery copy at the state of charge it
-    started from), or check another model with the same adapters, which
-    replaces their state before the outer check takes it or the placement
-    the run reads.
+
+def _claim_model(model: Any, work: str) -> None:
+    """Claim ``model`` for this thread's ``work`` (its configuration check, a dynamic run or a steady snapshot).
+
+    The claim is taken in one step under :data:`_CLAIMS` and holds until
+    :func:`_release_model`, so from the start of a check to the end of a
+    run or snapshot no other thread can check or run the model or set
+    its settings (:func:`_refuse_setting`), and nothing can start between
+    a run's check and the run.  Code that the work calls (a number's
+    conversion, a device's method, ``step`` or property, a warning
+    filter, a finalizer) could otherwise check the model again, which
+    replaces the devices and copies its run uses (a second battery copy at
+    the state of charge it started from), or check another model with the
+    same adapters, which replaces their state before the outer check takes
+    it or the placement the run reads.
 
     Raises
     ------
     RuntimeError
-        If ``model`` is busy (``_busy``, in any thread: checking its
-        configuration from when its numbers are stored, running or taking a
-        steady snapshot), or a model in this thread is checking its
+        If ``model`` is claimed (in any thread), a public attribute of
+        ``model`` is being set or deleted (in any thread: the value would
+        land during the work), or a model in this thread is checking its
         configuration or running.
     """
-    own = vars(model).get("_busy")
+    with _CLAIMS:
+        state = vars(model)
+        own, setting = state.get("_busy"), state.get("_setting", 0)
+        elsewhere = own is not None and state.get("_busy_thread") != threading.get_ident()
+        checking, running = _MODEL_WORK.checking, _MODEL_WORK.running
+        if own is None and not setting and checking is None and running is None:
+            object.__setattr__(model, "_busy", work)
+            object.__setattr__(model, "_busy_thread", threading.get_ident())
+            return
+    name = type(model).__name__
     if own is not None:
-        raise RuntimeError(f"{type(model).__name__} cannot be checked or run while it {own}: check or run it after")
-    checking, running = _MODEL_WORK.checking, _MODEL_WORK.running
-    busy, work = (checking, "checks its configuration") if checking is not None else (running, "runs")
-    if busy is not None:
+        where = " in another thread" if elsewhere else ""
+        raise RuntimeError(f"{name} cannot be checked or run while it {own}{where}: check or run it after")
+    if setting:
         raise RuntimeError(
-            f"{type(model).__name__} cannot be checked or run while a model ({type(busy).__name__}) {work} in this "
-            "thread: check or run it before or after"
+            f"{name} cannot be checked or run while one of its settings is being set: check or run it after"
         )
+    busy, doing = (checking, "checks its configuration") if checking is not None else (running, "runs")
+    raise RuntimeError(
+        f"{name} cannot be checked or run while a model ({type(busy).__name__}) {doing} in this thread: check or "
+        "run it before or after"
+    )
+
+
+def _release_model(model: Any) -> None:
+    """End this thread's claim of ``model`` (:func:`_claim_model`) and unfreeze its settings."""
+    with _CLAIMS:
+        for attr, value in (("_busy", None), ("_busy_thread", None), ("_frozen", False)):
+            object.__setattr__(model, attr, value)
 
 
 def _refuse_setting(model: Any, name: str) -> None:
-    """Refuse to set or delete ``model``'s public attribute ``name`` while the model is busy (``_busy``).
+    """Refuse to set or delete ``model``'s public attribute ``name`` while the model is claimed, else count it as set.
 
     A model reads its settings live as it checks them, runs and takes a
     steady snapshot, so code these call (a number's conversion, a device's
     method, ``step`` or property, an input's conversion) that set one would
     put a value the check never saw in the result, also when it set the
-    setting back later.  Private attributes (``_name``) are the model's own
-    state and are not refused.
+    setting back later; and another thread that set one would do the same.
+    Private attributes (``_name``) are the model's own state and are not
+    refused (callers pass public names only).  The test and the count are
+    one step under :data:`_CLAIMS`; :func:`_end_setting` takes the count
+    back, so a claim cannot start while a value is on its way in
+    (a property setter converting it, :func:`_claim_model`).
 
     Raises
     ------
     RuntimeError
-        Naming the setting and what the model is doing, if ``name`` is
-        public and the model is checking its configuration (from when its
-        numbers are stored), running or taking a steady snapshot.
+        Naming the setting and what the model is doing, if the model is
+        claimed by another thread, or by this one from the start of its
+        check (``_frozen``) to the end of its check, run or steady snapshot.
     """
-    busy = vars(model).get("_busy")
-    if busy is not None and not name.startswith("_"):
+    with _CLAIMS:
+        state = vars(model)
+        busy = state.get("_busy")
+        elsewhere = busy is not None and state.get("_busy_thread") != threading.get_ident()
+        if busy is None or not (elsewhere or state.get("_frozen", False)):
+            object.__setattr__(model, "_setting", state.get("_setting", 0) + 1)
+            return
+    if elsewhere:
         raise RuntimeError(
-            f"{type(model).__name__}.{name} cannot be set while the model {busy} (code the model calls, such as a "
-            "number's conversion or a device's method or step, must not set its settings): set it before or after"
+            f"{type(model).__name__}.{name} cannot be set while the model {busy} in another thread: set it before or "
+            "after"
         )
+    raise RuntimeError(
+        f"{type(model).__name__}.{name} cannot be set while the model {busy} (code the model calls, such as a "
+        "number's conversion or a device's method or step, must not set its settings): set it before or after"
+    )
+
+
+def _end_setting(model: Any) -> None:
+    """Take back the count :func:`_refuse_setting` added for a setting set or deleted on ``model``."""
+    with _CLAIMS:
+        object.__setattr__(model, "_setting", vars(model).get("_setting", 0) - 1)
 
 
 def subsystem_columns(name: str) -> tuple[str, str]:
@@ -4308,6 +4363,29 @@ def celsius_K(name: str, value: Any) -> float:
     return float(cu.C2K(real_number(name, value)))
 
 
+#: What :func:`store_real_numbers` reads for an attribute deleted while the numbers were converted.
+_GONE: Any = object()
+
+
+def _unchanged(now: Any, then: Any) -> bool:
+    """Whether an attribute read as ``now`` still holds the value read before as ``then``.
+
+    The same object, or for a computed attribute (a property returning a
+    new number at each read) a plain Python ``float`` with the same bits
+    (so ``-0.0`` differs from ``0.0``) or a plain ``int`` equal to it; types
+    are compared by identity and no code of the values runs, so ``1.0``
+    replaced by ``True`` or by a float subclass is a change.
+    """
+    if now is then:
+        return True
+    kind = type(now)
+    if kind is not type(then):
+        return False
+    if kind is float:
+        return struct.pack("<d", now) == struct.pack("<d", then)
+    return kind is int and now == then
+
+
 def store_real_numbers(
     owner: Any,
     fields: dict[str, str],
@@ -4315,6 +4393,7 @@ def store_real_numbers(
     optional: Sequence[str] = (),
     check: Callable[[dict[str, float]], None] | None = None,
     device: bool = False,
+    write: Callable[[Any, str, Any], None] = setattr,
 ) -> dict[str, float]:
     """Check the attributes ``fields`` (``{attribute: name in messages}``) of ``owner`` and store them as floats.
 
@@ -4332,6 +4411,14 @@ def store_real_numbers(
     is the one place a model or device turns its numbers into floats: later
     code reads the stored attribute and never converts it again.
 
+    Every attribute is read once, before any value is converted, an
+    optional ``None`` too; after the conversions each is read again and
+    must still hold the value read (:func:`_unchanged`: the same object, or
+    for a computed attribute an equal plain ``float`` or ``int``), else
+    nothing is stored.  ``write`` stores a value (``setattr``; a model
+    passes its own write, which the frozen settings allow,
+    :meth:`StorageTankModel._check_configuration`).
+
     With ``device`` (a user-supplied TMHP lamp, or a model's own copy of a
     collector, :func:`check_live_collector`, of a PV array or of a
     battery) a value is
@@ -4347,13 +4434,18 @@ def store_real_numbers(
         For the first attribute that is not a real number (the message names
         it), or from ``check``.
     RuntimeError
-        If an attribute is no longer the object read when every value has
+        If an attribute no longer holds the value read when every value has
         been converted (a value's conversion, such as a float subclass's
-        ``__float__``, set it), naming each; nothing is stored.
+        ``__float__``, set or deleted it, also one read as ``None``), naming
+        each; nothing is stored.
     """
-    given = {attr: getattr(owner, attr) for attr in fields if not (attr in optional and getattr(owner, attr) is None)}
-    values = {attr: real_number(fields[attr], value) for attr, value in given.items()}
-    moved = [fields[attr] for attr in given if getattr(owner, attr) is not given[attr]]
+    given = {attr: getattr(owner, attr) for attr in fields}
+    values = {
+        attr: real_number(fields[attr], value)
+        for attr, value in given.items()
+        if not (attr in optional and value is None)
+    }
+    moved = [fields[attr] for attr in given if not _unchanged(getattr(owner, attr, _GONE), given[attr])]
     if moved:  # a conversion set another number: storing would replace that value, keeping it would leave it unchecked
         raise RuntimeError(
             f"{', '.join(moved)} changed while the numbers were checked (code a number's conversion runs must not "
@@ -4364,7 +4456,7 @@ def store_real_numbers(
     for attr, value in values.items():
         kind = type(given[attr])
         if not (device and (kind is float or kind is int)):  # identity: a metaclass may make a type compare equal
-            setattr(owner, attr, value)
+            write(owner, attr, value)
     return values
 
 
@@ -4847,17 +4939,56 @@ class StorageTankModel:
     # -- configuration -----------------------------------------------------
 
     _busy: str | None = None
-    """What the model is doing while code it calls could set its settings, else ``None`` (:func:`_refuse_setting`)."""
+    """What the model is doing while a thread has claimed it, else ``None`` (:func:`_claim_model`)."""
+    _busy_thread: int | None = None
+    """The thread that claimed the model (:func:`threading.get_ident`), else ``None``."""
+    _frozen: bool = False
+    """Whether the claiming thread can no longer set the settings either (:func:`_refuse_setting`)."""
+    _setting: int = 0
+    """Public attributes being set or deleted now, in any thread (:func:`_refuse_setting`, :func:`_end_setting`)."""
+    _RESULTS: tuple[str, ...] = ("pieces", "time", "dt", "w_use_frac")
+    """The results a dynamic run publishes together, in this order."""
 
     def __setattr__(self, name: str, value: Any) -> None:
-        """Set attribute ``name``, unless it is a setting and the model is busy (:func:`_refuse_setting`)."""
+        """Set attribute ``name``, unless it is a setting and the model refuses it (:func:`_refuse_setting`).
+
+        The name is taken as its plain ``str`` text (``str.__str__``), so a
+        ``str`` subclass's own methods cannot make a setting look private.
+        """
+        name = str.__str__(name)
+        if name.startswith("_"):
+            object.__setattr__(self, name, value)
+            return
         _refuse_setting(self, name)
-        object.__setattr__(self, name, value)
+        try:
+            object.__setattr__(self, name, value)
+        finally:
+            _end_setting(self)
 
     def __delattr__(self, name: str) -> None:
-        """Delete attribute ``name``, unless it is a setting and the model is busy (:func:`_refuse_setting`)."""
+        """Delete attribute ``name``, unless it is a setting and the model refuses it (:func:`_refuse_setting`).
+
+        The name is taken as its plain ``str`` text, as in :meth:`__setattr__`.
+        """
+        name = str.__str__(name)
+        if name.startswith("_"):
+            object.__delattr__(self, name)
+            return
         _refuse_setting(self, name)
-        object.__delattr__(self, name)
+        try:
+            object.__delattr__(self, name)
+        finally:
+            _end_setting(self)
+
+    def __getstate__(self) -> dict[str, Any]:
+        """The model's attributes without a claim or settings in progress, which belong to this object's work only.
+
+        A copy or pickle of a model taken while it is claimed (by code its
+        run calls) would otherwise stay claimed, and refuse every check,
+        run and setting, for good.
+        """
+        claim = ("_busy", "_busy_thread", "_frozen", "_setting")
+        return {attr: value for attr, value in vars(self).items() if attr not in claim}
 
     @property
     def C_tank(self) -> float:
@@ -4895,16 +5026,19 @@ class StorageTankModel:
         dynamic run and steady snapshot, so a value changed after
         construction is checked, and used, from the next call on.
 
-        The check does not let code it runs change what it checks.  While it
-        runs, no other model can be checked or run in this thread and no
-        collector adapter can be checked or placed other than by this check
-        (:func:`_refuse_model_check`, :func:`_refuse_during_model_work`),
-        and it cannot start while the model is busy (in any thread) or while
-        a model in this thread runs.  From when its numbers are stored to its
-        end, no public attribute of the model can be set or deleted
-        (:func:`_refuse_setting`): a number's conversion or a device's method
-        that sets one fails the check instead of leaving the run a value it
-        did not check.
+        The check does not let code it runs change what it checks.  It
+        claims the model for this thread (:func:`_claim_model`), so it cannot
+        start while the model is claimed in any thread, while a setting of the
+        model is being set, or while a model in this thread checks or runs;
+        until it ends, no other thread can check or run the model or set or
+        delete its public attributes.  While it runs, no other model can be
+        checked or run in this thread and no collector adapter can be checked
+        or placed other than by this check (:func:`_refuse_during_model_work`).
+        From its start to its end, this thread cannot set or delete a public
+        attribute of the model either (:func:`_refuse_setting`): a number's
+        conversion or a device's method that sets one fails the check, and
+        code that letting go of a replaced number runs (a finalizer) is
+        refused, instead of leaving the run a value it did not check.
         Effects: replaces the numbers of :meth:`_number_fields` by their
         Python floats, and a UV lamp's number that is not a plain Python
         ``float`` or ``int`` by its float (:func:`store_real_numbers`; a
@@ -4951,18 +5085,35 @@ class StorageTankModel:
             (so an aware ``start_time`` without ``site`` is the
             ``ValueError``).
         RuntimeError
-            If the model is busy, or a model in this thread is checking its
-            configuration or running (:func:`_refuse_model_check`); for a
+            If the model is claimed (in any thread), one of its settings is
+            being set, or a model in this thread is checking its
+            configuration or running (:func:`_claim_model`); for a
             number set while the numbers were converted
             (:func:`store_real_numbers`); or from code the check ran that set
             a setting (:func:`_refuse_setting`) or checked or placed a
             collector adapter (:func:`_refuse_during_model_work`).
         """
-        _refuse_model_check(self)
-        _MODEL_WORK.checking = self
+        _claim_model(self, "checks its configuration")
         try:
-            store_real_numbers(self, self._number_fields(), optional=("dV_tank_w_in_refill",))
-            self._busy = "checks its configuration"  # from here no code the check calls can set a setting
+            self._check_configuration()
+        finally:
+            _release_model(self)
+
+    def _check_configuration(self) -> None:
+        """The check of :meth:`validate_configuration`, on a model this thread has claimed (:func:`_claim_model`).
+
+        A dynamic run and a steady snapshot claim the model for their whole
+        work and check it with this, so nothing can start between their
+        check and what follows; the settings are frozen from the start of
+        the check until the claim ends, and the model stores its numbers'
+        floats with ``object.__setattr__`` (a property's setter still runs).
+        """
+        work = self._busy
+        # From here no code the check calls (a number's conversion, a finalizer as an original number is let go of,
+        # a device's method) can set a setting; the model stores its floats with its own write.
+        self._busy, self._frozen, _MODEL_WORK.checking = "checks its configuration", True, self
+        try:
+            store_real_numbers(self, self._number_fields(), optional=("dV_tank_w_in_refill",), write=object.__setattr__)
             self.tank_properties()
             self.refill_policy()
             self.validate_temperatures()
@@ -4973,7 +5124,7 @@ class StorageTankModel:
             self._validate_parameters()
             self._subsystems, self._subsystem_types = self._build_subsystems()
         finally:
-            self._busy, _MODEL_WORK.checking = None, None
+            self._busy, _MODEL_WORK.checking = work, None
 
     def _check_clock(self) -> None:
         """A given ``site`` must be a Site and a given ``start_time`` local standard midnight, with or without a device
@@ -5077,7 +5228,7 @@ class StorageTankModel:
             From code the build ran that set a setting of the model, checked
             or placed a collector adapter or checked a model
             (:func:`_refuse_setting`, :func:`_refuse_during_model_work`,
-            :func:`_refuse_model_check`).
+            :func:`_claim_model`).
         """
         built: dict = {}
         types: dict = {}
@@ -5096,8 +5247,8 @@ class StorageTankModel:
                         results.append((itself, _check_and_place_given_collector(itself, label, clock)))
                     elif issubclass(own, UVLampAdapter):
                         sub.check_ratings()
-                except ValueError as err:
-                    raise ValueError(f"{label}: {err}") from None
+                except ValueError as err:  # the label added, the cause kept (a setting a conversion set)
+                    raise ValueError(f"{label}: {err}") from err.__cause__
                 built[name] = sub
                 types[name] = own
             registered = _register(built, lambda name, sub: types[name])
@@ -5472,7 +5623,8 @@ class StorageTankModel:
         """Simulate, compute the pieces' exergy, aggregate them into step rows and save them.
 
         The configuration is validated and the devices compiled from the
-        public attributes first (:meth:`validate_configuration`); the column
+        public attributes first (the check of :meth:`validate_configuration`,
+        within the run's claim of the model); the column
         owners are declared from the configured devices (:meth:`_declare_columns`).
         Effects: writes the step rows to ``result_save_csv_path`` when given,
         as part of the run, with :meth:`pandas.DataFrame.to_csv` on that path
@@ -5492,42 +5644,60 @@ class StorageTankModel:
         :class:`~enex_analysis.solar_site.BeamBelowHorizonWarning` is issued
         before the CSV is written and the results are published, so a
         warning filter that turns it into an error fails the run in the same
-        way (nothing written or published).  From the end of the check until
-        the rows are computed and written, the model refuses to be checked
-        or run again, in any
-        thread, and no other model can be checked or run and no collector
-        adapter checked or placed in this thread (``RuntimeError``,
-        :func:`_refuse_model_check`, :func:`_refuse_during_model_work`): code
-        the run calls, such as a device's ``step``, a warning filter or a CSV
-        path's ``__fspath__``, cannot replace the devices, copies and
-        placements the run uses, nor set or delete a public attribute of
-        the model (:func:`_refuse_setting`), so the rows use the checked
-        settings only; the results are published after that.
+        way (nothing written or published).  The run claims the model from
+        the start of its check until the results are published
+        (:func:`_claim_model`): it cannot start while the model is claimed
+        or a setting of it is being set, and meanwhile no other thread can
+        check or run the model or set or delete its public attributes.
+        From the end of the check until the rows are computed and written,
+        no other model can be checked or run and no collector adapter
+        checked or placed in this thread either (``RuntimeError``,
+        :func:`_refuse_during_model_work`): code the run calls, such as a
+        device's ``step``, a warning filter or a CSV path's ``__fspath__``,
+        cannot replace the devices, copies and placements the run uses, nor
+        set or delete a public attribute of the model (:func:`_refuse_setting`,
+        frozen from the start of the check), so the rows use the checked
+        settings only.  The results are published after that, still within
+        the claim: the model writes all four itself and lets go of the ones
+        they replace only once all four are written, so code that letting go
+        of them runs (a finalizer) finds the model claimed and this run's
+        results in place.
         """
-        self.validate_configuration()
-        # Until the rows are computed and written, no model is checked or run and no collector adapter checked or
-        # placed in this thread, and this model is not checked or run in any, nor its settings set
-        # (_refuse_model_check, _refuse_during_model_work, _refuse_setting).
-        self._busy, _MODEL_WORK.running = "runs", self
+        # From the check to the published results this model is claimed: no other thread checks or runs it or sets
+        # its settings, and nothing starts between the check and the run (_claim_model, _refuse_setting).
+        _claim_model(self, "runs")
         try:
-            columns = self._declare_columns()
-            self._aggregation_rules(columns)  # host-column and duplicate rules fail before the run
-            raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
-            pieces = self._ratio_columns(self._postprocess(raw, columns))
-            step, time = pieces["step [-]"].to_numpy(), pieces["time [s]"].to_numpy()
-            _check_finite_ledger(pieces, columns, lambda i: f"the piece starting at {time[i]} s of step {step[i]}")
-            steps = self._steps(pieces, float(dt_s), columns)
-            numbers = step[np.flatnonzero(np.r_[True, step[1:] != step[:-1]])]
-            _check_finite_ledger(steps, columns, lambda i: f"step {numbers[i]}")
-            # Before the CSV and the results: a warning filter that raises it fails the run like any error.
-            for log in self._beam_logs():
-                log.warn(stacklevel=3)
-            if result_save_csv_path:
-                steps.to_csv(result_save_csv_path, index=False)
+            self._check_configuration()
+            # Until the rows are computed and written, no model is checked or run and no collector adapter checked
+            # or placed in this thread (_claim_model, _refuse_during_model_work).
+            _MODEL_WORK.running = self
+            try:
+                columns = self._declare_columns()
+                self._aggregation_rules(columns)  # host-column and duplicate rules fail before the run
+                raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
+                pieces = self._ratio_columns(self._postprocess(raw, columns))
+                step, time = pieces["step [-]"].to_numpy(), pieces["time [s]"].to_numpy()
+                _check_finite_ledger(pieces, columns, lambda i: f"the piece starting at {time[i]} s of step {step[i]}")
+                steps = self._steps(pieces, float(dt_s), columns)
+                numbers = step[np.flatnonzero(np.r_[True, step[1:] != step[:-1]])]
+                _check_finite_ledger(steps, columns, lambda i: f"step {numbers[i]}")
+                # Before the CSV and the results: a warning filter that raises it fails the run like any error.
+                for log in self._beam_logs():
+                    log.warn(stacklevel=3)
+                if result_save_csv_path:
+                    steps.to_csv(result_save_csv_path, index=False)
+            finally:
+                _MODEL_WORK.running = None
+            # The model writes its results itself (its settings stay frozen) and holds the ones it replaces until
+            # all four are written: code that letting go of them runs (a finalizer) finds the model claimed and
+            # its results whole.
+            published = (pieces.copy(), *run)
+            replaced = [vars(self).get(attr) for attr in self._RESULTS]
+            for attr, value in zip(self._RESULTS, published, strict=True):
+                object.__setattr__(self, attr, value)
+            del published, replaced
         finally:
-            self._busy, _MODEL_WORK.running = None, None
-        self.pieces = pieces.copy()
-        self.time, self.dt, self.w_use_frac = run
+            _release_model(self)
         return steps
 
     def _breakpoints(self, draw: PeriodicSchedule, t0: float, t1: float) -> list[float]:

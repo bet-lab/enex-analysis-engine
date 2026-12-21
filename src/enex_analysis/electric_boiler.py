@@ -21,6 +21,8 @@ import pandas as pd
 from .dynamic_context import (
     StepContext,
     StorageTankModel,
+    _claim_model,
+    _release_model,
     _RunColumns,
     _tank_core_exergy,
     celsius_K,
@@ -343,18 +345,21 @@ class ElectricBoiler(StorageTankModel):
         RuntimeError
             As ``validate_configuration``; or if converting the inputs ran
             code that set or deleted a setting of the model, or checked or
-            ran it (no setting can be set from the check to the result).
+            ran it.  The snapshot claims the model from its check to its
+            result, so no thread can set a setting, or check or run the
+            model, in between.
         """
-        self.validate_configuration()
-        self._busy = "takes its steady snapshot"  # the inputs' conversion cannot set a setting (_refuse_setting)
+        # From the check to the result the model is claimed: its settings cannot be set (_claim_model, _refuse_setting).
+        _claim_model(self, "takes its steady snapshot")
         try:
+            self._check_configuration()
             T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
             result: dict = self._calc_state(T_tank_w, T0, Q_heat_target > 0)
             result["Q_tank_loss [W]"] = 0.0
             result["tank_level [-]"] = 1.0
             return self._steady_result(result, return_dict)
         finally:
-            self._busy = None
+            _release_model(self)
 
     # ------------------------------------------------------------------
     # Dynamic simulation hooks

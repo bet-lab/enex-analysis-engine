@@ -106,6 +106,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import datetime
+import inspect
 import math
 import numbers
 import re
@@ -882,6 +883,47 @@ def check_device_type(name: str, device: Any, kind: type) -> None:
             f"models check and place the device as TMHP's own class, so give its values to {kind.__name__}"
         )
     raise TypeError(f"{name} must be a {kind.__name__}, got {_type_name(own)}")
+
+
+_ABSENT: Any = object()
+
+
+def reject_own_methods(name: str, device: Any) -> None:
+    """Reject ``device`` if an attribute of its own covers a method of its class.
+
+    The models compute with shallow copies of a solar device or battery
+    (``copy.copy``), which share the device's own attributes.  One over a
+    method of the class, such as a saved bound method set back
+    (``c.plane_irradiance = c.plane_irradiance``, ``ess.discharge = saved``),
+    would make the copy call that method on the device given, with that
+    device's clock, ratings and state.  A class attribute (looked up without
+    running code, :func:`inspect.getattr_static`) counts as a method when it
+    is callable or a descriptor (its type has ``__get__``: a function, a
+    ``functools.partialmethod`` or ``singledispatchmethod``, a property); a
+    dataclass field is the device's own number or name, so it stays.
+
+    Raises
+    ------
+    TypeError
+        Naming ``name`` and the attributes.
+    """
+    try:
+        own = vars(device)
+    except TypeError:  # no __dict__: nothing of its own
+        return
+    cls = type(device)
+    fields = {field.name for field in dataclasses.fields(cls)} if dataclasses.is_dataclass(cls) else set()
+
+    def covers_method(attr: str) -> bool:
+        found = inspect.getattr_static(cls, attr, _ABSENT)
+        return found is not _ABSENT and (callable(found) or hasattr(type(found), "__get__"))
+
+    over = sorted(attr for attr in own if attr not in fields and covers_method(attr))
+    if over:
+        raise TypeError(
+            f"{name} has its own {', '.join(over)} over its class's method (the models compute with a copy, which would "
+            f"call it on the {name} given): delete it, e.g. del {name}.{over[0]}"
+        )
 
 
 #: Default of :meth:`SolarClock.place`'s ``given_start_time``: show the device's ``start_time`` as stored.

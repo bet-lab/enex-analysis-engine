@@ -3181,9 +3181,11 @@ def test_a_model_built_or_checked_inside_another_models_check_is_refused(adapter
     with pytest.raises(expected) as raised:
         model.validate_configuration()
     refusal = raised.value if during == "adapter-check" else raised.value.__cause__
-    assert isinstance(refusal, RuntimeError) and str(refusal).startswith(
-        "ElectricBoiler cannot be checked or run while a model (ElectricBoiler) checks its configuration"
-    )
+    message = {  # another model, or the model itself, which its check has claimed
+        "adapter-check": "ElectricBoiler cannot be checked or run while a model (ElectricBoiler) checks its configuration",
+        "number-conversion": "ElectricBoiler cannot be checked or run while it checks its configuration: check or run",
+    }[during]
+    assert isinstance(refusal, RuntimeError) and str(refusal).startswith(message)
     after = (built._checked, built._given_start_time, built._placed)
     assert all(now is then for now, then in zip(after, state, strict=True))
 
@@ -4074,23 +4076,518 @@ def test_a_model_setting_that_code_a_run_or_snapshot_calls_sets_is_refused(durin
     assert getattr(model, setting) is kept
 
 
-def test_a_number_that_another_numbers_conversion_sets_fails_the_check():
-    """A model number whose conversion sets another number of the same check fails the check, naming the number
-    set, and stores none of them: storing would replace the value set, keeping it would leave it unchecked."""
+class Gate(float):
+    """A number whose first conversion signals ``waiting`` and waits until the test sets ``go``."""
+
+    armed: bool
+    waiting: threading.Event
+    go: threading.Event
+
+    def __new__(cls, value: float) -> Gate:
+        gate = super().__new__(cls, value)
+        gate.armed, gate.waiting, gate.go = True, threading.Event(), threading.Event()
+        return gate
+
+    def __float__(self) -> float:
+        if self.armed:
+            self.armed = False
+            self.waiting.set()
+            assert self.go.wait(10)
+        return super().__float__()
+
+
+def in_thread(work: Callable[[], object]) -> tuple[threading.Thread, list[object]]:
+    """Start ``work`` in a new thread; the list gets its result, or the exception it raised."""
+    outcome: list[object] = []
+
+    def target() -> None:
+        try:
+            outcome.append(work())
+        except Exception as error:  # reported by the test that reads the outcome
+            outcome.append(error)
+
+    thread = threading.Thread(target=target)
+    thread.start()
+    return thread, outcome
+
+
+def same_result(got: object, expected: object) -> bool:
+    """Whether two results of a check (``None``), a steady snapshot (a dict or a frame) or a run are the same."""
+    if isinstance(got, pd.DataFrame) and isinstance(expected, pd.DataFrame):
+        return bool(got.equals(expected))
+    if isinstance(got, dict) and isinstance(expected, dict):
+        return bool(pd.Series(got, dtype=object).equals(pd.Series(expected, dtype=object)))
+    return got is None and expected is None
+
+
+@pytest.mark.parametrize("attempt", ["validate", "steady", "dynamic", "set", "delete"])
+@pytest.mark.parametrize("work", ["validate", "steady", "dynamic"])
+def test_another_thread_cannot_check_run_or_set_a_model_a_thread_works_on(work, attempt):
+    """While one thread checks a model, or runs or snapshots it (here waiting inside the conversion of a number its
+    check stores), another thread can neither check, run nor snapshot the model nor set or delete a setting: each is
+    refused, saying the model works in another thread, and the first thread's work ends as it would alone."""
+
+    def works(model: ElectricBoiler) -> dict[str, Callable[[], object]]:
+        return {
+            "validate": model.validate_configuration,
+            "steady": lambda: model.analyze_steady(45.0, 20.0, 1000.0),
+            "dynamic": lambda: model.analyze_dynamic(60, 60, 45.0, [("00:00", "24:00", 0.5)], [20.0]),
+        }
+
+    expected = works(ElectricBoiler(**BASE))[work]()
     model = ElectricBoiler(**BASE)
+    attempts = {
+        **works(model),
+        "set": lambda: setattr(model, "T_sup_w", 10.0),
+        "delete": lambda: delattr(model, "T_sup_w"),
+    }
+    gate = Gate(model.heater_capacity)
+    model.heater_capacity = gate
+    worker, outcome = in_thread(works(model)[work])
+    try:
+        assert gate.waiting.wait(10)
+        with pytest.raises(RuntimeError) as raised:
+            attempts[attempt]()
+    finally:
+        gate.go.set()
+        worker.join(10)
+    refused = (
+        "ElectricBoiler.T_sup_w cannot be set while the model checks its configuration in another thread"
+        if attempt in ("set", "delete")
+        else "ElectricBoiler cannot be checked or run while it checks its configuration in another thread"
+    )
+    assert str(raised.value).startswith(refused)
+    assert not worker.is_alive() and len(outcome) == 1 and same_result(outcome[0], expected), outcome
+    assert model.T_sup_w == 15.0 and type(model.heater_capacity) is float
+
+
+@pytest.mark.parametrize("work", ["validate", "steady", "dynamic"])
+def test_a_model_is_not_checked_or_run_while_another_thread_sets_one_of_its_settings(work):
+    """A setting on its way in from another thread (here a gas model's makeup temperature, whose setter converts
+    the value before it writes the model's private makeup) keeps the model from being checked, run or snapshotted:
+    the work is refused instead of starting with a value that lands while it works; once the value is in, the next
+    work uses it."""
+
+    def works(model: GasBoilerTank) -> dict[str, Callable[[], object]]:
+        return {
+            "validate": model.validate_configuration,
+            "steady": lambda: model.analyze_steady(45.0, 20.0, 1000.0),
+            "dynamic": lambda: model.analyze_dynamic(60, 60, 45.0, [("00:00", "24:00", 0.5)], [20.0]),
+        }
+
+    model = GasBoilerTank(dV_mix_w_out_max=1e-4, **noon_sun_clock())
+    makeup = model.T_sup_w_K + 5.0
+    reference = GasBoilerTank(dV_mix_w_out_max=1e-4, **noon_sun_clock())
+    reference.T_tank_w_in_K = makeup
+    gate = Gate(makeup)
+    setter, outcome = in_thread(lambda: setattr(model, "T_tank_w_in_K", gate))
+    try:
+        assert gate.waiting.wait(10)
+        with pytest.raises(RuntimeError, match="^GasBoilerTank cannot be checked or run while one of its settings is "):
+            works(model)[work]()
+    finally:
+        gate.go.set()
+        setter.join(10)
+    assert not setter.is_alive() and outcome == [None]
+    assert model.T_tank_w_in_K == makeup
+    assert same_result(works(model)[work](), works(reference)[work]())
+
+
+class Saving:
+    """A device whose first step saves a copy of the model it runs in (``model``, by ``how``), and whose step from
+    60 s on raises while the class is ``failing``; the class is found by name, so a pickle of the model holds it."""
+
+    failing = False
+
+    def __init__(self, how: str) -> None:
+        self.how = how
+        self.copies: list[ElectricBoiler] = []
+        self.model: ElectricBoiler | None = None
+
+    def step(self, ctx: Any, ctrl: Any, dt: float, T_tank_w_in_K: float) -> dict:
+        if not self.copies:
+            copier = {"copy": copy.copy, "deepcopy": copy.deepcopy, "pickle": lambda m: pickle.loads(pickle.dumps(m))}
+            self.copies.append(copier[self.how](self.model))
+        if Saving.failing and ctx.current_time_s >= 60:
+            raise RuntimeError("the device fails")
+        return {"E_subsystem": 0.0, "Q_contribution": 0.0}
+
+
+@pytest.mark.parametrize("ends", ["succeeds", "fails"])
+@pytest.mark.parametrize("how", ["copy", "deepcopy", "pickle"])
+def test_a_copy_of_a_model_taken_during_its_run_is_free(how, ends, monkeypatch):
+    """A copy or pickle of a model that code its run calls takes is not claimed with it, whether the run then
+    succeeds or fails: afterwards the copy can be checked, run and set like any model, and runs as the model does."""
+
+    def run(on: ElectricBoiler) -> pd.DataFrame:
+        frame: pd.DataFrame = on.analyze_dynamic(120, 60, 45.0, [("00:00", "24:00", 0.5)], [20.0, 20.0])
+        return frame
+
+    device = Saving(how)
+    model = ElectricBoiler(subsystems={"saving": device}, **BASE)
+    device.model = model
+    monkeypatch.setattr(Saving, "failing", ends == "fails")
+    if ends == "fails":
+        with pytest.raises(RuntimeError, match="^the device fails$"):
+            run(model)
+    else:
+        run(model)
+    monkeypatch.setattr(Saving, "failing", False)
+    (twin,) = device.copies
+    assert not {"_busy", "_busy_thread", "_frozen", "_setting"} & set(vars(twin))
+    twin.validate_configuration()
+    pd.testing.assert_frame_equal(run(twin), run(model), check_exact=True)
+    twin.heater_capacity = 2000.0
+    assert twin.heater_capacity == 2000.0 and model.heater_capacity == 3000.0
+
+
+@pytest.mark.parametrize(
+    "change", ["set", "set-refill-rate-read-as-none", "delete"], ids=["set", "set-refill-rate", "delete"]
+)
+def test_a_number_whose_conversion_sets_or_deletes_another_model_number_fails_the_check(change):
+    """A model number whose conversion sets or deletes another number of the same check, also the makeup rate a
+    model without one holds as ``None``, is refused, naming the number it changes: the number's error holds the
+    refusal as its cause, no number is stored and the other keeps its value."""
+    model = ElectricBoiler(**BASE)
+    model.tank_always_full = False  # a makeup rate would now be used, were it set
+    target = "dV_tank_w_in_refill" if change == "set-refill-rate-read-as-none" else "heater_capacity"
+    kept = getattr(model, target)
 
     class Setting(float):
-        """A number whose conversion sets the heater's capacity."""
+        """A number whose conversion changes the other number."""
 
         def __float__(self) -> float:
-            model.heater_capacity = 500.0
+            if change == "delete":
+                delattr(model, target)
+            else:
+                setattr(model, target, 1e-4)
             return super().__float__()
 
     bound = Setting(60.0)
     model.T_tank_w_upper_bound = bound
-    with pytest.raises(RuntimeError, match="^heater_capacity changed while the numbers were checked"):
+    with pytest.raises(ValueError, match="^T_tank_w_upper_bound_C must be a real number") as raised:
         model.validate_configuration()
-    assert model.T_tank_w_upper_bound is bound and model.heater_capacity == 500.0
+    refusal = refusal_of_setting(raised)
+    assert refusal.startswith(f"ElectricBoiler.{target} cannot be set while the model checks its configuration")
+    assert model.T_tank_w_upper_bound is bound and getattr(model, target) is kept
+
+
+@pytest.mark.parametrize("change", ["set", "delete"])
+def test_a_lamp_number_that_another_lamp_numbers_conversion_changes_fails_the_check(change):
+    """A lamp number whose conversion sets or deletes another of the lamp's numbers fails the check, naming the
+    number changed, and stores none of them: storing would replace the value set, keeping it would leave it
+    unchecked."""
+    lamp = UVLamp(lamp_watts=100.0, exposure_sec=60.0, period_sec=60.0)
+
+    class Reading(float):
+        """A number whose conversion changes the lamp's period."""
+
+        def __float__(self) -> float:
+            if change == "delete":
+                del lamp.period_sec
+            else:
+                lamp.period_sec = 120.0
+            return super().__float__()
+
+    watts = Reading(100.0)
+    lamp.lamp_watts = watts
+    with pytest.raises(RuntimeError, match="^UV lamp period_sec changed while the numbers were checked"):
+        ElectricBoiler(subsystems={"uv": lamp}, **BASE)
+    assert lamp.lamp_watts is watts
+
+
+class Computed:
+    """An owner whose ``value`` a property computes at each read, from the readings given in turn."""
+
+    def __init__(self, *readings: Any) -> None:
+        self.readings, self.reading = list(readings), Fraction(1, 2)
+
+    @property
+    def value(self) -> Any:
+        return self.readings.pop(0)
+
+
+@pytest.mark.parametrize(
+    ("readings", "unchanged"),
+    [
+        ((0.5, float("0.5")), True),
+        ((10**20, int("1" + "0" * 20)), True),
+        ((0.0, -0.0), False),
+        ((1.0, True), False),
+        ((1.0, np.float64(1.0)), False),
+    ],
+    ids=["equal-floats", "equal-ints", "signed-zero", "float-to-bool", "float-to-numpy"],
+)
+def test_a_computed_number_that_reads_the_same_plain_number_again_is_unchanged(readings, unchanged):
+    """A number its owner computes (a property returning a new object at each read) is unchanged when its second
+    read is a plain float with the same bits or a plain int equal to the first; any other type or value is a
+    change, so nothing is stored."""
+    from enex_analysis.dynamic_context import store_real_numbers
+
+    assert readings[0] is not readings[1]
+    owner = Computed(*readings)
+    fields = {"reading": "reading", "value": "value"}
+    if unchanged:
+        assert store_real_numbers(owner, fields, device=True) == {"reading": 0.5, "value": float(readings[0])}
+        assert type(owner.reading) is float
+    else:
+        with pytest.raises(RuntimeError, match="^value changed while the numbers were checked"):
+            store_real_numbers(owner, fields, device=True)
+        assert type(owner.reading) is Fraction
+
+
+@pytest.mark.parametrize("change", ["set-read-as-none", "delete"])
+def test_a_number_that_a_conversion_sets_or_deletes_fails_the_store(change):
+    """Every number is read once before any is converted, an optional one read as ``None`` too: a conversion that
+    then sets it, or deletes it, fails the store, naming it, and nothing is stored."""
+    from enex_analysis.dynamic_context import store_real_numbers
+
+    class Owner:
+        """Two numbers, the second optional."""
+
+    owner = Owner()
+
+    class Setting(float):
+        """A number whose conversion sets the optional one."""
+
+        def __float__(self) -> float:
+            if change == "delete":
+                del owner.rate
+            else:
+                owner.rate = 2.0
+            return super().__float__()
+
+    owner.bound, owner.rate = Setting(1.0), (None if change == "set-read-as-none" else 3.0)
+    with pytest.raises(RuntimeError, match="^rate changed while the numbers were checked"):
+        store_real_numbers(owner, {"bound": "bound", "rate": "rate"}, optional=("rate",))
+    assert type(owner.bound) is Setting and vars(owner).get("rate") == (None if change == "delete" else 2.0)
+
+
+@pytest.mark.parametrize("value", [True, 0.5])
+def test_code_letting_go_of_an_original_number_runs_cannot_set_a_setting(value):
+    """A finalizer that runs as the check lets go of a number it replaced by its float (a weak reference's callback
+    on the tank's original UA) and tries to set a setting is refused: the run computes with the checked settings,
+    and the setting keeps its value."""
+    from enex_analysis.tmhp.subsystems import EnergyStorageSystem
+
+    def system() -> EB_PV_ESS:
+        return EB_PV_ESS(pv=PhotovoltaicSystem(), ess=EnergyStorageSystem(SOC_init=0.5), **BASE)
+
+    model = system()
+    kept = model.eta_inv
+    refused: list[str] = []
+
+    def refresh(_: object) -> None:
+        try:
+            model.eta_inv = value
+        except RuntimeError as error:
+            refused.append(str(error))
+
+    class Reading(float):
+        """A number that can be watched."""
+
+    model.UA_tank = Reading(model.UA_tank)
+    watcher = weakref.ref(model.UA_tank, refresh)
+    got = one_sunny_minute(model)
+    assert watcher() is None and len(refused) == 1
+    assert refused[0].startswith("EB_PV_ESS.eta_inv cannot be set while the model checks its configuration")
+    assert model.eta_inv is kept
+    pd.testing.assert_frame_equal(got, one_sunny_minute(system()), check_exact=True)
+
+
+def test_code_letting_go_of_the_previous_results_runs_finds_the_model_claimed_and_its_results_whole():
+    """A finalizer that runs as a run replaces its previous results (a weak reference's callback on the previous
+    frame of pieces) cannot run the model again, and finds all four results of the new run in place."""
+    model = ElectricBoiler(**BASE)
+
+    def run(seconds: int, dt: int) -> pd.DataFrame:
+        frame: pd.DataFrame = model.analyze_dynamic(seconds, dt, 45.0, [], [20.0] * (seconds // dt))
+        return frame
+
+    run(600, 600)
+    seen: list[object] = []
+
+    def observe(_: object) -> None:
+        try:
+            run(1200, 300)
+        except RuntimeError as error:
+            seen.append(str(error))
+        seen.append((model.pieces["time [s]"].tolist(), list(model.time), model.dt, len(model.w_use_frac)))
+
+    watcher = weakref.ref(model.pieces, observe)
+    steps = run(1800, 600)
+    assert watcher() is None
+    assert seen == [
+        "ElectricBoiler cannot be checked or run while it runs: check or run it after",
+        ([0.0, 600.0, 1200.0], [0.0, 600.0, 1200.0], 600, 3),
+    ]
+    assert steps["time [s]"].tolist() == model.pieces["time [s]"].tolist() == list(model.time)
+
+
+@pytest.mark.parametrize("method", ["plane_irradiance", "absorbed_irradiance", "calc_performance"])
+@pytest.mark.parametrize(
+    "route", ["subsystem", "tank-loop", "mains-preheat", "tank_circuit", "mains_preheat", "calc_stc_performance"]
+)
+def test_a_collector_with_its_own_method_over_its_class_is_rejected(route, method):
+    """A collector holding a method of its own over its class's, such as a saved bound method set back, is rejected
+    on every route, naming the method: the model's copies would share it and compute with the clock and ratings of
+    the collector given.  The collector is unchanged; without the method it runs."""
+    stc = SolarThermalCollector()
+    setattr(stc, method, getattr(stc, method))
+    before = dict(vars(stc))
+
+    def build() -> Callable[[], object]:
+        adapters = {"tank-loop": SolarCollectorTankLoop, "mains-preheat": SolarCollectorMainsPreheat}
+        if route in adapters:
+            model = ElectricBoiler(subsystems={"east": adapters[route](stc)}, **BASE)
+            return partial(one_sunny_minute, model)
+        if route == "subsystem":
+            model = ElectricBoiler(subsystems={"east": stc}, **BASE)
+            return partial(one_sunny_minute, model)
+        return collector_runs(stc)[route]
+
+    with pytest.raises(TypeError, match=f"has its own {method} over its class's method"):
+        build()()
+    assert vars(stc) == before
+    delattr(stc, method)
+    build()()
+
+
+@pytest.mark.parametrize("descriptor", ["singledispatchmethod", "partialmethod"])
+def test_a_battery_with_its_own_method_over_a_method_descriptor_of_its_class_is_rejected(descriptor):
+    """A battery whose class gives ``discharge`` through a descriptor that is not itself callable (a
+    ``functools.singledispatchmethod`` or ``partialmethod``) and that holds a saved bound ``discharge`` of its own is
+    rejected, naming it; without it the run leaves the battery given at its state of charge and repeats."""
+    import functools
+
+    from enex_analysis.tmhp.subsystems import EnergyStorageSystem
+
+    wrap = getattr(functools, descriptor)
+
+    class Dispatching(EnergyStorageSystem):
+        """A battery whose ``discharge`` is TMHP's, through the descriptor."""
+
+        discharge = wrap(EnergyStorageSystem.discharge)
+
+    battery = Dispatching(SOC_init=0.5)
+    model = EB_PV_ESS(pv=PhotovoltaicSystem(), ess=battery, **BASE)
+    battery.discharge = battery.discharge
+    with pytest.raises(TypeError, match="^ess has its own discharge over its class's method"):
+        one_sunny_minute(model)
+    del battery.discharge
+    first = one_sunny_minute(model)
+    pd.testing.assert_frame_equal(one_sunny_minute(model), first, check_exact=True)
+    assert battery.SOC_ess == 0.5
+
+
+def test_a_lamp_or_battery_rating_its_class_computes_runs_as_the_stock_device_with_that_rating():
+    """A lamp or battery class that computes a rating at each read (a property returning a new float) runs as
+    TMHP's device given that rating: two equal readings are the same rating."""
+    from enex_analysis.tmhp.subsystems import EnergyStorageSystem
+
+    class Dimmable(UVLamp):
+        """A lamp whose power is its rated power times its duty."""
+
+        @property
+        def lamp_watts(self) -> float:
+            return float(self.rated_W * self.duty)
+
+        @lamp_watts.setter
+        def lamp_watts(self, value: float) -> None:
+            self.rated_W, self.duty = value, 1.0
+
+    class Rated(EnergyStorageSystem):
+        """A battery whose capacity is kept in kWh."""
+
+        @property
+        def C_ess_max(self) -> float:
+            return float(3_600_000.0 * self.kwh)
+
+        @C_ess_max.setter
+        def C_ess_max(self, value: float) -> None:
+            self.kwh = value / 3_600_000.0
+
+    lamp = Dimmable(lamp_watts=100.0, exposure_sec=60.0, period_sec=60.0)
+    lamp.duty = 0.5
+    stock = UVLamp(lamp_watts=50.0, exposure_sec=60.0, period_sec=60.0)
+    lit = [one_sunny_minute(ElectricBoiler(subsystems={"uv": device}, **BASE)) for device in (lamp, stock)]
+    pd.testing.assert_frame_equal(*lit, check_exact=True)
+    stored = [
+        one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(), ess=battery(SOC_init=0.5), **BASE))
+        for battery in (Rated, EnergyStorageSystem)
+    ]
+    pd.testing.assert_frame_equal(*stored, check_exact=True)
+
+
+class PrivateLooking(str):
+    """A setting's name whose own ``startswith`` says it is private."""
+
+    def startswith(self, *args: Any) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("how", ["set", "delete"])
+def test_a_setting_named_by_a_str_subclass_is_refused_and_changed_by_its_plain_text(how):
+    """A setting named by a ``str`` subclass whose own methods claim it private is refused during a run like its
+    plain name; outside a run it is set or deleted under its plain text."""
+    armed: list[bool] = []
+    name = PrivateLooking("heater_capacity")
+
+    def change() -> None:
+        if how == "set":
+            setattr(model, name, 500.0)
+        else:
+            delattr(model, name)
+
+    class Load:
+        """A device whose first step, once armed, changes the heater's capacity."""
+
+        def step(self, ctx: Any, ctrl: Any, dt: float, T_tank_w_in_K: float) -> dict:
+            if armed:
+                armed.clear()
+                change()
+            return {"E_subsystem": 0.0, "Q_contribution": 0.0}
+
+    model = ElectricBoiler(subsystems={"load": Load()}, **BASE)
+    armed.append(True)
+    with pytest.raises(RuntimeError, match="^ElectricBoiler.heater_capacity cannot be set while the model runs "):
+        one_sunny_minute(model)
+    assert model.heater_capacity == 3000.0
+    change()
+    keys = [type(key) for key in vars(model) if key == "heater_capacity"]
+    assert keys == ([str] if how == "set" else [])
+
+
+@pytest.mark.parametrize("route", ["lamp", "subsystem", "tank-loop", "mains-preheat"])
+def test_a_device_numbers_refused_setting_is_the_cause_of_its_labelled_error(route):
+    """A device number whose conversion tries to set a model setting fails the check with the device's label added
+    and the refusal kept as the error's cause, on every device route."""
+    stc = SolarThermalCollector()
+    lamp = UVLamp(lamp_watts=100.0, exposure_sec=60.0, period_sec=60.0)
+    devices: dict[str, Any] = {
+        "lamp": lamp,
+        "subsystem": stc,
+        "tank-loop": SolarCollectorTankLoop(stc),
+        "mains-preheat": SolarCollectorMainsPreheat(stc),
+    }
+    model = ElectricBoiler(subsystems={"east": devices[route]}, **BASE)
+
+    class Reading(float):
+        """A number whose conversion sets the heater's capacity."""
+
+        def __float__(self) -> float:
+            model.heater_capacity = 0.0
+            return super().__float__()
+
+    if route == "lamp":
+        lamp.lamp_watts = Reading(100.0)
+    else:
+        stc.eta0_stc = Reading(stc.eta0_stc)
+    with pytest.raises(ValueError, match="^subsystem 'east': ") as raised:
+        model.validate_configuration()
+    refusal = refusal_of_setting(raised)
+    assert refusal.startswith("ElectricBoiler.heater_capacity cannot be set while the model checks its configuration")
+    assert model.heater_capacity == 3000.0
 
 
 @pytest.mark.parametrize("build", ["succeeds", "fails"])
