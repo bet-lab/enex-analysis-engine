@@ -89,12 +89,15 @@ from tqdm import tqdm
 
 from . import tdma
 from .solar_site import (
+    _NOT_FOUND,
     SITE_FIELDS,
     BeamLog,
     MissingSolarClockError,
     SolarClock,
     _check_site,
-    _own_attributes,
+    _first_in_mro,
+    _is_data_descriptor,
+    _mro,
     calendar_time,
     check_device_type,
     local_midnight,
@@ -2567,14 +2570,15 @@ class _ModelWork(threading.local):
     else ``None``: the model checks one adapter at a time.
     ``constructing`` holds the collector adapters whose constructor is
     checking them, innermost last: that check is not refused
-    (:func:`_refuse_during_model_work`).
+    (:func:`_refuse_during_model_work`).  Each constructor puts back the
+    tuple it found, so ending its entry makes no call.
     """
 
     def __init__(self) -> None:
         self.checking: Any = None
         self.running: Any = None
         self.adapter: _ModelCheck | None = None
-        self.constructing: list[Any] = []
+        self.constructing: tuple[Any, ...] = ()
 
 
 _MODEL_WORK = _ModelWork()
@@ -2727,11 +2731,14 @@ class _SolarCollectorAdapter:
         self._placed: Any = None
         self.beam_log = BeamLog("solar collector")
         self._controller: dict[str, bool] = dict(STC_CONTROLLER_STATE0)
-        _MODEL_WORK.constructing.append(self)  # its own first check is not refused during a model's check
+        # Its own first check is not refused during a model's check.  Set and put back by assignment only (no call), so
+        # a profile hook that raises cannot leave the adapter marked as constructing.
+        constructing = _MODEL_WORK.constructing
         try:
+            _MODEL_WORK.constructing = (*constructing, self)
             self.check_ratings()
         finally:
-            _MODEL_WORK.constructing.pop()
+            _MODEL_WORK.constructing = constructing
 
     def check_ratings(self) -> None:
         """Check the collector's current values.
@@ -3913,8 +3920,8 @@ def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[
     site_clock = clock()  # held until the model has set its result (letting go of an object may run code)
     placed = _placed_collector(type(adapter), site_clock, checked, start_time)
     model_check = _ModelCheck(adapter, checked, start_time, placed)
-    _MODEL_WORK.adapter = model_check
     try:
+        _MODEL_WORK.adapter = model_check
         adapter.check_ratings()
     finally:
         _MODEL_WORK.adapter = None
@@ -3964,28 +3971,16 @@ def _refuse_during_model_work(adapter: Any) -> None:
     model, work = (checking, "checks its configuration") if checking is not None else (running, "runs")
     if model is not None and not any(new is adapter for new in _MODEL_WORK.constructing):
         raise RuntimeError(
-            f"a collector adapter cannot be checked or placed while a model ({type(model).__name__}) {work} in this "
+            f"a collector adapter cannot be checked or placed while a model ({tdma._type_name(type(model))}) {work} in this "
             "thread, other than by the model's own check: check or place it before or after"
         )
 
 
-_CLAIMS = threading.RLock()
-"""Guards :data:`_CLAIMED` and :data:`_SETTING`.
-
-Each step under it is one whole change of the two dictionaries, keyed by
-the ``id(model)`` taken before it: the step calls nothing (no method or
-attribute lookup of a model, no ``id``) and lets go of no object, so no
-other code runs within it.  Python can still run a callback as the step
-takes or gives back the lock (a finalizer the cyclic garbage collector
-runs, a profile hook, a signal handler); the lock is reentrant, so such a
-callback that checks or sets another model takes its own whole step in
-this thread instead of waiting for itself.
-"""
-
-
 @dataclass(eq=False, slots=True)
 class _Claim:
-    """A thread's claim of a model (:func:`_claim_model`), kept in :data:`_CLAIMED` until :func:`_release_model` ends it."""
+    """A thread's claim of a model (:func:`_new_claim`), kept in :data:`_CLAIMED` from :func:`_claim_model` until the
+    ``finally`` of the caller that made it removes it.  Claims compare by identity only (``eq=False``): the caller
+    finds its own entry so (:data:`_CLAIMED_ENTRIES`)."""
 
     model: Any = field(repr=False)
     """The model; held, so ``key`` names no other object while the claim lasts."""
@@ -4001,99 +3996,128 @@ class _Claim:
     :func:`_start_check`), ``"checking"``, ``"checked"`` (it passed and built the devices) or ``"failed"``."""
     failure: BaseException | None = None
     """What the base check raised; a run or snapshot raises it again, also when an override caught it."""
-    storing: int = 0
-    """Setters of the model's own numbers in progress (:func:`_write_own_number`): they may set its settings."""
+    running: bool = False
+    """Whether this claim marked its thread running (``_MODEL_WORK.running``, :meth:`StorageTankModel._checked_within`):
+    the caller ends the mark only then, so a nested run that is refused leaves the outer run's mark."""
 
 
 _CLAIMED: dict[int, _Claim] = {}
 """``{id(model): claim}`` of the models claimed now, in any thread.  A claim holds its model, so the id names no other
-object while the entry exists; a copy or pickle of the model is another object and is not claimed."""
-_SETTING: dict[int, int] = {}
-"""``{id(model): count}`` of the public attributes being set or deleted on a model now, in any thread."""
+object while the entry exists; a copy or pickle of the model is another object and is not claimed.
+
+The registry takes no lock: each change and each look is one operation on a dictionary (:meth:`dict.setdefault` to
+claim, one look at :data:`_CLAIMED_ENTRIES` and ``del`` to end), which no other thread can interleave with, also
+where threads run at once (a build without the GIL), and which runs no code of a model.  So a callback Python runs
+between two steps (a finalizer the garbage collector runs, a profile or audit hook) never finds a lock held: it can
+check, run or set another model, as in any code, and no other thread waits on it.  The caller makes its claim before
+its ``try`` (:func:`_new_claim`), takes it inside (:func:`_claim_model`) and ends it in its ``finally`` with operators
+only: ``if (claim.key, claim) in _CLAIMED_ENTRIES: del _CLAIMED[claim.key]``.  Only an entry's owner deletes it and
+``setdefault`` never replaces one, so an entry found to be the caller's own is still there to delete, and another
+thread's claim of the model is left alone also when that thread ends it meanwhile (a look for the key and then a
+read of its claim, two operations, could find it gone and raise ``KeyError``).  Operators make no call, so no
+profile or audit hook runs there, and a hook that raises at any call or return in between (one is ``setdefault``'s
+own return) leaves no entry.  A trace function (:func:`sys.settrace`) also runs at each line, the ``finally``'s
+included, so one that raises on such a line (a debugger quitting there) can leave the entry."""
+_CLAIMED_ENTRIES = _CLAIMED.items()
+"""A live view of :data:`_CLAIMED`'s entries: ``(key, claim) in _CLAIMED_ENTRIES`` looks the key up and compares the
+entry with ``claim`` by identity in one operation, with no call."""
+_SETTING: dict[object, int] = {}
+"""``{token: id(model)}`` of the public attributes being set or deleted now, in any thread, one token per set.  As a
+claim (:data:`_CLAIMED`), the caller makes the token before its ``try``, counts it inside (:func:`_refuse_setting`)
+and takes it back in its ``finally`` with operators only (``if token in _SETTING: del _SETTING[token]``; only the
+set that made a token adds or removes it), so a hook that raises in between leaves no count.  A claim looks for a
+counted set of its model in one copy of the dictionary (:func:`_claim_model`), never by walking the dictionary
+itself, which another thread may change meanwhile."""
 
 
 def _is_model(obj: Any) -> bool:
-    """Whether ``obj`` is a model itself: its own type derives from :class:`StorageTankModel` (read from the type, so
-    no code of ``obj`` runs; a weak proxy to a model is not one)."""
-    return any(klass is StorageTankModel for klass in type(obj).__mro__)
+    """Whether ``obj`` is a model itself: its own type derives from :class:`StorageTankModel` (read from the type's
+    own MRO, so no code of ``obj`` or its metaclass runs; a weak proxy to a model is not one)."""
+    return any(klass is StorageTankModel for klass in _mro(type(obj)))
 
 
-def _claim_model(model: Any, work: str, *, check: str) -> _Claim:
-    """Claim ``model`` for this thread's ``work`` (its configuration check, a dynamic run or a steady snapshot).
+def _new_claim(model: Any, work: str, *, check: str) -> _Claim:
+    """A claim of ``model`` for this thread's ``work``, not taken yet: the caller takes it within its ``try``
+    (:func:`_claim_model`) and ends it in its ``finally`` (:data:`_CLAIMED`).
 
-    The claim is taken in one step under :data:`_CLAIMS` and holds until
-    :func:`_release_model` ends it, so from the start of a check to the end
-    of a run or snapshot no other thread can check or run the model or set
-    its settings, and nothing can start between a run's check and the
-    run.  From the claim on the model's settings are frozen in this thread
-    too (:func:`_refuse_setting`), a subclass's ``validate_configuration``
-    included, so nothing can change a value once an override or the base
-    check has read it.  Code that the work calls (a number's conversion, a
-    device's method, ``step`` or property, a warning filter, a finalizer)
-    could otherwise check the model again, which replaces the devices and
-    copies its run uses (a second battery copy at the state of charge it
-    started from), or check another model with the same adapters, which
-    replaces their state before the outer check takes it or the placement
-    the run reads.  ``check`` is ``"due"`` for a check of its own and
-    ``"waiting"`` for a run or snapshot: its next ``validate_configuration``
-    of the model in this thread checks it within this claim
-    (:func:`_take_own_check`), so a subclass's own check runs as it does for
-    a direct call.  The claim is kept outside the model (:data:`_CLAIMED`):
-    no code of the model runs while it is tested, taken or ended.
-
-    Result: the claim, which :func:`_release_model` takes.
+    ``check`` is ``"due"`` for a check of its own and ``"waiting"`` for a run or snapshot (:func:`_claim_model`).
 
     Raises
     ------
     TypeError
         If ``model`` is not a model itself (such as a weak proxy given as
-        ``self`` to the class's method).
-    RuntimeError
-        If ``model`` is claimed (in any thread), a public attribute of
-        ``model`` is being set or deleted (in any thread: the value would
-        land during the work), or a model in this thread is checking its
-        configuration or running.
+        ``self`` to the class's ``validate_configuration``).
     """
     if not _is_model(model):
         raise TypeError(
-            f"a model is checked and run as itself, got a {type(model).__name__} object: call the method on the "
-            "model (also through a weak proxy, as in proxy.validate_configuration())"
+            f"a model is checked and run as itself, got a {tdma._type_name(type(model))} object: call the method on "
+            "the model (also through a weak proxy, as in proxy.validate_configuration())"
         )
-    key, me = id(model), threading.get_ident()
+    return _Claim(model, id(model), work, threading.get_ident(), check)
+
+
+def _claim_model(claim: _Claim) -> None:
+    """Take ``claim`` (:func:`_new_claim`): claim its model for this thread's work (its configuration check, a dynamic
+    run or a steady snapshot).
+
+    The claim is taken in one step (:meth:`dict.setdefault` on
+    :data:`_CLAIMED`) and holds until the caller's ``finally`` ends it, so
+    from the start of a check to the end of a run or snapshot no other
+    thread can check or run the model or set its settings, and nothing can
+    start between a run's check and the run.  A set of a setting starts by
+    counting itself (:func:`_refuse_setting`), and a claim gives itself up
+    when it then finds one counted: so a claim never starts while a value
+    is on its way in, and of a claim and a set that start at once in two
+    threads, at least one is refused.  From the claim on the model's
+    settings are frozen in this thread too (:func:`_refuse_setting`), a
+    subclass's ``validate_configuration`` included, so nothing can change a
+    value once an override or the base check has read it.  Code that the
+    work calls (a number's conversion, a device's method, ``step`` or
+    property, a warning filter, a finalizer) could otherwise check the
+    model again, which replaces the devices and copies its run uses (a
+    second battery copy at the state of charge it started from), or check
+    another model with the same adapters, which replaces their state before
+    the outer check takes it or the placement the run reads.  A claim whose
+    ``check`` is ``"waiting"`` (a run or snapshot) has its next
+    ``validate_configuration`` of the model in this thread check it within
+    this claim (:func:`_take_own_check`), so a subclass's own check runs as
+    it does for a direct call.  The claim is kept outside the model
+    (:data:`_CLAIMED`): no code of the model runs while it is tested, taken
+    or ended (a name is read only for an error, and then through
+    ``type``'s own descriptor, :func:`~enex_analysis.tdma._type_name`).  A
+    refused claim removes its own entry before it raises; the caller's
+    ``finally`` removes it in any case.
+
+    Raises
+    ------
+    RuntimeError
+        If the model is claimed (in any thread), a public attribute of
+        the model is being set or deleted (in any thread: the value would
+        land during the work), or a model in this thread is checking its
+        configuration or running.
+    """
+    key, me, model = claim.key, claim.thread, claim.model
     checking, running = _MODEL_WORK.checking, _MODEL_WORK.running
-    claim = _Claim(model, key, work, me, check)
-    held: _Claim | None = None
+    held = _CLAIMED.setdefault(key, claim)
     setting = False
-    with _CLAIMS:
-        if key in _CLAIMED:
-            held = _CLAIMED[key]
-        elif key in _SETTING:
-            setting = True
-        elif checking is None and running is None:
-            _CLAIMED[key] = claim
-    name = type(model).__name__
-    if held is not None:
+    if held is claim:
+        setting = key in _SETTING.copy().values()  # one operation on _SETTING, which other threads change
+        if not setting and checking is None and running is None:
+            return
+        del _CLAIMED[key]  # only its owner ends an entry, so the entry is still this claim
+    name = tdma._type_name(type(model))
+    if held is not claim:
         where = " in another thread" if held.thread != me else ""
         raise RuntimeError(f"{name} cannot be checked or run while it {held.work}{where}: check or run it after")
     if setting:
         raise RuntimeError(
             f"{name} cannot be checked or run while one of its settings is being set: check or run it after"
         )
-    if checking is None and running is None:
-        return claim
     busy, doing = (checking, "checks its configuration") if checking is not None else (running, "runs")
     raise RuntimeError(
-        f"{name} cannot be checked or run while a model ({type(busy).__name__}) {doing} in this thread: check or "
-        "run it before or after"
+        f"{name} cannot be checked or run while a model ({tdma._type_name(type(busy))}) {doing} in this thread: "
+        "check or run it before or after"
     )
-
-
-def _release_model(claim: _Claim) -> None:
-    """End ``claim`` (:func:`_claim_model`): its own entry, by the key it took, so nothing of the model runs."""
-    key = claim.key
-    with _CLAIMS:
-        if key in _CLAIMED and _CLAIMED[key] is claim:
-            del _CLAIMED[key]
 
 
 def _take_own_check(model: Any) -> _Claim | None:
@@ -4104,30 +4128,37 @@ def _take_own_check(model: Any) -> _Claim | None:
     instead of claiming it.  The turn is taken once, so a second check
     within the work is refused as any check of a claimed model is.
     """
-    key, me = id(model), threading.get_ident()
-    claim: _Claim | None = None
-    with _CLAIMS:
-        if key in _CLAIMED:
-            claim = _CLAIMED[key]
-            if claim.thread == me and claim.check == "waiting" and claim.model is model:
-                claim.check = "due"
-            else:
-                claim = None
-    return claim
+    claim = _CLAIMED.get(id(model))
+    if (
+        claim is not None
+        and claim.thread == threading.get_ident()
+        and claim.check == "waiting"
+        and claim.model is model
+    ):
+        claim.check = "due"
+        return claim
+    return None
 
 
-def _start_check(claim: _Claim) -> str:
-    """Start the base check of the model ``claim`` holds, which is due once; return the work to give back after it.
+def _start_check(claim: _Claim, model: Any) -> str:
+    """Start the base check of ``model``, which ``claim`` holds and is due once; return the work to give back after it.
 
     Raises
     ------
     RuntimeError
-        If the check is not due (it is entered again from code the check
-        or the work calls, or after the turn was used), ``claim`` is
-        another thread's, or a model in this thread is checking its
-        configuration or running, other than the run's own check.
+        If ``claim`` does not hold ``model`` (a claim of another model
+        cannot pass for this one), the check is not due (it is entered
+        again from code the check or the work calls, or after the turn was
+        used), ``claim`` is another thread's, or a model in this thread is
+        checking its configuration or running, other than the run's own
+        check.
     """
-    checking, running, model = _MODEL_WORK.checking, _MODEL_WORK.running, claim.model
+    checking, running = _MODEL_WORK.checking, _MODEL_WORK.running
+    if claim.model is not model:
+        raise RuntimeError(
+            f"{tdma._type_name(type(model))} is checked within its own claim only, got the claim of another model: "
+            "call validate_configuration on the model"
+        )
     if (
         claim.check == "due"
         and claim.thread == threading.get_ident()
@@ -4136,49 +4167,59 @@ def _start_check(claim: _Claim) -> str:
     ):
         work, claim.work, claim.check = claim.work, "checks its configuration", "checking"
         return work
-    name = type(model).__name__
+    name = tdma._type_name(type(model))
     if checking is None or checking is model:
         raise RuntimeError(f"{name} cannot be checked or run while it {claim.work}: check or run it after")
     raise RuntimeError(
-        f"{name} cannot be checked or run while a model ({type(checking).__name__}) checks its configuration in "
-        "this thread: check or run it before or after"
+        f"{name} cannot be checked or run while a model ({tdma._type_name(type(checking))}) checks its "
+        "configuration in this thread: check or run it before or after"
     )
 
 
-def _class_setter(cls: type, attr: str) -> bool:
-    """Whether class ``cls`` defines ``attr`` with a setter of its own: a data descriptor (a ``property``), not a slot.
+def _write_own_number(model: Any, attr: str, value: float) -> None:
+    """Store the float of the number ``attr`` of the model during its check (``write`` of :func:`store_real_numbers`).
 
-    Looked up along the MRO in the class dictionaries, so no code runs.
+    A plain attribute or a slot is written directly
+    (:meth:`object.__setattr__`, so no code of the model runs), with the
+    model's settings frozen, so code that letting go of the replaced value
+    runs (a finalizer) cannot set them.  A number the model's class
+    defines with a data descriptor of its own (a ``property``) is read
+    through it, and the work reads it as the check did, so it must give a
+    Python float: the work computes with what it gives.  One that already
+    gives a float is not written (its setter may keep the value in another
+    public setting, which the check could not let it set).  One that gives
+    anything else (an ``int`` it was built with) is given the float
+    through the descriptor's own ``__set__``, past the model's
+    ``__setattr__``, with the settings frozen as for any code the check
+    runs: its setter may keep it in private attributes, and one that sets
+    a public setting is refused (:func:`_refuse_setting`).
+
+    Raises
+    ------
+    TypeError
+        If ``attr`` is such a descriptor and gives anything but a Python
+        ``float`` (an ``int``, a NumPy float, a float subclass) also after
+        it was given the float.
+    RuntimeError
+        From a setter that sets or deletes a public setting of the model.
     """
-    for klass in cls.__mro__:
-        found = vars(klass).get(attr, _GONE)
-        if found is not _GONE:
-            kind = type(found)
-            return kind is not types.MemberDescriptorType and hasattr(kind, "__set__")
-    return False
-
-
-def _write_own_number(claim: _Claim, model: Any, attr: str, value: float) -> None:
-    """Store the float of the number ``attr`` of the model ``claim`` holds (``write`` of :func:`store_real_numbers`).
-
-    The model's settings are frozen during its check.  When the model's
-    class defines ``attr`` with a setter (a ``property``), that setter is
-    the model's own code and may set the model's settings while it runs
-    (``storing``); a plain attribute or a slot is written with the settings
-    frozen.  Every value the model holds itself is held until the write and
-    the setter's permission are over, so code that letting go of a replaced
-    value runs (a finalizer) finds the settings frozen.
-    """
-    held = _own_attributes(model)  # let go of after the write: a replaced value's finalizer finds the settings frozen
-    if _class_setter(type(model), attr):
-        claim.storing += 1
-        try:
-            object.__setattr__(model, attr, value)
-        finally:
-            claim.storing -= 1
-    else:
+    klass = type(model)
+    first = _first_in_mro(klass, attr)
+    if type(first) is types.MemberDescriptorType or not _is_data_descriptor(first):
         object.__setattr__(model, attr, value)
-    del held
+        return
+    if type(getattr(model, attr)) is float:
+        return
+    setter = _first_in_mro(type(first), "__set__")
+    if setter is not _NOT_FOUND:
+        setter(first, model, value)
+    given = getattr(model, attr)
+    if type(given) is not float:
+        raise TypeError(
+            f"{tdma._type_name(klass)}.{attr} is a property that gives {_value_text(given)} after the check set it "
+            f"to {value!r}: the run computes with what it gives, so it must give a Python float (e.g. return "
+            "float(...))"
+        )
 
 
 def _held_result(model: Any, attr: str) -> Any:
@@ -4190,7 +4231,7 @@ def _held_result(model: Any, attr: str) -> Any:
         return None
 
 
-def _refuse_setting(model: Any, name: str) -> int:
+def _refuse_setting(model: Any, name: str, token: object) -> None:
     """Refuse to set or delete ``model``'s public attribute ``name`` while the model is claimed, else count it as set.
 
     A model reads its settings live as it checks them, runs and takes a
@@ -4202,13 +4243,13 @@ def _refuse_setting(model: Any, name: str) -> int:
     do the same.  Private attributes (``_name``) are the model's own state
     and are not refused (callers pass public names only; a public property
     that keeps its value in a private attribute calls this itself).  The
-    setter of the model's own number during its check is not refused
-    (:func:`_write_own_number`).  The test and the count are one step under
-    :data:`_CLAIMS`; :func:`_end_setting` takes the count back, so a claim
-    cannot start while a value is on its way in (a property setter
-    converting it, :func:`_claim_model`).
-
-    Result: the key that :func:`_end_setting` takes, so ending the count calls nothing of the model (no ``id``).
+    set counts itself first (the caller's new ``token`` in
+    :data:`_SETTING`) and then looks for a claim, giving itself up if it
+    finds one; the caller's ``finally`` takes the token back with operators
+    only (``if token in _SETTING: del _SETTING[token]``), so a claim cannot
+    start while a value is on its way in (a property setter converting it,
+    :func:`_claim_model`), and a hook that raises in between leaves no
+    count.
 
     Raises
     ------
@@ -4222,38 +4263,26 @@ def _refuse_setting(model: Any, name: str) -> int:
     """
     if not _is_model(model):
         raise TypeError(
-            f"{name} is set on a model itself, got a {type(model).__name__} object: assign it as an attribute of the "
-            f"model (also through a weak proxy, as in proxy.{name} = value)"
+            f"{name} is set on a model itself, got a {tdma._type_name(type(model))} object: assign it as an attribute "
+            f"of the model (also through a weak proxy, as in proxy.{name} = value)"
         )
     key, me = id(model), threading.get_ident()
-    claim: _Claim | None = None
-    with _CLAIMS:
-        if key in _CLAIMED:
-            claim = _CLAIMED[key]
-        if claim is None or (claim.thread == me and claim.storing):
-            _SETTING[key] = _SETTING[key] + 1 if key in _SETTING else 1
-            claim = None
+    _SETTING[token] = key
+    claim = _CLAIMED.get(key)
     if claim is None:
-        return key
-    if claim.thread != me:
-        raise RuntimeError(
-            f"{type(model).__name__}.{name} cannot be set while the model {claim.work} in another thread: set it "
-            "before or after"
-        )
-    raise RuntimeError(
-        f"{type(model).__name__}.{name} cannot be set while the model {claim.work} (code the model calls, such as a "
-        "number's conversion or a device's method or step, must not set its settings): set it before or after"
+        return
+    del _SETTING[token]
+    where = " in another thread" if claim.thread != me else ""
+    detail = (
+        ""
+        if where
+        else " (code the model calls, such as a number's conversion or a device's method or step, must not set its "
+        "settings)"
     )
-
-
-def _end_setting(key: int) -> None:
-    """Take back the count :func:`_refuse_setting` added under ``key`` for a setting set or deleted."""
-    with _CLAIMS:
-        if key in _SETTING:
-            if _SETTING[key] > 1:
-                _SETTING[key] -= 1
-            else:
-                del _SETTING[key]
+    raise RuntimeError(
+        f"{tdma._type_name(type(model))}.{name} cannot be set while the model {claim.work}{where}{detail}: set it "
+        "before or after"
+    )
 
 
 def subsystem_columns(name: str) -> tuple[str, str]:
@@ -4602,7 +4631,9 @@ def store_real_numbers(
     must still hold the value read (:func:`_unchanged`: the same object, or
     for a computed attribute an equal plain ``float`` or ``int``), else
     nothing is stored.  ``write`` stores a value (``setattr``; a model
-    passes its own write, :func:`_write_own_number`).
+    passes its own write, :func:`_write_own_number`, which writes an
+    attribute or slot directly and a property only when it does not give
+    the float).
 
     With ``device`` (a user-supplied TMHP lamp, or a model's own copy of a
     collector, :func:`check_live_collector`, of a PV array or of a
@@ -5136,11 +5167,13 @@ class StorageTankModel:
         if name.startswith("_"):
             object.__setattr__(self, name, value)
             return
-        key = _refuse_setting(self, name)
+        token = object()
         try:
+            _refuse_setting(self, name, token)
             object.__setattr__(self, name, value)
         finally:
-            _end_setting(key)
+            if token in _SETTING:  # operators only (_SETTING)
+                del _SETTING[token]
 
     def __delattr__(self, name: str) -> None:
         """Delete attribute ``name``, unless it is a setting and the model refuses it (:func:`_refuse_setting`).
@@ -5151,11 +5184,13 @@ class StorageTankModel:
         if name.startswith("_"):
             object.__delattr__(self, name)
             return
-        key = _refuse_setting(self, name)
+        token = object()
         try:
+            _refuse_setting(self, name, token)
             object.__delattr__(self, name)
         finally:
-            _end_setting(key)
+            if token in _SETTING:  # operators only (_SETTING)
+                del _SETTING[token]
 
     @property
     def C_tank(self) -> float:
@@ -5206,21 +5241,27 @@ class StorageTankModel:
         conversion or a device's method that sets one fails the check, and
         code that letting go of a replaced number runs (a finalizer) is
         refused, instead of leaving the run a value it did not check.  Its
-        own write of a number's float is the model's (a property of the
-        model's class stores it, and may set the model's settings while its
-        setter runs; a replaced value is let go of after that,
-        :func:`_write_own_number`).  A dynamic run and a steady snapshot
+        own write of a number's float goes to the attribute or slot itself,
+        so no code of the model runs; a number the model's class defines as
+        a property must give a Python float: one that does is not written
+        back, and one that does not is given the float through its own
+        setter, which runs with the settings frozen
+        (:func:`_write_own_number`).  A dynamic run and a steady snapshot
         check the model with this method, a subclass's override included,
         within their own claim (:meth:`_checked_within`), which freezes the
         settings from its start, the override's code included; an override
         that never calls this base check has it run after it there, and one
         that catches its error does not keep the work from raising it.  The
         claim is kept outside the model, so taking and ending it runs no
-        code of the model (its attribute lookup included).  The base check
-        is the class's own: a subclass cannot replace it other than by
-        overriding this method.
+        code of the model (its attribute lookup included), and it takes no
+        lock: code Python runs between its steps (a finalizer, a profile or
+        audit hook) holds up no other thread, and a hook that raises there
+        leaves the model unclaimed (:data:`_CLAIMED`).  The base check is the
+        class's own and checks the model its claim holds: a subclass cannot
+        replace it other than by overriding this method.
         Effects: replaces the numbers of :meth:`_number_fields` by their
-        Python floats, and a UV lamp's number that is not a plain Python
+        Python floats (one the model's class defines as a property only
+        through its setter, when it does not give a float), and a UV lamp's number that is not a plain Python
         ``float`` or ``int`` by its float (:func:`store_real_numbers`; a
         collector, PV array or battery is checked on the model's own copy
         and left as it is), and,
@@ -5262,7 +5303,9 @@ class StorageTankModel:
             an object that is not a model itself given as ``self`` (a weak
             proxy, as in ``ElectricBoiler.validate_configuration(proxy)``;
             ``proxy.validate_configuration()`` reaches the model and checks
-            it).
+            it), and for a number the model's class defines as a property
+            that gives anything but a Python ``float`` also after its setter
+            was given the float (:func:`_write_own_number`).
         MissingSolarClockError
             A ``TypeError``: for a device that needs the sun while ``site``
             or ``start_time`` is ``None``, after the ``start_time`` checks
@@ -5281,70 +5324,78 @@ class StorageTankModel:
         if claim is not None:  # a run's or snapshot's check: within its claim
             StorageTankModel._check_claimed(self, claim)
             return
-        claim = _claim_model(self, "checks its configuration", check="due")
+        claim = _new_claim(self, "checks its configuration", check="due")
         try:
+            _claim_model(claim)
             StorageTankModel._check_claimed(self, claim)
         finally:
-            _release_model(claim)
+            if (claim.key, claim) in _CLAIMED_ENTRIES:  # operators only, one look (_CLAIMED)
+                del _CLAIMED[claim.key]
 
-    def _checked_within(self, work: str, *, running: bool = False) -> _Claim:
-        """Claim the model for this thread's ``work`` (a run or snapshot) and check it with :meth:`validate_configuration`.
+    @staticmethod
+    def _checked_within(claim: _Claim, *, running: bool = False) -> None:
+        """Take ``claim`` (a run's or snapshot's, :func:`_new_claim`) and check its model with :meth:`validate_configuration`.
 
-        The claim holds from here until the caller ends it
-        (:func:`_release_model`), so nothing can start between the check and
-        what follows, and the settings are frozen from here, so a value an
-        override has approved stays as it was.  The check is the model's own
-        ``validate_configuration``, a subclass's override included; the work
-        goes on only once the base check has passed: if the override never
-        reached it, the base check runs after it, and if it failed, its
-        error is raised, also when the override caught it.  So the work
-        always uses settings the base check passed and devices it built.
-        A dynamic run passes ``running``: it marks itself running in this
-        thread from here (``_MODEL_WORK.running``; the caller ends the mark),
-        so the override's own code is code the run calls and cannot check
-        or run a model or check or place a collector adapter
-        (:func:`_claim_model`, :func:`_refuse_during_model_work`), before or
-        after the base check.
+        The claim holds from here until the caller that made it ends it in
+        its ``finally`` (:data:`_CLAIMED`), so nothing can start between the
+        check and what follows, and the settings are frozen from here, so a
+        value an override has approved stays as it was.  The check is the
+        model's own ``validate_configuration``, a subclass's override
+        included; the work goes on only once the base check has passed: if
+        the override never reached it, the base check runs after it, and if
+        it failed, its error is raised, also when the override caught it.
+        So the work always uses settings the base check passed and devices
+        it built.  A dynamic run passes ``running``: it marks itself running
+        in this thread from here (``_MODEL_WORK.running``, recorded in
+        ``claim.running``; the caller ends the mark), so the override's own
+        code is code the run calls and cannot check or run a model or check
+        or place a collector adapter (:func:`_claim_model`,
+        :func:`_refuse_during_model_work`), before or after the base check.
+        Called as ``StorageTankModel._checked_within``, never through the
+        model, so a subclass method of that name is never called.  The
+        caller makes the claim of the model itself: for a weak proxy given
+        as ``self`` (``ElectricBoiler.analyze_steady(proxy, ...)``), of the
+        model it refers to (:func:`_own_object`), which is claimed, marked
+        and checked.
 
-        Result: the claim, which the caller ends.
+        Raises
+        ------
+        RuntimeError
+            As :func:`_claim_model`, or if the base check did not pass.
         """
-        claim = _claim_model(self, work, check="waiting")
+        model, work = claim.model, claim.work
+        _claim_model(claim)
         if running:
-            _MODEL_WORK.running = self
-        try:
-            self.validate_configuration()
-            if claim.check == "waiting":  # an override that never reached the base check
-                claim.check = "due"
-                StorageTankModel._check_claimed(self, claim)
-            if claim.failure is not None:  # the base check failed and an override went on
-                raise claim.failure
-            if claim.check != "checked":
-                raise RuntimeError(f"{type(self).__name__} was not checked before it {work}: check it again")
-        except BaseException:
-            if running:
-                _MODEL_WORK.running = None
-            _release_model(claim)
-            raise
-        return claim
+            claim.running = True
+            _MODEL_WORK.running = model
+        model.validate_configuration()
+        if claim.check == "waiting":  # an override that never reached the base check
+            claim.check = "due"
+            StorageTankModel._check_claimed(model, claim)
+        if claim.failure is not None:  # the base check failed and an override went on
+            raise claim.failure
+        if claim.check != "checked":
+            raise RuntimeError(f"{tdma._type_name(type(model))} was not checked before it {work}: check it again")
 
     def _check_claimed(self, claim: _Claim) -> None:
         """The base check of :meth:`validate_configuration`, on the model ``claim`` holds (:func:`_claim_model`).
 
         Called as ``StorageTankModel._check_claimed``, never through the
-        model, so a subclass cannot replace it.  The model stores its
-        numbers' floats with its own write (:func:`_write_own_number`: a
-        property's setter still runs, and may set the model's settings).
-        The claim records the outcome: ``"checked"`` once the devices are
-        built, else ``"failed"`` with the error.
+        model, so a subclass cannot replace it; ``claim`` must hold ``self``
+        (:func:`_start_check`), so a claim of one model cannot pass another.
+        The model stores its numbers' floats with its own write
+        (:func:`_write_own_number`: an attribute or slot directly, a
+        property through its setter only when it does not give a float).  The claim records the outcome: ``"checked"``
+        once the devices are built, else ``"failed"`` with the error.
         """
-        work = _start_check(claim)
-        _MODEL_WORK.checking = self
+        work = _start_check(claim, self)
         try:
+            _MODEL_WORK.checking = self
             store_real_numbers(
                 self,
                 self._number_fields(),
                 optional=("dV_tank_w_in_refill",),
-                write=partial(_write_own_number, claim),
+                write=_write_own_number,
             )
             self.tank_properties()
             self.refill_policy()
@@ -5910,8 +5961,9 @@ class StorageTankModel:
         # its settings, and nothing starts between the check and the run (_claim_model, _refuse_setting).
         # Until then no model is checked or run and no collector adapter checked or placed in this thread either
         # (_claim_model, _refuse_during_model_work).
-        claim = self._checked_within("runs", running=True)
+        claim = _new_claim(_own_object(self), "runs", check="waiting")
         try:
+            StorageTankModel._checked_within(claim, running=True)
             columns = self._declare_columns()
             self._aggregation_rules(columns)  # host-column and duplicate rules fail before the run
             raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
@@ -5934,9 +5986,11 @@ class StorageTankModel:
             for attr, value in zip(self._RESULTS, published, strict=True):
                 object.__setattr__(self, attr, value)
             del published, replaced
-        finally:
-            _MODEL_WORK.running = None
-            _release_model(claim)
+        finally:  # operators only (_CLAIMED)
+            if claim.running:
+                _MODEL_WORK.running = None
+            if (claim.key, claim) in _CLAIMED_ENTRIES:  # one look (_CLAIMED)
+                del _CLAIMED[claim.key]
         return steps
 
     def _breakpoints(self, draw: PeriodicSchedule, t0: float, t1: float) -> list[float]:

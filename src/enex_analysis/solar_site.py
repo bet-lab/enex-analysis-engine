@@ -112,6 +112,7 @@ import numbers
 import re
 import types
 import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -886,19 +887,46 @@ def check_device_type(name: str, device: Any, kind: type) -> None:
     raise TypeError(f"{name} must be a {kind.__name__}, got {_type_name(own)}")
 
 
-_ABSENT: Any = object()
+_NOT_FOUND: Any = object()
+"""What a lookup in a class's namespace or along its MRO gives for a name no class there holds."""
 
 
-def _slot_values(obj: Any) -> dict[str, Any]:
-    """The slots of ``obj`` that are set, read through their member descriptors along the MRO (no code of ``obj`` runs)."""
-    cls = type(obj)
-    own: dict[str, Any] = {}
-    for klass in cls.__mro__:
-        for attr, member in vars(klass).items():
-            if type(member) is types.MemberDescriptorType and attr not in own:
-                with contextlib.suppress(AttributeError):  # an empty slot
-                    own[attr] = member.__get__(obj, cls)
-    return own
+# Python's own readers of a class's namespace, method resolution order and instance-dictionary offset: what a
+# metaclass defines under these names is passed over, so reading them runs no code of the class.
+_CLASS_NAMESPACE = type.__dict__["__dict__"]
+_CLASS_MRO = type.__dict__["__mro__"]
+_CLASS_DICT_OFFSET = type.__dict__["__dictoffset__"]
+
+
+def _namespace(klass: type) -> Mapping[str, Any]:
+    """The namespace class ``klass`` holds itself (read through ``type``'s own descriptor, not a metaclass's)."""
+    return _CLASS_NAMESPACE.__get__(klass)  # type: ignore[no-any-return]
+
+
+def _mro(cls: type) -> tuple[type, ...]:
+    """The method resolution order of class ``cls`` (read through ``type``'s own descriptor, not a metaclass's)."""
+    return _CLASS_MRO.__get__(cls)  # type: ignore[no-any-return]
+
+
+def _first_in_mro(cls: type, attr: str) -> Any:
+    """The object the first class along the MRO of ``cls`` holds under ``attr`` (Python's type lookup), else absent."""
+    for klass in _mro(cls):
+        found = _namespace(klass).get(attr, _NOT_FOUND)
+        if found is not _NOT_FOUND:
+            return found
+    return _NOT_FOUND
+
+
+def _type_defines(kind: type, attr: str) -> bool:
+    """Whether class ``kind`` or a class along its MRO holds ``attr``, as Python decides a descriptor's kind."""
+    return any(attr in _namespace(klass) for klass in _mro(kind))
+
+
+def _is_data_descriptor(value: Any) -> bool:
+    """Whether ``value`` is a data descriptor: its type defines ``__set__`` or ``__delete__`` (a ``property``, a
+    slot's member descriptor), so it decides an attribute's lookup over an instance value."""
+    kind = type(value)
+    return _type_defines(kind, "__set__") or _type_defines(kind, "__delete__")
 
 
 def _instance_dictionary(obj: Any) -> dict[str, Any]:
@@ -914,62 +942,97 @@ def _instance_dictionary(obj: Any) -> dict[str, Any]:
     TypeError
         If ``obj`` has an instance dictionary but its class defines
         ``__dict__`` where Python would have put its own, so it cannot be
-        read.
+        read, or if the dictionary holds a key that is not a ``str``.
     """
+    from .tdma import _type_name  # imported here, as in check_device_type
+
     cls = type(obj)
-    for klass in cls.__mro__:
-        found = vars(klass).get("__dict__", _ABSENT)
+    for klass in _mro(cls):
+        found = _namespace(klass).get("__dict__", _NOT_FOUND)
         if type(found) is types.GetSetDescriptorType:
-            state = found.__get__(obj, cls)
-            return dict(dict.items(state))
-    if cls.__dictoffset__ == 0:  # no instance dictionary: slots only
+            state = dict(dict.items(found.__get__(obj, cls)))
+            if not all(type(key) is str for key in state):
+                raise TypeError(
+                    f"{_type_name(cls)} holds an instance attribute whose name is not a str, so the attributes its "
+                    "objects hold cannot be read: give an object whose attributes have plain names"
+                )
+            return state
+    if _CLASS_DICT_OFFSET.__get__(cls) == 0:  # no instance dictionary: slots only
         return {}
     raise TypeError(
-        f"{cls.__name__} defines its own __dict__ over the instance dictionary, so the attributes its objects hold "
+        f"{_type_name(cls)} defines its own __dict__ over the instance dictionary, so the attributes its objects hold "
         "cannot be read: give the object of a class that keeps Python's __dict__"
     )
 
 
-def _own_attributes(device: Any) -> dict[str, Any]:
-    """The attributes ``device`` holds itself: its slots that are set and its instance dictionary.
+def _held_values(obj: Any) -> dict[str, tuple[bool, Any]]:
+    """``{attribute: (in a slot, value)}`` of the values attribute lookup on ``obj`` finds in ``obj`` itself.
 
-    Read without the device's own lookup (``__getattribute__``) or a
-    ``__dict__`` of its class (:func:`_slot_values`,
-    :func:`_instance_dictionary`); an instance value is listed over a slot
-    of the same name.
+    Python's order decides, as it does for ``obj`` and its shallow copy:
+    the first class along the MRO holding the name decides first.  A
+    slot's member descriptor there gives the slot's value (when set), and
+    an instance dictionary entry of the same name is never read; another
+    data descriptor (a ``property``) gives the class's code, no value of
+    ``obj``; otherwise the instance dictionary's entry, if any, is found.
+    Slots are read through their member descriptors and the dictionary
+    through Python's own descriptor (:func:`_instance_dictionary`), so no
+    code of ``obj`` or its class runs.
     """
-    return _slot_values(device) | _instance_dictionary(device)
+    cls = type(obj)
+    state = _instance_dictionary(obj)
+    names = set(state)
+    for klass in _mro(cls):
+        names.update(attr for attr, member in _namespace(klass).items() if type(member) is types.MemberDescriptorType)
+    held: dict[str, tuple[bool, Any]] = {}
+    for attr in names:
+        first = _first_in_mro(cls, attr)
+        if type(first) is types.MemberDescriptorType:
+            with contextlib.suppress(AttributeError):  # an empty slot: no value, and the dictionary is not read
+                held[attr] = (True, first.__get__(obj, cls))
+        elif (first is _NOT_FOUND or not _is_data_descriptor(first)) and attr in state:
+            held[attr] = (False, state[attr])
+    return held
+
+
+def _field_default(klass: type, attr: str) -> Any:
+    """The default the dataclass field ``attr`` that class ``klass`` declares itself gives, else absent."""
+    fields = _namespace(klass).get("__dataclass_fields__", _NOT_FOUND)
+    if type(fields) is not dict:
+        return _NOT_FOUND
+    found = fields.get(attr, _NOT_FOUND)
+    return found.default if type(found) is dataclasses.Field else _NOT_FOUND
 
 
 def _class_method(cls: type, attr: str) -> bool:
     """Whether class ``cls`` defines ``attr`` as a method: a callable or a descriptor an instance value can cover.
 
-    Looked up along the MRO in the class dictionaries, so no code runs.  A
-    slot's member descriptor is the instance's own value, not a method,
-    and is passed over; a data descriptor (a ``property``) is not covered by
-    an instance value.  The default a dataclass field of the class that
-    declares it gives is a value of the device, not a method, unless it is
-    the object a later class of the MRO holds under that name: a field
-    declared without a default, or with the inherited method as its
-    default, takes the method of a base class, which stays a method.
+    Looked up along the MRO in the class namespaces, read through
+    ``type``'s own descriptors (:func:`_namespace`, :func:`_mro`), so no
+    code of the class or its metaclass runs.  A slot's member descriptor
+    is the instance's own value, not a method, and is passed over; a data
+    descriptor (a ``property``) is not covered by an instance value.  An
+    object a class holds is followed to the class that first supplied it,
+    the last along the MRO holding that same object under the name: when
+    that class declares it as the default of its own dataclass field, it
+    is a value of the device, not a method (also when a subclass repeats
+    that default); a field declared without a default, or with an
+    inherited method as its default, holds the method its base class
+    supplied, which stays a method.
     """
-    mro = cls.__mro__
+    mro = _mro(cls)
     for at, klass in enumerate(mro):
-        found = vars(klass).get(attr, _ABSENT)
-        if found is _ABSENT or type(found) is types.MemberDescriptorType:
+        found = _namespace(klass).get(attr, _NOT_FOUND)
+        if found is _NOT_FOUND or type(found) is types.MemberDescriptorType:
             continue
-        kind = type(found)
-        if hasattr(kind, "__set__") or hasattr(kind, "__delete__"):
+        if _is_data_descriptor(found):
             return False
-        fields = vars(klass).get("__dataclass_fields__")
-        if (
-            isinstance(fields, dict)
-            and attr in fields
-            and fields[attr].default is found
-            and not any(vars(later).get(attr, _ABSENT) is found for later in mro[at + 1 :])
-        ):
+        origin = klass
+        for later in mro[at + 1 :]:
+            if _namespace(later).get(attr, _NOT_FOUND) is found:
+                origin = later
+        if _field_default(origin, attr) is found:
             return False
-        return callable(found) or hasattr(kind, "__get__")
+        return callable(found) or _type_defines(type(found), "__get__")
     return False
 
 
@@ -987,9 +1050,11 @@ def reject_own_methods(name: str, device: Any) -> None:
     ``functools.partialmethod``, ``singledispatchmethod`` or
     ``cached_property``; :func:`_class_method`).  An own value that is not
     callable, such as the value a ``functools.cached_property`` saved, is
-    the device's data and stays.  The instance dictionary is read through
-    Python's own descriptor (:func:`_instance_dictionary`), so a ``__dict__``
-    the class defines cannot hide such a value.
+    the device's data and stays.  The value checked under a name is the one
+    attribute lookup finds (:func:`_held_values`: a slot over an instance
+    dictionary entry of the same name), read without running code of the
+    device, its class or its metaclass, so neither a ``__dict__`` the class
+    defines nor a metaclass's view of the class can hide it.
 
     Raises
     ------
@@ -1001,10 +1066,12 @@ def reject_own_methods(name: str, device: Any) -> None:
         (:func:`_instance_dictionary`).
     """
     cls = type(device)
-    slots, state = _slot_values(device), _instance_dictionary(device)
-    over = sorted(attr for attr, value in state.items() if callable(value) and _class_method(cls, attr))
+    held = _held_values(device)
+    over = sorted(
+        attr for attr, (slot, value) in held.items() if not slot and callable(value) and _class_method(cls, attr)
+    )
     slotted = sorted(
-        attr for attr, value in slots.items() if attr not in state and callable(value) and _class_method(cls, attr)
+        attr for attr, (slot, value) in held.items() if slot and callable(value) and _class_method(cls, attr)
     )
     problems = []
     if over:

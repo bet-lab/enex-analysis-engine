@@ -19,9 +19,12 @@ import numpy as np
 import pandas as pd
 
 from .dynamic_context import (
+    _CLAIMED,
+    _CLAIMED_ENTRIES,
     StepContext,
     StorageTankModel,
-    _release_model,
+    _new_claim,
+    _own_object,
     _RunColumns,
     _tank_core_exergy,
     celsius_K,
@@ -350,15 +353,17 @@ class ElectricBoiler(StorageTankModel):
             ``validate_configuration``, a subclass's override included.
         """
         # From the check to the result the model is claimed: its settings cannot be set (_checked_within, _refuse_setting).
-        claim = self._checked_within("takes its steady snapshot")
+        claim = _new_claim(_own_object(self), "takes its steady snapshot", check="waiting")
         try:
+            StorageTankModel._checked_within(claim)
             T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
             result: dict = self._calc_state(T_tank_w, T0, Q_heat_target > 0)
             result["Q_tank_loss [W]"] = 0.0
             result["tank_level [-]"] = 1.0
             return self._steady_result(result, return_dict)
         finally:
-            _release_model(claim)
+            if (claim.key, claim) in _CLAIMED_ENTRIES:  # operators only, one look (_CLAIMED)
+                del _CLAIMED[claim.key]
 
     # ------------------------------------------------------------------
     # Dynamic simulation hooks

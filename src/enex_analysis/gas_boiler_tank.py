@@ -31,12 +31,15 @@ import numpy as np
 import pandas as pd
 
 from .dynamic_context import (
+    _CLAIMED,
+    _CLAIMED_ENTRIES,
+    _SETTING,
     STC_MODES,
     StepContext,
     StorageTankModel,
-    _end_setting,
+    _new_claim,
+    _own_object,
     _refuse_setting,
-    _release_model,
     _RunColumns,
     _tank_core_exergy,
     celsius_K,
@@ -322,11 +325,13 @@ class GasBoilerTank(StorageTankModel):
         when it is called directly (``fset``, ``__set__``); called so, it
         takes the model itself (``TypeError`` for a weak proxy).
         """
-        key = _refuse_setting(self, "T_tank_w_in_K")
+        token = object()
         try:
+            _refuse_setting(self, "T_tank_w_in_K", token)
             self._T_makeup_K = real_number("T_tank_w_in_K", value)
         finally:
-            _end_setting(key)
+            if token in _SETTING:  # operators only (_SETTING)
+                del _SETTING[token]
 
     @property
     def T_mix_w_out_K(self) -> float:
@@ -419,8 +424,9 @@ class GasBoilerTank(StorageTankModel):
             ``validate_configuration``, a subclass's override included.
         """
         # From the check to the result the model is claimed: its settings cannot be set (_checked_within, _refuse_setting).
-        claim = self._checked_within("takes its steady snapshot")
+        claim = _new_claim(_own_object(self), "takes its steady snapshot", check="waiting")
         try:
+            StorageTankModel._checked_within(claim)
             T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
             on = Q_heat_target > 0
             result = {
@@ -443,7 +449,8 @@ class GasBoilerTank(StorageTankModel):
             result["E_tot [W]"] = result["E_NG [W]"]
             return self._steady_result(result, return_dict)
         finally:
-            _release_model(claim)
+            if (claim.key, claim) in _CLAIMED_ENTRIES:  # operators only, one look (_CLAIMED)
+                del _CLAIMED[claim.key]
 
     # =============================================================
     # Dynamic hooks
