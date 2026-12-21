@@ -1133,18 +1133,24 @@ def _unslotted_entry(mro: tuple[type, ...], at: int, attr: str) -> Any:
     """What class ``mro[at]`` would hold under ``attr`` with its dataclass fields not in slots, else absent.
 
     What its namespace holds there, other than a slot's member descriptor;
-    else, when it declares ``attr`` itself a dataclass field of instances
+    else, for a class with slots of its own (``__slots__`` in its
+    namespace) that declares ``attr`` itself a dataclass field of instances
     with a default (not a ``default_factory``), that default
     (:func:`_field_default`): ``@dataclass(slots=True)`` leaves a slot, or
     nothing when a base class has the slot, where the class without slots
-    holds the default.  A field it only inherits (the same field a class
-    after it in ``mro`` holds) gives nothing, as ``@dataclass`` sets no
-    class attribute for it.
+    holds the default.  A class without slots of its own holds what its
+    namespace holds, as Python's lookup finds it (also a dataclass whose
+    default was deleted from the class), and a field a class only inherits
+    (the same field a class after it in ``mro`` holds) gives nothing, as
+    ``@dataclass`` sets no class attribute for it.
     """
     klass = mro[at]
-    found = _namespace(klass).get(attr, _NOT_FOUND)
+    namespace = _namespace(klass)
+    found = namespace.get(attr, _NOT_FOUND)
     if found is not _NOT_FOUND and type(found) is not types.MemberDescriptorType:
         return found
+    if "__slots__" not in namespace:  # no slots of its own: Python's lookup decides, as for any class
+        return _NOT_FOUND
     declared = _declared_field(klass, attr)
     if declared is _NOT_FOUND or [later for later in mro[at + 1 :] if _declared_field(later, attr) is declared]:
         return _NOT_FOUND

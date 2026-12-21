@@ -8986,3 +8986,24 @@ def test_a_field_a_battery_only_inherits_is_the_method_of_a_class_that_overrides
     battery.log = Overriding.log.__get__(battery)  # type: ignore[method-assign]
     with pytest.raises(TypeError, match="^ess has its own log over its class's method "):
         reject_own_methods("ess", battery)
+
+
+def test_a_field_whose_default_was_deleted_from_its_class_leaves_the_name_to_the_inherited_method():
+    """A dataclass battery without slots declares ``discharge`` a field with ``print`` as its default, and the default
+    is then deleted from the class.  Python's lookup then finds TMHP's method under the name, so a bound method of it
+    saved in the field is rejected: only ``@dataclass(slots=True)`` keeps a default out of the class's namespace."""
+    import dataclasses
+
+    from enex_analysis.solar_site import reject_own_methods
+
+    @dataclasses.dataclass
+    class Battery(EnergyStorageSystem):
+        """A battery whose ``discharge`` field gives ``print``."""
+
+        discharge: Callable[..., Any] = print  # type: ignore[assignment]
+
+    del Battery.discharge
+    battery = Battery(SOC_init=0.5)
+    battery.discharge = EnergyStorageSystem.discharge.__get__(battery)
+    with pytest.raises(TypeError, match="^ess has its own discharge over its class's method "):
+        reject_own_methods("ess", battery)
