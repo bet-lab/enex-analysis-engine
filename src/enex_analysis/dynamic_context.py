@@ -4155,13 +4155,14 @@ def _own_check_codes(model: Any) -> list[types.CodeType]:
 
     The functions found under that name in the model's instance dictionary
     and in the classes along its MRO (a subclass's override, the base
-    check), a bound method's function, the function a decorator's wrapper
-    wraps (its ``__wrapped__``, as :func:`functools.wraps` sets it), and the
-    code of the functions defined inside any of them (a nested function, a
-    lambda, a generator expression).  Read through Python's own descriptors
-    (:func:`_instance_dictionary`, :func:`_namespace`), so no code of the
-    model or its class runs; an instance dictionary that cannot be read
-    gives no function.
+    check), a bound method's function, and the function a decorator's
+    wrapper wraps: the ``__wrapped__`` it stores itself, as
+    :func:`functools.wraps` sets it on a Python wrapper and
+    :func:`functools.lru_cache` on its C wrapper.  A function defined inside
+    any of them is not among them (:func:`_called_by_own_check`).  Read
+    through Python's own descriptors (:func:`_instance_dictionary`,
+    :func:`_namespace`), so no code of the model, its class or a wrapper
+    runs; an instance dictionary that cannot be read gives no function.
     """
     pending: list[Any] = []
     with contextlib.suppress(TypeError):  # an instance dictionary that cannot be read
@@ -4169,24 +4170,25 @@ def _own_check_codes(model: Any) -> list[types.CodeType]:
     # Comprehensions and identities (ids of objects the lists keep alive), not generator expressions: the check
     # runs in every snapshot and run, so it adds no frames of its own to what a profile or trace hook sees.
     pending.extend([_namespace(klass).get("validate_configuration", _NOT_FOUND) for klass in _mro(type(model))])
-    seen: list[types.FunctionType] = []
+    seen: list[Any] = []  # kept alive, so the ids in done stay theirs
+    done: set[int] = set()
     codes: list[types.CodeType] = []
-    known: set[int] = set()
     while pending:
-        function = pending.pop()
-        if type(function) is types.MethodType:
-            function = function.__func__
-        if type(function) is not types.FunctionType or id(function) in {id(done) for done in seen}:
+        found = pending.pop()
+        if type(found) is types.MethodType:
+            found = found.__func__
+        if found is _NOT_FOUND or id(found) in done:
             continue
-        seen.append(function)
-        nested = [function.__code__]
-        while nested:
-            code = nested.pop()
-            if id(code) not in known:
-                codes.append(code)
-                known.add(id(code))
-                nested.extend([const for const in code.co_consts if type(const) is types.CodeType])
-        attributes = [*dict.items(_FUNCTION_DICT.__get__(function))]  # stored pairs: no key code runs
+        seen.append(found)
+        done.add(id(found))
+        if type(found) is types.FunctionType:
+            codes.append(found.__code__)
+            attributes = [*dict.items(_FUNCTION_DICT.__get__(found))]  # stored pairs: no key code runs
+        else:  # a wrapper that is no Python function (functools.lru_cache's): the attributes it stores itself
+            try:
+                attributes = [*_instance_dictionary(found).items()]
+            except TypeError:  # its stored attributes cannot be read
+                continue
         pending.extend([value for name, value in attributes if type(name) is str and name == "__wrapped__"])
     return codes
 
@@ -4198,14 +4200,16 @@ def _called_by_own_check(claim: _Claim, caller: types.FrameType | None) -> bool:
     :meth:`StorageTankModel._checked_within` that holds ``claim`` must run
     the code of the model's own ``validate_configuration``
     (:func:`_own_check_codes`): the run calls it, and it calls the base
-    check, directly or through ``super()``, a parent's override, a
-    decorator that sets ``__wrapped__`` or a function defined inside it.
-    Code that a hook, a callback or a finalizer runs in between has a frame
-    of its own there, so it is not the model's check, and neither is a
-    helper function the override calls (or a decorator's wrapper that only
-    holds the function): a Python frame does not tell a helper from a hook
-    that the interpreter called while the override was calling something
-    else.
+    check, directly or through ``super()``, a parent's override, or a
+    decorator that stores ``__wrapped__`` (a C wrapper, such as
+    :func:`functools.lru_cache`'s, has no frame).  Code that a hook, a
+    callback or a finalizer runs in between has a frame of its own there,
+    so it is not the model's check, and neither is a helper function the
+    override calls, a function defined inside the override (one kept from
+    an earlier call can be installed as a hook) or a decorator's wrapper
+    that only holds the function: a Python frame does not tell a helper
+    from a hook that the interpreter called while the override was calling
+    something else, or before its first line.
     A C callable that the interpreter calls directly as a callback has no
     frame, so it counts as the code it interrupted.
     """
@@ -4222,13 +4226,16 @@ def _called_by_own_check(claim: _Claim, caller: types.FrameType | None) -> bool:
     return False
 
 
-def _take_own_check(model: Any, caller: types.FrameType | None) -> _Claim | None:
+def _take_own_check(model: Any, check: types.FrameType) -> _Claim | None:
     """This thread's run or snapshot claim of ``model`` if its check is ``"waiting"``, taking that turn; else ``None``.
 
-    :meth:`StorageTankModel.validate_configuration` asks first, giving the
-    frame that called it as ``caller``: when it is the run's or snapshot's
-    turn and the model's own check called it (:func:`_called_by_own_check`),
-    it checks the model within that claim instead of claiming it.  The turn
+    :meth:`StorageTankModel.validate_configuration` asks first, giving its
+    own frame as ``check``: when it is the run's or snapshot's turn and the
+    model's own check called it (the caller, ``check.f_back``, read only
+    then, :func:`_called_by_own_check`), it checks the model within that
+    claim instead of claiming it.  A check with no turn waiting, such as
+    one a thread starts with no Python frame below it, does not look at
+    its caller.  The turn
     is taken once, so a second check within the work is refused as any
     check of a claimed model is.
 
@@ -4244,7 +4251,7 @@ def _take_own_check(model: Any, caller: types.FrameType | None) -> _Claim | None
     claim = _CLAIMED.get(id(model))
     if claim is None or claim.thread != threading.get_ident() or claim.check != "waiting" or claim.model is not model:
         return None
-    if not _called_by_own_check(claim, caller):
+    if not _called_by_own_check(claim, check.f_back):
         raise RuntimeError(
             f"{tdma._type_name(type(model))} cannot be checked here while it {claim.work}: within the work its base "
             "check is called only by its own validate_configuration (an override, directly or through super()), not "
@@ -5385,9 +5392,10 @@ class StorageTankModel:
         replace it other than by overriding this method.  Within a run or
         snapshot it takes the work's turn only when the model's own check
         calls it (the override, directly or through ``super()``, a parent's
-        override, a decorator that sets ``__wrapped__`` or a function defined
-        inside the override, :func:`_take_own_check`), so code a hook, a callback or a helper
-        function runs cannot take it before the override reads the settings.
+        override or a decorator that stores ``__wrapped__``,
+        :func:`_take_own_check`), so code a hook, a callback, a helper
+        function or a function defined inside the override runs cannot take
+        it before the override reads the settings.
         Effects: replaces the numbers of :meth:`_number_fields` by their
         Python floats (one the model's class defines as a property only
         through its setter, when it does not give a float), and a UV lamp's number that is not a plain Python
@@ -5436,8 +5444,12 @@ class StorageTankModel:
             that gives anything but a Python ``float`` also after its setter
             was given the float (:func:`_write_own_number`), or for a model
             whose class or a class along its MRO holds an attribute under a
-            name that is not a plain ``str``, which is read without running
-            that name's code (:func:`~enex_analysis.solar_site._namespace`).
+            name that is not a plain ``str``: the check reads the class
+            without running that name's code
+            (:func:`~enex_analysis.solar_site._namespace`), though Python's
+            own attribute lookups on the model before it (an assignment in
+            the constructor, a method call) may compare a name the model
+            uses with it, as on any object.
         MissingSolarClockError
             A ``TypeError``: for a device that needs the sun while ``site``
             or ``start_time`` is ``None``, after the ``start_time`` checks
@@ -5454,7 +5466,7 @@ class StorageTankModel:
             run or snapshot, if code other than the model's own check calls
             it (:func:`_take_own_check`).
         """
-        claim = _take_own_check(self, sys._getframe(1))
+        claim = _take_own_check(self, sys._getframe())
         if claim is not None:  # a run's or snapshot's check: within its claim
             StorageTankModel._check_claimed(self, claim)
             return

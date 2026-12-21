@@ -1079,7 +1079,15 @@ def _class_method(cls: type, attr: str) -> bool:
     Looked up along the MRO in the class namespaces, read through
     ``type``'s own descriptors (:func:`_namespace`, :func:`_mro`), so no
     code of the class or its metaclass runs.  A slot's member descriptor
-    is the instance's own value, not a method, and is passed over; a data
+    is the instance's own value, not a method, and is passed over, unless
+    the class holding it declares ``attr`` its own dataclass field of
+    instances with a default that is not what the classes after it supply
+    under the name (``@dataclass(slots=True)`` keeps the default only in
+    the field) and the dataclass fields of ``cls`` still declare ``attr``
+    a field of instances: the slot then holds the device's value, as the
+    same field without slots does (a field with no default, or with the
+    inherited method as its default, still passes over to that method); a
+    data
     descriptor with a getter (a ``property``, :func:`_decides_reads`) is
     not covered by an instance value, while one that only takes
     assignments (no ``__get__``) is, as any other class attribute.  An
@@ -1098,7 +1106,17 @@ def _class_method(cls: type, attr: str) -> bool:
     mro = _mro(cls)
     for at, klass in enumerate(mro):
         found = _namespace(klass).get(attr, _NOT_FOUND)
-        if found is _NOT_FOUND or type(found) is types.MemberDescriptorType:
+        if found is _NOT_FOUND:
+            continue
+        if type(found) is types.MemberDescriptorType:
+            default = _field_default(klass, attr)
+            if (
+                default is not _NOT_FOUND
+                and default is not dataclasses.MISSING
+                and default is not _supplied_after(mro[at + 1 :], attr)
+                and _instance_field(_dataclass_fields(cls), attr) is not _NOT_FOUND
+            ):
+                return False
             continue
         if _decides_reads(found):
             return False
@@ -1112,7 +1130,17 @@ def _class_method(cls: type, attr: str) -> bool:
     return False
 
 
+def _supplied_after(mro: tuple[type, ...] | list[type], attr: str) -> Any:
+    """What the first of the classes ``mro`` holding ``attr`` other than as a slot holds under it, else absent."""
+    for klass in mro:
+        found = _namespace(klass).get(attr, _NOT_FOUND)
+        if found is not _NOT_FOUND and type(found) is not types.MemberDescriptorType:
+            return found
+    return _NOT_FOUND
+
+
 _OBJECT_GETATTRIBUTE = vars(object)["__getattribute__"]
+_OBJECT_DELATTR = vars(object)["__delattr__"]
 
 
 def _vars_gives_dictionary(cls: type) -> bool:
@@ -1151,7 +1179,8 @@ def reject_own_methods(name: str, device: Any) -> None:
         Naming ``name`` and the attributes: one in the instance dictionary
         is deleted to use the method again (from the dictionary itself,
         ``del vars(device)[attr]``, when the class's member of that name
-        takes assignments and so ``del`` too; when the class defines its
+        takes assignments and so ``del`` too, or the class defines its own
+        ``__delattr__``, which decides what ``del`` does; when the class defines its
         own ``__dict__`` or ``__getattribute__``, ``vars`` may not give that
         dictionary, so the advice is to delete it there or give a device
         built without it, :func:`_vars_gives_dictionary`), one in a slot
@@ -1169,8 +1198,12 @@ def reject_own_methods(name: str, device: Any) -> None:
     )
     problems = []
     if over:
-        # A class member that takes assignments (a descriptor with __set__ but no __get__) also takes `del`.
-        if not _is_data_descriptor(_first_in_mro(cls, over[0])):
+        # A class member that takes assignments (a descriptor with __set__ but no __get__) also takes `del`, and a
+        # class's own __delattr__ decides what `del` does.
+        if (
+            not _is_data_descriptor(_first_in_mro(cls, over[0]))
+            and _first_in_mro(cls, "__delattr__") is _OBJECT_DELATTR
+        ):
             remove = f"delete it, e.g. del {name}.{over[0]}"
         elif _vars_gives_dictionary(cls):
             remove = f"delete it, e.g. del vars({name})[{over[0]!r}]"

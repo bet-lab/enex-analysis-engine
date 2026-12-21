@@ -8389,9 +8389,11 @@ def test_a_class_attribute_name_that_is_not_a_plain_str_is_rejected_without_its_
 
 
 @pytest.mark.parametrize("key", ["str-subclass", "int"])
-def test_a_model_whose_class_holds_a_name_that_is_not_a_plain_str_is_rejected_without_its_code_running(key):
+def test_a_model_whose_class_holds_a_name_that_is_not_a_plain_str_is_rejected(key):
     """A boiler whose class holds an attribute under a name that is not a plain ``str`` is rejected by its check, which
-    reads the class to store its numbers' floats: the name's code (an ``__eq__`` that raises once armed) never runs."""
+    reads the class to store its numbers' floats without running the name's code (an ``__eq__`` that raises once
+    armed).  The name is one the model never looks up: Python's own lookup of a name the model uses (an assignment in
+    the constructor, a method call) may compare it before the check, as on any object."""
 
     class Name(str):
         """A class attribute name whose comparison raises once armed."""
@@ -8408,6 +8410,80 @@ def test_a_model_whose_class_holds_a_name_that_is_not_a_plain_str_is_rejected_wi
     Name.armed = True
     with pytest.raises(TypeError, match="^Local holds a class attribute whose name is not a plain str "):
         local(**BASE)
+
+
+def test_the_advice_on_a_saved_method_names_the_dictionary_when_the_class_defines_its_own_deletion():
+    """For a battery whose class defines its own ``__delattr__`` (here one that refuses), ``del ess.discharge`` does
+    what that method decides, so the rejection of a saved method advises deleting the entry through ``vars(ess)``;
+    following that advice clears the battery."""
+    from enex_analysis.solar_site import reject_own_methods
+
+    class Kept(EnergyStorageSystem):
+        """A battery whose attributes cannot be deleted through ``del``."""
+
+        def __delattr__(self, name: str) -> None:
+            raise AttributeError("deletion disabled")
+
+    battery = Kept(SOC_init=0.5)
+    battery.discharge = battery.discharge
+    message = (
+        "^ess has its own discharge over its class's method .*: "
+        + re.escape("delete it, e.g. del vars(ess)['discharge']")
+        + "$"
+    )
+    with pytest.raises(TypeError, match=message):
+        reject_own_methods("ess", battery)
+    del vars(battery)["discharge"]
+    reject_own_methods("ess", battery)
+
+
+@pytest.mark.parametrize("slots", [False, True], ids=["dictionary", "slots"])
+def test_a_callable_field_with_its_own_default_is_the_battery_s_value_with_or_without_slots(slots):
+    """A dataclass battery's parent holds a function under a ``ClassVar`` and the battery declares the name a field of
+    instances with another callable as its own default.  ``@dataclass(slots=True)`` keeps that default only in the
+    field, under a slot, yet the value is the battery's data either way, so the battery runs as one without the
+    field.  A field that takes the inherited method as its default, or a plain slot holding a saved bound method,
+    stays a method and is rejected with or without slots."""
+    import dataclasses
+
+    from enex_analysis.solar_site import reject_own_methods
+
+    @dataclasses.dataclass
+    class Logging(EnergyStorageSystem):
+        """A battery whose class keeps a function under ``log``."""
+
+        log: ClassVar[Callable[..., Any]] = repr
+
+    @dataclasses.dataclass(slots=slots)  # type: ignore[literal-required]
+    class Battery(Logging):
+        """A battery whose ``log`` is a field of instances with ``print`` as its default."""
+
+        log: Callable[..., Any] = print  # type: ignore[misc]
+
+    @dataclasses.dataclass(slots=slots)  # type: ignore[literal-required]
+    class Inheriting(EnergyStorageSystem):
+        """A battery whose ``discharge`` field takes the inherited method as its default."""
+
+        discharge: Callable[..., Any] = EnergyStorageSystem.discharge  # type: ignore[assignment]
+
+    battery, stock = Battery(SOC_init=0.5), EnergyStorageSystem(SOC_init=0.5)
+    assert battery.log is copy.copy(battery).log is print
+    expected = one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(), ess=stock, **BASE))
+    assert same_result(one_sunny_minute(EB_PV_ESS(pv=PhotovoltaicSystem(), ess=battery, **BASE)), expected)
+    assert battery.SOC_ess == 0.5
+    where = "holds discharge in a slot" if slots else "has its own discharge"
+    with pytest.raises(TypeError, match=f"^ess {where} over its class's method "):
+        reject_own_methods("ess", Inheriting(SOC_init=0.5))
+
+    class Slotted(EnergyStorageSystem):
+        """A battery with a slot over its class's ``charge``."""
+
+        __slots__ = ("charge",)
+
+    plain = Slotted(SOC_init=0.5)
+    plain.charge = EnergyStorageSystem.charge.__get__(plain)
+    with pytest.raises(TypeError, match="^ess holds charge in a slot over its class's method "):
+        reject_own_methods("ess", plain)
 
 
 def test_the_advice_on_a_saved_method_names_no_vars_deletion_when_the_class_covers_its_dictionary():
@@ -8499,13 +8575,86 @@ def test_a_hook_cannot_take_the_check_before_the_model_s_own_check_reads_its_set
 
 
 @pytest.mark.parametrize("work", ["steady", "dynamic"])
-@pytest.mark.parametrize("route", ["parent", "decorated", "closure", "nested", "instance", "helper"])
+def test_a_function_kept_from_an_earlier_check_cannot_take_the_turn_as_a_profile_hook(work):
+    """A function defined inside a subclass's ``validate_configuration``, kept from the check at construction and then
+    installed as a profile hook, calls the base check when the override is entered in a run or snapshot, before it
+    reads a setting.  Its code lies inside the override's, but it is not the override calling: it is refused, the
+    override still rejects the NumPy float, and nothing is left claimed or marked."""
+    from enex_analysis.dynamic_context import _CLAIMED, _MODEL_WORK, _SETTING
+
+    kept: list[Callable[[Any, str, object], None]] = []
+    refused: list[str] = []
+
+    class Rated(ElectricBoiler):
+        """A boiler whose own check requires a Python float heater rating and keeps a function it defines."""
+
+        def validate_configuration(self) -> None:
+            def watch(frame: Any, event: str, arg: object) -> None:
+                if event == "call" and frame.f_code is Rated.validate_configuration.__code__:
+                    try:
+                        ElectricBoiler.validate_configuration(self)
+                    except RuntimeError as error:
+                        refused.append(str(error))
+
+            if type(self.heater_capacity) is not float:
+                raise TypeError("the heater rating must be a Python float")
+            kept.append(watch)
+
+    model = Rated(**BASE)
+    model.heater_capacity = np.float16(3001)
+    previous = sys.getprofile()
+    sys.setprofile(kept[-1])
+    try:
+        with pytest.raises(TypeError, match="^the heater rating must be a Python float$"):
+            steady_of(model) if work == "steady" else minutes(model)
+    finally:
+        sys.setprofile(previous)
+    doing = "takes its steady snapshot" if work == "steady" else "runs"
+    assert refused == [
+        f"Rated cannot be checked here while it {doing}: within the work its base check is called only by its own "
+        "validate_configuration (an override, directly or through super()), not by code a hook, a callback or a "
+        "helper runs"
+    ]
+    assert type(model.heater_capacity) is np.float16
+    assert _CLAIMED == {} and _SETTING == {} and _MODEL_WORK.running is None and _MODEL_WORK.checking is None
+
+
+def test_a_check_a_thread_starts_with_no_python_frame_below_it_checks_the_model():
+    """A model's ``validate_configuration`` given to ``_thread.start_new_thread`` is the first Python frame of its
+    thread.  With no run or snapshot waiting for its check it checks the model as a direct call does, without looking
+    for a caller, and the model is checked again afterwards."""
+    import _thread
+
+    model = ElectricBoiler(**BASE)
+    failures: list[tuple[str, str]] = []
+    done = threading.Event()
+    entry = model.validate_configuration
+    released = weakref.ref(entry, lambda _: done.set())  # the thread holds the last reference until the call ends
+    previous = sys.unraisablehook
+
+    def record(failure: Any) -> None:
+        failures.append((failure.exc_type.__name__, str(failure.exc_value)))
+
+    sys.unraisablehook = record
+    try:
+        _thread.start_new_thread(entry, ())
+        del entry
+        assert done.wait(10)
+    finally:
+        sys.unraisablehook = previous
+    assert failures == [] and released() is None
+    model.validate_configuration()
+
+
+@pytest.mark.parametrize("work", ["steady", "dynamic"])
+@pytest.mark.parametrize("route", ["parent", "decorated", "cached", "closure", "nested", "instance", "helper"])
 def test_the_model_s_own_check_takes_the_turn_through_a_parent_a_decorator_or_its_instance(route, work):
     """Within a run or snapshot, the base check takes the work's turn when the model's own ``validate_configuration``
-    calls it: through a parent's override, through a decorator that sets ``__wrapped__``, through a function defined
-    inside the override, or as a function the model holds itself.  Each runs as the stock boiler and keeps the
-    subclass's rule.  A function the override calls that is not the model's check (a helper, or a decorator's wrapper
-    that only holds the function in its closure) is refused, and the run raises that refusal."""
+    calls it: through a parent's override, through a decorator that stores ``__wrapped__`` (a Python wrapper made with
+    ``functools.wraps``, or ``functools.lru_cache``'s C wrapper), or as a function the model holds itself.  Each runs
+    as the stock boiler and keeps the subclass's rule.  A function the override calls that is not the model's check
+    (a helper, a function defined inside the override, or a decorator's wrapper that only holds the function in its
+    closure) is refused, and the run raises that refusal."""
     import functools
 
     calls: list[str] = []
@@ -8556,6 +8705,8 @@ def test_the_model_s_own_check_takes_the_turn_through_a_parent_a_decorator_or_it
     if route in ("decorated", "closure"):
         wrap = logged if route == "decorated" else plain
         Child.validate_configuration = wrap(Child.validate_configuration)  # type: ignore[method-assign]
+    if route == "cached":  # a C wrapper with no frame of its own; maxsize=0 calls the function every time
+        Child.validate_configuration = functools.lru_cache(maxsize=0)(Child.validate_configuration)  # type: ignore[method-assign]
     if route == "instance":
         model: Any = Parent(**BASE)
         model.validate_configuration = lambda: Parent.validate_configuration(model)
@@ -8563,7 +8714,7 @@ def test_the_model_s_own_check_takes_the_turn_through_a_parent_a_decorator_or_it
         model = Child(**BASE)
     expected = steady_of(ElectricBoiler(**BASE)) if work == "steady" else minutes(ElectricBoiler(**BASE))
     calls.clear()
-    if route in ("helper", "closure"):
+    if route in ("helper", "closure", "nested"):
         doing = "takes its steady snapshot" if work == "steady" else "runs"
         with pytest.raises(RuntimeError, match=f"^Child cannot be checked here while it {doing}: within the work "):
             steady_of(model) if work == "steady" else minutes(model)
