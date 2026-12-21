@@ -21,6 +21,7 @@ import pandas as pd
 from .dynamic_context import (
     _CLAIMED,
     _CLAIMED_ENTRIES,
+    _MODEL_METHODS,
     StepContext,
     StorageTankModel,
     _new_claim,
@@ -353,7 +354,7 @@ class ElectricBoiler(StorageTankModel):
             ``validate_configuration``, a subclass's override included.
         """
         # From the check to the result the model is claimed: its settings cannot be set (_checked_within, _refuse_setting).
-        claim = _new_claim(_own_object(self), "takes its steady snapshot", check="waiting")
+        claim = _new_claim(_own_object(self, _MODEL_METHODS), "takes its steady snapshot")
         try:
             StorageTankModel._checked_within(claim)
             T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)

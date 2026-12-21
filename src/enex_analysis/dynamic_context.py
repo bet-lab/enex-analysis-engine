@@ -89,7 +89,6 @@ from tqdm import tqdm
 
 from . import tdma
 from .solar_site import (
-    _NOT_FOUND,
     SITE_FIELDS,
     BeamLog,
     MissingSolarClockError,
@@ -98,6 +97,7 @@ from .solar_site import (
     _first_in_mro,
     _is_data_descriptor,
     _mro,
+    _type_defines,
     calendar_time,
     check_device_type,
     local_midnight,
@@ -3636,27 +3636,32 @@ def _is_weak_proxy(own: type) -> bool:
 
 _IDENTIFYING_METHODS = ("__sizeof__", "__reduce_ex__", "step", "check_ratings", "mro")
 """Methods whose ``__self__`` :func:`_own_object` tries, in order, as a weak proxy's referent."""
+_MODEL_METHODS = ("validate_configuration", "analyze_steady", "analyze_dynamic", "__sizeof__", "__reduce_ex__")
+"""The methods :func:`_own_object` tries for a model given as ``self`` behind a weak proxy: first the model's own
+(:class:`StorageTankModel`'s), which a model that disables pickling and size reporting still hands back."""
 
 
-def _own_object(sub: Any) -> Any:
+def _own_object(sub: Any, methods: tuple[str, ...] = _IDENTIFYING_METHODS) -> Any:
     """``sub`` itself, or for a live weak proxy the object it refers to, as far as that can be established.
 
     A weak proxy hides its referent, and the ``__class__`` it reports is
     whatever the referent claims.  The referent is taken as the ``__self__``
-    of a method the proxy hands back bound to it: first ``__sizeof__`` and
-    ``__reduce_ex__``, which every object inherits and whose lookup runs no
-    code of an ordinary object, then ``step`` and ``check_ratings``, and
-    last ``mro``, which a class object hands back bound to itself (its
-    inherited methods and a static ``step`` come back unbound).  A
-    candidate is accepted only if the proxy is one of its weak references
+    of a method the proxy hands back bound to it, tried in the order of
+    ``methods``: for a device (:data:`_IDENTIFYING_METHODS`) first
+    ``__sizeof__`` and ``__reduce_ex__``, which every object inherits and
+    whose lookup runs no code of an ordinary object, then ``step`` and
+    ``check_ratings``, and last ``mro``, which a class object hands back
+    bound to itself (its inherited methods and a static ``step`` come back
+    unbound); for a model (:data:`_MODEL_METHODS`) its own methods first.
+    A candidate is accepted only if the proxy is one of its weak references
     (:func:`weakref.getweakrefs`, compared by identity), so neither a
     claimed class nor a method bound to another object decides.  A proxy
     whose referent cannot be established that way (an expired proxy, or a
-    referent that hides itself from all five) gives the proxy itself.
+    referent that hides itself from all of them) gives the proxy itself.
     """
     if not _is_weak_proxy(type(sub)):
         return sub
-    for method in _IDENTIFYING_METHODS:
+    for method in methods:
         try:
             referent = getattr(sub, method).__self__
         except Exception:  # an expired proxy, no such bound method, or a lookup that raises
@@ -3990,10 +3995,12 @@ class _Claim:
     """What the model is doing (``"checks its configuration"``, ``"runs"``, ``"takes its steady snapshot"``)."""
     thread: int
     """The claiming thread (:func:`threading.get_ident`)."""
-    check: str
-    """Where the model's base check is: ``"waiting"`` (a run or snapshot claimed the model; its first
-    ``validate_configuration`` takes the turn, :func:`_take_own_check`), ``"due"`` (the base check may start, once,
-    :func:`_start_check`), ``"checking"``, ``"checked"`` (it passed and built the devices) or ``"failed"``."""
+    check: str = "pending"
+    """Where the model's base check is: ``"pending"`` (made, or taken but not yet admitted: no check takes a turn or
+    starts, :func:`_claim_model`), ``"waiting"`` (a run or snapshot was admitted; its first ``validate_configuration``
+    takes the turn, :func:`_take_own_check`), ``"due"`` (the base check may start, once, :func:`_start_check`),
+    ``"checking"``, ``"checked"`` (it passed and built the devices) or ``"failed"``.  The caller that made the claim
+    moves it from ``"pending"`` once :func:`_claim_model` has admitted it (and a run has marked itself running)."""
     failure: BaseException | None = None
     """What the base check raised; a run or snapshot raises it again, also when an override caught it."""
     running: bool = False
@@ -4036,11 +4043,13 @@ def _is_model(obj: Any) -> bool:
     return any(klass is StorageTankModel for klass in _mro(type(obj)))
 
 
-def _new_claim(model: Any, work: str, *, check: str) -> _Claim:
+def _new_claim(model: Any, work: str) -> _Claim:
     """A claim of ``model`` for this thread's ``work``, not taken yet: the caller takes it within its ``try``
     (:func:`_claim_model`) and ends it in its ``finally`` (:data:`_CLAIMED`).
 
-    ``check`` is ``"due"`` for a check of its own and ``"waiting"`` for a run or snapshot (:func:`_claim_model`).
+    The claim is ``"pending"``: once :func:`_claim_model` has admitted it,
+    the caller sets ``check`` to ``"due"`` for a check of its own or
+    ``"waiting"`` for a run or snapshot.
 
     Raises
     ------
@@ -4053,7 +4062,7 @@ def _new_claim(model: Any, work: str, *, check: str) -> _Claim:
             f"a model is checked and run as itself, got a {tdma._type_name(type(model))} object: call the method on "
             "the model (also through a weak proxy, as in proxy.validate_configuration())"
         )
-    return _Claim(model, id(model), work, threading.get_ident(), check)
+    return _Claim(model, id(model), work, threading.get_ident())
 
 
 def _claim_model(claim: _Claim) -> None:
@@ -4077,11 +4086,18 @@ def _claim_model(claim: _Claim) -> None:
     model again, which replaces the devices and copies its run uses (a
     second battery copy at the state of charge it started from), or check
     another model with the same adapters, which replaces their state before
-    the outer check takes it or the placement the run reads.  A claim whose
-    ``check`` is ``"waiting"`` (a run or snapshot) has its next
-    ``validate_configuration`` of the model in this thread check it within
-    this claim (:func:`_take_own_check`), so a subclass's own check runs as
-    it does for a direct call.  The claim is kept outside the model
+    the outer check takes it or the placement the run reads.  The claim
+    stays ``"pending"`` here: the caller admits it only after this returns
+    (and a run after marking itself running), setting ``check`` to
+    ``"due"`` for a check of its own or ``"waiting"`` for a run or
+    snapshot, whose next ``validate_configuration`` of the model in this
+    thread then checks it within this claim (:func:`_take_own_check`), so a
+    subclass's own check runs as it does for a direct call.  A callback
+    Python runs while the claim is pending (one at the return of
+    ``setdefault``, before the claim has looked for a set on its way in)
+    finds the model claimed: its check is refused and takes no turn, so no
+    check reads a setting before the claim is admitted.  The claim is kept
+    outside the model
     (:data:`_CLAIMED`): no code of the model runs while it is tested, taken
     or ended (a name is read only for an error, and then through
     ``type``'s own descriptor, :func:`~enex_analysis.tdma._type_name`).  A
@@ -4147,17 +4163,24 @@ def _start_check(claim: _Claim, model: Any) -> str:
     ------
     RuntimeError
         If ``claim`` does not hold ``model`` (a claim of another model
-        cannot pass for this one), the check is not due (it is entered
-        again from code the check or the work calls, or after the turn was
-        used), ``claim`` is another thread's, or a model in this thread is
-        checking its configuration or running, other than the run's own
-        check.
+        cannot pass for this one), ``claim`` is not the model's entry in
+        :data:`_CLAIMED` now (a claim that has ended, whose turn could
+        otherwise rebuild the devices of another claim's work), the check
+        is not due (it is entered again from code the check or the work
+        calls, or after the turn was used), ``claim`` is another thread's,
+        or a model in this thread is checking its configuration or
+        running, other than the run's own check.
     """
     checking, running = _MODEL_WORK.checking, _MODEL_WORK.running
     if claim.model is not model:
         raise RuntimeError(
             f"{tdma._type_name(type(model))} is checked within its own claim only, got the claim of another model: "
             "call validate_configuration on the model"
+        )
+    if (claim.key, claim) not in _CLAIMED_ENTRIES:  # one look, by identity (_CLAIMED)
+        raise RuntimeError(
+            f"{tdma._type_name(type(model))} is checked within the claim that holds it now only, got a claim that has "
+            "ended: call validate_configuration on the model"
         )
     if (
         claim.check == "due"
@@ -4188,11 +4211,14 @@ def _write_own_number(model: Any, attr: str, value: float) -> None:
     Python float: the work computes with what it gives.  One that already
     gives a float is not written (its setter may keep the value in another
     public setting, which the check could not let it set).  One that gives
-    anything else (an ``int`` it was built with) is given the float
-    through the descriptor's own ``__set__``, past the model's
-    ``__setattr__``, with the settings frozen as for any code the check
-    runs: its setter may keep it in private attributes, and one that sets
-    a public setting is refused (:func:`_refuse_setting`).
+    anything else (an ``int`` it was built with) is given the float by
+    Python's own assignment past the model's ``__setattr__``
+    (:meth:`object.__setattr__`, which calls the descriptor's ``__set__``
+    as any assignment does, a static or class method included), with the
+    settings frozen as for any code the check runs: its setter may keep it
+    in private attributes, and one that sets a public setting is refused
+    (:func:`_refuse_setting`).  A descriptor without ``__set__`` (one that
+    only deletes) is not given it.
 
     Raises
     ------
@@ -4210,9 +4236,8 @@ def _write_own_number(model: Any, attr: str, value: float) -> None:
         return
     if type(getattr(model, attr)) is float:
         return
-    setter = _first_in_mro(type(first), "__set__")
-    if setter is not _NOT_FOUND:
-        setter(first, model, value)
+    if _type_defines(type(first), "__set__"):
+        object.__setattr__(model, attr, value)  # Python binds the descriptor's __set__ as for any assignment
     given = getattr(model, attr)
     if type(given) is not float:
         raise TypeError(
@@ -5324,9 +5349,10 @@ class StorageTankModel:
         if claim is not None:  # a run's or snapshot's check: within its claim
             StorageTankModel._check_claimed(self, claim)
             return
-        claim = _new_claim(self, "checks its configuration", check="due")
+        claim = _new_claim(self, "checks its configuration")
         try:
             _claim_model(claim)
+            claim.check = "due"  # admitted: its own check may start
             StorageTankModel._check_claimed(self, claim)
         finally:
             if (claim.key, claim) in _CLAIMED_ENTRIES:  # operators only, one look (_CLAIMED)
@@ -5368,6 +5394,7 @@ class StorageTankModel:
         if running:
             claim.running = True
             _MODEL_WORK.running = model
+        claim.check = "waiting"  # admitted (and marked running): the model's next check here takes the turn
         model.validate_configuration()
         if claim.check == "waiting":  # an override that never reached the base check
             claim.check = "due"
@@ -5961,7 +5988,7 @@ class StorageTankModel:
         # its settings, and nothing starts between the check and the run (_claim_model, _refuse_setting).
         # Until then no model is checked or run and no collector adapter checked or placed in this thread either
         # (_claim_model, _refuse_during_model_work).
-        claim = _new_claim(_own_object(self), "runs", check="waiting")
+        claim = _new_claim(_own_object(self, _MODEL_METHODS), "runs")
         try:
             StorageTankModel._checked_within(claim, running=True)
             columns = self._declare_columns()

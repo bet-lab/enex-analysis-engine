@@ -7582,13 +7582,17 @@ def test_a_weak_proxy_given_to_the_makeup_setter_is_refused(path):
     assert steady_of(model)["T_tank_w_in [°C]"] == pytest.approx(20.0)
 
 
+@pytest.mark.parametrize("bare", [False, True], ids=["stock", "no-pickling-or-size"])
 @pytest.mark.parametrize("kind", [ElectricBoiler, GasBoilerTank], ids=["electric", "gas"])
-def test_a_snapshot_or_check_called_through_a_weak_proxy_leaves_the_model_free(kind):
+def test_a_snapshot_or_check_called_through_a_weak_proxy_leaves_the_model_free(kind, bare):
     """A snapshot taken through a weak proxy, bound (``proxy.analyze_steady``) or given to the class's method
     (``Kind.analyze_steady(proxy, ...)``), gives the model's snapshot and leaves the model free: it can be checked,
-    run and set afterwards.  The class's base check given the proxy as ``self`` is a ``TypeError``; the proxy's own
-    ``validate_configuration`` reaches the model."""
-    model = kind(**(BASE if kind is ElectricBoiler else {}))
+    run and set afterwards, also for a model whose class turns off pickling and size reporting (the model's own
+    methods identify it behind the proxy).  The class's base check given the proxy as ``self`` is a ``TypeError``;
+    the proxy's own ``validate_configuration`` reaches the model."""
+    if bare:
+        kind = type(kind.__name__, (kind,), {"__sizeof__": None, "__reduce_ex__": None})
+    model = kind(**(BASE if issubclass(kind, ElectricBoiler) else {}))
     proxy = weakref.proxy(model)
     expected = steady_of(model)
     assert same_result(proxy.analyze_steady(45.0, 20.0, 1000.0), expected)
@@ -7965,3 +7969,223 @@ def test_a_profile_hook_that_raises_leaves_no_claim_count_or_mark(work):
     or mark is made before the work's ``try`` and ended in its ``finally`` without a call."""
     out = run_isolated(PROFILE_SWEEP.replace("__WORK__", repr(work)))
     assert out.strip() == "True []"
+
+
+PENDING_CHECK = """
+import threading
+seen = []
+
+
+class Quiet(ElectricBoiler):
+    def validate_configuration(self):
+        try:
+            super().validate_configuration()
+        except RuntimeError as exc:  # a refused repeat; a ValueError of the base check goes on
+            seen.append(str(exc))
+
+
+quiet = Quiet(**kw)
+paused, go, done = threading.Event(), threading.Event(), threading.Event()
+
+
+def writer():
+    def pause(frame, event, arg):  # the set has counted itself and found no claim: hold it there
+        if event == "return" and frame.f_code is dc._refuse_setting.__code__:
+            paused.set()
+            go.wait(10)
+
+    sys.setprofile(pause)
+    try:
+        quiet.heater_capacity = -400.0
+    finally:
+        sys.setprofile(None)
+        done.set()
+
+
+thread = threading.Thread(target=writer)
+thread.start()
+paused.wait(10)
+
+
+def hook(frame, event, arg):  # the claim is in the registry and has not yet looked for a set
+    if go.is_set() or event != "c_return" or frame.f_code is not dc._claim_model.__code__:
+        return
+    quiet.validate_configuration()
+    seen.append(quiet.heater_capacity)
+    go.set()
+    done.wait(10)
+
+
+sys.setprofile(hook)
+try:
+    __WORK__
+except ValueError as exc:
+    seen.append(str(exc))
+finally:
+    sys.setprofile(None)
+    go.set()
+    thread.join(10)
+print(seen, quiet.heater_capacity, dc._CLAIMED, dc._SETTING)
+"""
+
+
+@pytest.mark.parametrize(
+    ("call", "work"),
+    [
+        ("quiet.analyze_steady(45.0, 20.0, 1000.0)", "takes its steady snapshot"),
+        ("quiet.analyze_dynamic(600, 600, 45.0, [], [20.0])", "runs"),
+    ],
+    ids=["steady", "dynamic"],
+)
+def test_a_check_a_callback_makes_while_the_model_is_being_claimed_is_refused_and_takes_no_turn(call, work):
+    """A callback Python runs after a snapshot or run has put its claim in the registry but before the claim has
+    looked for a set on its way in (a profile hook at the return of ``setdefault``) and checks the model is refused
+    without taking the work's turn: a claim is admitted only after that look.  So an override that catches the
+    refusal cannot leave a check of the old value in force, and the work's own check reads the value the other
+    thread set meanwhile and rejects it."""
+    out = run_isolated(PENDING_CHECK.replace("__WORK__", call))
+    refused = f"Quiet cannot be checked or run while it {work}: check or run it after"
+    assert (
+        out.strip() == f"[{refused!r}, 3000.0, 'heater_capacity must be finite and >= 0, got -400.0'] -400.0 {{}} {{}}"
+    )
+
+
+def test_a_check_turn_whose_claim_has_ended_is_refused_with_or_without_a_later_claim():
+    """A run's turn to check its model, taken by an override that then gave up (so the run's claim ended), cannot
+    check the model later: not while no claim is held, nor within a later claim of the same model, whose devices it
+    would rebuild.  The model checks and runs as before afterwards."""
+    from enex_analysis.dynamic_context import _CLAIMED, StorageTankModel, _take_own_check
+
+    kept: list[Any] = []
+
+    class Keeping(ElectricBoiler):
+        """A boiler whose check keeps the run's turn and gives up, or checks within the kept turn."""
+
+        mode = "base"
+
+        def validate_configuration(self) -> None:
+            if type(self).mode == "keep":
+                kept.append(_take_own_check(self))
+                raise ValueError("gave up")
+            if type(self).mode == "replay":
+                StorageTankModel._check_claimed(self, kept[0])
+            super().validate_configuration()
+
+    model = Keeping(**BASE)
+    expected = minutes(model, steps=2)
+    Keeping.mode = "keep"
+    with pytest.raises(ValueError, match="^gave up$"):
+        minutes(model)
+    assert kept[0] is not None and kept[0].check == "due" and not _CLAIMED
+    ended = "^Keeping is checked within the claim that holds it now only, got a claim that has ended: "
+    with pytest.raises(RuntimeError, match=ended):
+        StorageTankModel._check_claimed(model, kept[0])
+    Keeping.mode = "replay"
+    with pytest.raises(RuntimeError, match=ended):
+        model.analyze_steady(45.0, 20.0, 1000.0)
+    assert not _CLAIMED
+    Keeping.mode = "base"
+    pd.testing.assert_frame_equal(minutes(model, steps=2), expected, check_exact=True)
+
+
+def test_a_saved_method_behind_a_class_member_that_only_takes_assignments_is_rejected():
+    """A battery whose class has a callable ``discharge`` with ``__set__`` but no ``__get__`` stores a saved bound
+    method assigned to it in its instance dictionary, where a read finds it first (a descriptor without ``__get__``
+    decides assignments, not reads): its copy would discharge the battery given.  The inspection reads as Python
+    does and rejects it on the battery and its copy, advising the dictionary deletion (``del`` goes to the class
+    member too), and the battery given keeps its state of charge."""
+    from enex_analysis.solar_site import reject_own_methods
+
+    class AssignOnly:
+        """A callable class member that keeps what is assigned under its name in the instance dictionary."""
+
+        def __call__(self, *args: Any) -> None:
+            raise AssertionError("the class member is not called")
+
+        def __set__(self, battery: Any, value: Any) -> None:
+            vars(battery)["discharge"] = value
+
+    class Logging(EnergyStorageSystem):
+        """A battery whose ``discharge`` takes assignments itself."""
+
+        discharge = AssignOnly()
+
+    battery = Logging(SOC_init=0.5)
+    battery.discharge = EnergyStorageSystem.discharge.__get__(battery)
+    assert battery.discharge.__self__ is battery and copy.copy(battery).discharge.__self__ is battery
+    message = (
+        "^ess has its own discharge over its class's method .*: delete it, e.g. "
+        + re.escape("del vars(ess)['discharge']")
+        + "$"
+    )
+    for device in (battery, copy.copy(battery)):
+        with pytest.raises(TypeError, match=message):
+            reject_own_methods("ess", device)
+    with pytest.raises(TypeError, match=message):
+        EB_PV_ESS(pv=PhotovoltaicSystem(), ess=battery, **BASE)
+    assert battery.SOC_ess == 0.5
+    del vars(battery)["discharge"]
+    reject_own_methods("ess", battery)
+
+
+@pytest.mark.parametrize("binding", ["static", "class"])
+def test_a_number_behind_a_descriptor_with_a_static_or_class_setter_takes_the_checked_float(binding):
+    """A number the model's class keeps behind a descriptor whose ``__set__`` is a static or class method, built
+    with an ``int``, is given its float as an assignment gives it (Python binds the setter): the model is built,
+    holds the float and computes as one built with the float."""
+    ratings: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
+
+    class Rating:
+        """A heater rating kept outside the model, keyed by the model."""
+
+        def __get__(self, model: Any, owner: Any = None) -> Any:
+            return self if model is None else ratings[model]
+
+    class Static(Rating):
+        """Its setter a static method."""
+
+        @staticmethod
+        def __set__(model: Any, value: Any) -> None:
+            ratings[model] = value
+
+    class Class(Rating):
+        """Its setter a class method."""
+
+        @classmethod
+        def __set__(cls, model: Any, value: Any) -> None:
+            ratings[model] = value
+
+    class Rated(ElectricBoiler):
+        """A boiler whose heater rating lives in ``ratings``."""
+
+        heater_capacity = (Static if binding == "static" else Class)()
+
+    given, floated = Rated(**(BASE | {"heater_capacity": 3000})), Rated(**BASE)
+    assert type(given.heater_capacity) is float and given.heater_capacity == 3000.0
+    assert steady_of(given)["E_heater [W]"] == steady_of(floated)["E_heater [W]"] == 3000.0
+    pd.testing.assert_frame_equal(minutes(given), minutes(floated), check_exact=True)
+
+
+def test_an_attribute_name_of_a_str_subclass_is_rejected_without_its_code_running():
+    """A device holding an instance attribute under a name of a ``str`` subclass is rejected as not a plain ``str``
+    before any code of the name runs: rebuilding the dictionary would hash the name, which here raises."""
+    from enex_analysis.solar_site import reject_own_methods
+
+    class Name(str):
+        """An attribute name whose hash raises once armed."""
+
+        armed = False
+
+        def __hash__(self) -> int:
+            if type(self).armed:
+                raise LookupError("the name was hashed")
+            return str.__hash__(self)
+
+    array = PhotovoltaicSystem()
+    setattr(array, Name("tag"), 1)
+    Name.armed = True
+    message = "^PhotovoltaicSystem holds an instance attribute whose name is not a plain str "
+    with pytest.raises(TypeError, match=message):
+        reject_own_methods("pv", array)
+    with pytest.raises(TypeError, match=message):
+        EB_PV_ESS(pv=array, **BASE)

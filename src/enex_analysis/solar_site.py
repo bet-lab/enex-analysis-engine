@@ -924,9 +924,18 @@ def _type_defines(kind: type, attr: str) -> bool:
 
 def _is_data_descriptor(value: Any) -> bool:
     """Whether ``value`` is a data descriptor: its type defines ``__set__`` or ``__delete__`` (a ``property``, a
-    slot's member descriptor), so it decides an attribute's lookup over an instance value."""
+    slot's member descriptor), so it decides an assignment to the attribute over an instance value (and a read of it
+    only if it also defines ``__get__``, :func:`_decides_reads`)."""
     kind = type(value)
     return _type_defines(kind, "__set__") or _type_defines(kind, "__delete__")
+
+
+def _decides_reads(value: Any) -> bool:
+    """Whether ``value``, found on a class, decides a read of its name over an instance value, as Python's attribute
+    lookup does: a data descriptor (:func:`_is_data_descriptor`) whose type also defines ``__get__`` (a ``property``,
+    a slot's member descriptor).  One without ``__get__`` only takes assignments: a read finds the instance
+    dictionary's entry of that name first."""
+    return _is_data_descriptor(value) and _type_defines(type(value), "__get__")
 
 
 def _instance_dictionary(obj: Any) -> dict[str, Any]:
@@ -937,12 +946,17 @@ def _instance_dictionary(obj: Any) -> dict[str, Any]:
     (a ``property``) is passed over, so no code of ``obj`` runs and what it
     holds cannot be hidden.
 
+    The entries are taken as they are stored and their keys checked before
+    a dictionary is built from them, so a key that is not a plain ``str``
+    is rejected without its ``__hash__`` or ``__eq__`` running.
+
     Raises
     ------
     TypeError
         If ``obj`` has an instance dictionary but its class defines
         ``__dict__`` where Python would have put its own, so it cannot be
-        read, or if the dictionary holds a key that is not a ``str``.
+        read, or if the dictionary holds a key that is not a plain ``str``
+        (a ``str`` subclass included).
     """
     from .tdma import _type_name  # imported here, as in check_device_type
 
@@ -950,13 +964,14 @@ def _instance_dictionary(obj: Any) -> dict[str, Any]:
     for klass in _mro(cls):
         found = _namespace(klass).get("__dict__", _NOT_FOUND)
         if type(found) is types.GetSetDescriptorType:
-            state = dict(dict.items(found.__get__(obj, cls)))
-            if not all(type(key) is str for key in state):
+            entries = [*dict.items(found.__get__(obj, cls))]  # the stored pairs: nothing is hashed or compared
+            if not all(type(key) is str for key, _ in entries):
                 raise TypeError(
-                    f"{_type_name(cls)} holds an instance attribute whose name is not a str, so the attributes its "
-                    "objects hold cannot be read: give an object whose attributes have plain names"
+                    f"{_type_name(cls)} holds an instance attribute whose name is not a plain str (a str subclass "
+                    "included), so the attributes its objects hold cannot be read: give an object whose attributes "
+                    "have plain names"
                 )
-            return state
+            return dict(entries)
     if _CLASS_DICT_OFFSET.__get__(cls) == 0:  # no instance dictionary: slots only
         return {}
     raise TypeError(
@@ -972,8 +987,10 @@ def _held_values(obj: Any) -> dict[str, tuple[bool, Any]]:
     the first class along the MRO holding the name decides first.  A
     slot's member descriptor there gives the slot's value (when set), and
     an instance dictionary entry of the same name is never read; another
-    data descriptor (a ``property``) gives the class's code, no value of
-    ``obj``; otherwise the instance dictionary's entry, if any, is found.
+    data descriptor with a getter (a ``property``, :func:`_decides_reads`)
+    gives the class's code, no value of ``obj``; otherwise, also under a
+    descriptor that only takes assignments (no ``__get__``), the instance
+    dictionary's entry, if any, is found.
     Slots are read through their member descriptors and the dictionary
     through Python's own descriptor (:func:`_instance_dictionary`), so no
     code of ``obj`` or its class runs.
@@ -989,7 +1006,7 @@ def _held_values(obj: Any) -> dict[str, tuple[bool, Any]]:
         if type(first) is types.MemberDescriptorType:
             with contextlib.suppress(AttributeError):  # an empty slot: no value, and the dictionary is not read
                 held[attr] = (True, first.__get__(obj, cls))
-        elif (first is _NOT_FOUND or not _is_data_descriptor(first)) and attr in state:
+        elif (first is _NOT_FOUND or not _decides_reads(first)) and attr in state:
             held[attr] = (False, state[attr])
     return held
 
@@ -1010,7 +1027,9 @@ def _class_method(cls: type, attr: str) -> bool:
     ``type``'s own descriptors (:func:`_namespace`, :func:`_mro`), so no
     code of the class or its metaclass runs.  A slot's member descriptor
     is the instance's own value, not a method, and is passed over; a data
-    descriptor (a ``property``) is not covered by an instance value.  An
+    descriptor with a getter (a ``property``, :func:`_decides_reads`) is
+    not covered by an instance value, while one that only takes
+    assignments (no ``__get__``) is, as any other class attribute.  An
     object a class holds is followed to the class that first supplied it,
     the last along the MRO holding that same object under the name: when
     that class declares it as the default of its own dataclass field, it
@@ -1024,7 +1043,7 @@ def _class_method(cls: type, attr: str) -> bool:
         found = _namespace(klass).get(attr, _NOT_FOUND)
         if found is _NOT_FOUND or type(found) is types.MemberDescriptorType:
             continue
-        if _is_data_descriptor(found):
+        if _decides_reads(found):
             return False
         origin = klass
         for later in mro[at + 1 :]:
@@ -1060,7 +1079,9 @@ def reject_own_methods(name: str, device: Any) -> None:
     ------
     TypeError
         Naming ``name`` and the attributes: one in the instance dictionary
-        is deleted to use the method again, one in a slot cannot be (an
+        is deleted to use the method again (from the dictionary itself,
+        ``del vars(device)[attr]``, when the class's member of that name
+        takes assignments and so ``del`` too), one in a slot cannot be (an
         empty slot still hides the method), so the class must lose the slot;
         also if the instance dictionary cannot be read
         (:func:`_instance_dictionary`).
@@ -1075,9 +1096,15 @@ def reject_own_methods(name: str, device: Any) -> None:
     )
     problems = []
     if over:
+        # A class member that takes assignments (a descriptor with __set__ but no __get__) also takes `del`.
+        remove = (
+            f"del vars({name})[{over[0]!r}]"
+            if _is_data_descriptor(_first_in_mro(cls, over[0]))
+            else f"del {name}.{over[0]}"
+        )
         problems.append(
             f"{name} has its own {', '.join(over)} over its class's method (the models compute with a copy, which "
-            f"would call it on the {name} given): delete it, e.g. del {name}.{over[0]}"
+            f"would call it on the {name} given): delete it, e.g. {remove}"
         )
     if slotted:
         problems.append(
