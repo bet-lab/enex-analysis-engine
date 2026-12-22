@@ -166,9 +166,8 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
 
     A string is read as ISO 8601 (:meth:`datetime.datetime.fromisoformat`),
     so no month and day are guessed from their order; a
-    :class:`datetime.date`, :class:`datetime.datetime` or
-    :class:`pandas.Timestamp` is read by pandas.  A string and a
-    :class:`numpy.datetime64` of any unit are read to the microsecond.
+    :class:`datetime.date`, :class:`datetime.datetime`,
+    :class:`pandas.Timestamp` or :class:`numpy.datetime64` is read by pandas.
     Whether it is local standard midnight is checked by
     :func:`local_midnight`.
 
@@ -182,8 +181,9 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
         try:
             if isinstance(start_time, str):
                 ts = pd.Timestamp(datetime.datetime.fromisoformat(start_time.strip()))
-            elif isinstance(start_time, np.datetime64):  # pandas rejects a unit such as '15m'
-                ts = pd.Timestamp(start_time.astype("datetime64[us]"))
+            elif isinstance(start_time, np.datetime64) and not np.isnat(start_time):
+                # pandas takes no multiple of a unit (15 minutes); the unit itself holds the same instant
+                ts = pd.Timestamp(start_time.astype(f"datetime64[{np.datetime_data(start_time.dtype)[0]}]"))
             else:
                 ts = pd.Timestamp(start_time)
         except (ValueError, OverflowError) as err:

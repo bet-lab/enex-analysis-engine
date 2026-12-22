@@ -2331,8 +2331,8 @@ class _SolarCollectorAdapter:
     ``dV_stc``, flags true if any piece set them).
 
     An adapter holds the state of the run it is in (its checked and placed
-    collector, the controller and the beam log), so two models cannot run
-    one adapter at the same time.
+    collector, the controller and the beam log), so a model runs its own copy
+    of the adapter it is given.
     """
 
     mode: str = ""
@@ -4289,10 +4289,10 @@ class StorageTankModel:
 
         Result: the devices ``{name: device}``.  A raw TMHP collector or lamp
         is wrapped anew, so its current ratings apply; an adapter of this
-        module is copied, so models given the same one each keep their own
-        placement and controller, and the copy re-checks the ratings of the
-        device it wraps (``check_ratings``).  A collector is placed at the
-        model's site and clock (:meth:`_SolarCollectorAdapter.bind_clock`).
+        module re-checks the ratings of the device it wraps
+        (``check_ratings``).  A collector is placed at the model's site and
+        clock (:meth:`_SolarCollectorAdapter.bind_clock`) on the model's own
+        copy of its adapter.
 
         Raises
         ------
@@ -4309,9 +4309,8 @@ class StorageTankModel:
             label = subsystem_label(name)
             try:
                 sub = adapt_subsystem(device, name=label)
-                if isinstance(sub, _ADAPTERS):
-                    sub = copy.copy(sub)
                 if isinstance(sub, _SolarCollectorAdapter):
+                    sub = copy.copy(sub)  # models given the same adapter each keep their own sun and controller
                     check_solar_collector(label, sub.collector)
                     sub.check_ratings()
                     sub.bind_clock(self._solar_clock(f"{label} (a solar collector)"))

@@ -94,7 +94,8 @@ class ElectricBoiler(StorageTankModel):
         must be TMHP's ``SolarThermalCollector`` itself (an instance of a
         subclass is a ``TypeError``).  A TMHP ``UVLamp`` is recognised
         first and wrapped as a lamp, even with a ``step`` of its own; any
-        other object with its own callable ``step`` is used as given
+        other object with its own callable ``step`` is used as given, except
+        that a collector adapter runs as the model's own copy
         (:func:`~enex_analysis.dynamic_context.adapt_subsystem`).
     site : Site, optional
         Location and time zone (:class:`enex_analysis.solar_site.Site`);

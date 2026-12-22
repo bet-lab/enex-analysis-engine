@@ -88,7 +88,8 @@ class GasBoilerTank(StorageTankModel):
         ``SolarThermalCollector`` itself: an instance of a subclass is a
         ``TypeError``.  Any other value is adapted as a subsystem
         (:func:`~enex_analysis.dynamic_context.adapt_subsystem`): a TMHP
-        ``UVLamp``, or an object with a callable ``step`` used as given.
+        ``UVLamp``, or an object with a callable ``step`` used as given,
+        except that a collector adapter runs as the model's own copy.
     uv : UVLamp, optional
         TMHP UV lamp; its ``heat_to_water_fraction`` of the electricity heats the tank water.
     stc_mode : str
