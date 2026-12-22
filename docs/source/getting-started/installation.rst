@@ -42,7 +42,7 @@ Dependencies
 Core dependencies (installed by default):
 
 * `CoolProp <https://pypi.org/project/CoolProp/>`_ (>=8.1.0)
-* `dartwork-mpl <https://pypi.org/project/dartwork-mpl/>`_ (>=0.7.1, <0.8)
+* `dartwork-mpl <https://pypi.org/project/dartwork-mpl/>`_ (>=0.11.0)
 * `matplotlib <https://pypi.org/project/matplotlib/>`_ (>=3.11.2)
 * `numpy <https://pypi.org/project/numpy/>`_ (>=2.3.5)
 * `pandas <https://pypi.org/project/pandas/>`_ (>=3.1.0)

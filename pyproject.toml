@@ -14,10 +14,8 @@ dependencies = [
     # sampled operating points) and rejects water states below the melting line;
     # the floor keeps installs off the pre-8.1 values.
     "coolprop>=8.1.0",
-    # The compressor plots of the vendored TMHP need figure_legend (0.7.1) and
-    # two calls that 0.8.0 removes: simple_layout(mr=...) and
-    # avoid_tick_overlap (bet-lab/TMHP#350).
-    "dartwork-mpl>=0.7.1,<0.8",
+    # Also the floor of the vendored TMHP.
+    "dartwork-mpl>=0.11.0",
     "matplotlib>=3.11.2",
     # 2.3.5 fixes the spurious matmul RuntimeWarnings of macOS arm64 builds
     # (NumPy 2.2.3-2.3.0) that the vendored TMHP's quadrature G_FLS raises

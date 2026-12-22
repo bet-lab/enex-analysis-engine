@@ -109,20 +109,20 @@ for T_tank in tank_temps:
     exergy_effs.append(boiler.X_eff)
 
 # 결과 시각화
-fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(dm.cm2in(15), dm.cm2in(5)))
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=dm.figsize("15cm", "5cm"))
 
-ax1.plot(tank_temps, power_inputs, 'o-', color='dm.blue6')
+ax1.plot(tank_temps, power_inputs, 'o-', color='oc.blue6')
 ax1.set_xlabel('Tank Temperature [°C]')
 ax1.set_ylabel('Power Input [W]')
 ax1.grid(True, alpha=0.3)
 
-ax2.plot(tank_temps, exergy_effs, 's-', color='dm.red6')
+ax2.plot(tank_temps, exergy_effs, 's-', color='oc.red6')
 ax2.set_xlabel('Tank Temperature [°C]')
 ax2.set_ylabel('Exergy Efficiency [-]')
 ax2.grid(True, alpha=0.3)
 
 dm.simple_layout(fig)
-dm.save_and_show(fig)
+plt.show()
 ```
 
 ### 예시 3: 탱크 단열재 두께의 영향 분석
@@ -213,13 +213,13 @@ for eta in eta_comb_values:
     exergy_effs.append(boiler.X_eff)
 
 # 시각화
-fig, ax = plt.subplots(figsize=(dm.cm2in(10), dm.cm2in(5)))
-ax.plot(eta_comb_values, exergy_effs, 'o-', color='dm.green6')
+fig, ax = plt.subplots(figsize=dm.figsize("10cm", "5cm"))
+ax.plot(eta_comb_values, exergy_effs, 'o-', color='oc.green6')
 ax.set_xlabel('Combustion Efficiency [-]')
 ax.set_ylabel('Exergy Efficiency [-]')
 ax.grid(True, alpha=0.3)
 dm.simple_layout(fig)
-dm.save_and_show(fig)
+plt.show()
 ```
 
 ---
@@ -465,13 +465,13 @@ heater.dt = 10  # 시간 간격 [s]
 heater.system_update()
 
 # 결과 시각화
-fig, axes = plt.subplots(2, 2, figsize=(dm.cm2in(15), dm.cm2in(10)))
+fig, axes = plt.subplots(2, 2, figsize=dm.figsize("15cm", "10cm"))
 
 # 온도 이력
 axes[0, 0].plot(heater.time, [T-273.15 for T in heater.T_hb_list], 
-                label='Heater Body', color='dm.red6')
+                label='Heater Body', color='oc.red6')
 axes[0, 0].plot(heater.time, [T-273.15 for T in heater.T_hs_list], 
-                label='Heater Surface', color='dm.blue6')
+                label='Heater Surface', color='oc.blue6')
 axes[0, 0].set_xlabel('Time [s]')
 axes[0, 0].set_ylabel('Temperature [°C]')
 axes[0, 0].legend()
@@ -479,9 +479,9 @@ axes[0, 0].grid(True, alpha=0.3)
 
 # 열전달률 이력
 axes[0, 1].plot(heater.time, heater.Q_conv_list, 
-                label='Convection', color='dm.green6')
+                label='Convection', color='oc.green6')
 axes[0, 1].plot(heater.time, heater.Q_rad_hs_list, 
-                label='Radiation', color='dm.orange6')
+                label='Radiation', color='oc.orange6')
 axes[0, 1].set_xlabel('Time [s]')
 axes[0, 1].set_ylabel('Heat Transfer Rate [W]')
 axes[0, 1].legend()
@@ -489,9 +489,9 @@ axes[0, 1].grid(True, alpha=0.3)
 
 # 엔트로피 생성 이력
 axes[1, 0].plot(heater.time, heater.S_g_hb_list, 
-                label='Heater Body', color='dm.purple6')
+                label='Heater Body', color='oc.violet6')
 axes[1, 0].plot(heater.time, heater.S_g_hs_list, 
-                label='Heater Surface', color='dm.cyan6')
+                label='Heater Surface', color='oc.cyan6')
 axes[1, 0].set_xlabel('Time [s]')
 axes[1, 0].set_ylabel('Entropy Generation [W/K]')
 axes[1, 0].legend()
@@ -499,16 +499,16 @@ axes[1, 0].grid(True, alpha=0.3)
 
 # 엑서지 소멸 이력
 axes[1, 1].plot(heater.time, heater.X_c_hb_list, 
-                label='Heater Body', color='dm.red3')
+                label='Heater Body', color='oc.red3')
 axes[1, 1].plot(heater.time, heater.X_c_hs_list, 
-                label='Heater Surface', color='dm.blue3')
+                label='Heater Surface', color='oc.blue3')
 axes[1, 1].set_xlabel('Time [s]')
 axes[1, 1].set_ylabel('Exergy Consumption [W]')
 axes[1, 1].legend()
 axes[1, 1].grid(True, alpha=0.3)
 
 dm.simple_layout(fig)
-dm.save_and_show(fig)
+plt.show()
 
 print(f"수렴 시간: {heater.time[-1]:.1f} s")
 print(f"최종 히터 본체 온도: {heater.T_hb_list[-1]-273.15:.2f} °C")
@@ -579,20 +579,20 @@ df = pd.DataFrame(results)
 print(df.to_string(index=False))
 
 # 시각화
-fig, axes = plt.subplots(1, 2, figsize=(dm.cm2in(15), dm.cm2in(5)))
+fig, axes = plt.subplots(1, 2, figsize=dm.figsize("15cm", "5cm"))
 
-axes[0].bar(df['System'], df['Energy Input [W]'], color=['dm.blue6', 'dm.red6', 'dm.green6'])
+axes[0].bar(df['System'], df['Energy Input [W]'], color=['oc.blue6', 'oc.red6', 'oc.green6'])
 axes[0].set_ylabel('Energy Input [W]')
 axes[0].tick_params(axis='x', rotation=45)
 axes[0].grid(True, alpha=0.3, axis='y')
 
-axes[1].bar(df['System'], df['Exergy Efficiency [-]'], color=['dm.blue6', 'dm.red6', 'dm.green6'])
+axes[1].bar(df['System'], df['Exergy Efficiency [-]'], color=['oc.blue6', 'oc.red6', 'oc.green6'])
 axes[1].set_ylabel('Exergy Efficiency [-]')
 axes[1].tick_params(axis='x', rotation=45)
 axes[1].grid(True, alpha=0.3, axis='y')
 
 dm.simple_layout(fig)
-dm.save_and_show(fig)
+plt.show()
 ```
 
 ### 예시 13: COP 변화에 따른 히트펌프 보일러 분석
@@ -621,13 +621,13 @@ for cop in cop_values:
     exergy_effs.append(hp_boiler.X_eff)
 
 # 시각화
-fig, ax = plt.subplots(figsize=(dm.cm2in(10), dm.cm2in(5)))
-ax.plot(cop_values, exergy_effs, 'o-', color='dm.blue6', linewidth=2, markersize=4)
+fig, ax = plt.subplots(figsize=dm.figsize("10cm", "5cm"))
+ax.plot(cop_values, exergy_effs, 'o-', color='oc.blue6', linewidth=2, markersize=4)
 ax.set_xlabel('COP [-]')
 ax.set_ylabel('Exergy Efficiency [-]')
 ax.grid(True, alpha=0.3)
 dm.simple_layout(fig)
-dm.save_and_show(fig)
+plt.show()
 
 # 최적 COP 찾기
 optimal_idx = np.argmax(exergy_effs)
@@ -673,25 +673,25 @@ for dV in flow_rates:
         efficiencies_1.append(np.nan)
 
 # 시각화
-fig, axes = plt.subplots(1, 3, figsize=(dm.cm2in(18), dm.cm2in(5)))
+fig, axes = plt.subplots(1, 3, figsize=dm.figsize("18cm", "5cm"))
 
-axes[0].plot(flow_rates, pressures_1, 'o-', color='dm.blue6', markersize=3)
+axes[0].plot(flow_rates, pressures_1, 'o-', color='oc.blue6', markersize=3)
 axes[0].set_xlabel('Flow Rate [m³/s]')
 axes[0].set_ylabel('Pressure [Pa]')
 axes[0].grid(True, alpha=0.3)
 
-axes[1].plot(flow_rates, powers_1, 's-', color='dm.red6', markersize=3)
+axes[1].plot(flow_rates, powers_1, 's-', color='oc.red6', markersize=3)
 axes[1].set_xlabel('Flow Rate [m³/s]')
 axes[1].set_ylabel('Power [W]')
 axes[1].grid(True, alpha=0.3)
 
-axes[2].plot(flow_rates, efficiencies_1, '^-', color='dm.green6', markersize=3)
+axes[2].plot(flow_rates, efficiencies_1, '^-', color='oc.green6', markersize=3)
 axes[2].set_xlabel('Flow Rate [m³/s]')
 axes[2].set_ylabel('Efficiency [-]')
 axes[2].grid(True, alpha=0.3)
 
 dm.simple_layout(fig)
-dm.save_and_show(fig)
+plt.show()
 
 # 성능 그래프 출력
 fan.show_graph()
