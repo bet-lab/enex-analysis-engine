@@ -194,9 +194,9 @@ class EPWWeather:
 
         ``day`` is read as a model reads ``start_time``
         (:func:`~enex_analysis.solar_site.local_midnight` at the site's
-        ``utc_offset_h``): a date-time string, ``datetime``,
-        :class:`pandas.Timestamp` or :class:`numpy.datetime64`, which must be
-        local standard midnight.  The record before ``day``, when there is
+        ``utc_offset_h``): an ISO 8601 string such as ``"2026-06-21"``, a
+        ``datetime``, ``date``, :class:`pandas.Timestamp` or
+        :class:`numpy.datetime64`, which must be local standard midnight.  The record before ``day``, when there is
         one, starts the temperature line of the first hour.
 
         Raises

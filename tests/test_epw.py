@@ -450,7 +450,10 @@ def test_sub_hourly_steps_hold_the_hours_beam_into_the_dark_part_of_sunrise(tmp_
     df_h, beam_h = run(hourly, weather, 3600)
     df_f, beam_f = run(fine, weather, 600)
     assert beam_h == []
-    assert len(beam_f) == 1 and "first starting at 18000 s" in str(beam_f[0].message)  # 05:00, before sunrise
+    assert len(beam_f) == 1
+    message = str(beam_f[0].message)
+    assert "in 3 step(s)" in message  # README: three steps before sunrise
+    assert "first starting at 18000 s" in message  # 05:00, before sunrise
     energy_h = df_h["E_pv_out [W]"].sum() * 3600
     energy_f = df_f["E_pv_out [W]"].sum() * 600
     assert abs(energy_f / energy_h - 1) < 1e-3
