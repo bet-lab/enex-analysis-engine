@@ -305,6 +305,27 @@ def test_a_small_change_of_a_store_counts_unless_it_is_rounding():
     assert back.store_change["ess"] == 0.0 and math.isnan(back.X_eff_grid_fuel)
 
 
+@pytest.mark.parametrize(("share", "counts"), [(0.9, False), (1.1, True)])
+def test_the_rounding_limit_of_a_store_does_not_depend_on_the_rows(share, counts):
+    """Flows that cancel within a row must not move the limit: one 20 s row and its two 10 s rows agree."""
+    # |P| = 10 J, F_nat = 80 J and the tank gains 10 J: the limit is 1e-9 of these 100 J.
+    change = -share * 1e-7
+    pieces = _frame(
+        **{
+            "X_serv_net [W]": [6.0, -5.0],
+            "X_grid_fuel [W]": [0.0, 0.0],
+            "X_natural_in [W]": [0.0, 8.0],
+            "Xst_tank [W]": [-50.0, 51.0],
+            "Xst_ess [W]": [-0.5, 0.5 + change / 10.0],
+        }
+    )
+    row = pieces.mean().to_frame().T.assign(**{"dt [s]": 20.0})
+    for rows in (pieces, row):
+        eff = period_exergy_efficiency(rows)
+        assert eff.store_change["ess"] == (pytest.approx(change, rel=1e-6) if counts else 0.0)
+        assert math.isfinite(eff.X_eff_grid_fuel) == counts
+
+
 def test_natural_input_counts_only_in_x_eff_sys():
     eff = period_exergy_efficiency(_frame(**{"X_natural_in [W]": [4.0, 4.0]}))
     assert eff.X_eff_sys == pytest.approx(20.0 / 160.0)
