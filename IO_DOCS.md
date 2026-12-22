@@ -756,7 +756,7 @@ $$\text{COP} = \frac{1}{1 - \frac{T_g}{T_{cond}} + \frac{\Delta T \cdot \hat{\th
 **수식:**
 
 Rayleigh 수:
-$$\text{Ra}_L = \frac{g |\beta| \Delta T L^3}{\nu^2} \text{Pr}$$
+$$\Delta T = |T_s - T_{inf}|, \quad \text{Ra}_L = \frac{g |\beta| \Delta T L^3}{\nu^2} \text{Pr}$$
 
 Nusselt 수 (기본값 Churchill & Chu):
 $$\text{Nu}_L = \left(0.825 + \frac{0.387 \text{Ra}_L^{1/6}}{[1 + (0.492/\text{Pr})^{9/16}]^{8/27}}\right)^2$$
