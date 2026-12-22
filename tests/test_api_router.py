@@ -772,12 +772,28 @@ def test_tab_inside_a_quoted_cell_is_allowed(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("blank", ["  ", "\t", " \t ", ""], ids=["spaces", "tab", "mixed", "empty"])
-def test_whitespace_only_line_is_skipped_like_a_blank_line(monkeypatch, tmp_path, blank):
-    """A line of spaces or tabs outside quotes is a blank line, as the I/O guide says, not a one-field record."""
+def test_blank_lines_around_the_table_are_skipped(monkeypatch, tmp_path, blank):
+    """Empty lines, or lines of spaces and tabs, before the header and after the last row change nothing."""
     path = tmp_path / "annual_results.csv"
-    path.write_text(f"time_h,E_tot [W]\n0,1000\n{blank}\n1,2000\n{blank}\n")
+    path.write_text(f"{blank}\ntime_h,E_tot [W]\n0,1000\n1,2000\n{blank}\n{blank}\n")
     monkeypatch.setenv("ENEX_ANNUAL_DATA_PATH", str(path))
     assert router_mod.get_annual_data()["total_energy_kWh"] == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize("blank", ["  ", "\t", ""], ids=["spaces", "tab", "empty"])
+@pytest.mark.parametrize(
+    ("rows", "line"),
+    [(["{}", "0", "1"], 2), (["0", "{}", "1"], 3), (["0", "{}", "{}", "1", "{}", "2"], 3)],
+    ids=["below-header", "between-rows", "first-of-several"],
+)
+def test_blank_line_between_rows_is_refused_with_its_line(tmp_path, blank, rows, line):
+    """A one-column profile has no time of its own: a skipped blank row would move every later value up one minute."""
+    path = tmp_path / "Annex_42_DHW_1min_200L.csv"
+    path.write_text("\n".join(["Jan", *rows]).format(*[blank] * 3) + "\n")
+    with pytest.raises(router_mod.ProfileDataError) as err:
+        router_mod._read_table(path)
+    assert err.value.status_code == 422
+    assert err.value.detail.startswith(f"Annex_42_DHW_1min_200L.csv line {line} is blank")
 
 
 def test_whitespace_lines_inside_quotes_are_kept(tmp_path):

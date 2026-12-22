@@ -289,23 +289,38 @@ def _reject_control_characters(text: str, name: str) -> None:
         )
 
 
-def _drop_blank_lines(text: str) -> str:
-    """Return ``text`` without the lines that hold only spaces and tabs outside quoted fields.
+def _drop_outer_blank_lines(text: str, name: str) -> str:
+    """Return ``text`` without the blank lines before its header and after its last row.
+
+    A blank line holds only spaces and tabs outside quoted fields. One between
+    the header and the last row raises ``ProfileDataError`` (422) naming its
+    line: the rows have no time stamp of their own in a one-minute profile, so
+    a row left blank and then skipped would move every later value one row
+    earlier.
 
     Lines are split as the ``csv`` module splits records (CR, LF or CRLF), and
-    a line is removed only when it is a whole record by itself with nothing
-    but spaces and tabs in it, so a quoted cell (``"  "``) and the lines of a
-    quoted multi-line field are kept. pandas skips such lines too; removing
-    them here makes the layout check and pandas read the same records.
+    a line is blank only when it is a whole record by itself, so a quoted cell
+    (``"  "``) and the lines of a quoted multi-line field are kept.
     """
     lines = io.StringIO(text, newline="").readlines()
     reader = csv.reader(iter(lines))
     keep = [True] * len(lines)
+    header_read = False
+    gap: int | None = None  # number of the first blank line below the header
     start = 0
     for _record in reader:
         end = reader.line_num
         if end - start == 1 and lines[start].strip(" \t\r\n") == "":
             keep[start] = False
+            if header_read and gap is None:
+                gap = end
+        elif gap is not None:
+            raise ProfileDataError(
+                422,
+                f"{name} line {gap} is blank but rows follow it; write the missing row or delete the line.",
+            )
+        else:
+            header_read = True
         start = end
     return "".join(line for line, kept in zip(lines, keep, strict=True) if kept)
 
@@ -315,9 +330,9 @@ def _check_layout(text: str, name: str) -> None:
 
     Records are split with the ``csv`` module (pandas' quoting rules), so empty
     trailing fields count: ``0,1000,`` under a two-field header is three fields.
-    Blank lines (empty, or spaces and tabs only, outside quotes) are removed
-    before this check by :func:`_drop_blank_lines`. An empty text passes, so
-    pandas reports it as ``EmptyDataError``.
+    Blank lines are removed or refused before this check
+    (:func:`_drop_outer_blank_lines`). An empty text passes, so pandas reports
+    it as ``EmptyDataError``.
     """
     reader = csv.reader(io.StringIO(text, newline=""))
     header: list[str] | None = None
@@ -345,8 +360,9 @@ def _read_table(path: Path, encoding: str = "utf-8-sig", text_columns: tuple[str
     ``.bz2``, ``.xz``, or a ``.zip`` holding one file) and decoded with
     ``encoding`` (the default also drops a UTF-8 byte-order mark). A C0 control
     character other than tab, CR and LF is refused (see
-    :func:`_reject_control_characters`); lines holding only spaces and tabs
-    outside quotes are dropped (:func:`_drop_blank_lines`). Every record must
+    :func:`_reject_control_characters`); a blank line between rows is refused,
+    one before the header or after the last row is dropped
+    (:func:`_drop_outer_blank_lines`). Every record must
     have as many fields as the header, and no column name may repeat (see
     :func:`_check_layout`); the same text is then parsed by pandas with
     ``index_col=False``, so no field is ever moved into the index. The
@@ -368,7 +384,7 @@ def _read_table(path: Path, encoding: str = "utf-8-sig", text_columns: tuple[str
     try:
         text = _decoded_text(path, encoding)
         _reject_control_characters(text, path.name)
-        text = _drop_blank_lines(text)
+        text = _drop_outer_blank_lines(text, path.name)
         _check_layout(text, path.name)
         with warnings.catch_warnings():
             warnings.simplefilter("error", pd.errors.ParserWarning)
