@@ -18,7 +18,7 @@ import pandas as pd
 import pytest
 
 from enex_analysis.components.electric_heater import ElectricHeater
-from enex_analysis.dynamic_context import RHO_C_W
+from enex_analysis.dynamic_context import RHO_C_W, SolarCollectorTankLoop
 from enex_analysis.eb_pv_ess import EB_PV_ESS
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
 from enex_analysis.eb_stc_tank import EB_STC_tank
@@ -129,6 +129,30 @@ def test_the_system_boundary_closes_in_every_row(name):
     assert terms.to_numpy().min() >= -1e-9
 
 
+@pytest.mark.parametrize("name", sorted(SOLAR))
+def test_sunlight_enters_once(name):
+    """The natural input is the sunlight on the collector or the PV array, in the steps and in their pieces."""
+    model = MODELS[name]()
+    df = run_days(model, T0=5.0, T_init=55.0, days=1)
+    column = "X_sol [W]" if name == "pv-ess" else "X_sol_stc [W]"
+    for rows in (df, model.pieces):
+        assert (rows[column] > 0.0).any()
+        np.testing.assert_array_equal(rows["X_natural_in [W]"], rows[column].fillna(0.0))
+
+
+def test_a_pv_model_with_a_collector_takes_in_the_sunlight_of_both():
+    model = EB_PV_ESS(
+        pv=PhotovoltaicSystem(),
+        ess=EnergyStorageSystem(SOC_init=0.5),
+        subsystems={"stc": SolarCollectorTankLoop(SolarThermalCollector())},
+        **CLOCK,
+        **EB,
+    )
+    df = run_days(model, T0=5.0, T_init=55.0, days=1)
+    assert (df["X_sol_stc [W]"] > 0.0).any()
+    np.testing.assert_allclose(df["X_natural_in [W]"], df["X_sol [W]"] + df["X_sol_stc [W]"], rtol=1e-12)
+
+
 def test_tank_store_change_is_the_inventory_difference():
     """ΔB of the tank over the run is B(end) − B(start) of the fully mixed tank, C·[(T − T0) − T0·ln(T/T0)]."""
     model = ElectricBoiler(**EB)
@@ -206,6 +230,34 @@ def test_battery_store_change_follows_the_state_of_charge():
     np.testing.assert_allclose(df["X_natural_in [W]"], df["X_sol [W]"])
 
 
+def test_a_battery_back_at_its_start_is_no_fuel():
+    """A full battery runs the heater and the sun fills it again: nothing came from the grid or a store."""
+    settings = {**EB, "UA_tank": 0.4, "heater_capacity": 1000.0, "on_schedule": {"winter": [(10.0, 10.5)]}}
+    model = EB_PV_ESS(
+        pv=PhotovoltaicSystem(),
+        ess=EnergyStorageSystem(SOC_init=1.0),
+        site=CLOCK["site"],
+        start_time="2026-06-21 00:00",
+        **settings,
+    )
+    sunny = [0.0] * 63 + [800.0] * 21
+    df = model.analyze_dynamic(14 * HOUR, 600, 45.0, [], [20.0] * 84, I_DN_schedule=sunny)
+    assert df["SOC_ess [-]"].min() < 0.999 and df["SOC_ess [-]"].iloc[-1] == 1.0
+    for rows in (df, model.pieces):
+        eff = period_exergy_efficiency(rows)
+        assert eff.store_change["ess"] == eff.grid_fuel == eff.store_depletion == 0.0
+        assert math.isnan(eff.X_eff_grid_fuel)
+        assert 0.0 < eff.X_eff_sys <= 1.0
+
+
+def test_hot_water_in_a_hot_climate_has_a_negative_efficiency():
+    """At T0 = 32 °C the 15 °C mains carry more exergy than the 40 °C service they become."""
+    df = ElectricBoiler(**EB).analyze_dynamic(600, 600, 49.0, [("00:00", "00:10", 1.0)], [32.0])
+    eff = period_exergy_efficiency(df)
+    assert eff.product < 0.0 == eff.store_gain
+    assert eff.X_eff_sys == eff.X_eff_grid_fuel < 0.0
+
+
 def test_a_day_slice_has_its_own_efficiency():
     """Any run of consecutive rows is a period; the two days of a two-day run add up to the run."""
     df = run_days(ElectricBoiler(**EB), T0=0.0, T_init=45.0)
@@ -238,6 +290,13 @@ def test_speco_rule_puts_a_gained_store_in_the_product_and_a_lost_one_in_the_fue
     both = period_exergy_efficiency(_frame(**{"Xst_tank [W]": [1.0, 1.0], "Xst_ess [W]": [-0.5, -0.5]}))
     assert both.store_change == {"tank": 20.0, "ess": -10.0}
     assert both.X_eff_sys == pytest.approx((20.0 + 20.0) / (80.0 + 10.0))
+
+
+def test_a_small_change_of_a_store_counts_unless_it_is_rounding():
+    small = period_exergy_efficiency(_frame(**{"X_grid_fuel [W]": [0.0, 0.0], "Xst_ess [W]": [-1e-12, -1e-12]}))
+    assert small.store_change["ess"] == pytest.approx(-2e-11)
+    back = period_exergy_efficiency(_frame(**{"X_grid_fuel [W]": [0.0, 0.0], "Xst_ess [W]": [-0.3, 0.1 + 0.2]}))
+    assert back.store_change["ess"] == 0.0 and math.isnan(back.X_eff_grid_fuel)
 
 
 def test_natural_input_counts_only_in_x_eff_sys():

@@ -131,7 +131,7 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 #### 주요 출력 속성 (결과 DataFrame 내)
 - **에너지 항목**: `E_NG` (가스 입력), `Q_exh` (배기 손실), `Q_w_comb_out`·`Q_w_sup` (연소실 출입 물의 에너지)
 - **엑서지 항목**: `X_NG = 0.93 E_NG`, `X_exh`, `X_c_comb` (연소실 엑서지 파괴), 급수 엑서지 `X_feed_w = X_w_sup + X_w_sup_mix`
-- **엑서지 효율** `X_eff = (X_w_serv − X_feed_w) / X_NG` [-]: 급탕수에서 연소실·혼합 밸브로 들어온 상수 엑서지를 뺀 서비스 기준(이슈 #17). 연료가 0 이면(정지) NaN. 예전 `X_eff = X_w_serv / X_NG` 는 `X_ratio_serv_gross` 로 남깁니다.
+- **엑서지 효율** `X_eff = (X_w_serv − X_feed_w) / X_NG` [-]: 급탕수에서 연소실·혼합 밸브로 들어온 상수 엑서지를 뺀 서비스 기준(이슈 #17). 연료가 0 이면(정지) NaN. 예전 `X_eff = X_w_serv / X_NG` 는 `X_ratio_serv_gross` 로 남기며, 이 열도 정지 행에서는 예전의 0 대신 NaN 입니다.
 
 ---
 
@@ -612,8 +612,8 @@ X_eff_grid_fuel = (P + Σ max(ΔB_k,0)) / (Σ X_grid_fuel·Δt                  
 - `X_feed_w [W]`: 시스템으로 들어온 모든 상수의 엑서지입니다. 탱크 보충수는 상수 온도 `T_makeup_w [°C]`(예열 집열기를 지나기 전)로 계산하고, 혼합 밸브 냉수 `X_mix_sup_w_in` 을 더합니다. 그래서 예열기가 더한 엑서지는 시스템 안의 일로 남습니다.
 - `X_grid_fuel [W]`: 계통 전력과 연료 화학 엑서지(계통·연료 투입). 전기보일러·가스보일러 탱크는 `X_tot`, `EB_PV_ESS` 는 `E_grid_import` 입니다.
 - `X_natural_in [W]`: 자연에서 받은 엑서지(집열기 일사 `X_sol_stc`, PV 일사 `X_sol`). 사용자 서브시스템은 `SubsystemExergy.X_natural_add` 로 더합니다.
-- 저장분은 SPECO 관례(Lazzaretto·Tsatsaronis, *Energy* 31, 2006)를 따라 저장 장치마다 판단합니다. 재고가 늘면 제품에, 줄면 연료에 더합니다.
-- `X_eff_sys` 는 모든 엑서지 입력을 연료로 세므로 엑서지 수지에 따라 1 이하입니다. 1 을 넘으면 모델 오류입니다. `X_eff_grid_fuel` 은 계통·연료만 세므로 태양 시스템에서는 1 을 넘을 수 있습니다. 분모가 0 이면 NaN, 음수 제품은 그대로 둡니다.
+- 저장분은 SPECO 관례(Lazzaretto·Tsatsaronis, *Energy* 31, 2006)를 따라 저장 장치마다 판단합니다. 재고가 늘면 제품에, 줄면 연료에 더합니다. 처음 상태로 돌아온 저장 장치의 변화(드나든 양의 1e-9 미만)는 0 으로 봅니다.
+- `X_eff_sys` 는 모든 엑서지 입력을 연료로 세므로 엑서지 수지에 따라 1 이하입니다. 1 을 넘으면 모델 오류입니다. `X_eff_grid_fuel` 은 계통·연료만 세므로 태양 시스템에서는 1 을 넘을 수 있습니다. 분모가 0 이면 NaN 입니다. 아래쪽 한계는 0 이 아닙니다. 급탕수가 대신한 상수보다 `T0` 에 가까우면(예: `T0` 32 °C 에서 15 °C 상수로 40 °C 급탕) 제품이 음수이고, 저장 증가분이 이를 덮지 못하면 효율도 음수입니다.
 - 결과 `PeriodExergyEfficiency` 는 두 효율과 함께 적분한 항(`product`, `store_change`, `store_gain`, `store_depletion`, `grid_fuel`, `natural` [J], `duration` [s])을 담습니다.
 
 예전 열과의 대응:
@@ -623,7 +623,7 @@ X_eff_grid_fuel = (P + Σ max(ΔB_k,0)) / (Σ X_grid_fuel·Δt                  
 | `ElectricBoiler`, `EB_STC_tank`, `EB_STC_preheat`, `EB_PV_ESS` | `X_eff_sys [-]` | `X_ratio_mix_out_gross [-]` |
 | `GasBoilerTank`, `SolarAssistedGasBoiler` | `X_eff_sys [-]` | `X_ratio_comb_out_gross [-]` |
 | `EB_PV_ESS` | `ex_eff_sys [-]` | `X_ratio_store_mix_out [-]` |
-| `GasBoiler` | `X_eff [-]` (`X_w_serv / X_NG`) | `X_ratio_serv_gross [-]`; `X_eff` 는 급수를 뺀 값 |
+| `GasBoiler` | `X_eff [-]` (`X_w_serv / X_NG`) | `X_ratio_serv_gross [-]`, 정지 행은 0 대신 NaN(예전 값은 `.fillna(0)`); `X_eff` 는 급수를 뺀 값 |
 | `ElectricHeater` | `X_eff` (총 방출) | `X_ratio_out_gross`; `X_eff` 는 순 전달 |
 | `AirSourceHeatPump_*` | 정지 시 `X_eff = 0` | 정지 시 `X_eff = NaN` |
 

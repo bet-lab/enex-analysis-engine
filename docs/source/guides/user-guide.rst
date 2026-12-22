@@ -291,7 +291,9 @@ Key Performance Indicators
   to the system; a store (tank, battery) whose exergy grew over the period adds
   to the product, one whose exergy fell adds to the fuel. ``X_eff_sys`` counts
   every exergy input as fuel (grid electricity, fuel, sunlight, ground heat) and
-  stays within 0 to 1; ``X_eff_grid_fuel`` counts only grid electricity and fuel.
+  never exceeds 1; ``X_eff_grid_fuel`` counts only grid electricity and fuel.
+  Both are negative when the delivered water is closer to ``T0`` than the mains
+  water it replaces and no store gain covers that.
   The instantaneous ``X_ratio_* [-]`` columns are not efficiencies: they count
   feed water or stored exergy as product and can exceed 1. Steady models
   (``GasBoiler``, ``ElectricHeater``, the air-source heat pumps) report the same
