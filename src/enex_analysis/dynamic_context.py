@@ -39,8 +39,9 @@ constant inputs, the thermostat and refill decisions are taken at the start of
 each piece, and the in-piece thermostat cutoff is handed to the next piece
 exactly as between steps.  The control therefore reacts within a minute
 whatever ``dt`` is.  A step of 1 h has the pieces of the same hour in steps of
-60 s, and its row is their average where the inputs are the same (a solar
-device converts the step's mean irradiance once, for the whole step).
+60 s, and its row is their average where the inputs are the same.  A solar
+device converts the step's mean irradiance once, for the whole step, so its
+output, and any pump or thermostat it drives, still depends on ``dt``.
 
 The reported row of a step aggregates its pieces: rates (flows, powers, heat
 and exergy rates, duties) are time averages ``Σ x_k dt_k / dt``; tank states

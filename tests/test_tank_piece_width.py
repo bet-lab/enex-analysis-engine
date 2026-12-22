@@ -123,6 +123,13 @@ def test_pieces_end_at_every_schedule_change_and_at_every_minute():
     assert model._breakpoints(draw, 600.0, 700.0) == [660.0]
 
 
+def test_steps_shorter_than_a_minute_are_cut_at_the_minutes_they_cross():
+    model = ElectricBoiler(**TANK, heater_capacity=3000.0, dV_mix_w_out_max=6e-5)
+    df = model.analyze_dynamic(HOUR, 45, 60.0, HOUR_DRAW, [20.0] * (HOUR // 45))
+    assert df["n_pieces [-]"].tolist() == [1, 2, 2, 1] * 20
+    assert model.pieces["dt [s]"].iloc[:6].tolist() == [45.0, 15.0, 30.0, 30.0, 15.0, 45.0]
+
+
 def test_rounding_makes_no_extra_piece():
     """A minute from 4.4 s rounds to more than 60 s, and a step that ends 1e-14 s after a whole minute ends at it."""
     window = {"winter": [(4.4 / HOUR, 64.4 / HOUR)]}
