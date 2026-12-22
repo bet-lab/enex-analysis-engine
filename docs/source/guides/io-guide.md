@@ -199,7 +199,7 @@ A steady-state air-source heat pump in cooling mode (`enex_analysis.enex_engine`
 
 Temperature inputs stay in °C. The air-outlet and refrigerant temperatures are derived from the approach offsets (`dT_*`) on every `system_update()` call, and Kelvin values are stored separately in `*_K` attributes (`T0_K`, `T_a_int_out_K`, ...). Repeated calls on one instance therefore give the same result, and changing `T0` updates every derived temperature.
 
-Scalar inputs are checked and converted to Python `float` when `system_update()` starts. A value that is not a real number (`bool`, `None`, strings, complex numbers, arrays, NumPy durations and dates) raises `TypeError`; NaN, infinity or a value out of range raises `ValueError` naming the attribute (`simulate_ashp_step` returns it as an `Error` row). The same checks apply in Off. Refrigerant temperatures without a lift between them raise `ValueError`.
+Scalar inputs are checked and converted to Python `float` when `system_update()` starts. A value that is not a real number (`bool`, `None`, strings, complex numbers, arrays, NumPy durations and dates) raises `TypeError`; NaN, infinity or a value out of range raises `ValueError` naming the attribute. The same checks apply in Off. A running heat pump also needs a lift between its refrigerant temperatures (`ValueError`). `simulate_ashp_step` returns an operating point that cannot be computed as an `Error` row and refuses a load or outdoor temperature that is not a real number with `TypeError`.
 
 #### Input Parameters
 
@@ -241,7 +241,7 @@ All offsets must be positive, and each refrigerant offset must exceed the matchi
 - `X_in`, `X_out`, `X_c`: Input (electric power), product (the exergy the room air gains in the coil, `X_out_int`) and total destruction `X_in - X_out` [W]; `X_c = X_c_int + X_c_r + X_c_ext + X_c_exh`
 - `X_eff`: Exergy efficiency `X_out / X_in` [-]
 
-`exergy_balance` has the entries internal unit, refrigerant loop, external unit and exhaust air mixing. Inlet air is listed under `in`, and every entry closes as `in - con - out = 0`. The change of an air stream is computed directly from the offset of its flow balance, not as the difference of its two flow exergies, so an entry the air passes through closes only up to rounding, with no bound in terms of the spacing of those flow exergies. The largest residual observed was 9.1e-13 W over both modes at outdoor air of -15, -5, 0, 2, 7, 15, 20, 25, 32, 35 and 40 °C, room air of 18, 20, 22 and 26 °C and 100, 1000, 3000, 6000, 12000 and 20000 W (494 runs), and 1.8e-12 W over both modes at outdoor air of -15 to 40 °C and room air of 18 to 26 °C in 1 K steps at 20000 W (882 runs); that is up to 18 spacings of the larger flow exergy. In the `T0 = 1e20` °C cooling case below the internal unit is off by -256 W, two spacings of its 9.3e17 W streams.
+`exergy_balance` has the entries internal unit, refrigerant loop, external unit and exhaust air mixing. Inlet air is listed under `in`, and every entry closes as `in - con - out = 0`. The exergy an air stream gains is the difference of its outlet and inlet flow exergies (the entries close to rounding).
 
 **Off and errors:**
 - `Q_r_int = 0` is Off: every operating output (power, flow, `COP`, `COP_sys`, `X_eff` and exergy) is 0, and the inputs and derived temperatures keep their values. A negative `Q_r_int` raises `ValueError`.
@@ -335,7 +335,7 @@ The defaults reach 344.412 K after 950 steps. The number of steps depends on `dt
 
 TMHP's vertical-plate correlation drops by 4.7 % at a Rayleigh number of 1e9 (bet-lab/TMHP#343). The default heater therefore has two steady states, about 0.3 K apart, for inputs of about 392.4 to 398.2 W, and the march returns the one reached from `T_init`.
 
-A run first removes every result of an earlier one, so a run that fails keeps no earlier `X_eff` or balance dictionary.
+A run first removes the results of an earlier one (time histories, `X_eff`, balance dictionaries), so a run that fails keeps none of them. Values that follow directly from the inputs (absolute temperatures, areas, the conduction coefficient) are overwritten by the next run.
 
 #### Output Attributes
 

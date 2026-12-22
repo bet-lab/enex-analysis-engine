@@ -11,6 +11,8 @@ diagonal ``b`` are both compact, length N-1 with ``A[i + 1, i] = a[i]`` and
 and ``A[i, i + 1] = c[i]`` (``a[0]`` and ``c[N - 1]`` are not used).
 """
 
+import operator
+
 import numpy as np
 from scipy.linalg import LinAlgError, solve_banded
 
@@ -34,11 +36,16 @@ def _banded(a, b, c, d):
             "TDMA off-diagonals must both have length N-1 (compact) or both N (padded); "
             f"got len(a)={a.size}, len(c)={c.size} for N={n}"
         )
+    for name, x in zip("abcd", (a, b, c, d), strict=True):
+        if not np.isfinite(x).all():
+            raise ValueError(f"TDMA argument {name} must hold finite numbers")
     return np.vstack([np.r_[0.0, c], b, np.r_[a, 0.0]]), d
 
 
 def _solve(ab, rhs):
     """Solution of the banded system ``ab`` for ``rhs``; a singular matrix is a ``ValueError``."""
+    if ab.shape[1] == 1 and ab[1, 0] == 0.0:  # SciPy divides by a single zero pivot without an error
+        raise ValueError("the tri-diagonal matrix is singular (a single zero coefficient)")
     try:
         return solve_banded((1, 1), ab, rhs)
     except LinAlgError as error:
@@ -67,7 +74,7 @@ def TDMA(a, b, c, d):
         For an argument that does not hold real numbers.
     ValueError
         For lengths that do not fit together, a NaN or infinite coefficient
-        or a singular matrix.
+        (the message names the argument) or a singular matrix.
     """
     return _solve(*_banded(a, b, c, d))
 
@@ -95,20 +102,23 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     Raises
     ------
     TypeError
-        As :func:`TDMA`.
+        As :func:`TDMA`, or for a position that is not an integer.
     ValueError
-        As :func:`TDMA`, for a position outside the matrix, or if the matrix
-        with the entry is singular.
+        As :func:`TDMA` (``A`` itself must be nonsingular), for a position
+        outside the matrix, or if the matrix with the entry is singular.
     """
     ab, d = _banded(a, b, c, d)
     n = d.size
     value = as_python_float("extra coefficient", value)
+    if not np.isfinite(value):
+        raise ValueError(f"extra coefficient must be finite, got {value}")
+    row, col = operator.index(row), operator.index(col)
     if not (0 <= row < n and 0 <= col < n):
         raise ValueError(f"extra coefficient position (row {row}, col {col}) lies outside a {n}x{n} matrix")
     unit = np.zeros(n)
     unit[row] = value
     y, z = _solve(ab, np.column_stack([d, unit])).T
-    if 1.0 + z[col] == 0.0:
+    if abs(1.0 + z[col]) <= 1e-14 * abs(z[col]):  # zero up to the rounding of z
         raise ValueError("the matrix with the extra coefficient is singular")
     return y - z * (y[col] / (1.0 + z[col]))
 

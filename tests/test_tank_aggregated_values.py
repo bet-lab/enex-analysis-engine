@@ -32,7 +32,7 @@ class _Column:
         return {}
 
     def calc_exergy(self, df, T0_K):
-        columns = {k: pd.Series(v, index=df.index) for k, v in {self.name: self.values, **self.extra}.items()}
+        columns = {k: pd.Series(v).set_axis(df.index) for k, v in {self.name: self.values, **self.extra}.items()}
         return dc.SubsystemExergy(columns=columns, Xc=0.0)
 
 
@@ -91,6 +91,22 @@ def test_an_average_over_a_missing_value_is_missing(missing):
 def test_a_column_that_holds_no_numbers_is_named():
     with pytest.raises(ValueError, match=r"column 'meter \[W\]' cannot be aggregated"):
         _rows(_Column("meter [W]", [1.0, "oops", 3.0, 5.0], "mean"))
+
+
+@pytest.mark.parametrize(
+    ("values", "rule"),
+    [
+        (pd.to_timedelta([1, 2, 3, 4], unit="s"), "mean"),
+        (pd.date_range("2026-01-01", periods=4), "mean"),
+        ([1 + 2j, 3j, 1j, 2 + 0j], None),
+        (pd.array([True, False, True, pd.NA], dtype="boolean"), "any"),
+    ],
+    ids=["durations", "dates", "complex", "missing flag"],
+)
+def test_values_without_a_time_average_or_truth_value_are_named(values, rule):
+    """NumPy casts dates to clock ticks and drops imaginary parts without an error."""
+    with pytest.raises(ValueError, match=r"column 'meter \[W\]'"):
+        _rows(_Column("meter [W]", list(values) if rule is None else values, rule))
 
 
 def test_a_rule_that_does_not_exist_is_named():

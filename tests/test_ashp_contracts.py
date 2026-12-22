@@ -123,6 +123,24 @@ def test_cop_above_carnot_limit_raises(cls, monkeypatch):
         cls().system_update()
 
 
+@pytest.mark.parametrize(("cls", "dT_r_ext"), [(AirSourceHeatPump_cooling, 37.0), (AirSourceHeatPump_heating, 29.0)])
+def test_a_cop_at_the_carnot_limit_is_a_reversible_loop(cls, dT_r_ext, monkeypatch):
+    """The limit itself is accepted and destroys nothing in the refrigerant loop (a lift of 64 K, exact in float64)."""
+    import enex_analysis.enex_engine as engine
+
+    model = cls()
+    model.dT_r_ext = dT_r_ext
+    model.system_update()
+    lift = abs(model.T_r_int_K - model.T_r_ext_K)
+    assert lift == 64.0
+    limit = model.T_r_int_K / lift
+    name = "calc_ASHP_cooling_COP" if cls is AirSourceHeatPump_cooling else "calc_ASHP_heating_COP"
+    monkeypatch.setattr(engine, name, lambda *args, **kwargs: limit)
+    model.system_update()
+    assert limit == model.COP
+    assert model.X_c_r == pytest.approx(0.0, abs=1e-9 * model.Q_r_int)
+
+
 @settings(max_examples=60, derandomize=True, deadline=None)
 @given(
     outdoor=st.floats(min_value=-25.0, max_value=45.0),

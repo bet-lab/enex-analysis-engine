@@ -71,9 +71,9 @@ def test_a_right_hand_side_of_another_shape_is_rejected(rhs):
 
 
 def test_coefficients_that_are_not_finite_real_numbers_are_rejected():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="TDMA argument b must hold finite numbers"):
         TDMA([1.0], [5.0, np.nan], [1.0], [1.0, 1.0])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="extra coefficient must be finite"):
         solve_tridiagonal_with_entry([1.0], [5.0, 5.0], [1.0], [1.0, 1.0], 0, 1, np.inf)
     for bad in ([5.0, 5.0 + 1j], ["5", "5"], [True, True]):
         with pytest.raises(TypeError, match="TDMA argument b"):
@@ -85,12 +85,21 @@ def test_a_singular_matrix_is_a_value_error():
         TDMA([1.0], [1.0, 1.0], [1.0], [1.0, 2.0])
     with pytest.raises(ValueError, match="singular"):
         solve_tridiagonal_with_entry([0.0], [2.0, 2.0], [0.0], [1.0, 1.0], 0, 0, -2.0)
+    with pytest.raises(ValueError, match="singular"):
+        TDMA([], [0.0], [], [1.0])
+    with pytest.raises(ValueError, match="singular"):  # [[3, 6], [1, 2]], found as 1 + z = 1e-16
+        solve_tridiagonal_with_entry([1.0], [3.0, 2.0], [1.0], [1.0, 2.0], 0, 1, 5.0)
 
 
 @pytest.mark.parametrize(("row", "col"), [(0, 3), (-1, 1), (3, 0)])
 def test_a_position_outside_the_matrix_is_rejected(row, col):
     with pytest.raises(ValueError, match="outside a 3x3 matrix"):
         solve_tridiagonal_with_entry([1.0, 1.0], [4.0] * 3, [1.0, 1.0], [1.0] * 3, row, col, 1.0)
+
+
+def test_a_position_that_is_not_an_integer_is_rejected():
+    with pytest.raises(TypeError):
+        solve_tridiagonal_with_entry([1.0, 1.0], [4.0] * 3, [1.0, 1.0], [1.0] * 3, 1.5, 0, 1.0)
 
 
 @pytest.mark.parametrize(("in_idx", "out_idx"), [(4, 0), (0, 4), (3, 1), (2, 3), (3, 2)])

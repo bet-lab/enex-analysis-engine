@@ -8,7 +8,6 @@ and natural convection driven by buoyancy forces.
 
 import itertools
 import math
-import numbers
 
 import numpy as np
 
@@ -114,8 +113,9 @@ def _node_index(value, name, N):
 
 def _tank_inputs(H, N, r0, x_shell, x_ins, k_shell, k_ins, h_w, h_o):
     """``N`` as an int and the other tank inputs as Python floats, or an error naming the input."""
-    if isinstance(N, bool | np.timedelta64) or not isinstance(N, numbers.Integral) or N < 1:
-        raise ValueError(f"N must be an integer number of layers >= 1, got {N!r}")
+    N = as_python_float("N", N)
+    if not (N >= 1 and N.is_integer()):
+        raise ValueError(f"N must be an integer number of layers >= 1, got {N}")
     values = [int(N)]
     for name, value in dict(
         H=H, r0=r0, x_shell=x_shell, x_ins=x_ins, k_shell=k_shell, k_ins=k_ins, h_w=h_w, h_o=h_o
@@ -355,7 +355,7 @@ class StratifiedTankTDMA:
         Incropera & DeWitt, *Fundamentals of Heat and Mass Transfer*, 7th ed.
         Bejan, *Convection Heat Transfer*, 4th ed.
         """
-        dT = T_lower - T_upper
+        dT = _finite("T_lower", T_lower) - _finite("T_upper", T_upper)
         Ra = self.g * self.beta * abs(dT) * self.dh**3 / (self.nu * self.alpha)
         if dT < 0.0:  # stable: convection suppressed
             Nu = 1.0 + 0.1 * (Ra / self.Ra_critical) ** 0.25

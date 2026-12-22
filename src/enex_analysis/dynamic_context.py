@@ -3681,13 +3681,15 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
 
     Boolean columns default to ``"any"``, other non-numeric columns to
     ``"last"``.  ``None``, ``pd.NA`` and NaN are missing values; an average
-    or sum over one is NaN.
+    or sum over one is NaN.  A column to combine is converted as a whole, the
+    pieces of unsplit steps included.
 
     Raises
     ------
     ValueError
-        For an unknown rule, or a column to average or sum that does not
-        hold numbers (the message names the column).
+        For an unknown rule, a column to average or sum that does not hold
+        real numbers, or a flag to combine that is missing (the message names
+        the column).
     """
     step = pieces["step [-]"].to_numpy()
     first = np.flatnonzero(np.r_[True, step[1:] != step[:-1]])
@@ -3701,11 +3703,16 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
     row = np.repeat(np.arange(len(counts)), counts)  # step row of each piece
     dt = pieces["dt [s]"].to_numpy(dtype=float)
 
-    def floats(name: Any) -> np.ndarray:
+    def values(name: Any, dtype: type, **missing: Any) -> np.ndarray:
+        if pieces[name].dtype.kind in "cmM":  # NumPy casts these to a real part or to clock ticks
+            raise ValueError(f"column {name!r} holds {pieces[name].dtype}, not real numbers")
         try:
-            return pieces[name].to_numpy(dtype=float, na_value=np.nan)
+            return pieces[name].to_numpy(dtype=dtype, **missing)
         except (TypeError, ValueError) as err:
             raise ValueError(f"column {name!r} cannot be aggregated over the pieces of a step: {err}") from err
+
+    def floats(name: Any) -> np.ndarray:
+        return values(name, float, na_value=np.nan)
 
     for col in out.columns.drop("n_pieces [-]"):
         kind = pieces[col].dtype
@@ -3721,7 +3728,7 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         elif rule == "step_dt":
             vals = np.full(len(counts), float(dt_s))
         elif rule in ("any", "all"):
-            vals = (np.logical_or if rule == "any" else np.logical_and).reduceat(x.astype(bool), first)
+            vals = (np.logical_or if rule == "any" else np.logical_and).reduceat(values(col, bool), first)
         elif rule == "sum":
             x = floats(col)
             vals = np.bincount(row, x)

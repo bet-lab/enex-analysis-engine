@@ -84,10 +84,12 @@ def test_end_caps_are_added_once_to_end_nodes():
     np.testing.assert_allclose(tank.UA[-1] - side[0], ua_cap, rtol=1e-12)
 
 
-@pytest.mark.parametrize("n", [0, -1, 2.5, True, np.timedelta64(3, "ns")])
-def test_invalid_layer_count_is_rejected(n):
+@pytest.mark.parametrize(
+    ("n", "error"), [(0, ValueError), (-1, ValueError), (2.5, ValueError), (math.nan, ValueError), ("3", TypeError)]
+)
+def test_invalid_layer_count_is_rejected(n, error):
     """N must be a positive integer."""
-    with pytest.raises(ValueError, match="N must be an integer number of layers"):
+    with pytest.raises(error, match="N must be"):
         make_tank(n)
 
 
@@ -500,6 +502,23 @@ def test_effective_conductivity_matches_hand_calculated_correlation(T_upper, T_l
     tank = make_tank(10)
     assert tank.dh == 0.1
     np.testing.assert_allclose(tank.effective_conductivity(T_upper, T_lower), expected, rtol=1e-12)
+
+
+def test_effective_conductivity_reads_its_temperatures_as_floats():
+    """Unsigned integers wrap around when subtracted: 300 K over 290 K read as an unstable pair."""
+    tank = make_tank(10)
+    expected = tank.effective_conductivity(300.0, 290.0)
+    assert tank.effective_conductivity(np.uint16(300), np.uint16(290)) == expected
+    with pytest.raises(ValueError, match="T_upper must be finite"):
+        tank.effective_conductivity(math.nan, 290.0)
+
+
+def test_a_profile_with_a_masked_node_is_rejected():
+    """The number under the mask is not a measurement."""
+    with pytest.raises(ValueError, match="T has masked"):
+        make_tank(2).update_tank_temp(
+            np.ma.masked_array([330.0, 999.0], mask=[False, True]), 60.0, T_MAINS, 0.0, T_AMB, T_AMB
+        )
 
 
 def test_node_balance_uses_the_reference_conductivity():
