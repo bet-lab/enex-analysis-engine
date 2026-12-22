@@ -335,9 +335,10 @@ A model for an electric heater with transient analysis.
 | `T_a_room` | float | °C | 20 | Indoor air temperature |
 | `epsilon_hs` | float | - | 1 | Heater surface emissivity |
 | `epsilon_rs` | float | - | 1 | Room surface emissivity |
+| `convection_correlation` | str | - | `"churchill_chu"` | Natural-convection correlation, one of the five below |
 | `dt` | float | s | 10 | Time step |
 
-**Input checks:** scalar inputs must be finite real numbers (`TypeError` for anything that is not a real number, `ValueError` for NaN and infinity). `E_heater`, `dt`, the properties `c`, `rho` and `k` and the dimensions `D`, `H` and `W` must be positive, the emissivities within [0, 1] and the temperatures above absolute zero; otherwise a `ValueError` names the attribute.
+**Input checks:** scalar inputs must be finite real numbers (`TypeError` for anything that is not a real number, `ValueError` for NaN and infinity). `E_heater`, `dt`, the properties `c`, `rho` and `k` and the dimensions `D`, `H` and `W` must be positive, the emissivities within [0, 1] and the temperatures above absolute zero; otherwise a `ValueError` names the attribute. An unknown `convection_correlation` is a `ValueError` too.
 
 **Solution:** each step solves the energy balances of the body and the surface together by backward Euler, with the convection coefficient of the surface temperature the step starts from (`h_cp` is the one the last step used). The heat balance uses the net radiation exchange with the room surfaces, `A*eps_hs*eps_rs*sigma*(T_mr**4 - T_hs**4)`, so the temperatures and `Q_st`, `Q_cond` and `Q_conv` do not depend on `T0`; only the reported gross radiation `Q_rad_rs` and `Q_rad_hs` and the entropy and exergy terms refer to it.
 
@@ -346,9 +347,21 @@ A model for an electric heater with transient analysis.
 - the stored power: `|Q_st| <= 1e-6 * E_heater`;
 - the surface balance with the convection coefficient re-evaluated at that surface temperature: `|E_heater + net radiation - A*h(T_hs)*(T_hs - T_a_room)| <= 1e-6 * E_heater`.
 
-The defaults reach 344.412 K after 950 steps. The number of steps depends on `dt` (9439 at `dt = 1` s); a march that is not steady after 10000 steps raises `RuntimeError`, and a longer `dt` helps. A step so long that the surface leaves the range of the convection correlation raises `ValueError`, and a shorter `dt` helps.
+The defaults reach 341.481 K after 903 steps. The number of steps depends on `dt` (8969 at `dt = 1` s); a march that is not steady after 10000 steps raises `RuntimeError`, and a longer `dt` helps. A step so long that the surface leaves the range of the convection correlation raises `ValueError`, and a shorter `dt` helps.
 
-TMHP's vertical-plate correlation drops by 4.7 % at a Rayleigh number of 1e9 (bet-lab/TMHP#343). The default heater therefore has two steady states, about 0.3 K apart, for inputs of about 392.4 to 398.2 W, and the march returns the one reached from `T_init`.
+With every correlation the heat loss of the surface rises continuously with its temperature, so an input has one steady state, whatever `T_init` is.
+
+**Choosing the correlation:** `convection_correlation` names the equation that TMHP's `calc_h_vertical_plate` uses. The results are for 1000 W and otherwise default inputs (0.8 m high, 1 m wide, room air at 20 °C). The convection share is the part of the input that leaves by convection.
+
+| Name | Basis | Use it when | Surface [°C] | Convection share [%] | `X_eff` |
+|---|---|---|---|---|---|
+| `"churchill_chu"` (default) | Churchill and Chu 1975, full range: one equation for laminar and turbulent flow, up to Ra = 1e12 | you have no reason for another | 68.3 | 39.2 | 0.1614 |
+| `"churchill_chu_laminar"` | Same paper, laminar layer, up to Ra = 1e9 | the air is still and the surface is low or only warm, so that the layer stays laminar | 73.2 | 32.0 | 0.1654 |
+| `"mcadams"` | The larger of 0.59 Ra^(1/4) (McAdams 1954) and 0.10 Ra^(1/3) (Warner and Arpaci 1968), which meet at Ra = 1.78e9 | you compare with results of earlier versions | 71.2 | 34.9 | 0.1639 |
+| `"alamdari_hammond"` | Alamdari and Hammond 1983, for the surfaces of rooms, made from data of plates; air only | you want the room-surface equation of building energy programs | 68.9 | 38.3 | 0.1619 |
+| `"awbi_hatton"` | Awbi and Hatton 1999, measured on heated walls of a room-sized chamber, with the air movement of the room; air only | the surface drives the air of the whole room, like a large heated wall | 66.3 | 42.1 | 0.1594 |
+
+The surfaces of this heater have Rayleigh numbers of about 1e8 to 3e9, where the air layer turns turbulent. Published correlations differ there by up to a factor of 2 (Khalifa 2001), so no single one is exact. If the convection matters for a conclusion, run the model with more than one. The docstring of `calc_h_vertical_plate` has the equations and sources.
 
 A run first removes the results of an earlier one (time histories, `X_eff`, balance dictionaries), so a run that fails keeps none of them. Values that follow directly from the inputs (absolute temperatures, areas, the conduction coefficient) are overwritten by the next run.
 
@@ -542,17 +555,19 @@ Calculate Carnot-based COP for ground-source heat pump.
 
 #### `calc_h_vertical_plate`
 
-Calculate natural convection heat transfer coefficient for a vertical plate.
+Calculate the mean natural convection heat transfer coefficient of a vertical plate.
 
 **Parameters:**
 - `T_s` (float): Surface temperature [K]
-- `T_inf` (float): Fluid temperature [K]
-- `L` (float): Characteristic length [m]
+- `T_inf` (float): Fluid temperature away from the surface [K]
+- `L` (float): Height of the plate [m]
+- `fluid` (str): CoolProp fluid name, default `"Air"`
+- `is_active` (bool): `False` returns NaN
+- `correlation` (str, keyword only): one of the five names in the table of `ElectricHeater` above, default `"churchill_chu"`
+- `width` (float, keyword only): width of the surface [m]; only `"awbi_hatton"` uses it, and needs it
 
 **Returns:**
 - `h_cp` (float): Heat transfer coefficient [W/m²K]
-
-**Method:** Churchill & Chu correlation
 
 #### `darcy_friction_factor`
 

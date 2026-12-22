@@ -328,10 +328,13 @@ COP 는 EnergyPlus WaterToAir EquationFit 상관식, 지중 응답은 pygfunctio
 - `epsilon_hs` (float, 기본값: 1): 히터 표면 방사율 [-]
 - `epsilon_rs` (float, 기본값: 1): 방 표면 방사율 [-]
 
+**자연대류 상관식:**
+- `convection_correlation` (str, 기본값: `"churchill_chu"`): 아래 「자연대류 상관식 고르기」의 다섯 이름 중 하나
+
 **시간 파라미터:**
 - `dt` (float, 기본값: 10): 시간 간격 [s]
 
-**입력 검사:** 스칼라 입력은 유한한 실수여야 합니다(실수가 아니면 `TypeError`, NaN·무한대는 `ValueError`). `E_heater`·`dt`, 물성 `c`·`rho`·`k`, 치수 `D`·`H`·`W` 는 양수, 방사율은 [0, 1], 온도는 절대영도보다 높아야 하며, 아니면 속성 이름을 담은 `ValueError` 입니다.
+**입력 검사:** 스칼라 입력은 유한한 실수여야 합니다(실수가 아니면 `TypeError`, NaN·무한대는 `ValueError`). `E_heater`·`dt`, 물성 `c`·`rho`·`k`, 치수 `D`·`H`·`W` 는 양수, 방사율은 [0, 1], 온도는 절대영도보다 높아야 하며, 아니면 속성 이름을 담은 `ValueError` 입니다. 모르는 `convection_correlation` 도 `ValueError` 입니다.
 
 **계산:** 한 스텝은 몸체와 표면의 에너지 수지를 후진 오일러로 함께 풉니다. 대류계수는 그 스텝을 시작할 때의 표면온도로 구합니다(`h_cp` 는 마지막 스텝이 쓴 값). 열수지는 방 표면과의 순복사 `A·ε_hs·ε_rs·σ·(T_mr⁴ − T_hs⁴)` 를 쓰므로 온도와 `Q_st`·`Q_cond`·`Q_conv` 는 `T0` 와 무관합니다. 보고하는 총 복사 `Q_rad_rs`·`Q_rad_hs` 와 엔트로피·엑서지 항만 `T0` 를 기준으로 합니다.
 
@@ -340,9 +343,21 @@ COP 는 EnergyPlus WaterToAir EquationFit 상관식, 지중 응답은 pygfunctio
 - 저장 전력 `|Q_st| ≤ 1e-6 · E_heater`
 - 그 표면온도에서 대류계수를 다시 구한 표면 수지 `|E_heater + 순복사 − A·h(T_hs)·(T_hs − T_a_room)| ≤ 1e-6 · E_heater`
 
-기본값은 950 스텝에 344.412 K 에 이릅니다. 스텝 수는 `dt` 에 따라 달라지고(`dt = 1` s 는 9439 스텝), 10000 스텝 안에 만족하지 못하면 `RuntimeError` 입니다. 이때는 더 긴 `dt` 를 씁니다. 반대로 한 스텝이 너무 길어 표면온도가 대류 상관식의 범위를 벗어나면 `ValueError` 이고, 더 짧은 `dt` 를 씁니다.
+기본값은 903 스텝에 341.481 K 에 이릅니다. 스텝 수는 `dt` 에 따라 달라지고(`dt = 1` s 는 8969 스텝), 10000 스텝 안에 만족하지 못하면 `RuntimeError` 입니다. 이때는 더 긴 `dt` 를 씁니다. 반대로 한 스텝이 너무 길어 표면온도가 대류 상관식의 범위를 벗어나면 `ValueError` 이고, 더 짧은 `dt` 를 씁니다.
 
-TMHP 의 수직판 상관식은 Rayleigh 수 1e9 에서 4.7 % 떨어집니다(bet-lab/TMHP#343). 그래서 기본 히터는 입력 약 392.4–398.2 W 에서 약 0.3 K 떨어진 정상상태가 둘이고, 계산은 `T_init` 에서 닿는 쪽을 돌려줍니다.
+어느 상관식을 골라도 표면의 열손실은 표면온도와 함께 끊김 없이 커집니다. 그래서 한 입력의 정상상태는 하나이고 `T_init` 과 무관합니다.
+
+**자연대류 상관식 고르기:** `convection_correlation` 은 TMHP 의 `calc_h_vertical_plate` 가 쓰는 식의 이름입니다. 결과는 1000 W 와 나머지 기본값(높이 0.8 m, 폭 1 m, 실내 20 °C)에서 구했습니다. 대류 비율은 입력 전력 가운데 대류로 나가는 몫입니다.
+
+| 이름 | 근거 | 맞는 경우 | 표면온도 [°C] | 대류 비율 [%] | `X_eff` |
+|---|---|---|---|---|---|
+| `"churchill_chu"` (기본값) | Churchill–Chu 1975 의 전 범위식. 층류와 난류를 식 하나로 잇고 Ra 1e12 까지 씁니다. | 따로 정한 근거가 없을 때 | 68.3 | 39.2 | 0.1614 |
+| `"churchill_chu_laminar"` | 같은 논문의 층류식. Ra 1e9 까지가 범위입니다. | 공기가 잔잔하고 표면이 낮거나 미지근해 층류로 남을 때 | 73.2 | 32.0 | 0.1654 |
+| `"mcadams"` | 0.59 Ra^(1/4)(McAdams 1954)과 0.10 Ra^(1/3)(Warner–Arpaci 1968) 중 큰 쪽. 두 식은 Ra 1.78e9 에서 만납니다. | 이전 판으로 낸 결과와 견줄 때 | 71.2 | 34.9 | 0.1639 |
+| `"alamdari_hammond"` | Alamdari–Hammond 1983. 평판 측정값으로 만든 실내 표면용 식이며 공기 전용입니다. | 건물 에너지 계산의 실내 표면 식과 맞출 때 | 68.9 | 38.3 | 0.1619 |
+| `"awbi_hatton"` | Awbi–Hatton 1999. 방 크기 챔버의 가열 벽에서 쟀고 방 안의 기류가 포함됩니다. 공기 전용입니다. | 넓은 가열 벽처럼 방 전체의 기류를 일으키는 표면일 때 | 66.3 | 42.1 | 0.1594 |
+
+이 히터의 표면은 Ra 가 약 1e8–3e9 로, 공기층이 층류에서 난류로 넘어가는 구간입니다. 이 구간에서는 발표된 식끼리도 최대 2배 차이가 나므로(Khalifa 2001) 정확한 식 하나를 정할 수 없습니다. 대류의 불확실성이 결론에 영향을 주면 식을 바꿔 계산해 비교하십시오. 식과 출처는 `calc_h_vertical_plate` 의 docstring 에 있습니다.
 
 계산을 시작할 때 이전 결과(시간 이력, `X_eff`, 수지 딕셔너리)를 지우므로 실패한 계산에는 이전 결과가 남지 않습니다. 입력에서 바로 나오는 값(절대온도, 면적, 전도 계수)은 다음 계산이 덮어씁니다.
 
@@ -724,14 +739,16 @@ $$\text{COP} = \frac{1}{1 - \frac{T_g}{T_{cond}} + \frac{\Delta T \cdot \hat{\th
 
 ### 열전달 함수
 
-#### `calc_h_vertical_plate(T_s, T_inf, L)`
+#### `calc_h_vertical_plate(T_s, T_inf, L, fluid="Air", is_active=True, *, correlation="churchill_chu", width=None)`
 
-수직 평판의 자연 대류 열전달 계수를 계산합니다.
+수직 평판의 평균 자연 대류 열전달 계수를 계산합니다.
 
 **입력:**
 - `T_s` (float): 표면 온도 [K]
-- `T_inf` (float): 유체 온도 [K]
-- `L` (float): 특성 길이 [m]
+- `T_inf` (float): 표면에서 떨어진 유체의 온도 [K]
+- `L` (float): 평판 높이 [m]
+- `correlation` (str): 상관식 이름. 다섯 가지이며 위 `ElectricHeater` 의 표에 근거가 있습니다.
+- `width` (float): 표면의 폭 [m]. `"awbi_hatton"` 만 쓰고, 그때는 꼭 필요합니다.
 
 **출력:**
 - `float`: 열전달 계수 [W/m²K]
@@ -741,7 +758,7 @@ $$\text{COP} = \frac{1}{1 - \frac{T_g}{T_{cond}} + \frac{\Delta T \cdot \hat{\th
 Rayleigh 수:
 $$\text{Ra}_L = \frac{g \beta \Delta T L^3}{\nu^2} \text{Pr}$$
 
-Nusselt 수 (Churchill & Chu):
+Nusselt 수 (기본값 Churchill & Chu):
 $$\text{Nu}_L = \left(0.825 + \frac{0.387 \text{Ra}_L^{1/6}}{[1 + (0.492/\text{Pr})^{9/16}]^{8/27}}\right)^2$$
 
 열전달 계수:

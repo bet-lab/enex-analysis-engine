@@ -13,6 +13,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from enex_analysis.components.electric_heater import ElectricHeater
+from enex_analysis.tmhp.heat_transfer import VERTICAL_PLATE_CORRELATIONS
 
 SERIES = ("Q_st", "Q_cond", "Q_conv", "Q_rad_hs", "Q_rad_rs", "S_g_hb", "S_g_hs", "X_c_hb", "X_c_hs")
 
@@ -21,7 +22,7 @@ def _scalars(model: object) -> dict[str, float]:
     return {k: v for k, v in vars(model).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
 
 
-def _heater(**inputs: float) -> ElectricHeater:
+def _heater(**inputs: float | str) -> ElectricHeater:
     heater = ElectricHeater()
     for name, value in inputs.items():
         setattr(heater, name, value)
@@ -90,8 +91,7 @@ def test_balance_dictionaries_close():
 
 def test_the_first_step_uses_the_coefficient_of_the_initial_surface():
     """The first step's coefficient is that of ``T_init``, between the surface and room air.  With the body at
-    80 C in a 20 C room it is not 0: evaluated at room air instead, the first step returned a 358.198 K surface and
-    no convection, against 348.770 K and 396.06 W, while the final state moved by only 1.2e-5 K."""
+    80 C in a 20 C room it is not 0, as it would be if evaluated at room air."""
     from scipy.optimize import brentq
 
     from enex_analysis.tmhp.constants import sigma
@@ -112,7 +112,7 @@ def test_the_first_step_uses_the_coefficient_of_the_initial_surface():
     assert h0 > 0.0
     assert heater.T_hs_list[0] == pytest.approx(first, abs=1e-9)
     assert heater.Q_conv_list[0] == pytest.approx(area * h0 * (first - T_air), rel=1e-9)
-    assert heater.Q_conv_list[0] == pytest.approx(396.06014, rel=1e-6)
+    assert heater.Q_conv_list[0] == pytest.approx(463.86445, rel=1e-6)
 
 
 def test_convection_coefficient_uses_room_air():
@@ -246,7 +246,7 @@ def _surface_loss(heater: ElectricHeater, t_s: float) -> float:
 
     area = 2 * heater.H * heater.W
     air, wall = heater.T_a_room_K, heater.T_mr_K
-    h = float(calc_h_vertical_plate(t_s, air, heater.H))
+    h = calc_h_vertical_plate(t_s, air, heater.H, correlation=heater.convection_correlation, width=heater.W)
     return float(area * (h * (t_s - air) + 5.67e-8 * heater.epsilon_hs * heater.epsilon_rs * (t_s**4 - wall**4)))
 
 
@@ -269,34 +269,10 @@ def _steady_surface_residual(heater: ElectricHeater) -> float:
     return float(heater.E_heater - _surface_loss(heater, heater.T_hs))
 
 
-def _convection_switch(heater: ElectricHeater) -> tuple[float, float]:
-    """Adjacent surface temperatures [K] around the drop of the convection coefficient (Ra = 1e9).
-
-    Found from the correlation itself: the coefficient grows with the surface temperature except at the
-    branch switch, where it falls by about 0.16 W/m2K.
-    """
-    from enex_analysis.tmhp.heat_transfer import calc_h_vertical_plate
-
-    air = heater.T_a_room_K
-
-    def h(t_s: float) -> float:
-        return float(calc_h_vertical_plate(t_s, air, heater.H))
-
-    low = min((air + i / 10 for i in range(50, 450)), key=lambda t: h(t + 0.1) - h(t))
-    high = low + 0.1
-    for _ in range(60):
-        mid = 0.5 * (low + high)
-        if mid in (low, high):
-            break
-        low, high = (mid, high) if h(mid) > h(high) + 0.05 else (low, mid)
-    assert h(low) - h(high) > 0.1
-    return low, high
-
-
 @pytest.mark.parametrize("dt", [1e-5, 1e-4, 1e-3])
 def test_a_tiny_time_step_is_not_reported_as_steady_state(dt):
     """At ``dt = 1e-5`` s the per-step relative change was 2e-9, below the old 1e-8 test, so the march
-    stopped after one step at 293.150001 K with 955 W of the 1000 W still stored (steady state 344.41 K).
+    stopped after one step at 293.150001 K with 955 W of the 1000 W still stored (steady state 344.41 K then).
     The criterion now uses the storage rate, which does not shrink with the step.
     """
     heater = ElectricHeater()
@@ -325,9 +301,9 @@ def test_returned_state_is_the_steady_state_for_any_step_size(dt, power):
     assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-3)
 
 
-def test_default_steady_state_is_344_412_kelvin():
+def test_default_steady_state_is_341_481_kelvin():
     heater = _heater()
-    assert heater.T_hb == pytest.approx(344.412144, abs=2e-3)
+    assert heater.T_hb == pytest.approx(341.480998, abs=2e-3)
     assert abs(heater.Q_st) <= 1e-6 * heater.E_heater
 
 
@@ -442,94 +418,48 @@ def test_temperatures_and_heat_flows_do_not_depend_on_the_exergy_reference(dt):
     assert runs[2].Q_rad_rs < -1e16  # the reported gross term still follows T0
 
 
-# --- The convection coefficient drops by 4.7 % at Ra = 1e9 (bet-lab/TMHP#343) --------------------
-
-
-def test_a_step_across_the_convection_switch_is_not_reported_as_steady():
-    """At 398.244777 W (everything else default) the step that crossed the Ra = 1e9 switch moved the surface by
-    0.25 uK and balanced its ledger with the coefficient of the previous surface temperature (3.502 W/m2K).
-    The march stopped after 1196 steps at 315.4739650 K, 0.319 K below the steady state; at the returned
-    surface the coefficient is 3.338 W/m2K and 5.86 W (1.47 %) of the input is missing from the surface loss.
-    Above 398.244380742 W, the steady loss at the top of the lower branch, the only steady state is on the upper
-    branch.
-    """
-    heater = _heater(E_heater=398.244777)
-    assert heater.T_hs > _convection_switch(heater)[1]
-    assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-4)
-    assert abs(_steady_surface_residual(heater)) <= 1e-6 * heater.E_heater
-
-
-def test_one_long_step_that_lands_across_the_convection_switch_is_not_reported_as_steady():
-    """Start 0.3 uK below the switch and choose the power so that one step of 1e6 s with the coefficient of the
-    start lands 0.3 uK above it: that step stored 0.19 mW (5e-7 of the power), closed the body balance and
-    moved the surface by 0.6 uK, so the march returned it after one step with 5.86 W of the input missing."""
-    from enex_analysis.tmhp.heat_transfer import calc_h_vertical_plate
-
-    probe = ElectricHeater()
-    probe.system_update()
-    air, wall = probe.T_a_room_K, probe.T_mr_K
-    switch = _convection_switch(probe)[0]
-    start, end, dt = switch - 3e-7, switch + 3e-7, 1e6
-    coefficient = float(calc_h_vertical_plate(start, air, probe.H))  # the coefficient the first step uses
-    target = 1.6 * (coefficient * (end - air) + 5.67e-8 * (end**4 - wall**4))  # surface loss after the step
-    capacity, conductance = 500 * 7800 * 0.8 * 1.0 * 0.005, 1.6 * 50 / 0.0025  # C*V [J/K], A*K_cond [W/K]
-    power = target + capacity / dt * (end + target / conductance - start)
-    heater = _heater(T_init=start - 273.15, E_heater=power, dt=dt)
-    assert len(heater.time) > 1
-    assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-4)
-    assert abs(_steady_surface_residual(heater)) <= 1e-6 * heater.E_heater
-
-
-def test_a_power_with_two_steady_states_returns_the_one_reached_from_the_start():
-    """Between about 392.38 and 398.244 W the steady surface loss equals the input on both sides of the switch.
-    At 395 W the march from 20 C ends on the lower branch (surface 315.2968 K) and from 80 C on the upper
-    branch (315.6164 K); each is a steady state of the correlation."""
-    cold = _heater(E_heater=395.0)
-    hot = _heater(E_heater=395.0, T_init=80.0)
-    low, high = _convection_switch(cold)
-    assert cold.T_hs < low < high < hot.T_hs
-    assert cold.T_hs == pytest.approx(315.2968, abs=1e-4)
-    assert hot.T_hs == pytest.approx(315.6164, abs=1e-4)
-    assert cold.T_hb == pytest.approx(_steady_body_temperature(cold, high=low), abs=1e-4)
-    assert hot.T_hb == pytest.approx(_steady_body_temperature(hot, low=high), abs=1e-4)
-    for heater in (cold, hot):
-        assert abs(_steady_surface_residual(heater)) <= 1e-6 * heater.E_heater
+# --- The natural-convection correlation -----------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("power", "t_init", "lower_branch", "error"),
-    [(398.24443, 20.0, True, 0.3186), (392.38013, 80.0, False, 0.3204)],
+    ("correlation", "t_hs", "h_cp", "x_eff"),
+    [
+        ("churchill_chu", 68.30, 5.076, 0.16137),
+        ("churchill_chu_laminar", 73.22, 3.755, 0.16542),
+        ("mcadams", 71.23, 4.263, 0.16390),
+        ("alamdari_hammond", 68.93, 4.894, 0.16195),
+        ("awbi_hatton", 66.28, 5.688, 0.15944),
+    ],
 )
-def test_just_outside_the_two_steady_states_the_march_can_stop_on_the_branch_without_one(
-    power, t_init, lower_branch, error
-):
-    """Documented behaviour, pinned here; revisit when the correlation jump is resolved (bet-lab/TMHP#343).
+def test_each_correlation_gives_its_own_steady_state(correlation, t_hs, h_cp, x_eff):
+    """The table of the ``system_update`` docstring, and the steady state found independently by bisection."""
+    heater = _heater(convection_correlation=correlation)
+    assert heater.T_hs - 273.15 == pytest.approx(t_hs, abs=0.006)
+    assert heater.h_cp == pytest.approx(h_cp, abs=6e-4)
+    assert heater.X_eff == pytest.approx(x_eff, abs=6e-6)
+    assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-4)
+    _assert_ledgers(heater)
 
-    The steady guarantee is residual-based.  398.24443 W is 49 uW above 398.244380742 W, the steady loss at the
-    top of the lower branch, and 392.38013 W is 54 uW below 392.380184459 W, the loss at the bottom of the upper
-    one: each has one steady state, on the other branch.  Both misses are inside the 1e-6 * E_heater allowance
-    (0.39 mW) of the steady surface test, so a march that approaches the switch on the wrong branch meets all
-    criteria there and stops 0.319 K (0.320 K) from the unique steady state.
-    """
-    heater = _heater(E_heater=power, T_init=t_init)
-    low, high = _convection_switch(heater)
-    # The residual criteria hold.
-    capacity = heater.c * heater.rho * heater.H * heater.W * heater.D
-    conductance = 2 * heater.H * heater.W * heater.k / (heater.D / 2)
-    stored = capacity * (heater.T_hb - heater.T_hb_list[-2]) / heater.dt
-    assert abs(stored) <= 1e-6 * power
-    assert abs(power - stored - conductance * (heater.T_hb - heater.T_hs)) <= 1e-7 * power
-    assert abs(_steady_surface_residual(heater)) <= 1e-6 * power
-    # The result is on the branch that has no steady state for this input.
-    if lower_branch:
-        assert heater.T_hs <= low
-        assert _surface_loss(heater, low) < power
-        unique = _steady_body_temperature(heater, low=high)
-    else:
-        assert heater.T_hs >= high
-        assert _surface_loss(heater, high) > power
-        unique = _steady_body_temperature(heater, high=low)
-    assert abs(heater.T_hb - unique) == pytest.approx(error, abs=5e-4)
+
+def test_default_correlation_is_churchill_chu():
+    assert ElectricHeater().convection_correlation == "churchill_chu"
+
+
+@pytest.mark.parametrize("correlation", VERTICAL_PLATE_CORRELATIONS)
+def test_the_steady_state_does_not_depend_on_the_start(correlation):
+    """With the drop of 4.7 % at Ra = 1e9 (bet-lab/TMHP#343) a 395 W heater ended at 315.297 K from 20 C and at
+    315.616 K from 80 C.  Every correlation is continuous now, so the start does not matter."""
+    cold = _heater(E_heater=395.0, convection_correlation=correlation)
+    hot = _heater(E_heater=395.0, T_init=80.0, convection_correlation=correlation)
+    assert cold.T_hs == pytest.approx(hot.T_hs, abs=2e-4)
+
+
+@pytest.mark.parametrize("name", ["churchill", "", None])
+def test_an_unknown_correlation_is_refused_with_the_names(name):
+    heater = ElectricHeater()
+    heater.convection_correlation = name
+    with pytest.raises(ValueError, match=r"convection_correlation must be one of churchill_chu, .*awbi_hatton"):
+        heater.system_update()
 
 
 _GRID = [
@@ -560,11 +490,11 @@ def test_returned_state_meets_the_criteria_by_hand_and_is_the_steady_state(input
 # --- The body balance closes to a fraction of the electric power --------------------------------
 
 
-@pytest.mark.parametrize(("dt", "steps"), [(10.0, 950), (1.0, 9439)])
+@pytest.mark.parametrize(("dt", "steps"), [(10.0, 903), (1.0, 8969)])
 def test_ordinary_steps_still_reach_the_default_steady_state(dt, steps):
     heater = _heater(dt=dt)
     assert len(heater.time) == pytest.approx(steps, abs=5)
-    assert heater.T_hb == pytest.approx(344.4121, abs=1e-4)
+    assert heater.T_hb == pytest.approx(341.4810, abs=1e-4)
     assert _body_residual(heater) <= 1e-7 * heater.E_heater
 
 
@@ -653,9 +583,9 @@ def test_without_radiation_convection_carries_all_the_power(name):
 
 
 def test_a_step_that_leaves_the_correlation_range_is_a_value_error():
-    """Without radiation the first step from room air has no heat loss at all, so a long one overshoots."""
+    """Without radiation the first step from room air has almost no heat loss, so a long one overshoots."""
     with pytest.raises(ValueError, match=r"no value at the surface temperature .* after 1 steps .* shorter dt"):
-        _heater(epsilon_hs=0.0, dt=1e7)
+        _heater(epsilon_hs=0.0, E_heater=1e5, dt=1e7)
 
 
 @pytest.mark.parametrize(("name", "bad", "error"), [("k", -1.0, ValueError), ("T0", None, TypeError)])
