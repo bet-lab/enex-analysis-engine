@@ -22,7 +22,9 @@ system), ``ΔB_k`` the change of store ``k`` (tank, battery) over the period,
 (``fuel - product = losses + destruction >= 0``); a value above 1 points to a
 model error.  ``X_eff_grid_fuel`` counts only the grid electricity and fuel
 the system takes in, so a solar system may exceed 1.  A period with no fuel
-gives NaN; a negative product is kept as it is.
+gives NaN.  Neither has a lower bound of 0: water delivered closer to the
+dead state than the mains water it replaces is a negative product, kept as it
+is.
 """
 
 from __future__ import annotations
@@ -56,7 +58,8 @@ class PeriodExergyEfficiency:
         ``P``, net service exergy (service water minus mains feed) [J].
     store_change : dict[str, float]
         ``ΔB`` of each store the rows report, keyed by the store name of
-        :data:`STORE_COLUMNS` (``"tank"``, ``"ess"``) [J].
+        :data:`STORE_COLUMNS` (``"tank"``, ``"ess"``) [J]; 0 for a store back
+        at its start, within 1e-9 of what went in and out.
     store_gain : float
         ``Σ max(ΔB_k, 0)``, stored exergy counted as product [J].
     store_depletion : float
@@ -81,6 +84,17 @@ class PeriodExergyEfficiency:
 def _integral(df: pd.DataFrame, column: str, dt: np.ndarray) -> float:
     """``Σ x·Δt`` of a rate column [J]; NaN in any row gives NaN (never skipped)."""
     return math.fsum(df[column].to_numpy(dtype=float) * dt)
+
+
+def _store_change(df: pd.DataFrame, column: str, dt: np.ndarray) -> float:
+    """``ΔB`` of a store [J]; 0 when it is the rounding error of what went in and out.
+
+    A store back at its start (a battery emptied and filled again) sums to
+    about 1e-16 of its throughput, not to 0, and would count as a fuel.
+    """
+    change = _integral(df, column, dt)
+    throughput = math.fsum(np.abs(df[column].to_numpy(dtype=float) * dt))
+    return 0.0 if abs(change) < 1e-9 * throughput else change
 
 
 def _ratio(numerator: float, denominator: float) -> float:
@@ -132,7 +146,7 @@ def period_exergy_efficiency(df: pd.DataFrame) -> PeriodExergyEfficiency:
     product = _integral(df, "X_serv_net [W]", dt)
     grid_fuel = _integral(df, "X_grid_fuel [W]", dt)
     natural = _integral(df, "X_natural_in [W]", dt)
-    changes = {name: _integral(df, col, dt) for name, col in STORE_COLUMNS.items() if col in df.columns}
+    changes = {name: _store_change(df, col, dt) for name, col in STORE_COLUMNS.items() if col in df.columns}
     gain = math.fsum(max(v, 0.0) for v in changes.values())
     depletion = math.fsum(max(-v, 0.0) for v in changes.values())
     if any(math.isnan(v) for v in changes.values()):
