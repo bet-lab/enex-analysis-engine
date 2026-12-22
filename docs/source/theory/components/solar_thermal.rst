@@ -25,9 +25,11 @@ inputs of the models, with no default:
   ``start_time``; any other time of day raises a ``ValueError``. A
   timezone-aware value is converted to the site's standard time first, so
   daylight saving time does not move it. A string must be ISO 8601
-  (``"2026-06-01"``, ``"2026-06-01T00:00+09:00"``); a ``datetime``, ``date``,
-  ``numpy.datetime64`` or ``pandas.Timestamp`` is read too. Leave the collector at
-  TMHP's default clock.
+  (``"2026-06-01"``, ``"2026-06-01T00:00+09:00"``) and is read to the
+  microsecond (finer digits are dropped before the midnight check); a
+  ``datetime``, ``date``, ``numpy.datetime64`` or ``pandas.Timestamp`` is read
+  too, the last two to the nanosecond. Leave the collector at TMHP's default
+  clock.
 
 At each step the collector places the sun at the midpoints of equal sub-samples
 across the step, :math:`n = \min(12, \lceil \Delta t / 600\,\text{s} \rceil)` of

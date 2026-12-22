@@ -133,7 +133,7 @@ The constructor uses heater power in W, tank volume in m³, the explicitly named
 Every model that evaluates a solar collector or a PV array places the sun from two required inputs:
 
 - `site`: an `enex_analysis.solar_site.Site(latitude, longitude, utc_offset_h)` (degrees north, degrees east, hours ahead of UTC).
-- `start_time`: the local standard time of simulation second 0: an ISO 8601 string (`"2026-06-01"`, `"2026-06-01 00:00"`, `"2026-06-01T00:00+09:00"`), a `datetime.datetime`, `datetime.date`, `numpy.datetime64` or `pandas.Timestamp`. Any other string (such as `"06/21/2026"`, whose month and day would have to be guessed) and any number raise a `ValueError`.
+- `start_time`: the local standard time of simulation second 0: an ISO 8601 string (`"2026-06-01"`, `"2026-06-01 00:00"`, `"2026-06-01T00:00+09:00"`), a `datetime.datetime`, `datetime.date`, `numpy.datetime64` or `pandas.Timestamp`. A string is read to the microsecond (finer digits are dropped before the midnight check); a pandas or NumPy time keeps its nanoseconds. Any other string (such as `"06/21/2026"`, whose month and day would have to be guessed) and any number raise a `ValueError`.
 
   Leave the collector and the PV array at TMHP's default clock. It must be local standard midnight, 00:00:00 at `utc_offset_h`; any other time of day raises a `ValueError` naming `start_time`. A timezone-aware value is converted to the site's standard time first (as for its day of year), so `"2026-05-31 15:00+00:00"` is midnight at UTC+9 and 00:00 summer time is 23:00 standard time (rejected). The rule also holds for a `start_time` given to a model without a collector or PV array; without `site` a naive value is read as local standard time and an aware one is rejected.
 

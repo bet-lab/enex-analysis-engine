@@ -17,7 +17,8 @@ two required inputs:
     (``"2026-06-01"``, ``"2026-06-01 00:00"``, ``"2026-06-01T00:00+09:00"``),
     a :class:`datetime.datetime`, :class:`datetime.date`,
     :class:`pandas.Timestamp` or :class:`numpy.datetime64`
-    (:func:`calendar_time`).  A timezone-aware value is converted to
+    (:func:`calendar_time`).  A string is read to the microsecond; give a
+    pandas or NumPy time for finer steps.  A timezone-aware value is converted to
     ``utc_offset_h``, as TMHP reads it for the day of year.  It must be local
     standard midnight: 00:00:00 at ``utc_offset_h`` (``ValueError``
     otherwise).
@@ -165,7 +166,8 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
     """``start_time`` as a :class:`pandas.Timestamp`: the one place a ``start_time`` is read.
 
     A string is read as ISO 8601 (:meth:`datetime.datetime.fromisoformat`),
-    so no month and day are guessed from their order; a
+    so no month and day are guessed from their order, and to the microsecond:
+    finer digits are dropped before the time of day is checked.  A
     :class:`datetime.date`, :class:`datetime.datetime`,
     :class:`pandas.Timestamp` or :class:`numpy.datetime64` is read by pandas.
     Whether it is local standard midnight is checked by
