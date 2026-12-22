@@ -635,9 +635,8 @@ def calc_stc_performance(
         arguments and the collector below, and before the type of ``site``.
     TypeError
         If ``collector`` is not TMHP's ``SolarThermalCollector`` itself (a
-        subclass is rejected too; checked first), or if ``site``'s own type
-        is not :class:`~enex_analysis.solar_site.Site` or a subclass of it (a
-        :func:`weakref.proxy` to a ``Site`` included).
+        subclass is rejected too; checked first), or if ``site`` is not a
+        :class:`~enex_analysis.solar_site.Site`.
     ValueError
         Checked before either branch, each message naming the argument:
         if ``T0_K`` or ``T_stc_w_in_K`` is not a finite real number above
@@ -686,7 +685,7 @@ def calc_stc_performance(
         raise ValueError(f"dV_stc must be positive and finite, got {flow}")
     checked = check_live_collector(collector)  # the models' check of the live values, on a copy
     clock = SolarClock.require(site, start_time, "calc_stc_performance")
-    placed = clock.place(checked, "collector", getattr(collector, "start_time", None))
+    placed = clock.place(checked, "collector")
     beam = BeamLog("collector")
     plane = beam.plane(placed, I_DN, I_dH, time, width)
     beam.warn(stacklevel=2)

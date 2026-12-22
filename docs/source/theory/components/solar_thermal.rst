@@ -24,44 +24,10 @@ inputs of the models, with no default:
   midnight (``t % 86400``, as in TMHP) while the sun is placed from
   ``start_time``; any other time of day raises a ``ValueError``. A
   timezone-aware value is converted to the site's standard time first, so
-  daylight saving time does not move it. A ``numpy.datetime64`` of any
-  unit is read exactly, a multiplied one such as ``15m`` included, although
-  pandas rejects a multiplied unit (in the finest resolution that keeps it
-  exact, so ``2262-04-12`` in ``1000ns`` is read in microseconds). Leave the collector at TMHP's default
-  clock: TMHP reads a device's own ``start_time`` with pandas when it is
-  built, so a multiplied unit there is TMHP's error. A string is read with
-  the package's own grammar in these forms
-  (``enex_analysis.solar_site.START_TIME_FORMS``):
-
-  - date: ``YYYY-MM-DD``, ``YYYYMMDD``, ``YYYY/MM/DD``, ``YYYY.MM.DD``,
-    ``D.M.YYYY`` (a day and month of one or two digits), ``21 Jun 2026``,
-    ``21-Jun-2026`` or ``June 21, 2026``,
-    with a four-digit year, English month names (full or three-letter, any
-    case), an optional ordinal day (``21st``) and an optional leading
-    weekday, which must fit the date; ``YYYY`` or ``YYYY-MM`` alone is the
-    first day;
-  - time (optional, before or after the date, joined by a space or a comma
-    and a space; none is 00:00): a 24-hour ``HH:MM[:SS[.f]]`` or
-    ``HHMM[SS[.f]]``, whose fraction ``f`` has 1 to 9 digits after ``.`` or
-    ``,``, or a 12-hour ``h[:MM[:SS]] AM``/``PM``; ``T`` joins only an ISO
-    date (``YYYY-MM-DD`` or ``YYYYMMDD``) to a 24-hour time;
-  - zone (optional, right after the time): ``Z``, ``UTC`` or ``GMT``, any
-    case, or a signed offset ``±HH:MM``, ``±HHMM`` or ``±HH``.
-
-  Any other string raises a ``ValueError`` that shows it and lists the
-  forms. It adds a reason only where the reason is certain: an empty string;
-  a string in a form whose fields do not hold (a date not in the calendar;
-  an hour out of 0–23, or 1–12 on a 12-hour clock, a minute or a second out
-  of 0–59, each named; more than nine fraction digits; an offset hour out of
-  0–23 or minute out of 0–59; a weekday or ordinal suffix that does not fit
-  the date; nanoseconds outside 1677–2262); or a whole string of one of four
-  common mistakes, each a form with one part changed: a slashed date that is
-  not year first (``06/21/2026``, perhaps with a time and zone), a time
-  written with colons or AM/PM and no date (``"00:00"``), a date and a zone
-  with no time (``"2026-06-21 -03:00"``) and a date and time whose zone is
-  ``Z``, ``UTC`` or ``GMT`` followed by an offset (``"2026-06-21 00:00
-  UTC+03:00"``, whose sign is ambiguous). Any other rejected string gets
-  only the list of forms.
+  daylight saving time does not move it. A string must be ISO 8601
+  (``"2026-06-01"``, ``"2026-06-01T00:00+09:00"``); a ``datetime``, ``date``,
+  ``numpy.datetime64`` or ``pandas.Timestamp`` is read too. Leave the collector at
+  TMHP's default clock.
 
 At each step the collector places the sun at the midpoints of equal sub-samples
 across the step, :math:`n = \min(12, \lceil \Delta t / 600\,\text{s} \rceil)` of
@@ -149,34 +115,7 @@ and below ``T_stc_tank_max``. Without an explicit operating window the window
 follows TMHP's ``SolarThermalCollector.is_preheat_on``: the collector's own hours as
 the ordered half-open interval ``preheat_start_hour <= hour < preheat_end_hour``,
 which does not run over midnight (an 18–06 h pair is never open, as in TMHP's
-``STCPreheat``). As in every enex schedule, each window edge is rounded
-separately to the nearest microsecond (``round(3600 * hour, 6)`` s, so that clock
-times such as 7.0833… h fall on their second); a rounded edge :math:`t`
-splits the step :math:`[t_0, t_1)` only when, compared in float arithmetic,
-:math:`t_0 + 10^{-6} < t < t_1 - 10^{-6}` s (``BREAKPOINT_TOL_S``) and
-:math:`t` exceeds the previous kept edge by more than :math:`10^{-6}` s; each
-piece then takes the window's value at its midpoint. For the implicit window
-enex thus compares each piece midpoint in seconds with the rounded edges of the
-Python-float hours of the collector as placed at the model's site and clock
-(the placement a run reads alone: a later check of the adapter changes its
-checked copy, not these hours, until the adapter is placed again; before any
-placement, those of the checked copy), while TMHP's
-``is_preheat_on`` compares the midpoint in hours with the hours as stored on
-the device. The two can differ, in either direction, for a midpoint at an edge
-or within its rounding (with a 55 µs opening and 2 µs steps the 54–56 µs
-piece's midpoint lies just below 55 µs, so the piece is off, but divides by
-3600 to exactly the opening hour), and more widely when the device's hours are
-NumPy scalars of lower precision. The rounding
-and the float comparisons decide windows near a microsecond: an opening at
-0.4 µs rounds to midnight and turns a 0.6 µs step on, although
-``is_preheat_on`` at its 0.3 µs midpoint is off, while one at 0.8 µs rounds to 1 µs and
-leaves that step off; in a 60 s step a window from 0 to 1 µs is not seen (its
-closing edge lies exactly 1 µs from the step start), while 0 to 2 µs is on for
-2 µs; a window from 2.0000001 to 2.0000009 s rounds to 2.0–2.000001 s, whose
-float difference exceeds 1 µs, and is on for 1.00000000014 µs, while the same
-window at 1.0000001 to 1.0000009 s rounds to 1.0–1.000001 s, whose difference
-(9.9999999992e-7 s) does not, so its closing edge is dropped and the step stays
-off. An explicit window (``stc_schedule``, ``preheat_schedule`` or
+``STCPreheat``). An explicit window (``stc_schedule``, ``preheat_schedule`` or
 an adapter's ``schedule``) is a daily window like every enex schedule: one
 whose start is after its end runs over midnight. A window that covers part of
 a step splits it at its edges. Inside the piece the share in line is
@@ -247,43 +186,12 @@ the balance closes within the same tolerance, and the next piece starts with
 the pump stopped (:math:`d < 1`). Away from the drop enex and TMHP give the
 same heat at the same tank temperature.
 
-**The float64 resolution limit.** The energy tolerance of a step is
-:math:`10^{-9}\,C\,T_\text{start} + 10^{-6}` J, and refinement can place the end
-temperature no finer than one float64 step :math:`\operatorname{ulp}(T)`
-(5.7e-14 K near 300 K). The ratio
-:math:`\Delta t\,|\mathrm{d}Q/\mathrm{d}T|\,\operatorname{ulp}(T)` to the tolerance
-estimates how much the balance changes across one such step (the
-heat-capacity term :math:`C\,\operatorname{ulp}(T)` is about 2e-7 of the
-tolerance). On a ramp the heat is the duty :math:`f` times the unthrottled
-heat :math:`Q_\text{un}`, so
-:math:`\mathrm{d}Q/\mathrm{d}T = f\,\mathrm{d}Q_\text{un}/\mathrm{d}T + Q_\text{un}\,\mathrm{d}f/\mathrm{d}T`,
-with :math:`\mathrm{d}f/\mathrm{d}T = -1/0.05\,\text{K}` on the storage ramp (on
-the boiling ramp, times the slope of the post-pump outlet); the ratio grows
-with the collector area and the step length over the tank's heat capacity.
-Measured at the solved temperature at 800 W/m²: 8 m² on 20 L over one hour
-gives 6.8e-4, a default 2 m² collector on 200 L ending on its 85 °C ramp
-9.3e-6, and 32 m² on 2 L over 6 hours 0.16. The ratio is a conditioning
-estimate, not a guarantee: rounding inside a device's heat can move the
-computed balance by more than the derivative suggests. On a boiling ramp of
-132 m² on 2 L over one 24-hour step (96 °C start, 98 °C storage and 100 °C
-boiling limits) the ratio is 0.97, but the rounded post-pump outlet moves by
-−1, +3 and −1 ulps over four neighbouring tank temperatures and the computed
-balance changes by 3.13 times the tolerance across the middle step, so the
-two temperatures that close the bisection bracket both miss it. The
-acceptance test is therefore the computed residual: before it reports a
-closed bracket, the solver evaluates the 16 float64 temperatures stepping
-outward from each end (within 1e-7 K of Brent's end point) and accepts the
-in-tolerance one with the smallest residual (that case ends one ulp above
-the bracket, +7.1e-4 J against 3.09e-3 J). 128 m² on 2 L over one 24-hour
-step at the 39 °C storage limit (ratio 2.59) has no such neighbour: the two
-adjacent temperatures leave −3.54e-3 J and +3.21e-3 J against a tolerance of
-2.61e-3 J, and the residual grows outward from them. There, and wherever a
-heat term jumps at a temperature without the collector's sliding share
-applying (another device switching), the run stops with a ``RuntimeError``
-that names the two adjacent temperatures, their residuals and the change
-between them against the tolerance, and says that no scanned neighbour meets
-it. The tolerance is not loosened for it; a shorter step or a tank sized for
-the collector solves.
+The energy tolerance of a step is :math:`10^{-9}\,C\,T_\text{start} + 10^{-6}` J.
+When a heat term jumps at a temperature without the sliding share applying
+(another device switching), or changes by more than the tolerance between two
+adjacent float64 temperatures (a collector far too large for its tank, such as
+128 m² on 2 L over one 24-hour step), the run stops with a ``RuntimeError``.
+A shorter step or a tank sized for the collector solves.
 
 The collector's control and protection fields act in both:
 

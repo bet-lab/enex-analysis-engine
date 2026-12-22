@@ -19,15 +19,11 @@ import numpy as np
 import pandas as pd
 
 from .dynamic_context import (
-    _CLAIMED,
-    _CLAIMED_ENTRIES,
-    _MODEL_METHODS,
     StepContext,
     StorageTankModel,
-    _new_claim,
-    _own_object,
     _RunColumns,
     _tank_core_exergy,
+    _working,
     celsius_K,
     real_number,
 )
@@ -99,9 +95,7 @@ class ElectricBoiler(StorageTankModel):
         subclass is a ``TypeError``).  A TMHP ``UVLamp`` is recognised
         first and wrapped as a lamp, even with a ``step`` of its own; any
         other object with its own callable ``step`` is used as given
-        (:func:`~enex_analysis.dynamic_context.adapt_subsystem`), also
-        behind a live weak proxy whose object the model can establish (see
-        ``TypeError``).
+        (:func:`~enex_analysis.dynamic_context.adapt_subsystem`).
     site : Site, optional
         Location and time zone (:class:`enex_analysis.solar_site.Site`);
         required when a device needs the sun (a solar collector among
@@ -136,10 +130,7 @@ class ElectricBoiler(StorageTankModel):
         callable ``step``: a raw collector, and the collector of a collector
         adapter given as a subsystem, must be TMHP's
         ``SolarThermalCollector`` itself (named by the subsystem's key and
-        checked again at every run).  A subsystem given behind a live weak
-        proxy whose object hands back none of the methods the model knows it
-        by bound to itself is a ``TypeError`` naming its key, whatever
-        ``step`` it has (:func:`~enex_analysis.dynamic_context._identified_type`).
+        checked again at every run).
     MissingSolarClockError
         If a device needs the sun and ``site`` or ``start_time`` is missing,
         after a given ``site`` and ``start_time`` pass their own checks: a
@@ -202,7 +193,7 @@ class ElectricBoiler(StorageTankModel):
         self.M_tank_empty: float = real_number("M_tank_empty", M_tank_empty)
         self.subsystems: dict = dict(subsystems or {})
         # Validate eagerly so that a bad configuration fails at construction.
-        StorageTankModel._claim_and_check(self)
+        self.validate_configuration()
 
     @property
     def T_sup_w_K(self) -> float:
@@ -346,25 +337,16 @@ class ElectricBoiler(StorageTankModel):
             ``None``, included), ``T_tank_w`` or ``T0`` is not finite and
             above 0 K, or ``Q_heat_target`` is not finite.
         RuntimeError
-            As ``validate_configuration``; or if converting the inputs ran
-            code that set or deleted a setting of the model, or checked or
-            ran it.  The snapshot claims the model from its check to its
-            result, so no thread can set a setting, or check or run the
-            model, in between; the check is the base check of
-            ``validate_configuration``, which a subclass cannot override.
+            If the model is being checked or run already, in any thread
+            (:func:`~enex_analysis.dynamic_context._working`).
         """
-        # From the check to the result the model is claimed: its settings cannot be set (_checked_within, _refuse_setting).
-        claim = _new_claim(_own_object(self, _MODEL_METHODS), "takes its steady snapshot")
-        try:
-            StorageTankModel._checked_within(claim)
+        with _working(self, "takes its steady snapshot"):
+            self._check_configuration()
             T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
             result: dict = self._calc_state(T_tank_w, T0, Q_heat_target > 0)
             result["Q_tank_loss [W]"] = 0.0
             result["tank_level [-]"] = 1.0
             return self._steady_result(result, return_dict)
-        finally:
-            if (claim.key, claim) in _CLAIMED_ENTRIES:  # operators only, one look (_CLAIMED)
-                del _CLAIMED[claim.key]
 
     # ------------------------------------------------------------------
     # Dynamic simulation hooks

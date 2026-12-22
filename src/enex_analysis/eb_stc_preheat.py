@@ -44,16 +44,7 @@ class EB_STC_preheat(ElectricBoiler):
     ----------
     stc : SolarThermalCollector
         TMHP collector; its window ``preheat_start_hour``/``preheat_end_hour``
-        (TMHP's ``is_preheat_on``: ``start <= hour < end``, not over midnight,
-        at the resolution of every enex window: each edge is rounded
-        separately to the nearest microsecond, a breakpoint splits a step
-        only when it lies more than 1 µs (``BREAKPOINT_TOL_S``, a float
-        comparison) after the step start, before the step end and after the
-        previous kept breakpoint, and each piece takes the window's value
-        at its midpoint, compared in seconds with the hours as Python floats;
-        ``is_preheat_on`` compares the midpoint hour with the hours as stored,
-        so the two can differ near an edge or with NumPy hours of lower
-        precision)
+        (TMHP's ``is_preheat_on``: ``start <= hour < end``, not over midnight)
         and the protections ``T_stc_freeze``, ``T_stc_tank_max`` and
         ``T_stc_boil`` are used.  The pump and loop settings ``E_stc_pump``
         and ``dV_stc_w`` and the controller settings ``dT_stc_on``,

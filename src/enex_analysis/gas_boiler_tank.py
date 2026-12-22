@@ -31,18 +31,12 @@ import numpy as np
 import pandas as pd
 
 from .dynamic_context import (
-    _CLAIMED,
-    _CLAIMED_ENTRIES,
-    _MODEL_METHODS,
-    _SETTING,
     STC_MODES,
     StepContext,
     StorageTankModel,
-    _new_claim,
-    _own_object,
-    _refuse_setting,
     _RunColumns,
     _tank_core_exergy,
+    _working,
     celsius_K,
     heat_exergy,
     is_solar_collector,
@@ -90,9 +84,8 @@ class GasBoilerTank(StorageTankModel):
         for the part of the step inside it.
     stc : SolarThermalCollector, optional
         TMHP's collector, placed according to ``stc_mode``; ``None`` (the
-        default) runs without one.  A value that is, or claims to be, a
-        ``SolarThermalCollector`` is placed whatever ``step`` it has: it must
-        be TMHP's class itself, and an instance of a subclass is a
+        default) runs without one.  It must be TMHP's
+        ``SolarThermalCollector`` itself: an instance of a subclass is a
         ``TypeError``.  Any other value is adapted as a subsystem
         (:func:`~enex_analysis.dynamic_context.adapt_subsystem`): a TMHP
         ``UVLamp``, or an object with a callable ``step`` used as given.
@@ -109,15 +102,7 @@ class GasBoilerTank(StorageTankModel):
         collector is governed by its controller alone, a mains-preheat
         collector by its own ``preheat_start_hour`` / ``preheat_end_hour``
         window, read as TMHP's ``is_preheat_on`` (``start <= hour < end``,
-        not over midnight; at the resolution of every enex window: each edge is rounded
-        separately to the nearest microsecond, a breakpoint splits a step
-        only when it lies more than 1 µs (``BREAKPOINT_TOL_S``, a float
-        comparison) after the step start, before the step end and after the
-        previous kept breakpoint, and each piece takes the window's value
-        at its midpoint, compared in seconds with the hours as Python floats;
-        ``is_preheat_on`` compares the midpoint hour with the hours as stored,
-        so the two can differ near an edge or with NumPy hours of lower
-        precision).
+        not over midnight).
     site : Site, optional
         Location and time zone (:class:`enex_analysis.solar_site.Site`);
         required with a collector.
@@ -153,9 +138,7 @@ class GasBoilerTank(StorageTankModel):
         or if ``stc`` is not ``None`` and is neither TMHP's
         ``SolarThermalCollector`` itself nor a lamp or an object with a
         callable ``step`` (a collector subclass is rejected by name even with
-        its own ``step``; checked again at every run), or if ``stc`` or
-        ``uv`` is a live weak proxy whose object the model cannot establish
-        (:func:`~enex_analysis.dynamic_context._identified_type`).
+        its own ``step``; checked again at every run).
     MissingSolarClockError
         If a collector is configured and ``site`` or ``start_time`` is
         missing, after a given ``site`` and ``start_time`` pass their own checks: a
@@ -266,7 +249,7 @@ class GasBoilerTank(StorageTankModel):
         self.site = site
         self.start_time = start_time
 
-        StorageTankModel._claim_and_check(self)
+        self.validate_configuration()
 
     @property
     def use_stc(self) -> bool:
@@ -319,20 +302,8 @@ class GasBoilerTank(StorageTankModel):
 
     @T_tank_w_in_K.setter
     def T_tank_w_in_K(self, value: float) -> None:
-        """Set the makeup [K], checked as given and stored as a Python float (``ValueError`` otherwise).
-
-        The value is kept in a private attribute, so the setter itself
-        refuses it while the model is claimed (:func:`_refuse_setting`), also
-        when it is called directly (``fset``, ``__set__``); called so, it
-        takes the model itself (``TypeError`` for a weak proxy).
-        """
-        token = object()
-        try:
-            _refuse_setting(self, "T_tank_w_in_K", token)
-            self._T_makeup_K = real_number("T_tank_w_in_K", value)
-        finally:
-            if token in _SETTING:  # operators only (_SETTING)
-                del _SETTING[token]
+        """Set the makeup [K], checked as given and stored as a Python float (``ValueError`` otherwise)."""
+        self._T_makeup_K = real_number("T_tank_w_in_K", value)
 
     @property
     def T_mix_w_out_K(self) -> float:
@@ -417,17 +388,11 @@ class GasBoilerTank(StorageTankModel):
             ``None``, included), ``T_tank_w`` or ``T0`` is not finite and
             above 0 K, or ``Q_heat_target`` is not finite.
         RuntimeError
-            As ``validate_configuration``; or if converting the inputs ran
-            code that set or deleted a setting of the model, or checked or
-            ran it.  The snapshot claims the model from its check to its
-            result, so no thread can set a setting, or check or run the
-            model, in between; the check is the base check of
-            ``validate_configuration``, which a subclass cannot override.
+            If the model is being checked or run already, in any thread
+            (:func:`~enex_analysis.dynamic_context._working`).
         """
-        # From the check to the result the model is claimed: its settings cannot be set (_checked_within, _refuse_setting).
-        claim = _new_claim(_own_object(self, _MODEL_METHODS), "takes its steady snapshot")
-        try:
-            StorageTankModel._checked_within(claim)
+        with _working(self, "takes its steady snapshot"):
+            self._check_configuration()
             T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
             on = Q_heat_target > 0
             result = {
@@ -449,9 +414,6 @@ class GasBoilerTank(StorageTankModel):
             result.update(self._combustion(self.burner_capacity if on else 0.0))
             result["E_tot [W]"] = result["E_NG [W]"]
             return self._steady_result(result, return_dict)
-        finally:
-            if (claim.key, claim) in _CLAIMED_ENTRIES:  # operators only, one look (_CLAIMED)
-                del _CLAIMED[claim.key]
 
     # =============================================================
     # Dynamic hooks

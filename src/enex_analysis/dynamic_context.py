@@ -68,17 +68,15 @@ differences.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import math
 import numbers
-import struct
 import threading
-import types
-import weakref
 from collections.abc import Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
@@ -86,23 +84,13 @@ import pandas as pd
 from scipy.optimize import brentq
 from tqdm import tqdm
 
-from . import tdma
 from .solar_site import (
-    SITE_FIELDS,
     BeamLog,
     MissingSolarClockError,
     SolarClock,
     _check_site,
-    _first_in_mro,
-    _is_data_descriptor,
-    _mro,
-    _type_defines,
-    calendar_time,
     check_device_type,
-    device_copy,
     local_midnight,
-    plain_sky_model,
-    reject_own_methods,
 )
 from .tmhp import calc_util as cu
 from .tmhp._stc_scenarios import (
@@ -117,7 +105,7 @@ from .tmhp.constants import c_w, rho_w
 from .tmhp.subsystems import SolarThermalCollector, UVLamp
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
 RHO_C_W: float = rho_w * c_w
 """Volumetric heat capacity of water [J/(m³·K)]."""
@@ -130,13 +118,9 @@ THERMOSTAT_TOL_K: float = 1e-9
 bound counts as having reached it, so a round-off below the upper bound after
 an in-step cutoff does not keep the heat source on."""
 BREAKPOINT_TOL_S: float = 1e-6
-"""Threshold [s] of the step splitting: a schedule breakpoint ``t`` splits the step ``[t0, t1)``
-only when ``t0 + BREAKPOINT_TOL_S < t < t1 - BREAKPOINT_TOL_S`` and, among the sorted breakpoints,
-``t - previous > BREAKPOINT_TOL_S`` for the previous kept one, each compared in float arithmetic
-(:meth:`PeriodicSchedule.breakpoints`, :meth:`StorageTankModel._breakpoints`); a breakpoint exactly
-1 µs from a step edge does not split it.  Hour windows are rounded to the microsecond first
-(:func:`hour_window_schedule`), so the float differences of rounded edges fall on either side of
-the threshold: 2.000001 − 2.0 s exceeds it, 1.000001 − 1.0 s does not."""
+"""Threshold [s] of the step splitting: a schedule breakpoint within this distance of a step edge, or of the
+breakpoint before it, does not split the step (:meth:`PeriodicSchedule.breakpoints`,
+:meth:`StorageTankModel._breakpoints`)."""
 
 
 # ------------------------------------------------------------------
@@ -599,11 +583,8 @@ def hour_window_schedule(windows: Sequence[tuple[float, float]]) -> PeriodicSche
     """Daily 0/1 schedule from ``(start_h, end_h)`` hour windows.
 
     Hours are clipped to ``[0, 24]`` (``(0, 24)`` is always on) and each
-    edge, in seconds, is rounded separately to the nearest microsecond
-    (``round(3600 * hour, 6)``), so that clock times such as 7.0833… h fall on
-    their second; ``start_h > end_h`` runs over midnight.  An opening at
-    0.4 µs thus rounds to midnight and one at 0.8 µs to 1 µs; how a rounded
-    edge splits a step is the rule of :data:`BREAKPOINT_TOL_S`.
+    edge, in seconds, is rounded to the microsecond, so that clock times such
+    as 7.0833… h fall on their second; ``start_h > end_h`` runs over midnight.
 
     Raises
     ------
@@ -1507,18 +1488,10 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     RuntimeError
         If no bracket is found, the root finder reports non-convergence, the
         energy or mass residual exceeds its tolerance, or the level leaves
-        ``[level_min, 1]``.  When refinement has closed the bracket to two
-        adjacent float64 temperatures whose residuals both exceed the
-        tolerance, none of the scanned float64 neighbours outside them meets
-        it (:func:`_refine_temperature`) and no sliding share applies, the
-        message names both temperatures, their residuals and the change
-        between them: the balance changes by more than the tolerance across
-        one float64 temperature step, either because a heat term jumps there
-        or because it is too steep to resolve.  ``dt * |dQ/dT| * ulp(T)``
-        over the tolerance estimates that steepness (a collector far larger
-        than the tank over a long step); it is a conditioning estimate, not a
-        guarantee, because rounding inside a device's heat can move the
-        computed balance by more than the derivative suggests across one ulp.
+        ``[level_min, 1]``.  The energy residual stays above its tolerance
+        when a device's heat jumps over the balance (other than the collector
+        loop's own stop) or changes too steeply for the step (a collector far
+        larger than the tank over a long step).
     """
 
     def f(T: float) -> float:
@@ -1547,27 +1520,17 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
         raise RuntimeError(f"tank solver did not converge: {info}")
     tank = inputs.tank
     tol_e = 1e-9 * tank.heat_capacity(inputs.level_start) * inputs.T_start_K + 1e-6
-    state, bracket = _refine_temperature(inputs, Q_source, float(T_end), lo, hi, tol_e)
+    state, bracket = _tank_residual(float(T_end), inputs, Q_source), None
+    if not abs(state.r_energy) <= tol_e:
+        state, bracket = _refine_temperature(inputs, Q_source, lo, hi, tol_e)
     if not abs(state.r_energy) <= tol_e:
         state = _solve_on_valve_fraction(inputs, Q_source, hi, lo) or state
     if not abs(state.r_energy) <= tol_e and bracket is not None:
         state = _solve_sliding(inputs, Q_source, bracket, tol_e) or state
-    if not abs(state.r_energy) <= tol_e and bracket is not None:
-        lower, upper = bracket
-        change = upper.r_energy - lower.r_energy
-        raise RuntimeError(
-            f"tank energy residual {state.r_energy:.3e} J exceeds {tol_e:.3e} J at T = {state.T_end_K:.6f} K: "
-            f"the balance changes from {lower.r_energy:.3e} J at T = {lower.T_end_K!r} K to "
-            f"{upper.r_energy:.3e} J at the adjacent float64 temperature {upper.T_end_K!r} K, "
-            f"a change of {change:.3e} J ({change / tol_e:.2f} times the tolerance), and no float64 "
-            f"temperature within {REFINE_NEIGHBOURS} steps outward from either end meets the tolerance, "
-            "so the balance cannot be resolved finer than one float64 temperature step there: either a "
-            "heat term jumps at that temperature (another device switching) or it is too steep to resolve "
-            "(for example a collector far larger than the tank over a long step)"
-        )
     if not abs(state.r_energy) <= tol_e:
         raise RuntimeError(
-            f"tank energy residual {state.r_energy:.3e} J exceeds {tol_e:.3e} J at T = {state.T_end_K:.6f} K"
+            f"tank energy residual {state.r_energy:.3e} J exceeds {tol_e:.3e} J at T = {state.T_end_K:.6f} K: a heat "
+            "term of a device jumps there, or changes too steeply with the tank temperature for the step width"
         )
     if not abs(state.r_mass) <= 1e-12 * max(1.0, tank.V_full):
         raise RuntimeError(f"tank mass residual {state.r_mass:.3e} m3 exceeds tolerance")
@@ -1576,79 +1539,25 @@ def _solve_fixed_source(inputs: TankStepInputs, Q_source: float) -> TankStepStat
     return state
 
 
-REFINE_NEIGHBOURS: int = 16
-"""Float64 temperatures on each side of a closed bracket that :func:`_refine_temperature` evaluates
-before it reports the bracket (several times the few ulps by which rounding inside a device's heat,
-such as the collector outlet, moves the computed balance)."""
-
-REFINE_REACH_K: float = 1e-7
-"""Farthest distance [K] from Brent's end point at which :func:`_refine_temperature` looks for the sign change
-(a hundred times the temperature solve's 1e-9 K stopping distance)."""
-
-
 def _refine_temperature(
-    inputs: TankStepInputs, Q_source: float, T_K: float, T_lo_K: float, T_hi_K: float, tol_e: float
+    inputs: TankStepInputs, Q_source: float, T_lo_K: float, T_hi_K: float, tol_e: float
 ) -> tuple[TankStepState, tuple[TankStepState, TankStepState] | None]:
-    """Refine a step root in temperature to the resolution of float64.
+    """Close the bracket ``[T_lo_K, T_hi_K]`` of the step root by bisection, to the resolution of float64.
 
-    Why: Brent's method stops within 1e-9 K of the root, and where a device's
-    heat changes steeply with the end temperature (the 0.05 K storage-limit
-    ramp of a large collector on a small tank over a long step) that
-    distance leaves more energy residual than the tolerance although the
-    balance is continuous and has a root.
-
-    The bracket around ``T_K`` (Brent's end point) is widened from 1e-9 K
-    by doubling, within ``[T_lo_K, T_hi_K]`` and up to
-    :data:`REFINE_REACH_K`, until the residual is negative at its lower and
-    positive at its upper end, and then bisected until a state meets the
-    energy tolerance ``tol_e`` or the two ends are adjacent float64 values.
-    The reach is a hundred times Brent's stopping distance: an end point
-    farther from the sign change is not Brent's converged root, and the
-    caller reports its residual instead of searching the whole bracket.
-
-    Bisection assumes that the computed residual is monotone, so that the
-    closed bracket holds the representable temperature nearest the root.
-    Rounding inside a device's heat (the collector outlet moves by a few
-    ulps in either direction from one tank ulp to the next) can break that
-    on the ulp scale: the two bracket ends both miss the tolerance while a
-    float64 temperature just outside meets it.  Before the bracket is
-    reported, the :data:`REFINE_NEIGHBOURS` float64 temperatures stepping
-    outward (``nextafter``) from each end are evaluated, none beyond
-    :data:`REFINE_REACH_K` from ``T_K`` nor outside ``[T_lo_K, T_hi_K]``.
-    Of the neighbours whose computed residual meets the tolerance, the one
-    with the smallest absolute residual is returned; a tie goes to the one
-    fewer steps from the bracket, then to the lower temperature (so the
-    choice depends only on the computed residuals).  The acceptance test is
-    the computed residual, as for every other state.
+    Used when Brent's method stopped on a state outside the energy tolerance
+    ``tol_e``: where a device's heat changes steeply with the end temperature
+    (the 0.05 K storage-limit ramp of a large collector on a small tank), or
+    where it jumps over zero.  The residual increases in the temperature, is
+    negative at ``T_lo_K`` and positive at ``T_hi_K``.
 
     Result: ``(state, None)`` for a state within the tolerance, else
-    ``(best, (lower, upper))``: the end state with the smaller residual and
-    the two states of the closed bracket, whose residuals both exceed the
-    tolerance with opposite signs while no scanned neighbour meets it (the
-    balance jumps over zero between two adjacent temperatures, or changes
-    across them by more than the tolerance).  ``(state at T_K, None)`` when no sign change is
-    found within the reach (the caller reports the residual).  No side
-    effects.
+    ``(best, (lower, upper))``: the two states at adjacent float64
+    temperatures between which the balance changes sign, and the one of them
+    with the smaller residual.  No side effects.
     """
-    at = _tank_residual(T_K, inputs, Q_source)
-    if abs(at.r_energy) <= tol_e:
-        return at, None
-    width = 1e-9
-    while True:
-        a, b = max(T_lo_K, T_K - width), min(T_hi_K, T_K + width)
-        lower, upper = _tank_residual(a, inputs, Q_source), _tank_residual(b, inputs, Q_source)
-        for end in (lower, upper):
-            if abs(end.r_energy) <= tol_e:
-                return end, None
-        if lower.r_energy < 0.0 < upper.r_energy:
-            break
-        if width >= REFINE_REACH_K or (a <= T_lo_K and b >= T_hi_K):
-            return at, None
-        width = min(2.0 * width, REFINE_REACH_K)
-    while True:
-        m = 0.5 * (a + b)
-        if not a < m < b:
-            break
+    a, b = T_lo_K, T_hi_K
+    lower, upper = _tank_residual(a, inputs, Q_source), _tank_residual(b, inputs, Q_source)
+    while a < (m := 0.5 * (a + b)) < b:
         mid = _tank_residual(m, inputs, Q_source)
         if abs(mid.r_energy) <= tol_e:
             return mid, None
@@ -1656,43 +1565,8 @@ def _refine_temperature(
             a, lower = m, mid
         else:
             b, upper = m, mid
-    neighbour = _in_tolerance_neighbour(inputs, Q_source, (a, b), T_K, T_lo_K, T_hi_K, tol_e)
-    if neighbour is not None:
-        return neighbour, None
     best = lower if abs(lower.r_energy) <= abs(upper.r_energy) else upper
     return best, (lower, upper)
-
-
-def _in_tolerance_neighbour(
-    inputs: TankStepInputs,
-    Q_source: float,
-    bracket_K: tuple[float, float],
-    T_K: float,
-    T_lo_K: float,
-    T_hi_K: float,
-    tol_e: float,
-) -> TankStepState | None:
-    """The scanned float64 neighbour of a closed bracket that meets the tolerance (see :func:`_refine_temperature`).
-
-    Steps :data:`REFINE_NEIGHBOURS` times outward from each end of
-    ``bracket_K`` with ``nextafter``, within :data:`REFINE_REACH_K` of
-    ``T_K`` and within ``[T_lo_K, T_hi_K]``.  Result: the in-tolerance
-    state with the smallest absolute residual (ties: fewer steps, then the
-    lower temperature), or ``None``.  No side effects.
-    """
-    found: list[tuple[float, int, float, TankStepState]] = []
-    for end_K, direction in ((bracket_K[0], -math.inf), (bracket_K[1], math.inf)):
-        T = end_K
-        for steps in range(1, REFINE_NEIGHBOURS + 1):
-            T = math.nextafter(T, direction)
-            if not (T_lo_K <= T <= T_hi_K and abs(T - T_K) <= REFINE_REACH_K):
-                break
-            state = _tank_residual(T, inputs, Q_source)
-            if abs(state.r_energy) <= tol_e:
-                found.append((abs(state.r_energy), steps, T, state))
-    if not found:
-        return None
-    return min(found, key=lambda item: item[:3])[3]
 
 
 def _solve_sliding(
@@ -2305,46 +2179,21 @@ COLLECTOR_REMOVED: tuple[str, ...] = (
 a collector that carries one at run time (set after construction) is rejected."""
 
 
-def check_live_collector(
-    collector: Any,
-    check: Callable[[dict[str, float]], None] | None = None,
-    placement: Callable[[Any], None] | None = None,
-) -> Any:
+def check_live_collector(collector: Any, check: Callable[[dict[str, float]], None] | None = None) -> Any:
     """Check a TMHP collector's current (live) values before it is placed; shared by the models and helpers.
 
-    ``collector`` must be TMHP's ``SolarThermalCollector`` itself (the
-    caller checks the type, :func:`~enex_analysis.solar_site.check_device_type`,
-    and names its own argument).  The parameters of the former
-    lumped model (:data:`COLLECTOR_REMOVED`) must be unset; the numbers of
-    :data:`COLLECTOR_NUMBERS` and :data:`COLLECTOR_OPTIONAL` are checked as
+    ``collector`` is TMHP's ``SolarThermalCollector`` itself (the caller
+    checks the type, :func:`check_solar_collector`).  The parameters of the
+    former lumped model (:data:`COLLECTOR_REMOVED`) must be unset; the numbers
+    of :data:`COLLECTOR_NUMBERS` and :data:`COLLECTOR_OPTIONAL` are checked as
     given (real numbers; the optional ones may be ``None``), with a positive
     finite loop flow, a finite non-negative pump power and a heat loss
-    (``a1_stc`` or ``a2_stc`` positive); the site fields ``latitude``,
-    ``longitude`` and ``utc_offset_h`` are checked as real numbers too (not
-    stored: placement compares them with the site and replaces them on its
-    own copy, :meth:`SolarClock.place`) and a ``start_time`` that is not
-    ``None`` is read as a checked Timestamp (:func:`calendar_time`, the
-    reading the PV array's clock gets in placement; placement compares it
-    with the model's clock at the site's offset), then ``check`` (the
-    caller's own checks on the converted values) and ``placement`` (on the
-    converted copy) run; last, TMHP's constructor checks run on a further
-    copy without a clock, which is dropped: its range checks first, then its
-    sky model and protections; the sky model it accepted is then set on the
-    result as the plain name
-    (:func:`~enex_analysis.solar_site.plain_sky_model`).  TMHP would read a
-    clock there at the collector's own ``utc_offset_h``, adding the offset
-    in pandas, which overflows for a valid instant near an end of a unit's
-    range (``2262-04-11 15:00Z`` held in nanoseconds at UTC+9); placement
-    sets the model's clock on its own copy and runs TMHP's constructor
-    there.
+    (``a1_stc`` or ``a2_stc`` positive); then ``check`` (the caller's own
+    checks on the converted values) runs.  TMHP's own range checks and the
+    site and clock follow when the copy is placed (:meth:`SolarClock.place`).
 
     Result: a shallow copy of ``collector`` whose numbers are the checked
-    Python floats (:func:`store_real_numbers` with ``device`` on the copy:
-    a plain Python ``float`` or ``int`` is kept), whose ``start_time`` is
-    the checked Timestamp and whose ``sky_model`` is the plain name;
-    callers place and compute with it (passing the
-    given ``start_time`` to :meth:`SolarClock.place` for its messages).
-    ``collector`` itself is not changed.
+    Python floats (a plain ``int`` is kept); ``collector`` is not changed.
 
     Raises
     ------
@@ -2374,25 +2223,8 @@ def check_live_collector(
         if check is not None:
             check(values)
 
-    for name in SITE_FIELDS:
-        # Checked before TMHP's constructor checks on the copy, whose float() of an integer beyond float64
-        # escapes as an unnamed OverflowError; placement compares them with the site (SolarClock.place).
-        real_number(f"collector {name}", getattr(collector, name))
-    start_time = getattr(collector, "start_time", None)
-    # Read before TMHP's constructor checks hand it to pandas (a float16 overflows there, a timedelta64 escapes
-    # as a TypeError, and pandas 3.1, so the TMHP constructor, rejects a 15m datetime64, which calendar_time
-    # reads exactly); placement compares it with the model's clock at the site's offset (SolarClock.place).
-    timestamp = None if start_time is None else calendar_time(start_time, "collector start_time")
-    checked = device_copy("collector", collector)
-    if timestamp is not None:
-        checked.start_time = timestamp
+    checked = copy.copy(collector)
     store_real_numbers(checked, fields, optional=COLLECTOR_OPTIONAL, check=check_values, device=True)
-    if placement is not None:
-        placement(checked)
-    configured = device_copy("collector", checked)  # dropped: placement runs TMHP's constructor on its own copy
-    configured.start_time = None  # placement compares the clock with the model's, at the site's offset
-    configured.__post_init__()
-    checked.sky_model = plain_sky_model("collector", checked.sky_model)
     return checked
 
 
@@ -2419,110 +2251,25 @@ COLLECTOR_PERFORMANCE_KEYS: tuple[str, ...] = (
 
 
 def is_solar_collector(obj: object) -> bool:
-    """Whether ``obj`` is a TMHP ``SolarThermalCollector`` (the ISO 9806 collector) or claims to be one.
+    """Whether ``obj`` is a TMHP ``SolarThermalCollector`` (the ISO 9806 collector) or an instance of a subclass.
 
     The models route such a value to a collector placement, which accepts
-    only TMHP's class itself (:func:`check_solar_collector`); a subclass or
-    a proxy is rejected there by name.  A value whose class cannot be looked
-    up (an expired weak proxy, a ``__class__`` that raises) is not one: the
-    models pass it on to :func:`adapt_subsystem`, which names it.
+    only TMHP's class itself (:func:`check_solar_collector`).
     """
-    try:
-        return isinstance(obj, SolarThermalCollector)
-    except Exception:  # the lookup of a claimed __class__ failed
-        return False
+    return isinstance(obj, SolarThermalCollector)
 
 
 def check_solar_collector(name: str, obj: object) -> None:
-    """Reject ``obj`` unless it is TMHP's ``SolarThermalCollector`` itself, with no value of its own over its class's.
-
-    A subclass is rejected too (:func:`~enex_analysis.solar_site.check_device_type`), and so
-    is a collector holding a value of its own under a name its class defines
-    other than a field, such as a saved bound method
-    (:func:`~enex_analysis.solar_site.reject_own_methods`), which the checked and placed
-    copies would share.
+    """Reject ``obj`` unless it is TMHP's ``SolarThermalCollector`` itself (:func:`~enex_analysis.solar_site.check_device_type`).
 
     Raises
     ------
     TypeError
-        If ``obj``'s own type is not ``SolarThermalCollector`` (a subclass
-        included), or it holds a value of its own under a name its class
-        defines other than a field; the message names ``name``.
+        For an object of any other type (a subclass included), or one that
+        holds a value of its own under a name its class defines other than a
+        field, such as a saved bound method; the message names ``name``.
     """
     check_device_type(name, obj, SolarThermalCollector)
-    reject_own_methods(name, obj)
-
-
-def collector_context(ctx: StepContext) -> StepContext:
-    """A copy of ``ctx`` whose numbers a collector adapter reads are checked Python floats.
-
-    The piece start and width (``current_time_s``, ``dt_s``), the step
-    interval (``step_time_s``, ``step_dt_s``, each ``None`` or a number), the
-    start-of-piece tank temperature ``T_tank_w_K``, the ambient ``T0_K`` and
-    the irradiances ``I_DN``, ``I_dH``.  The host builds its context from
-    Python floats; a caller of an adapter may not, and a NumPy ``float16``
-    or ``float32`` value would keep TMHP's arithmetic (the day of year of the
-    sun's position, the collector balance) and the controller comparisons in
-    its own precision.  A Python float or NumPy float64 gives the same value
-    and so the same arithmetic.
-
-    Raises
-    ------
-    ValueError
-        If a time is not a finite real number, a width is not a finite
-        positive real number, a temperature is not a finite real number
-        above 0 K, or an irradiance is not a finite non-negative real number
-        (the message names the field, ``StepContext.dt_s``).
-    """
-
-    def width(name: str, value: Any) -> float:
-        return positive_step(f"StepContext.{name}", real_number(f"StepContext.{name}", value))
-
-    def irradiance(name: str, value: Any) -> float:
-        number = finite_number(f"StepContext.{name}", value)
-        if not number >= 0.0:
-            raise ValueError(f"StepContext.{name} must be >= 0 W/m2, got {number}")
-        return number
-
-    step_time, step_dt = ctx.step_time_s, ctx.step_dt_s
-    return replace(
-        ctx,
-        current_time_s=finite_number("StepContext.current_time_s", ctx.current_time_s),
-        dt_s=width("dt_s", ctx.dt_s),
-        step_time_s=None if step_time is None else finite_number("StepContext.step_time_s", step_time),
-        step_dt_s=None if step_dt is None else width("step_dt_s", step_dt),
-        T_tank_w_K=absolute_temperature("StepContext.T_tank_w_K", ctx.T_tank_w_K),
-        T0_K=absolute_temperature("StepContext.T0_K", ctx.T0_K),
-        I_DN=irradiance("I_DN", ctx.I_DN),
-        I_dH=irradiance("I_dH", ctx.I_dH),
-    )
-
-
-def trial_tank_K(T_tank_K: Any) -> float:
-    """The tank temperature [K] a solver passes to a collector's coupling callable, as a checked Python float.
-
-    Raises
-    ------
-    ValueError
-        If it is not a finite real number above 0 K (the message names
-        ``T_tank_K``).
-    """
-    return absolute_temperature("T_tank_K", T_tank_K)
-
-
-def makeup_flow(name: str, value: Any) -> float:
-    """A makeup flow [m³/s] a collector adapter reads, as a checked Python float.
-
-    Raises
-    ------
-    ValueError
-        If it is not a finite non-negative real number (the message names
-        ``name``).
-    """
-    flow = finite_number(name, value)
-    if not flow >= 0.0:
-        raise ValueError(f"{name} must be >= 0 m3/s, got {flow}")
-    return flow
 
 
 def _run_share(value_C: float, limit_C: float) -> float:
@@ -2533,80 +2280,6 @@ def _run_share(value_C: float, limit_C: float) -> float:
     balance stays continuous in the end temperature.
     """
     return float(min(1.0, max(0.0, 1.0 - (value_C - limit_C) / TANK_LIMIT_RAMP_K)))
-
-
-class _ModelCheck:
-    """A model's finished check of a collector adapter it was given, for one build.
-
-    ``adapter`` is the adapter itself (also when the model was given a weak
-    proxy to it, :func:`_identified_object`); ``checked``, ``start_time``
-    and ``placed`` are the result of the model's check of its one read of
-    the adapter's ``collector`` and its placement at the model's clock.  The
-    model keeps the record in :data:`_MODEL_WORK` only while it calls the
-    adapter's ``check_ratings`` (:func:`_check_and_place_given_collector`),
-    never on the adapter.
-    """
-
-    __slots__ = ("adapter", "checked", "start_time", "placed")
-
-    def __init__(self, adapter: Any, checked: Any, start_time: Any, placed: Any) -> None:
-        self.adapter = adapter
-        self.checked = checked
-        self.start_time = start_time
-        self.placed = placed
-
-
-class _ModelWork(threading.local):
-    """The model checking its configuration or running in the current thread, its check of an adapter, new adapters.
-
-    ``checking`` is the model whose configuration check
-    (:meth:`StorageTankModel.validate_configuration`) is in progress in this
-    thread, else ``None``, and ``running`` the model whose dynamic run
-    (:meth:`StorageTankModel._run_dynamic`) is, from its claim until its
-    results are published, its own check included; no other check of a model
-    can start in either (:func:`_claim_model`), so the two are at most
-    one model.  ``adapter``
-    is that model's check of a collector adapter while it calls the
-    adapter's ``check_ratings`` (:func:`_check_and_place_given_collector`),
-    else ``None``: the model checks one adapter at a time.
-    ``constructing`` holds the collector adapters whose constructor is
-    checking them, innermost last: that check is not refused
-    (:func:`_refuse_during_model_work`).  Each constructor puts back the
-    tuple it found, so ending its entry makes no call.
-    """
-
-    def __init__(self) -> None:
-        self.checking: Any = None
-        self.running: Any = None
-        self.adapter: _ModelCheck | None = None
-        self.constructing: tuple[Any, ...] = ()
-
-
-_MODEL_WORK = _ModelWork()
-"""Model checks and runs in progress, per thread (:func:`_claim_model`, :func:`_refuse_during_model_work`)."""
-
-
-def _model_check_of(receiver: Any) -> _ModelCheck | None:
-    """The model check in progress in this thread of the adapter ``receiver`` is, else ``None``.
-
-    ``receiver`` is that adapter if it is the adapter itself or a weak
-    proxy among its weak references (:func:`weakref.getweakrefs` of the
-    adapter, compared by identity), so the adapter, the proxy the model was
-    given and any other proxy to it all find the record.  Any other object
-    finds none: a copy of the adapter, the same adapter in another thread, a
-    call after the model's call has returned, or a weak reference that is
-    not a proxy (a ``weakref.ref`` subclass is its own object, even when it
-    is an adapter too).  Only the receiver's type is read, by
-    :func:`type`, so no code of the receiver runs.
-    """
-    check = _MODEL_WORK.adapter
-    if check is None:
-        return None
-    if check.adapter is receiver:
-        return check
-    if _is_weak_proxy(type(receiver)) and any(ref is receiver for ref in weakref.getweakrefs(check.adapter)):
-        return check
-    return None
 
 
 class _SolarCollectorAdapter:
@@ -2658,11 +2331,8 @@ class _SolarCollectorAdapter:
     ``dV_stc``, flags true if any piece set them).
 
     An adapter holds the state of the run it is in (its checked and placed
-    collector, the controller and the beam log), so one adapter is not run
-    by two models at the same time, nor placed again (:meth:`bind_clock`)
-    while a model runs it.  A run reads the placement alone, so checking
-    the adapter again meanwhile (:meth:`check_ratings`) changes its checked
-    copy but not the run.
+    collector, the controller and the beam log), so two models cannot run
+    one adapter at the same time.
     """
 
     mode: str = ""
@@ -2705,15 +2375,11 @@ class _SolarCollectorAdapter:
     ) -> None:
         """Wrap ``collector``; ``schedule`` (hour windows) restricts when it may run (see subclasses).
 
-        ``name`` is what the type check calls the collector here and in
-        :meth:`check_ratings` (the model's argument, or ``subsystem 'key'``
-        for an entry of a subsystem mapping); it is kept in a private
-        attribute.  A model given this adapter reads its ``collector`` once at
-        every run, checks it under the model's own argument or key and
-        places the checked copy at the model's site and clock itself
-        (:func:`_check_and_place_given_collector`).  Outside a model the
-        adapter is placed with :meth:`bind_clock`; used without a placement
-        it raises :class:`~enex_analysis.solar_site.MissingSolarClockError`.
+        ``name`` is what the type check calls the collector (the model's
+        argument, or ``subsystem 'key'`` for an entry of a subsystem mapping).
+        A model checks the collector and places it at its own site and clock
+        at every run; outside a model use :meth:`bind_clock`, without which
+        the adapter raises :class:`~enex_analysis.solar_site.MissingSolarClockError`.
 
         Raises
         ------
@@ -2727,50 +2393,25 @@ class _SolarCollectorAdapter:
         self._collector_name = name
         self.collector = collector
         self.schedule = list(schedule) if schedule is not None else None
-        self._checked: Any = None
-        self._given_start_time: Any = None
         self._placed: Any = None
         self.beam_log = BeamLog("solar collector")
         self._controller: dict[str, bool] = dict(STC_CONTROLLER_STATE0)
-        # Its own first check is not refused during a model's check.  Set and put back by assignment only (no call), so
-        # a profile hook that raises cannot leave the adapter marked as constructing.
-        constructing = _MODEL_WORK.constructing
-        try:
-            _MODEL_WORK.constructing = (*constructing, self)
-            self.check_ratings()
-        finally:
-            _MODEL_WORK.constructing = constructing
+        self.check_ratings()
 
     def check_ratings(self) -> None:
         """Check the collector's current values.
 
-        ``self.collector`` is read once: the type check, the numbers and the
-        placement (:meth:`bind_clock`) all use that object.  The numbers of
-        :data:`COLLECTOR_NUMBERS` and :data:`COLLECTOR_OPTIONAL` are checked
-        as given (real numbers; the optional ones may be ``None``) and
-        converted to Python floats on a copy of the collector
-        (:func:`check_live_collector`); the collector itself is not changed.
-        TMHP's constructor checks then run on a further copy without a clock,
-        which is dropped; the checked copy is placed at a site and clock
-        later, where TMHP's constructor runs again.
-
-        A model given this adapter checks and places the collector itself at
-        the start of every run and then calls this method: while it does,
-        the method reads nothing and takes copies of the model's checked
-        copy and placement (:class:`_ModelCheck`), so an override that calls
-        it, through the adapter or any weak proxy to it, sees the model's
-        result but cannot change the copies the model then sets.  Outside a
-        model's call it does not change the placement: a run reads the
-        placement alone (:attr:`placed`).  Called on a weak proxy (also as
-        ``SolarCollectorMainsPreheat.check_ratings(proxy)``), it checks the
-        adapter the proxy refers to, by that adapter's class.
+        The numbers of :data:`COLLECTOR_NUMBERS` and
+        :data:`COLLECTOR_OPTIONAL` are checked as given (real numbers; the
+        optional ones may be ``None``) and converted to Python floats on a
+        copy of the collector (:func:`check_live_collector`); the collector
+        itself is not changed.  A model calls this at the start of every run.
 
         Raises
         ------
         TypeError
-            If the collector is no longer TMHP's ``SolarThermalCollector``
-            itself (:func:`check_solar_collector`), named as the adapter was
-            built.
+            If the collector is not TMHP's ``SolarThermalCollector`` itself
+            (:func:`check_solar_collector`), named as the adapter was built.
         ValueError
             For a value that is not a real number, a parameter of the former
             lumped model (:data:`COLLECTOR_REMOVED`) set on the collector, a
@@ -2780,59 +2421,29 @@ class _SolarCollectorAdapter:
             non-real hour, a setting of :data:`PREHEAT_UNUSED` changed from
             TMHP's default on a mains-preheat collector, or a
             value TMHP rejects (the message names it).
-        TypeError
-            For a weak proxy whose adapter cannot be established, also an
-            expired one (:func:`_receiving_adapter`).
-        RuntimeError
-            While a model checks its configuration or runs in this thread,
-            other than in that model's own check of this adapter or in the
-            adapter's constructor (:func:`_refuse_during_model_work`).
         """
-        model_check = _model_check_of(self)
-        if model_check is not None:
-            self._checked, self._given_start_time, self._placed = (
-                device_copy("collector", model_check.checked),
-                model_check.start_time,
-                device_copy("collector", model_check.placed),
-            )
-            return
-        adapter = _receiving_adapter(self)
-        _refuse_during_model_work(adapter)
-        collector = adapter.collector
-        check_solar_collector(adapter._collector_name, collector)
-        adapter._checked, adapter._given_start_time = _checked_collector(type(adapter), adapter.schedule, collector)
+        check_solar_collector(self._collector_name, self.collector)
+        self._checked = check_live_collector(self.collector, self._check_window)
 
     @property
     def checked(self) -> Any:
         """The collector's copy with its numbers checked as Python floats (:meth:`check_ratings`)."""
-        if self._checked is None:
-            self.check_ratings()
         return self._checked
 
-    def bind_clock(self, clock: SolarClock) -> None:
-        """Place the checked collector (:meth:`check_ratings`) at ``clock``'s site and clock, for use outside a model.
+    def _check_window(self, values: dict[str, float]) -> None:
+        """Check the operating window (``values`` are the collector's checked numbers)."""
+        if self.schedule is not None:
+            check_hour_windows("stc_schedule", self.schedule)
 
-        A model given this adapter does not call this method: it places its
-        own checked copy at its own site and clock
-        (:func:`_check_and_place_given_collector`).  Called on a weak proxy
-        (also as ``SolarCollectorMainsPreheat.bind_clock(proxy, clock)``),
-        it places the adapter the proxy refers to, by that adapter's class,
-        as :meth:`check_ratings` checks it.
+    def bind_clock(self, clock: SolarClock) -> None:
+        """Place the checked collector at ``clock``'s site and clock (a model does this at the start of every run).
 
         Raises
         ------
         ValueError
             As :meth:`SolarClock.place`.
-        TypeError
-            For a weak proxy whose adapter cannot be established, also an
-            expired one (:func:`_receiving_adapter`).
-        RuntimeError
-            While a model checks its configuration or runs in this thread
-            (:func:`_refuse_during_model_work`).
         """
-        adapter = _receiving_adapter(self)
-        _refuse_during_model_work(adapter)
-        adapter._placed = _placed_collector(type(adapter), clock, adapter.checked, adapter._given_start_time)
+        self._placed = clock.place(self._checked, "collector")
 
     @property
     def placed(self) -> Any:
@@ -3173,20 +2784,9 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
         """Take the controller decision and return the coupling terms (see :class:`Subsystem`).
 
-        The context's numbers are read as checked Python floats first
-        (:func:`collector_context`); the makeup inlet ``T_tank_w_in_K`` and the
-        control state are not used by the tank loop.
-
-        The returned ``Q_contribution``, ``E_subsystem`` and ``slide`` read
-        their tank temperature as a checked Python float
-        (:func:`trial_tank_K`).
-
-        Raises
-        ------
-        ValueError
-            As :func:`collector_context`.
+        The makeup inlet ``T_tank_w_in_K`` and the control state are not used
+        by the tank loop.
         """
-        ctx = collector_context(ctx)
         plane = self._plane(ctx, dt)
         decision = self._decision(ctx, plane, self._window_open(ctx))
         state = {**decision, "plane": plane, "stc_active": decision["runs"], "T_tank_w_in_override_K": None}
@@ -3194,14 +2794,14 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
             return {**state, "Q_contribution": 0.0, "E_subsystem": 0.0}
 
         def heat(T_tank_K: float, _dV_in: float) -> float:
-            return self._loop(ctx, plane, trial_tank_K(T_tank_K))[0]
+            return self._loop(ctx, plane, T_tank_K)[0]
 
         def pump(T_tank_K: float, _dV_in: float) -> float:
-            power: float = self._loop(ctx, plane, trial_tank_K(T_tank_K))[1] * self.placed.E_stc_pump
+            power: float = self._loop(ctx, plane, T_tank_K)[1] * self.placed.E_stc_pump
             return power
 
         def slide(T_tank_K: float, _dV_in: float) -> tuple[float, float]:
-            Q_on, duty, _ = self._running(ctx, plane, trial_tank_K(T_tank_K))
+            Q_on, duty, _ = self._running(ctx, plane, T_tank_K)
             return Q_on, duty * self.placed.E_stc_pump
 
         return {**state, "Q_contribution": heat, "E_subsystem": pump, "slide": slide}
@@ -3214,26 +2814,12 @@ class SolarCollectorTankLoop(_SolarCollectorAdapter):
         from its start, or stopping it within the piece (its share below 1).
         The controller state carried to the next piece keeps TMHP's
         start-of-piece hold (an in-step stop is caught by the next piece's
-        decision).  The context is read as in :meth:`step`; ``T_solved_K`` and
-        ``step_state["slide_share"]`` are read as checked Python floats.
-
-        Raises
-        ------
-        ValueError
-            As :func:`collector_context`, if ``T_solved_K`` is not a finite
-            real number above 0 K, or if a ``slide_share`` that is not
-            ``None`` is not a finite real number in [0, 1].
+        decision).
         """
-        ctx = collector_context(ctx)
-        T_solved_K = absolute_temperature("T_solved_K", T_solved_K)
         dV = self.placed.loop_flow
         duty, perf = 0.0, None
         state = step_state
         share = step_state.get("slide_share")
-        if share is not None:
-            share = finite_number("step_state['slide_share']", share)
-            if not 0.0 <= share <= 1.0:
-                raise ValueError(f"step_state['slide_share'] must be within [0, 1], got {share}")
         if step_state.get("stc_active", False) and share is not None:
             _, running, perf = self._running(ctx, step_state["plane"], T_solved_K)
             duty = share * running
@@ -3283,17 +2869,7 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
       ``schedule`` (daily windows, ``start > end`` runs over midnight), else
       TMHP's ``is_preheat_on`` predicate on the collector's
       ``preheat_start_hour``/``preheat_end_hour`` (``start <= hour < end``,
-      never open when ``start >= end``; at the resolution of every window:
-      each edge rounded to the nearest microsecond
-      (:func:`hour_window_schedule`), the step split by the float
-      comparisons of :data:`BREAKPOINT_TOL_S`, each piece's midpoint
-      compared in seconds with the Python-float hours of the placement
-      (:attr:`placed`, which a run reads alone; a later
-      :meth:`check_ratings` changes the checked copy, not these hours, until
-      the adapter is placed again; before any placement, those of the
-      checked copy); ``is_preheat_on`` compares the midpoint hour with the
-      hours stored on the device, so the two can differ near an edge or
-      with NumPy hours of lower precision);
+      never open when ``start >= end``), read at the piece's midpoint;
     * the idle collector is not below ``T_stc_freeze`` (drain-back freeze
       protection, ``stc_freeze_protected [-]``);
     * the makeup flow the start-of-piece tank temperature implies
@@ -3326,6 +2902,32 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
     mode = "mains_preheat"
 
+    def check_ratings(self) -> None:
+        """As the base check; a setting without effect in this placement (:data:`PREHEAT_UNUSED`) must be TMHP's default."""
+        super().check_ratings()
+        defaults = {f.name: f.default for f in dataclasses.fields(self._checked)}
+        for name in PREHEAT_UNUSED:
+            value = getattr(self._checked, name)
+            if value != defaults[name]:
+                raise ValueError(
+                    f"collector {name} = {value!r} has no effect in the mains-preheat placement: the collector "
+                    "carries the tank makeup flow, driven by the mains pressure, with no pump and no "
+                    f"collector-loop controller; leave it at TMHP's default {defaults[name]!r} or place the "
+                    "collector in the tank circuit"
+                )
+
+    def _check_window(self, values: dict[str, float]) -> None:
+        """Check ``schedule``, or without one the collector's own preheat window."""
+        super()._check_window(values)
+        if self.schedule is None:
+            window = (values["preheat_start_hour"], values["preheat_end_hour"])
+            check_hour_windows("collector preheat_start_hour/preheat_end_hour", [window])
+
+    def bind_clock(self, clock: SolarClock) -> None:
+        """As the base placement, without a pump: the mains pressure drives the collector (TMHP's ``STCPreheat``)."""
+        super().bind_clock(clock)
+        self._placed.E_stc_pump = 0.0
+
     def _windows(self) -> list[tuple[float, float]] | None:
         """``schedule`` (an empty list: never in line), else the collector's preheat window as TMHP reads it.
 
@@ -3334,23 +2936,11 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
         window follows TMHP's ``SolarThermalCollector.is_preheat_on``: the ordered
         half-open interval ``start <= hour < end``, so a pair with
         ``start >= end`` (18–06 h) is never open, and its breakpoints are
-        those of ``(start, end)`` only when ``start < end``.  Like every
-        window each edge is rounded to the nearest microsecond
-        (:func:`hour_window_schedule`), a step is split only by the float
-        comparisons of :data:`BREAKPOINT_TOL_S`, and each piece is read at its
-        midpoint, compared in seconds with the rounded edges of these
-        Python-float hours of the placed copy (:attr:`placed`, which a run
-        reads alone; before any placement, of the checked copy, whose hours
-        the placement copies).  TMHP's ``is_preheat_on``
-        compares the midpoint in hours with the hours as stored on the device:
-        the two can differ, in either direction, for a midpoint at an edge or
-        within its rounding, and more widely when the device's hours are NumPy
-        scalars of lower precision.
+        those of ``(start, end)`` only when ``start < end``.
         """
         if self.schedule is not None:
             return self.schedule
-        device = self.checked if self._placed is None else self._placed
-        start, end = device.preheat_start_hour, device.preheat_end_hour
+        start, end = self._checked.preheat_start_hour, self._checked.preheat_end_hour
         return [(start, end)] if start < end else []
 
     def _in_line(self, ctx: StepContext, plane: dict, T_mains_K: float, dV_in: float) -> tuple[float, float, dict]:
@@ -3367,22 +2957,12 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
     def step(self, ctx: StepContext, ctrl: ControlState, dt: float, T_tank_w_in_K: float) -> dict:
         """Decide whether the collector is in line and return the flow-dependent makeup inlet (see :class:`Subsystem`).
 
-        The context's numbers, the mains temperature ``T_tank_w_in_K`` and
-        :attr:`ControlState.dV_tank_w_in_start` are read as checked Python
-        floats first (:func:`collector_context`), and the returned
-        ``T_tank_w_in_override_K`` reads its makeup flow ``dV_in`` the same
-        way (:func:`makeup_flow`).
-
         Raises
         ------
         ValueError
-            If the host did not set :attr:`ControlState.dV_tank_w_in_start`,
-            as :func:`collector_context`, if ``T_tank_w_in_K`` is not a finite
-            real number above 0 K, or if ``dV_tank_w_in_start`` is not a
-            finite non-negative real number (each message names the value).
+            If the host did not set :attr:`ControlState.dV_tank_w_in_start`.
         """
-        ctx = collector_context(ctx)
-        T_mains = absolute_temperature("T_tank_w_in_K", T_tank_w_in_K)
+        T_mains = T_tank_w_in_K
         placed = self.placed
         plane = self._plane(ctx, dt)
         T_stag_K = self._stagnation_K(plane, ctx.T0_K)
@@ -3395,7 +2975,7 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
                     "the mains-preheat collector needs ControlState.dV_tank_w_in_start, the makeup flow at the "
                     "start-of-step tank temperature; the host model sets it in every piece"
                 )
-            flow = makeup_flow("ControlState.dV_tank_w_in_start", ctrl.dV_tank_w_in_start)
+            flow = ctrl.dV_tank_w_in_start
             in_line = flow > 0.0
             if in_line:
                 probe = self._performance(ctx, plane, T_mains, flow)
@@ -3419,10 +2999,9 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
             return {**state, "T_tank_w_in_override_K": None}
 
         def inlet(_T_tank_K: float, dV_in: float) -> float:
-            flow = makeup_flow("dV_in", dV_in)
-            if not flow > 0:
+            if not dV_in > 0:
                 return T_mains
-            limit, boil, perf = self._in_line(ctx, plane, T_mains, flow)
+            limit, boil, perf = self._in_line(ctx, plane, T_mains, dV_in)
             return float(T_mains + min(limit, boil) * max(0.0, perf["T_stc_w_out_K"] - T_mains))
 
         return {**state, "T_tank_w_in_override_K": inlet}
@@ -3432,22 +3011,12 @@ class SolarCollectorMainsPreheat(_SolarCollectorAdapter):
 
         ``stc_limit_hold [-]`` / ``stc_boil_protected [-]`` are also set when
         the storage limit / boiling protection bypassed the collector for part
-        or all of an in-line piece.  The context is read as in :meth:`step`;
-        the solved makeup flow and ``step_state["T_mains_K"]`` are read as
-        checked Python floats.
-
-        Raises
-        ------
-        ValueError
-            As :func:`collector_context`, if the solved flow is not a finite
-            non-negative real number, or if the mains temperature of an
-            in-line piece is not a finite real number above 0 K.
+        or all of an in-line piece.
         """
-        ctx = collector_context(ctx)
-        dV_in = makeup_flow("step_state['solved']['dV_tank_w_in']", step_state["solved"]["dV_tank_w_in"])
+        dV_in = step_state["solved"]["dV_tank_w_in"]
         if not (step_state.get("stc_active", False) and dV_in > 0):
             return self._columns(ctx, step_state, 0.0, None, 0.0, math.nan)
-        T_mains = absolute_temperature("step_state['T_mains_K']", step_state["T_mains_K"])
+        T_mains = step_state["T_mains_K"]
         limit, boil, perf = self._in_line(ctx, step_state["plane"], T_mains, dV_in)
         share = min(limit, boil)
         state = {**step_state, "limit_hold": limit < 1.0, "boiling": boil < 1.0}
@@ -3630,152 +3199,23 @@ _ADAPTERS: tuple[type, ...] = (_SolarCollectorAdapter, UVLampAdapter)
 """This module's device adapters: a model checks, places and resets them itself."""
 
 
-def _is_weak_proxy(own: type) -> bool:
-    """Whether ``own`` is a weak proxy type (compared by identity, so no metaclass ``__eq__`` runs)."""
-    return own is weakref.ProxyType or own is weakref.CallableProxyType
-
-
-_OBJECT_METHODS = ("__sizeof__", "__reduce_ex__")
-"""The two methods every object inherits, by which :func:`_own_object` tries a battery behind a weak proxy (no other
-attribute of it is read)."""
-_IDENTIFYING_METHODS = (*_OBJECT_METHODS, "step", "check_ratings", "mro")
-"""Methods whose ``__self__`` :func:`_own_object` tries, in order, as a weak proxy's referent."""
-_MODEL_METHODS = (*_OBJECT_METHODS, "analyze_steady", "analyze_dynamic", "_run_dynamic")
-"""The methods :func:`_own_object` tries for a model given as ``self`` behind a weak proxy: the two every object
-inherits, as for a device, then the model's work methods, which a model that disables pickling and size reporting
-still hands back, last the private run both works' classes share, which no instance attribute of a public name hides.
-Its check, ``validate_configuration``, is not among them: the works call the base check itself, never one looked up
-on the model."""
-
-
-def _own_object(sub: Any, methods: tuple[str, ...] = _IDENTIFYING_METHODS) -> Any:
-    """``sub`` itself, or for a live weak proxy the object it refers to, as far as that can be established.
-
-    A weak proxy hides its referent, and the ``__class__`` it reports is
-    whatever the referent claims.  The referent is taken as the ``__self__``
-    of a method the proxy hands back bound to it, tried in the order of
-    ``methods``: for a device (:data:`_IDENTIFYING_METHODS`) first
-    ``__sizeof__`` and ``__reduce_ex__``, which every object inherits and
-    whose lookup runs no code of an ordinary object, then ``step`` and
-    ``check_ratings``, and last ``mro``, which a class object hands back
-    bound to itself (its inherited methods and a static ``step`` come back
-    unbound); for a battery (:data:`_OBJECT_METHODS`) the first two alone;
-    for a model (:data:`_MODEL_METHODS`) the same first two, then
-    its ``analyze_steady``, ``analyze_dynamic`` and private ``_run_dynamic``
-    (never its check).
-    Only a method Python itself bound is read (a Python or built-in one);
-    any other value under the name is passed over untouched.
-    A candidate is accepted only if the proxy is one of its weak references
-    (:func:`weakref.getweakrefs`, compared by identity), so neither a
-    claimed class nor a method bound to another object decides.  A proxy
-    whose referent cannot be established that way (an expired proxy, or a
-    referent that hides itself from all of them) gives the proxy itself.
-    """
-    if not _is_weak_proxy(type(sub)):
-        return sub
-    for method in methods:
-        try:
-            bound = getattr(sub, method)
-        except Exception:  # an expired proxy, no such attribute, or a lookup that raises
-            continue
-        if type(bound) is not types.MethodType and type(bound) is not types.BuiltinMethodType:
-            continue  # another value under the name: its own __self__ is not read
-        referent = bound.__self__
-        if any(ref is sub for ref in weakref.getweakrefs(referent)):
-            return referent
-    return sub
-
-
-def _own_type(sub: Any) -> type:
-    """The class of ``sub`` itself, also behind a live weak proxy (the class of :func:`_own_object`)."""
-    return type(_own_object(sub))
-
-
-def _identified_object(sub: Any, name: str) -> Any:
-    """Subsystem ``sub`` itself (:func:`_own_object`), looked up once for a model's build and run.
-
-    A model looks this object, and so its own class, up once per
-    :meth:`StorageTankModel.validate_configuration` and uses it for every
-    later decision of that build and of the run (checks, placement,
-    registration, declared columns, reset), so an object that answers the
-    lookups of a proxy differently each time cannot be an adapter for one
-    decision and a custom device for another.
-
-    Raises
-    ------
-    TypeError
-        Naming ``name``, if ``sub`` is a live weak proxy whose referent's
-        own class cannot be established: whatever class it reports, it
-        could be an adapter the model would neither check, place nor reset,
-        so it is not stepped.
-    """
-    own = _own_object(sub)
-    if _is_weak_proxy(type(own)):
-        raise TypeError(
-            f"{name} is a weak proxy whose object hands back none of __sizeof__, __reduce_ex__, step, "
-            "check_ratings or mro bound to itself, so its own class cannot be established: pass the device itself"
-        )
-    return own
-
-
-def _identified_type(sub: Any, name: str) -> type:
-    """The own class of subsystem ``sub``, looked up once (the class of :func:`_identified_object`).
-
-    Raises
-    ------
-    TypeError
-        As :func:`_identified_object`.
-    """
-    return type(_identified_object(sub, name))
-
-
-def _receiving_adapter(receiver: Any) -> Any:
-    """The collector adapter that the base ``check_ratings`` or ``bind_clock`` was called on.
-
-    ``receiver`` is the adapter itself or a weak proxy to it
-    (:func:`_identified_object`, named as the adapter was built).  An
-    expired proxy hands back nothing, also not that name, so it is named
-    "the collector adapter".
-
-    Raises
-    ------
-    TypeError
-        For a weak proxy whose adapter cannot be established, also an
-        expired one (:func:`_identified_object`).
-    """
-    try:
-        name = receiver._collector_name
-    except ReferenceError:  # an expired weak proxy: its adapter no longer exists
-        name = "the collector adapter"
-    return _identified_object(receiver, name)
-
-
-def _subsystem_kind(own: type) -> str | None:
-    """Kind of a subsystem of own class ``own`` whose result columns have fixed names, else ``None``."""
-    if issubclass(own, _SolarCollectorAdapter):
+def _subsystem_kind(sub: Any) -> str | None:
+    """Kind of subsystem ``sub`` when its result columns have fixed names, else ``None``."""
+    if isinstance(sub, _SolarCollectorAdapter):
         return "solar collector"
-    if issubclass(own, UVLampAdapter):
+    if isinstance(sub, UVLampAdapter):
         return "UV lamp"
     return None
 
 
-def _declared_columns(sub: Any, own: type) -> tuple[str, ...]:
-    """Result columns a built-in device ``sub`` of own class ``own`` owns (empty for a custom device)."""
-    if issubclass(own, _ADAPTERS):
-        return sub.RESULT_COLUMNS
-    return ()
+def _declared_columns(sub: Any) -> tuple[str, ...]:
+    """Result columns a built-in device ``sub`` owns (empty for a custom device)."""
+    return sub.RESULT_COLUMNS if isinstance(sub, _ADAPTERS) else ()
 
 
 def subsystem_label(key: object) -> str:
-    """``subsystem 'key'``, the name errors give an entry of a subsystem mapping.
-
-    A string key is shown by ``str``'s own repr and any other key by its
-    type's name, so neither runs the key's code (a ``__repr__`` of a ``str``
-    subclass).
-    """
-    if issubclass(type(key), str):
-        return f"subsystem {str.__repr__(key)}"  # type: ignore[arg-type]
-    return f"subsystem key of type {tdma._type_name(type(key))}"
+    """``subsystem 'key'``, the name errors give an entry of a subsystem mapping."""
+    return f"subsystem {key!r}"
 
 
 def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit", name: str = "subsystem") -> Any:
@@ -3785,523 +3225,76 @@ def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit", name: str = "subsy
     power); an object with a callable ``step`` is used as it is (a custom
     subsystem); a raw collector is wrapped for ``stc_mode``
     (:func:`make_solar_subsystem`, which accepts TMHP's
-    ``SolarThermalCollector`` itself only).  An object whose own type derives
-    from ``SolarThermalCollector`` is never taken for a lamp, whatever its
-    ``__class__`` claims, so a collector subclass without a callable ``step``
-    reaches the placement and is rejected there by name.
+    ``SolarThermalCollector`` itself only).
 
     Raises
     ------
     TypeError
-        If ``sub`` implements neither interface, is a raw collector that is
-        not TMHP's class itself, or cannot be identified because looking up
-        its class or ``step`` fails (an expired weak proxy, a ``__class__``
-        that raises); the message names ``name`` and the type of ``sub``
-        by its class's own name, running none of the object's code (its
-        ``__repr__``).
+        If ``sub`` implements neither interface or is a raw collector that is
+        not TMHP's class itself; the message names ``name`` and the type of
+        ``sub``.
     ValueError
         For an unsupported ``stc_mode`` of a raw collector or invalid ratings.
     """
-    own = type(sub)
-    try:
-        lamp = not issubclass(own, SolarThermalCollector) and isinstance(sub, UVLamp)
-        step = None if lamp else getattr(sub, "step", None)
-        collector = not lamp and not callable(step) and isinstance(sub, SolarThermalCollector)
-    except Exception as err:  # an expired weak proxy, or a __class__ or step that raises
-        raise TypeError(
-            f"{name} cannot be identified as a device: looking up the class or step() of its "
-            f"{tdma._type_name(own)} raised {tdma._type_name(type(err))}"
-        ) from err
-    if lamp:
+    if isinstance(sub, UVLamp):
         return UVLampAdapter(sub)
-    if callable(step):
+    if callable(getattr(sub, "step", None)):
         return sub
-    if collector:
+    if is_solar_collector(sub):
         return make_solar_subsystem(sub, stc_mode, name=name)
-    raise TypeError(f"{name} of type {tdma._type_name(own)} does not implement step()")
+    raise TypeError(f"{name} of type {type(sub).__name__} does not implement step()")
 
 
-def _checked_collector(adapter_type: type, schedule: Any, collector: Any) -> tuple[Any, Any]:
-    """``(checked copy, given start_time)`` of ``collector`` for an adapter of class ``adapter_type``.
-
-    ``collector`` is already known to be TMHP's class.  The checks are
-    those of :func:`check_live_collector` and of the adapter's built-in
-    placement, chosen by its class: an explicit ``schedule`` is checked as
-    hour windows; without one a mains-preheat collector's
-    ``preheat_start_hour``/``preheat_end_hour`` are, and its settings of
-    :data:`PREHEAT_UNUSED` must be TMHP's defaults
-    (:func:`_check_preheat_settings`).  No method of the adapter runs here,
-    so no code of the adapter is handed the checked copy.
-
-    Raises
-    ------
-    ValueError
-        As :meth:`_SolarCollectorAdapter.check_ratings`.
-    """
-    preheat = issubclass(adapter_type, SolarCollectorMainsPreheat)
-
-    def check(values: dict[str, float]) -> None:
-        if schedule is not None:
-            check_hour_windows("stc_schedule", schedule)
-        elif preheat:
-            check_hour_windows(
-                "collector preheat_start_hour/preheat_end_hour",
-                [(values["preheat_start_hour"], values["preheat_end_hour"])],
-            )
-
-    checked = check_live_collector(collector, check=check, placement=_check_preheat_settings if preheat else None)
-    return checked, getattr(collector, "start_time", None)
+_WORKING: dict[int, tuple[str, int]] = {}
+"""``{id(model): (what it does, thread)}`` of the models that check their configuration, run or take a steady snapshot
+now (:func:`_working`).  Kept outside the model, so a copy of the model made meanwhile is not held."""
 
 
-def _check_preheat_settings(collector: Any) -> None:
-    """Reject collector settings that have no effect in the mains-preheat placement (:data:`PREHEAT_UNUSED`).
+@contextmanager
+def _working(model: Any, work: str) -> Iterator[None]:
+    """Hold ``model`` for this thread's ``work`` (its configuration check, a dynamic run or a steady snapshot).
+
+    While it is held the model cannot be checked or run again and its public
+    attributes cannot be set or deleted (:func:`_refuse_setting`), by a
+    device's ``step`` or by another thread: a run reads the settings and
+    devices of its check throughout.
 
     Raises
     ------
-    ValueError
-        If one differs from TMHP's default (the message names it).
+    RuntimeError
+        If the model is held already.
     """
-    defaults = {f.name: f.default for f in dataclasses.fields(collector)}
-    for name in PREHEAT_UNUSED:
-        value = getattr(collector, name)
-        if value != defaults[name]:
-            raise ValueError(
-                f"collector {name} = {value!r} has no effect in the mains-preheat placement: the collector "
-                "carries the tank makeup flow, driven by the mains pressure, with no pump and no "
-                f"collector-loop controller; leave it at TMHP's default {defaults[name]!r} or place the "
-                "collector in the tank circuit"
-            )
-
-
-def _placed_collector(adapter_type: type, clock: SolarClock, checked: Any, start_time: Any) -> Any:
-    """The checked collector ``checked`` placed at ``clock`` for an adapter of class ``adapter_type``.
-
-    :meth:`SolarClock.place` makes the copy; in the mains-preheat placement
-    it has no pump (``E_stc_pump = 0``): the mains pressure drives it
-    (TMHP's ``STCPreheat``).  No method of the adapter runs here.
-
-    Raises
-    ------
-    ValueError
-        As :meth:`SolarClock.place`.
-    """
-    placed = clock.place(checked, "collector", start_time)
-    if issubclass(adapter_type, SolarCollectorMainsPreheat):
-        placed.E_stc_pump = 0.0
-    return placed
-
-
-def _check_and_place_given_collector(adapter: Any, label: str, clock: Callable[[], SolarClock]) -> tuple[Any, Any, Any]:
-    """Check and place collector adapter ``adapter``, given to a model as entry ``label``, on one read of its collector.
-
-    ``adapter`` is the adapter itself (:func:`_identified_object`, also
-    when the model was given a weak proxy to it).  The model reads its
-    ``collector`` once, checks that this object is TMHP's class itself
-    under ``label``, checks its numbers into a checked copy
-    (:func:`_checked_collector`) and places that copy at ``clock()``
-    (:func:`_placed_collector`), with the checks and placement of the
-    adapter's built-in class: no method of the adapter runs between its
-    read and the moment the model sets its result, so no code of the
-    adapter holds the objects it keeps or its clock.  Only then does it call
-    the adapter's ``check_ratings``, with this result in progress for the
-    adapter in this thread (:data:`_MODEL_WORK`), so the base method
-    reads nothing and takes further copies of the result.
-
-    Result: the model's own three (checked copy, given start time,
-    placement).  The model's build takes the adapter's three from before
-    this call first, sets the result on the adapter once every device of
-    the build has passed, whatever the call did, and sets the three from
-    before back if this check, a later device or the registration fails
-    (``_build_subsystems``), so a rejected check leaves no check or
-    placement behind (an adapter never placed stays unplaced); both with
-    :func:`_set_collector_states`, which lets go of the adapter's current
-    three first, so code that this runs (a finalizer) comes before the
-    state the model sets.  A run reads the placement alone, so it uses the
-    ratings and the clock of this build only, from one validated copy.  The record is kept only while the call
-    runs, in this thread, and is found only by this adapter
-    (:func:`_model_check_of`), so a copy made meanwhile, another thread, or
-    a callback queued meanwhile and run later checks its current collector
-    under its own name.
-
-    Raises
-    ------
-    TypeError
-        If the collector read is not TMHP's ``SolarThermalCollector``
-        itself, named by ``label``; it is checked before the adapter's
-        ``schedule`` is read.
-    ValueError
-        As :meth:`_SolarCollectorAdapter.check_ratings` and
-        :meth:`SolarClock.place`.
-    """
-    collector = adapter.collector
-    check_solar_collector(label, collector)
-    schedule = adapter.schedule
-    checked, start_time = _checked_collector(type(adapter), schedule, collector)
-    site_clock = clock()  # held until the model has set its result (letting go of an object may run code)
-    placed = _placed_collector(type(adapter), site_clock, checked, start_time)
-    model_check = _ModelCheck(adapter, checked, start_time, placed)
+    mine = (work, threading.get_ident())
+    held = _WORKING.setdefault(id(model), mine)
+    if held is not mine:
+        raise RuntimeError(
+            f"{type(model).__name__} cannot be checked or run while it {_doing(held)}: check or run it after"
+        )
     try:
-        _MODEL_WORK.adapter = model_check
-        adapter.check_ratings()
+        yield
     finally:
-        _MODEL_WORK.adapter = None
-    return checked, start_time, placed
+        del _WORKING[id(model)]
 
 
-def _set_collector_states(states: Sequence[tuple[Any, tuple[Any, Any, Any]]]) -> None:
-    """Set each collector adapter's checked copy, given start time and placement to its state.
-
-    ``states`` holds ``(adapter, (checked, given start time, placed))``,
-    each adapter once.  Every adapter's earlier three are let go of first,
-    and the states are set after: letting go of an object may run code (a
-    finalizer), and the states set here come after it.  The caller lets go
-    of any other object of the adapters it holds before calling.  This runs
-    only in a model's configuration check, where code that checks or places
-    another collector adapter is refused (:func:`_refuse_during_model_work`), so
-    such code cannot replace the states, also when the objects it would
-    create are let go of in turn.
-    """
-    for adapter, _ in states:
-        adapter._checked = adapter._given_start_time = adapter._placed = None
-    for adapter, (checked, start_time, placed) in states:
-        adapter._checked, adapter._given_start_time, adapter._placed = checked, start_time, placed
+def _doing(held: tuple[str, int]) -> str:
+    """What a held model does (an entry of :data:`_WORKING`), and whether another thread does it."""
+    work, thread = held
+    return work if thread == threading.get_ident() else f"{work} in another thread"
 
 
-def _refuse_during_model_work(adapter: Any) -> None:
-    """Refuse to check or place collector adapter ``adapter`` (itself) while a model in this thread checks or runs.
-
-    Code that a model's check or run calls (a number's conversion, a
-    device's method, ``step`` or property, a warning filter, a finalizer)
-    could otherwise check or place an adapter of that check before the
-    model takes its state or after it has set its result, or replace the
-    placement a run reads at every step.  The model's own check of the
-    adapter (the record path of :meth:`_SolarCollectorAdapter.check_ratings`)
-    and the adapter's constructor checking the new adapter are not refused.
-    The code can check or place the adapter before or after the model's
-    check or run.
+def _refuse_setting(model: Any, name: str) -> None:
+    """Refuse to set or delete ``model``'s public attribute ``name`` while the model is held (:func:`_working`).
 
     Raises
     ------
     RuntimeError
-        If a model in this thread is checking its configuration
-        (:meth:`StorageTankModel.validate_configuration`) or running
-        (:meth:`StorageTankModel._run_dynamic`).
+        Naming the attribute and what the model is doing.
     """
-    checking, running = _MODEL_WORK.checking, _MODEL_WORK.running
-    model, work = (checking, "checks its configuration") if checking is not None else (running, "runs")
-    if model is not None and not any(new is adapter for new in _MODEL_WORK.constructing):
+    held = _WORKING.get(id(model))
+    if held is not None:
         raise RuntimeError(
-            f"a collector adapter cannot be checked or placed while a model ({tdma._type_name(type(model))}) {work} in this "
-            "thread, other than by the model's own check: check or place it before or after"
+            f"{type(model).__name__}.{name} cannot be set while the model {_doing(held)}: set it before or after"
         )
-
-
-@dataclass(eq=False, slots=True)
-class _Claim:
-    """A thread's claim of a model (:func:`_new_claim`), kept in :data:`_CLAIMED` from :func:`_claim_model` until the
-    ``finally`` of the caller that made it removes it.  Claims compare by identity only (``eq=False``): the caller
-    finds its own entry so (:data:`_CLAIMED_ENTRIES`)."""
-
-    model: Any = field(repr=False)
-    """The model; held, so ``key`` names no other object while the claim lasts."""
-    key: int
-    """``id(model)``, taken once when the model is claimed: ending the claim calls nothing (no ``id``)."""
-    work: str
-    """What the model is doing (``"checks its configuration"``, ``"runs"``, ``"takes its steady snapshot"``)."""
-    thread: int
-    """The claiming thread (:func:`threading.get_ident`)."""
-    check: str = "pending"
-    """Where the model's base check is: ``"pending"`` (made, or taken but not yet admitted: no check starts,
-    :func:`_claim_model`), ``"due"`` (the base check may start, once, :func:`_start_check`), ``"checking"``,
-    ``"checked"`` (it passed and built the devices) or ``"failed"``.  The caller that made the claim moves it from
-    ``"pending"`` to ``"due"`` once :func:`_claim_model` has admitted it (and a run has marked itself running)."""
-    running: bool = False
-    """Whether this claim marked its thread running (``_MODEL_WORK.running``, :meth:`StorageTankModel._checked_within`):
-    the caller ends the mark only then, so a nested run that is refused leaves the outer run's mark."""
-
-
-_CLAIMED: dict[int, _Claim] = {}
-"""``{id(model): claim}`` of the models claimed now, in any thread.  A claim holds its model, so the id names no other
-object while the entry exists; a copy or pickle of the model is another object and is not claimed.
-
-The registry takes no lock: each change and each look is one operation on a dictionary (:meth:`dict.setdefault` to
-claim, one look at :data:`_CLAIMED_ENTRIES` and ``del`` to end), which no other thread can interleave with, also
-where threads run at once (a build without the GIL), and which runs no code of a model.  So a callback Python runs
-between two steps (a finalizer the garbage collector runs, a profile or audit hook) never finds a lock held: it can
-check, run or set another model, as in any code, and no other thread waits on it.  The caller makes its claim before
-its ``try`` (:func:`_new_claim`), takes it inside (:func:`_claim_model`) and ends it in its ``finally`` with operators
-only: ``if (claim.key, claim) in _CLAIMED_ENTRIES: del _CLAIMED[claim.key]``.  Only an entry's owner deletes it and
-``setdefault`` never replaces one, so an entry found to be the caller's own is still there to delete, and another
-thread's claim of the model is left alone also when that thread ends it meanwhile (a look for the key and then a
-read of its claim, two operations, could find it gone and raise ``KeyError``).  Operators make no call, so no
-profile or audit hook runs there, and a hook that raises at any call or return in between (one is ``setdefault``'s
-own return) leaves no entry.  A trace function (:func:`sys.settrace`) also runs at each line, the ``finally``'s
-included, so one that raises on such a line (a debugger quitting there) can leave the entry."""
-_CLAIMED_ENTRIES = _CLAIMED.items()
-"""A live view of :data:`_CLAIMED`'s entries: ``(key, claim) in _CLAIMED_ENTRIES`` looks the key up and compares the
-entry with ``claim`` by identity in one operation, with no call."""
-_SETTING: dict[object, int] = {}
-"""``{token: id(model)}`` of the public attributes being set or deleted now, in any thread, one token per set.  As a
-claim (:data:`_CLAIMED`), the caller makes the token before its ``try``, counts it inside (:func:`_refuse_setting`)
-and takes it back in its ``finally`` with operators only (``if token in _SETTING: del _SETTING[token]``; only the
-set that made a token adds or removes it), so a hook that raises in between leaves no count.  A claim looks for a
-counted set of its model in one copy of the dictionary (:func:`_claim_model`), never by walking the dictionary
-itself, which another thread may change meanwhile."""
-
-
-_WHOLE_MODEL = ("__class__", "__dict__")
-"""The names that replace every setting of a model at once when set; the model refuses them as it does a setting
-(:func:`_refuse_setting`)."""
-
-
-def _is_model(obj: Any) -> bool:
-    """Whether ``obj`` is a model itself: its own type derives from :class:`StorageTankModel` (read from the type's
-    own MRO, so no code of ``obj`` or its metaclass runs; a weak proxy to a model is not one)."""
-    return any(klass is StorageTankModel for klass in _mro(type(obj)))
-
-
-def _new_claim(model: Any, work: str) -> _Claim:
-    """A claim of ``model`` for this thread's ``work``, not taken yet: the caller takes it within its ``try``
-    (:func:`_claim_model`) and ends it in its ``finally`` (:data:`_CLAIMED`).
-
-    The claim is ``"pending"``: once :func:`_claim_model` has admitted it,
-    the caller sets ``check`` to ``"due"``.
-
-    Raises
-    ------
-    TypeError
-        If ``model`` is not a model itself (such as a weak proxy given as
-        ``self`` to the class's ``validate_configuration``).
-    """
-    if not _is_model(model):
-        raise TypeError(
-            f"a model is checked and run as itself, got a {tdma._type_name(type(model))} object: call the method on "
-            "the model (also through a weak proxy, as in proxy.validate_configuration())"
-        )
-    return _Claim(model, id(model), work, threading.get_ident())
-
-
-def _claim_model(claim: _Claim) -> None:
-    """Take ``claim`` (:func:`_new_claim`): claim its model for this thread's work (its configuration check, a dynamic
-    run or a steady snapshot).
-
-    The claim is taken in one step (:meth:`dict.setdefault` on
-    :data:`_CLAIMED`) and holds until the caller's ``finally`` ends it, so
-    from the start of a check to the end of a run or snapshot no other
-    thread can check or run the model or set its settings, and nothing can
-    start between a run's check and the run.  A set of a setting starts by
-    counting itself (:func:`_refuse_setting`), and a claim gives itself up
-    when it then finds one counted: so a claim never starts while a value
-    is on its way in, and of a claim and a set that start at once in two
-    threads, at least one is refused.  From the claim on the model's
-    settings are frozen in this thread too (:func:`_refuse_setting`), a
-    subclass's ``_validate_parameters`` included, so nothing can change a
-    value once the base check has read it.  Code that the
-    work calls (a number's conversion, a device's method, ``step`` or
-    property, a warning filter, a finalizer) could otherwise check the
-    model again, which replaces the devices and copies its run uses (a
-    second battery copy at the state of charge it started from), or check
-    another model with the same adapters, which replaces their state before
-    the outer check takes it or the placement the run reads.  The claim
-    stays ``"pending"`` here: the caller admits it only after this returns
-    (and a run after marking itself running), setting ``check`` to
-    ``"due"``, and then runs the base check within this claim
-    (:meth:`StorageTankModel._check_claimed`).  A callback Python runs
-    while the claim is pending (one at the return of ``setdefault``, before
-    the claim has looked for a set on its way in) finds the model claimed:
-    its check is refused, so no check reads a setting before the claim is
-    admitted.  The claim is kept outside the model
-    (:data:`_CLAIMED`): no code of the model runs while it is tested, taken
-    or ended (a name is read only for an error, and then through
-    ``type``'s own descriptor, :func:`~enex_analysis.tdma._type_name`).  A
-    refused claim removes its own entry before it raises; the caller's
-    ``finally`` removes it in any case.
-
-    Raises
-    ------
-    RuntimeError
-        If the model is claimed (in any thread), a public attribute of
-        the model is being set or deleted (in any thread: the value would
-        land during the work), or a model in this thread is checking its
-        configuration or running.
-    """
-    key, me, model = claim.key, claim.thread, claim.model
-    checking, running = _MODEL_WORK.checking, _MODEL_WORK.running
-    held = _CLAIMED.setdefault(key, claim)
-    setting = False
-    if held is claim:
-        setting = key in _SETTING.copy().values()  # one operation on _SETTING, which other threads change
-        if not setting and checking is None and running is None:
-            return
-        del _CLAIMED[key]  # only its owner ends an entry, so the entry is still this claim
-    name = tdma._type_name(type(model))
-    if held is not claim:
-        where = " in another thread" if held.thread != me else ""
-        raise RuntimeError(f"{name} cannot be checked or run while it {held.work}{where}: check or run it after")
-    if setting:
-        raise RuntimeError(
-            f"{name} cannot be checked or run while one of its settings is being set: check or run it after"
-        )
-    busy, doing = (checking, "checks its configuration") if checking is not None else (running, "runs")
-    raise RuntimeError(
-        f"{name} cannot be checked or run while a model ({tdma._type_name(type(busy))}) {doing} in this thread: "
-        "check or run it before or after"
-    )
-
-
-def _start_check(claim: _Claim, model: Any) -> str:
-    """Start the base check of ``model``, which ``claim`` holds and is due once; return the work to give back after it.
-
-    Raises
-    ------
-    RuntimeError
-        If ``claim`` does not hold ``model`` (a claim of another model
-        cannot pass for this one), ``claim`` is not the model's entry in
-        :data:`_CLAIMED` now (a claim that has ended, whose check could
-        otherwise rebuild the devices of another claim's work), the check
-        is not due (it is entered again from code the check or the work
-        calls, or after it has run), ``claim`` is another thread's,
-        or a model in this thread is checking its configuration or
-        running, other than the run's own check.
-    """
-    checking, running = _MODEL_WORK.checking, _MODEL_WORK.running
-    if claim.model is not model:
-        raise RuntimeError(
-            f"{tdma._type_name(type(model))} is checked within its own claim only, got the claim of another model: "
-            "call validate_configuration on the model"
-        )
-    if (claim.key, claim) not in _CLAIMED_ENTRIES:  # one look, by identity (_CLAIMED)
-        raise RuntimeError(
-            f"{tdma._type_name(type(model))} is checked within the claim that holds it now only, got a claim that has "
-            "ended: call validate_configuration on the model"
-        )
-    if (
-        claim.check == "due"
-        and claim.thread == threading.get_ident()
-        and checking is None
-        and (running is None or running is model)
-    ):
-        work, claim.work, claim.check = claim.work, "checks its configuration", "checking"
-        return work
-    name = tdma._type_name(type(model))
-    if checking is None or checking is model:
-        raise RuntimeError(f"{name} cannot be checked or run while it {claim.work}: check or run it after")
-    raise RuntimeError(
-        f"{name} cannot be checked or run while a model ({tdma._type_name(type(checking))}) checks its "
-        "configuration in this thread: check or run it before or after"
-    )
-
-
-def _write_own_number(model: Any, attr: str, value: float) -> None:
-    """Store the float of the number ``attr`` of the model during its check (``write`` of :func:`store_real_numbers`).
-
-    A plain attribute or a slot is written directly
-    (:meth:`object.__setattr__`, so no code of the model runs), with the
-    model's settings frozen, so code that letting go of the replaced value
-    runs (a finalizer) cannot set them.  A number the model's class
-    defines with a data descriptor of its own (a ``property``) is read
-    through it, and the work reads it as the check did, so it must give a
-    Python float: the work computes with what it gives.  One that already
-    gives a float is not written (its setter may keep the value in another
-    public setting, which the check could not let it set).  One that gives
-    anything else (an ``int`` it was built with) is given the float by
-    Python's own assignment past the model's ``__setattr__``
-    (:meth:`object.__setattr__`, which calls the descriptor's ``__set__``
-    as any assignment does, a static or class method included), with the
-    settings frozen as for any code the check runs: its setter may keep it
-    in private attributes, and one that sets a public setting is refused
-    (:func:`_refuse_setting`).  A descriptor without ``__set__`` (one that
-    only deletes) is not given it.
-
-    Raises
-    ------
-    TypeError
-        If ``attr`` is such a descriptor and gives anything but a Python
-        ``float`` (an ``int``, a NumPy float, a float subclass) also after
-        it was given the float, or if a class along the model's MRO holds a
-        name that is not a plain ``str`` (:func:`~enex_analysis.solar_site._namespace`).
-    RuntimeError
-        From a setter that sets or deletes a public setting of the model.
-    """
-    klass = type(model)
-    first = _first_in_mro(klass, attr)
-    if type(first) is types.MemberDescriptorType or not _is_data_descriptor(first):
-        object.__setattr__(model, attr, value)
-        return
-    if type(getattr(model, attr)) is float:
-        return
-    if _type_defines(type(first), "__set__"):
-        object.__setattr__(model, attr, value)  # Python binds the descriptor's __set__ as for any assignment
-    given = getattr(model, attr)
-    if type(given) is not float:
-        raise TypeError(
-            f"{tdma._type_name(klass)}.{attr} is a property that gives {_value_text(given)} after the check set it "
-            f"to {value!r}: the run computes with what it gives, so it must give a Python float (e.g. return "
-            "float(...))"
-        )
-
-
-def _held_result(model: Any, attr: str) -> Any:
-    """The value result ``attr`` of ``model`` holds now (an instance attribute, a slot or the class default), else
-    ``None``: a run holds it until all its results are written."""
-    try:
-        return object.__getattribute__(model, attr)
-    except AttributeError:
-        return None
-
-
-def _refuse_setting(model: Any, name: str, token: object) -> None:
-    """Refuse to set or delete ``model``'s public attribute ``name`` while the model is claimed, else count it as set.
-
-    A model reads its settings live as it checks them, runs and takes a
-    steady snapshot, so code these call (a number's conversion, a device's
-    method, ``step`` or property, an input's conversion, a subclass's
-    ``_validate_parameters``) that set one would put a value the check
-    never saw, or one a check had approved, in the result, also when
-    it set the setting back later; and another thread that set one would
-    do the same.  Private attributes (``_name``) are the model's own state
-    and are not refused (callers pass public names only; a public property
-    that keeps its value in a private attribute calls this itself).  The
-    set counts itself first (the caller's new ``token`` in
-    :data:`_SETTING`) and then looks for a claim, giving itself up if it
-    finds one; the caller's ``finally`` takes the token back with operators
-    only (``if token in _SETTING: del _SETTING[token]``), so a claim cannot
-    start while a value is on its way in (a property setter converting it,
-    :func:`_claim_model`), and a hook that raises in between leaves no
-    count.
-
-    Raises
-    ------
-    TypeError
-        If ``model`` is not a model itself (a weak proxy given to a
-        setter's ``fset`` or ``__set__``).
-    RuntimeError
-        Naming the setting and what the model is doing, if the model is
-        claimed by another thread, or by this one (from its claim to the
-        end of its check, run or steady snapshot).
-    """
-    if not _is_model(model):
-        raise TypeError(
-            f"{name} is set on a model itself, got a {tdma._type_name(type(model))} object: assign it as an attribute "
-            f"of the model (also through a weak proxy, as in proxy.{name} = value)"
-        )
-    key, me = id(model), threading.get_ident()
-    _SETTING[token] = key
-    claim = _CLAIMED.get(key)
-    if claim is None:
-        return
-    del _SETTING[token]
-    where = " in another thread" if claim.thread != me else ""
-    detail = (
-        ""
-        if where
-        else " (code the model calls, such as a number's conversion or a device's method or step, must not set its "
-        "settings)"
-    )
-    raise RuntimeError(
-        f"{tdma._type_name(type(model))}.{name} cannot be set while the model {claim.work}{where}{detail}: set it "
-        "before or after"
-    )
 
 
 def subsystem_columns(name: str) -> tuple[str, str]:
@@ -4312,15 +3305,10 @@ def subsystem_columns(name: str) -> tuple[str, str]:
 def register_subsystems(subsystems: dict) -> dict:
     """Validate a ``{name: subsystem}`` mapping of already adapted subsystems.
 
-    Result: the mapping unchanged.  A subsystem's kind is its own class
-    (:func:`_identified_type`, looked up once per subsystem after its name
-    is checked), never the ``__class__`` it reports.
+    Result: the mapping unchanged.
 
     Raises
     ------
-    TypeError
-        Naming the entry (``subsystem 'key'``), for a live weak proxy whose
-        referent's own class cannot be established (:func:`_identified_type`).
     ValueError
         If a name is not a non-empty string or its generated columns
         (:func:`subsystem_columns`) are reserved core columns (e.g. the name
@@ -4330,11 +3318,6 @@ def register_subsystems(subsystems: dict) -> dict:
         ``E_uv [W]``, collector exergy columns …) carry fixed names and would
         overwrite each other, so only one of each kind is supported.
     """
-    return _register(subsystems, lambda name, sub: _identified_type(sub, subsystem_label(name)))
-
-
-def _register(subsystems: dict, own_class: Callable[[str, Any], type]) -> dict:
-    """:func:`register_subsystems`, with ``own_class(name, sub)`` giving a subsystem's own class once its name passes."""
     seen: dict[str, str] = {}
     for name, sub in subsystems.items():
         if not (isinstance(name, str) and name):
@@ -4342,7 +3325,7 @@ def _register(subsystems: dict, own_class: Callable[[str, Any], type]) -> dict:
         shadow = [c for c in subsystem_columns(name) if c in CORE_ROW_COLUMNS]
         if shadow:
             raise ValueError(f"subsystem name {name!r} is reserved: its column {shadow[0]!r} is a core result column")
-        kind = _subsystem_kind(own_class(name, sub))
+        kind = _subsystem_kind(sub)
         if kind is None:
             continue
         if kind in seen:
@@ -4435,31 +3418,13 @@ def real_number(name: str, value: Any) -> float:
         complex, NumPy time spans and dates and other objects are rejected;
         ``int``, ``float`` and the NumPy integer and floating types are
         accepted), or is an integer beyond the float range (``10**400``).
-        The value is shown by :func:`~enex_analysis.tdma._shown`, which
-        describes one it cannot write (an integer beyond Python's digit
-        limit, a generic-unit ``datetime64``, an object whose ``__repr__``
-        raises) instead of raising; a type check that raises (``isinstance``
-        on an expired :func:`weakref.proxy`) gives this error, chained, and
-        so does a conversion that raises (a ``float`` or ``int`` subclass
-        whose ``__float__`` raises).
     """
-    try:
-        real = is_real_number(value)
-    except Exception as err:
-        raise ValueError(
-            f"{name} must be a real number, got {tdma._shown(value)} ({tdma._type_name(type(value))})"
-        ) from err
-    if not real:
-        raise ValueError(f"{name} must be a real number, got {tdma._shown(value)} ({tdma._type_name(type(value))})")
+    if not is_real_number(value):
+        raise ValueError(f"{name} must be a real number, got {value!r} ({type(value).__name__})")
     try:
         return float(value)
     except OverflowError:
-        raise ValueError(f"{name} must be a real number within the float range, got {tdma._shown(value)}") from None
-    except Exception as err:  # a subclass of a real number type whose __float__ raises
-        raise ValueError(
-            f"{name} must be a real number float() can convert, got {tdma._shown(value)} "
-            f"({tdma._type_name(type(value))})"
-        ) from err
+        raise ValueError(f"{name} must be a real number within the float range, got {value!r}") from None
 
 
 def finite_number(name: str, value: Any) -> float:
@@ -4597,29 +3562,6 @@ def celsius_K(name: str, value: Any) -> float:
     return float(cu.C2K(real_number(name, value)))
 
 
-#: What :func:`store_real_numbers` reads for an attribute deleted while the numbers were converted.
-_GONE: Any = object()
-
-
-def _unchanged(now: Any, then: Any) -> bool:
-    """Whether an attribute read as ``now`` still holds the value read before as ``then``.
-
-    The same object, or for a computed attribute (a property returning a
-    new number at each read) a plain Python ``float`` with the same bits
-    (so ``-0.0`` differs from ``0.0``) or a plain ``int`` equal to it; types
-    are compared by identity and no code of the values runs, so ``1.0``
-    replaced by ``True`` or by a float subclass is a change.
-    """
-    if now is then:
-        return True
-    kind = type(now)
-    if kind is not type(then):
-        return False
-    if kind is float:
-        return struct.pack("<d", now) == struct.pack("<d", then)
-    return kind is int and now == then
-
-
 def store_real_numbers(
     owner: Any,
     fields: dict[str, str],
@@ -4627,7 +3569,6 @@ def store_real_numbers(
     optional: Sequence[str] = (),
     check: Callable[[dict[str, float]], None] | None = None,
     device: bool = False,
-    write: Callable[[Any, str, Any], None] = setattr,
 ) -> dict[str, float]:
     """Check the attributes ``fields`` (``{attribute: name in messages}``) of ``owner`` and store them as floats.
 
@@ -4645,22 +3586,12 @@ def store_real_numbers(
     is the one place a model or device turns its numbers into floats: later
     code reads the stored attribute and never converts it again.
 
-    Every attribute is read once, before any value is converted, an
-    optional ``None`` too; after the conversions each is read again and
-    must still hold the value read (:func:`_unchanged`: the same object, or
-    for a computed attribute an equal plain ``float`` or ``int``), else
-    nothing is stored.  ``write`` stores a value (``setattr``; a model
-    passes its own write, :func:`_write_own_number`, which writes an
-    attribute or slot directly and a property only when it does not give
-    the float).
-
-    With ``device`` (a user-supplied TMHP lamp, or a model's own copy of a
-    collector, :func:`check_live_collector`, of a PV array or of a
-    battery) a value is
-    written back only when its type would change the device's
-    computation, i.e. when it is not already a plain Python ``float`` or
-    ``int``; so no instance attribute is created over a class default that
-    holds a plain Python number.
+    An attribute that is a Python ``float`` already is not written, so a
+    subclass may compute one with a property that gives a float.  With
+    ``device`` (a user-supplied TMHP lamp, or a model's own copy of a
+    collector, :func:`check_live_collector`, of a PV array or of a battery) a
+    plain ``int`` is kept too: it does not change the device's computation,
+    and no instance attribute is created over a class default that holds one.
     Result: ``{attribute: float}`` of the checked values.
 
     Raises
@@ -4668,11 +3599,6 @@ def store_real_numbers(
     ValueError
         For the first attribute that is not a real number (the message names
         it), or from ``check``.
-    RuntimeError
-        If an attribute no longer holds the value read when every value has
-        been converted (a value's conversion, such as a float subclass's
-        ``__float__``, set or deleted it, also one read as ``None``), naming
-        each; nothing is stored.
     """
     given = {attr: getattr(owner, attr) for attr in fields}
     values = {
@@ -4680,18 +3606,12 @@ def store_real_numbers(
         for attr, value in given.items()
         if not (attr in optional and value is None)
     }
-    moved = [fields[attr] for attr in given if not _unchanged(getattr(owner, attr, _GONE), given[attr])]
-    if moved:  # a conversion set another number: storing would replace that value, keeping it would leave it unchecked
-        raise RuntimeError(
-            f"{', '.join(moved)} changed while the numbers were checked (code a number's conversion runs must not "
-            "set them); check again"
-        )
     if check is not None:
         check(values)
+    kept = (float, int) if device else (float,)
     for attr, value in values.items():
-        kind = type(given[attr])
-        if not (device and (kind is float or kind is int)):  # identity: a metaclass may make a type compare equal
-            write(owner, attr, value)
+        if type(given[attr]) not in kept:
+            object.__setattr__(owner, attr, value)  # a model refuses its own setattr while it is checked (_working)
     return values
 
 
@@ -5119,51 +4039,6 @@ def _check_finite_ledger(frame: pd.DataFrame, columns: _RunColumns, where: Calla
             )
 
 
-def _reject_replaced_check(cls: type, model: Any = None) -> None:
-    """Refuse model class ``cls`` (and ``model``, one of its objects) unless ``validate_configuration`` is the base check.
-
-    Every check (construction included), dynamic run and steady snapshot
-    runs the base check, and a subclass adds its own checks in
-    :meth:`StorageTankModel._validate_parameters`, which the base check
-    calls once the numbers are stored as floats, with the settings frozen.
-    So Python's lookup of the name from ``cls`` must find the base check as
-    this module defined it (:data:`_BASE_CHECK`; one set on
-    :class:`StorageTankModel` itself later is another), and ``model`` must
-    not hold one of its own, which a lookup finds first.  The class is
-    checked when it is made (:meth:`StorageTankModel.__init_subclass__`)
-    and, with the model, at the start of every base check, once the model
-    is claimed and its settings are frozen
-    (:meth:`StorageTankModel._check_claimed`).  The class is read through
-    ``type``'s own descriptors (:func:`_first_in_mro`) and the model's
-    names, as stored, through the instance dictionary descriptor
-    :class:`StorageTankModel` gives every model, whatever ``__dict__`` its
-    class defines, so no code of the class, the model or a stored name runs.
-
-    Raises
-    ------
-    TypeError
-        Naming the class, if a class along its MRO holds another
-        ``validate_configuration`` (an override, or one set on the class
-        later) or ``model`` holds one itself, or if a class along its MRO
-        holds a name that is not a plain ``str`` (:func:`_namespace`).
-    """
-    name = tdma._type_name(cls)
-    if _first_in_mro(cls, "validate_configuration") is not _BASE_CHECK:
-        raise TypeError(
-            f"{name} overrides validate_configuration, which is the base check every check, dynamic run and steady "
-            "snapshot runs: put the model's own checks in _validate_parameters, which the base check calls once the "
-            "numbers are stored as floats"
-        )
-    if model is None:
-        return
-    stored = [*dict.keys(_MODEL_DICTIONARY.__get__(model))]  # as stored: nothing is hashed or compared
-    if [key for key in stored if issubclass(type(key), str) and str.__eq__(key, "validate_configuration")]:
-        raise TypeError(
-            f"the {name} holds its own validate_configuration, which no check, dynamic run or steady snapshot runs "
-            "(they run the base check): delete it from the model and put its checks in _validate_parameters"
-        )
-
-
 class StorageTankModel:
     """Time-stepping driver shared by the dynamic tank models.
 
@@ -5187,9 +4062,8 @@ class StorageTankModel:
     :meth:`validate_configuration` (construction, every dynamic run and every
     steady snapshot) into ``_subsystems``; nothing is kept from an earlier
     call except the read-only results of the last successful run.
-    :meth:`validate_configuration` is the class's own: a subclass adds its
-    checks in :meth:`_validate_parameters`, which it calls, and one that
-    overrides it is a ``TypeError`` (:func:`_reject_replaced_check`).
+    A subclass adds its checks in :meth:`_validate_parameters`; one that
+    overrides :meth:`validate_configuration` is a ``TypeError``.
     """
 
     _progress_desc: str = "Tank simulating"
@@ -5205,8 +4079,7 @@ class StorageTankModel:
     """Column that receives the sum of the subsystems' declared destructions (``None``: not published)."""
     _subsystems: dict
     """Devices compiled from the public configuration by the last :meth:`validate_configuration`."""
-    _subsystem_types: dict
-    """``{name: own class}`` of ``_subsystems``, looked up once by the same call (:func:`_identified_type`)."""
+
     site: Any = None
     """:class:`~enex_analysis.solar_site.Site` of the run; required when the model evaluates a solar collector
     or PV array (read at every run, see :mod:`enex_analysis.solar_site`)."""
@@ -5225,51 +4098,35 @@ class StorageTankModel:
     """The results a dynamic run publishes together, in this order."""
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
-        """Refuse a subclass whose ``validate_configuration`` is not the class's own (:func:`_reject_replaced_check`).
+        """Refuse a subclass that overrides :meth:`validate_configuration`.
+
+        Every construction, dynamic run and steady snapshot runs the base
+        check; a subclass adds its own checks in :meth:`_validate_parameters`.
 
         Raises
         ------
         TypeError
-            As :func:`_reject_replaced_check`, when the class is made.
+            Naming the class, when the class is made.
         """
         super().__init_subclass__(**kwargs)
-        _reject_replaced_check(cls)
+        if cls.validate_configuration is not StorageTankModel.validate_configuration:
+            raise TypeError(
+                f"{cls.__name__} overrides validate_configuration, which every construction, dynamic run and steady "
+                "snapshot runs: put the model's own checks in _validate_parameters, which it calls once the numbers "
+                "are stored as floats"
+            )
 
     def __setattr__(self, name: str, value: Any) -> None:
-        """Set attribute ``name``, unless it is a setting and the model refuses it (:func:`_refuse_setting`).
-
-        The name is taken as its plain ``str`` text (``str.__str__``), so a
-        ``str`` subclass's own methods cannot make a setting look private.
-        ``__class__`` and ``__dict__`` count as settings (:data:`_WHOLE_MODEL`).
-        """
-        name = str.__str__(name)
-        if name.startswith("_") and name not in _WHOLE_MODEL:
-            object.__setattr__(self, name, value)
-            return
-        token = object()
-        try:
-            _refuse_setting(self, name, token)
-            object.__setattr__(self, name, value)
-        finally:
-            if token in _SETTING:  # operators only (_SETTING)
-                del _SETTING[token]
+        """Set attribute ``name``; a public one is refused while the model works (:func:`_refuse_setting`)."""
+        if not name.startswith("_"):
+            _refuse_setting(self, name)
+        super().__setattr__(name, value)
 
     def __delattr__(self, name: str) -> None:
-        """Delete attribute ``name``, unless it is a setting and the model refuses it (:func:`_refuse_setting`).
-
-        The name is taken as its plain ``str`` text, as in :meth:`__setattr__`.
-        """
-        name = str.__str__(name)
-        if name.startswith("_") and name not in _WHOLE_MODEL:
-            object.__delattr__(self, name)
-            return
-        token = object()
-        try:
-            _refuse_setting(self, name, token)
-            object.__delattr__(self, name)
-        finally:
-            if token in _SETTING:  # operators only (_SETTING)
-                del _SETTING[token]
+        """Delete attribute ``name``; a public one is refused while the model works (:func:`_refuse_setting`)."""
+        if not name.startswith("_"):
+            _refuse_setting(self, name)
+        super().__delattr__(name)
 
     @property
     def C_tank(self) -> float:
@@ -5303,59 +4160,25 @@ class StorageTankModel:
         (:meth:`_validate_parameters`, e.g. heater power, combustion
         efficiency, PV and battery ratings) and the devices
         (:meth:`_build_subsystems`: collector ratings and operating window,
-        lamp switching, subsystem names and kinds).  Called at construction and again at every
-        dynamic run and steady snapshot, so a value changed after
-        construction is checked, and used, from the next call on.
+        lamp switching, subsystem names and kinds).  Runs at construction and
+        again at every dynamic run and steady snapshot, so a value changed
+        after construction is checked, and used, from the next call on.
 
-        The check does not let code it runs change what it checks.  It
-        claims the model for this thread (:func:`_claim_model`), so it cannot
-        start while the model is claimed in any thread, while a setting of the
-        model is being set, or while a model in this thread checks or runs;
-        until it ends, no other thread can check or run the model or set or
-        delete its public attributes.  While it runs, no other model can be
-        checked or run in this thread and no collector adapter can be checked
-        or placed other than by this check (:func:`_refuse_during_model_work`).
-        From its start to its end, this thread cannot set or delete a public
-        attribute of the model either (:func:`_refuse_setting`): a number's
-        conversion or a device's method that sets one fails the check, and
-        code that letting go of a replaced number runs (a finalizer) is
-        refused, instead of leaving the run a value it did not check.  Its
-        own write of a number's float goes to the attribute or slot itself,
-        so no code of the model runs; a number the model's class defines as
-        a property must give a Python float: one that does is not written
-        back, and one that does not is given the float through its own
-        setter, which runs with the settings frozen
-        (:func:`_write_own_number`).  A dynamic run and a steady snapshot
-        run the same base check within their own claim
-        (:meth:`_checked_within`), which freezes the settings from its start,
-        so no code the check or the work runs can check the model again
-        there.  This method is the class's own: a subclass adds its checks in
-        :meth:`_validate_parameters`, which this method calls once the
-        numbers are stored as floats, and a subclass that overrides it, or a
-        model that holds one of its own, is refused
-        (:func:`_reject_replaced_check`).  The claim is kept outside the
-        model, so taking and ending it runs no code of the model (its
-        attribute lookup included), and it takes no lock: code Python runs
-        between its steps (a finalizer, a profile or audit hook) holds up no
-        other thread, and a hook that raises there leaves the model unclaimed
-        (:data:`_CLAIMED`).
+        From the start of the check to the end of the run or snapshot it
+        belongs to, the model's public attributes cannot be set or deleted
+        and the model cannot be checked or run again, by a device's ``step``
+        or by another thread (:func:`_working`).  A subclass cannot override
+        this method (:meth:`__init_subclass__`).
+
         Effects: replaces the numbers of :meth:`_number_fields` by their
-        Python floats (one the model's class defines as a property only
-        through its setter, when it does not give a float), and a UV lamp's number that is not a plain Python
-        ``float`` or ``int`` by its float (:func:`store_real_numbers`; a
-        collector, PV array or battery is checked on the model's own copy
-        and left as it is), and,
-        when every check passes, sets ``_subsystems`` to the devices
-        compiled from the current public attributes and ``_subsystem_types``
-        to their own classes (:func:`_identified_type`).  A failed build of
-        the devices sets every collector adapter it checked back to its
-        checked copy, given start time and placement from before the build
-        (:meth:`_build_subsystems`).  Nothing else is put back when a later
-        check fails: a rejected configuration may leave numbers
-        it had already accepted converted in place to ``float(value)`` (the
-        same value for every NumPy or Python float and for integers up to
-        2**53; :func:`store_real_numbers`), and a lamp adapter's
-        switching schedule rebuilt from the lamp's current values
+        Python floats, and a UV lamp's number that is not a plain Python
+        ``float`` or ``int`` by its float (a collector, PV array or battery is
+        checked on the model's own copy and left as it is), and, when every
+        check passes, sets ``_subsystems`` to the devices compiled from the
+        current public attributes.  Nothing is put back when a later check
+        fails: a rejected configuration may leave numbers it had already
+        accepted converted in place to ``float(value)``, and a lamp
+        adapter's switching schedule rebuilt from the lamp's current values
         (:meth:`UVLampAdapter.check_ratings`); every run validates again.
 
         The clock is checked in this order (:meth:`_check_clock`, then the
@@ -5376,139 +4199,33 @@ class StorageTankModel:
             clock order above rejects.
         TypeError
             For a ``site`` that is neither ``None`` nor a
-            :class:`~enex_analysis.solar_site.Site`, a device that
-            implements no supported interface, or a device given behind a
-            live weak proxy whose object cannot be established
-            (:func:`_identified_type`), whatever ``step`` it has.  Also for
-            an object that is not a model itself given as ``self`` (a weak
-            proxy, as in ``ElectricBoiler.validate_configuration(proxy)``;
-            ``proxy.validate_configuration()`` reaches the model and checks
-            it), and for a number the model's class defines as a property
-            that gives anything but a Python ``float`` also after its setter
-            was given the float (:func:`_write_own_number`), or for a model
-            whose class or a class along its MRO holds an attribute under a
-            name that is not a plain ``str``: the check reads the class
-            without running that name's code
-            (:func:`~enex_analysis.solar_site._namespace`), though Python's
-            own attribute lookups on the model before it (an assignment in
-            the constructor, a method call) may compare a name the model
-            uses with it, as on any object.  Also for a model whose class
-            overrides this method, or that holds one of its own
-            (:func:`_reject_replaced_check`).
+            :class:`~enex_analysis.solar_site.Site`, or a device that
+            implements no supported interface.
         MissingSolarClockError
             A ``TypeError``: for a device that needs the sun while ``site``
             or ``start_time`` is ``None``, after the ``start_time`` checks
             (so an aware ``start_time`` without ``site`` is the
             ``ValueError``).
         RuntimeError
-            If the model is claimed (in any thread), one of its settings is
-            being set, or a model in this thread is checking its
-            configuration or running (:func:`_claim_model`); for a
-            number set while the numbers were converted
-            (:func:`store_real_numbers`); or from code the check ran that set
-            a setting (:func:`_refuse_setting`) or checked or placed a
-            collector adapter (:func:`_refuse_during_model_work`); within a
-            run or snapshot, as any check of a claimed model.
+            If the model is being checked or run already (:func:`_working`),
+            or if :meth:`_validate_parameters` or a device set a public
+            attribute of the model (:func:`_refuse_setting`).
         """
-        StorageTankModel._claim_and_check(self)
+        with _working(self, "checks its configuration"):
+            self._check_configuration()
 
-    @staticmethod
-    def _claim_and_check(model: Any) -> None:
-        """Claim ``model`` and run the base check: all :meth:`validate_configuration` does.
-
-        The model constructors call it as ``StorageTankModel._claim_and_check``,
-        so a ``validate_configuration`` set on a class later is refused at
-        construction too (:func:`_reject_replaced_check`), not called.
-
-        Raises
-        ------
-        TypeError, ValueError, RuntimeError
-            As :meth:`validate_configuration`.
-        """
-        claim = _new_claim(model, "checks its configuration")
-        try:
-            StorageTankModel._checked_within(claim)
-        finally:
-            if (claim.key, claim) in _CLAIMED_ENTRIES:  # operators only, one look (_CLAIMED)
-                del _CLAIMED[claim.key]
-
-    @staticmethod
-    def _checked_within(claim: _Claim, *, running: bool = False) -> None:
-        """Take ``claim`` (a check's, run's or snapshot's, :func:`_new_claim`) and check its model with the base check.
-
-        The claim holds from here until the caller that made it ends it in
-        its ``finally`` (:data:`_CLAIMED`), so nothing can start between the
-        check and what follows, and the settings are frozen from here.  The
-        check is :meth:`validate_configuration`'s own (:meth:`_check_claimed`),
-        called here directly, so the work goes on only once it has passed and
-        always uses settings it passed and devices it built.  A dynamic run passes
-        ``running``: it marks itself running in this thread from here
-        (``_MODEL_WORK.running``, recorded in ``claim.running``; the caller
-        ends the mark), so code the check calls is code the run calls and
-        cannot check or run a model or check or place a collector adapter
-        (:func:`_claim_model`, :func:`_refuse_during_model_work`).  Called as
-        ``StorageTankModel._checked_within``, never through the model, so a
-        subclass method of that name is never called.  The caller makes the
-        claim of the model itself: for a weak proxy given as ``self``
-        (``ElectricBoiler.analyze_steady(proxy, ...)``), of the model it
-        refers to (:func:`_own_object`), which is claimed, marked and
-        checked.
-
-        Raises
-        ------
-        TypeError, ValueError
-            As :meth:`_check_claimed`.
-        RuntimeError
-            As :func:`_claim_model`.
-        """
-        model = claim.model
-        _claim_model(claim)
-        if running:
-            claim.running = True
-            _MODEL_WORK.running = model
-        claim.check = "due"  # admitted (and marked running): the base check may start
-        StorageTankModel._check_claimed(model, claim)
-
-    def _check_claimed(self, claim: _Claim) -> None:
-        """The base check of :meth:`validate_configuration`, on the model ``claim`` holds (:func:`_claim_model`).
-
-        Called as ``StorageTankModel._check_claimed``, never through the
-        model, so a subclass cannot replace it; ``claim`` must hold ``self``
-        (:func:`_start_check`), so a claim of one model cannot pass another.
-        First a model with another ``validate_configuration`` is refused
-        (:func:`_reject_replaced_check`), with the settings frozen, so none
-        can be set after the look.
-        The model stores its numbers' floats with its own write
-        (:func:`_write_own_number`: an attribute or slot directly, a
-        property through its setter only when it does not give a float).  The claim records the outcome: ``"checked"``
-        once the devices are built, else ``"failed"``.
-        """
-        work = _start_check(claim, self)
-        try:
-            _MODEL_WORK.checking = self
-            _reject_replaced_check(type(self), self)
-            store_real_numbers(
-                self,
-                self._number_fields(),
-                optional=("dV_tank_w_in_refill",),
-                write=_write_own_number,
-            )
-            self.tank_properties()
-            self.refill_policy()
-            self.validate_temperatures()
-            if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
-                raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
-            check_hour_windows("on_schedule", self._source_windows())
-            self._check_clock()
-            self._validate_parameters()
-            self._subsystems, self._subsystem_types = self._build_subsystems()
-            claim.check = "checked"
-        except BaseException:
-            claim.check = "failed"
-            raise
-        finally:
-            _MODEL_WORK.checking = None
-            claim.work = work
+    def _check_configuration(self) -> None:
+        """The checks of :meth:`validate_configuration`, for a caller that holds the model (:func:`_working`)."""
+        store_real_numbers(self, self._number_fields(), optional=("dV_tank_w_in_refill",))
+        self.tank_properties()
+        self.refill_policy()
+        self.validate_temperatures()
+        if not (math.isfinite(self.dV_mix_w_out_max) and self.dV_mix_w_out_max >= 0):
+            raise ValueError(f"dV_mix_w_out_max must be finite and >= 0, got {self.dV_mix_w_out_max}")
+        check_hour_windows("on_schedule", self._source_windows())
+        self._check_clock()
+        self._validate_parameters()
+        self._subsystems = self._build_subsystems()
 
     def _check_clock(self) -> None:
         """A given ``site`` must be a Site and a given ``start_time`` local standard midnight, with or without a device
@@ -5524,9 +4241,8 @@ class StorageTankModel:
         Raises
         ------
         TypeError
-            If ``site`` is neither ``None`` nor of a type that is
-            :class:`~enex_analysis.solar_site.Site` or a subclass of it (a
-            :func:`weakref.proxy` to a ``Site`` is not one), checked before
+            If ``site`` is neither ``None`` nor a
+            :class:`~enex_analysis.solar_site.Site`, checked before
             ``start_time`` is read.
         ValueError
             If ``start_time`` is not local standard midnight, or is
@@ -5569,31 +4285,14 @@ class StorageTankModel:
         """
         return {}
 
-    def _build_subsystems(self) -> tuple[dict, dict]:
+    def _build_subsystems(self) -> dict:
         """Adapt, check and register the configured devices (see :meth:`_configured_subsystems`), last in the check.
 
-        Result: the devices ``{name: device}`` and their own classes
-        ``{name: class}``, each looked up once (:func:`_identified_object`)
-        and used for every later decision of this build and of the run.
-
-        A raw TMHP collector or lamp is wrapped anew, so its current ratings
-        apply; an adapter of this module re-checks the ratings of the device
-        it wraps (``check_ratings``); the model checks a collector adapter's
-        ratings and places its collector itself, from one read of its
-        ``collector`` under the entry's own key, whatever an override of
-        ``check_ratings`` does (:func:`_check_and_place_given_collector`).
-        An adapter is known by its own class, also behind a live weak proxy
-        (:func:`_own_object`).  Before the model checks a collector adapter,
-        it takes the adapter's checked copy, given start time and placement;
-        no other code can check or place an adapter while the model checks
-        its configuration (:func:`_refuse_during_model_work`), so that is
-        the adapter's state from before the check.  Once every device has
-        passed and the names are registered, the model's results are set
-        on the collector adapters.  If anything fails, every collector adapter taken in
-        this build, also the one whose check failed, is set back to its
-        three from before the build (for an adapter given twice, from
-        before its first check), after the failure's message is made and
-        the objects of the build are let go of (:func:`_set_collector_states`).
+        Result: the devices ``{name: device}``.  A raw TMHP collector or lamp
+        is wrapped anew, so its current ratings apply; an adapter of this
+        module re-checks the ratings of the device it wraps
+        (``check_ratings``), and a collector is placed at the model's site
+        and clock (:meth:`_SolarCollectorAdapter.bind_clock`).
 
         Raises
         ------
@@ -5601,54 +4300,26 @@ class StorageTankModel:
             For invalid ratings (the message names the subsystem), a reserved
             name or two devices of the same kind (:func:`register_subsystems`).
         TypeError
-            For an object that implements no device interface, a raw
-            collector that is not TMHP's ``SolarThermalCollector`` itself, or
-            a value whose class cannot be looked up
-            (:func:`adapt_subsystem`); for a collector adapter whose
-            collector is not TMHP's class itself, named by the entry's key;
-            or for a live weak proxy whose referent's own class cannot be
-            established (:func:`_identified_type`).
-        RuntimeError
-            From code the build ran that set a setting of the model, checked
-            or placed a collector adapter or checked a model
-            (:func:`_refuse_setting`, :func:`_refuse_during_model_work`,
-            :func:`_claim_model`).
+            For an object that implements no device interface, or a collector
+            (raw or an adapter's) that is not TMHP's
+            ``SolarThermalCollector`` itself, named by the entry's key.
         """
         built: dict = {}
-        types: dict = {}
-        taken: list[tuple[Any, tuple[Any, Any, Any]]] = []  # (adapter, its three before its check), in check order
-        results: list[tuple[Any, tuple[Any, Any, Any]]] = []  # (adapter, the model's three)
-        try:
-            for name, device in self._configured_subsystems().items():
-                label = subsystem_label(name)
-                try:
-                    sub = adapt_subsystem(device, name=label)
-                    itself = _identified_object(sub, label)
-                    own = type(itself)
-                    if issubclass(own, _SolarCollectorAdapter):
-                        taken.append((itself, (itself._checked, itself._given_start_time, itself._placed)))
-                        clock = partial(self._solar_clock, f"{label} (a solar collector)")
-                        results.append((itself, _check_and_place_given_collector(itself, label, clock)))
-                    elif issubclass(own, UVLampAdapter):
-                        sub.check_ratings()
-                except ValueError as err:  # the label added, the cause kept (a setting a conversion set)
-                    raise ValueError(f"{label}: {err}") from err.__cause__
-                built[name] = sub
-                types[name] = own
-            registered = _register(built, lambda name, sub: types[name])
-        except BaseException:
-            # Each adapter's three from before its first check in this build (an adapter given twice was checked
-            # twice), set back once the message is made and the build's other objects are let go of, so code
-            # that either runs (an error's __str__, a finalizer) comes before.
-            # (A comprehension: a loop variable would hold the last adapter's objects past the set.)
-            earliest = {id(adapter): (adapter, before) for adapter, before in reversed(taken)}
-            taken.clear()
-            results.clear()
-            _set_collector_states(list(earliest.values()))
-            raise
-        del taken  # the adapters' earlier objects are let go of before their new state is set
-        _set_collector_states(results)
-        return registered, types
+        for name, device in self._configured_subsystems().items():
+            label = subsystem_label(name)
+            try:
+                sub = adapt_subsystem(device, name=label)
+                if isinstance(sub, _SolarCollectorAdapter):
+                    check_solar_collector(label, sub.collector)
+                    sub.check_ratings()
+                    sub.bind_clock(self._solar_clock(f"{label} (a solar collector)"))
+                elif isinstance(sub, UVLampAdapter):
+                    sub.check_ratings()
+            except ValueError as err:
+                raise ValueError(f"{label}: {err}") from err.__cause__
+            built[name] = sub
+        register_subsystems(built)
+        return built
 
     def _solar_clock(self, what: str) -> SolarClock:
         """The model's ``site`` and ``start_time``, checked, for ``what`` (a device that needs the sun).
@@ -5666,11 +4337,7 @@ class StorageTankModel:
 
     def _beam_logs(self) -> list[BeamLog]:
         """The dropped-beam logs of the run's solar devices (subclasses add their own)."""
-        return [
-            sub.beam_log
-            for name, sub in self._subsystems.items()
-            if issubclass(self._subsystem_types[name], _SolarCollectorAdapter)
-        ]
+        return [sub.beam_log for sub in self._subsystems.values() if isinstance(sub, _SolarCollectorAdapter)]
 
     @staticmethod
     def _check_steady_inputs(T_tank_w: float, T0: float, Q_heat_target: float) -> tuple[float, float, float]:
@@ -5743,7 +4410,7 @@ class StorageTankModel:
         """
         cols = _RunColumns()
         for name, sub in self._subsystems.items():
-            declared = _declared_columns(sub, self._subsystem_types[name])
+            declared = _declared_columns(sub)
             if declared:
                 cols.result.update(dict.fromkeys(declared, name))
                 cols.reported[name] = frozenset(declared)
@@ -6007,8 +4674,7 @@ class StorageTankModel:
         """Simulate, compute the pieces' exergy, aggregate them into step rows and save them.
 
         The configuration is validated and the devices compiled from the
-        public attributes first (the check of :meth:`validate_configuration`,
-        within the run's claim of the model); the column
+        public attributes first (the check of :meth:`validate_configuration`); the column
         owners are declared from the configured devices (:meth:`_declare_columns`).
         Effects: writes the step rows to ``result_save_csv_path`` when given,
         as part of the run, with :meth:`pandas.DataFrame.to_csv` on that path
@@ -6016,7 +4682,8 @@ class StorageTankModel:
         write that fails part-way leaves what it wrote there); only after the
         whole run succeeded (the CSV included), sets ``pieces`` (a copy),
         ``time``, ``dt`` and ``w_use_frac``; a run that raises (a failed CSV
-        write too) leaves them as they were.
+        write too) leaves them as they were.  From the start of the check
+        until these are set the model is held (:func:`_working`).
         Raises as :meth:`validate_configuration` and :meth:`_simulate`,
         ``ValueError`` for a device that fails to supply a column it needs
         or for a power, heat, exergy or destruction column that a sum or
@@ -6028,37 +4695,10 @@ class StorageTankModel:
         :class:`~enex_analysis.solar_site.BeamBelowHorizonWarning` is issued
         before the CSV is written and the results are published, so a
         warning filter that turns it into an error fails the run in the same
-        way (nothing written or published).  The run claims the model from
-        the start of its check until the results are published
-        (:func:`_claim_model`): it cannot start while the model is claimed
-        or a setting of it is being set, and meanwhile no other thread can
-        check or run the model or set or delete its public attributes.  The
-        check is :meth:`validate_configuration`'s own, which a subclass
-        cannot override (a model whose class overrides it, or that holds one
-        of its own, is a ``TypeError``; :meth:`_checked_within`).
-        From the start of the run (a subclass's ``_validate_parameters``
-        included) until its results are published,
-        no other model can be checked or run and no collector adapter
-        checked or placed in this thread either (``RuntimeError``,
-        :func:`_refuse_during_model_work`): code the run calls, such as a
-        device's ``step``, a warning filter, a CSV path's ``__fspath__`` or a
-        finalizer of a replaced result, cannot replace the devices, copies
-        and placements the run uses, nor set or delete a public attribute of
-        the model (:func:`_refuse_setting`, frozen from the claim), so the
-        rows use the checked settings only.  The results are published last:
-        the model writes all four itself and lets go of the ones they
-        replace only once all four are written, so code that letting go of
-        them runs (a finalizer) finds the model claimed, this thread running
-        and this run's results in place, also when a subclass keeps them in
-        slots.
+        way (nothing written or published).
         """
-        # From the check to the published results this model is claimed: no other thread checks or runs it or sets
-        # its settings, and nothing starts between the check and the run (_claim_model, _refuse_setting).
-        # Until then no model is checked or run and no collector adapter checked or placed in this thread either
-        # (_claim_model, _refuse_during_model_work).
-        claim = _new_claim(_own_object(self, _MODEL_METHODS), "runs")
-        try:
-            StorageTankModel._checked_within(claim, running=True)
+        with _working(self, "runs"):
+            self._check_configuration()
             columns = self._declare_columns()
             self._aggregation_rules(columns)  # host-column and duplicate rules fail before the run
             raw, run = self._simulate(simulation_period_sec, dt_s, columns, *args, **kwargs)
@@ -6073,19 +4713,8 @@ class StorageTankModel:
                 log.warn(stacklevel=3)
             if result_save_csv_path:
                 steps.to_csv(result_save_csv_path, index=False)
-            # The model writes its results itself (its settings stay frozen) and holds the ones it replaces until
-            # all four are written: code that letting go of them runs (a finalizer) finds the model claimed, this
-            # thread running and its results whole.
-            published = (pieces.copy(), *run)
-            replaced = [_held_result(self, attr) for attr in self._RESULTS]
-            for attr, value in zip(self._RESULTS, published, strict=True):
-                object.__setattr__(self, attr, value)
-            del published, replaced
-        finally:  # operators only (_CLAIMED)
-            if claim.running:
-                _MODEL_WORK.running = None
-            if (claim.key, claim) in _CLAIMED_ENTRIES:  # one look (_CLAIMED)
-                del _CLAIMED[claim.key]
+            for attr, value in zip(self._RESULTS, (pieces.copy(), *run), strict=True):
+                object.__setattr__(self, attr, value)  # its own setattr is refused while it runs
         return steps
 
     def _breakpoints(self, draw: PeriodicSchedule, t0: float, t1: float) -> list[float]:
@@ -6213,8 +4842,8 @@ class StorageTankModel:
         reserved = self._host_columns()
         w_use_frac = draw.step_average(time, float(dt_s))
         self._reset_run_state()
-        for name, sub in self._subsystems.items():
-            if issubclass(self._subsystem_types[name], _SolarCollectorAdapter):
+        for sub in self._subsystems.values():
+            if isinstance(sub, _SolarCollectorAdapter):
                 sub.reset()
 
         T = float(cu.C2K(T_tank_w_init_C))
@@ -6423,10 +5052,3 @@ class StorageTankModel:
         row["r_mass_tank [m3]"] = state.r_mass
         row["solver_converged [-]"] = True
         return row
-
-
-_BASE_CHECK = StorageTankModel.__dict__["validate_configuration"]
-"""The base check as this module defined it, which :func:`_reject_replaced_check` compares with, also when another is
-set on :class:`StorageTankModel` later."""
-_MODEL_DICTIONARY = StorageTankModel.__dict__["__dict__"]
-"""The descriptor by which every model's own instance dictionary is read, whatever ``__dict__`` its class defines."""

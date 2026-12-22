@@ -152,7 +152,11 @@ def test_solver_residual_failure_raises(monkeypatch):
     def bad_root(f, a, b, **kw):
         return (a, type("R", (), {"converged": True})())
 
+    def unrefined(inputs, Q_source, lo, hi, tol_e):
+        return dynamic_context._tank_residual(lo, inputs, Q_source), None
+
     monkeypatch.setattr(dynamic_context, "brentq", bad_root)
+    monkeypatch.setattr(dynamic_context, "_refine_temperature", unrefined)
     with pytest.raises(RuntimeError, match="energy"):
         run(boiler(), 1, 600, [("00:00", "01:00", 1.0)])
 

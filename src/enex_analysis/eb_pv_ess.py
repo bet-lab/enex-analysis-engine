@@ -16,6 +16,7 @@ denominator lies within that tolerance are NaN.
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Mapping
 from functools import partial
@@ -25,18 +26,15 @@ import numpy as np
 import pandas as pd
 
 from .dynamic_context import (
-    _OBJECT_METHODS,
     DESTRUCTION_TOL_W,
     StepContext,
     TankStepState,
-    _is_weak_proxy,
-    _own_object,
     _RunColumns,
     finite_float,
     store_real_numbers,
 )
 from .electric_boiler import ElectricBoiler
-from .solar_site import BeamLog, Site, check_device_type, device_copy
+from .solar_site import BeamLog, Site, check_device_type
 from .tmhp import calc_util as cu
 from .tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
 
@@ -311,29 +309,22 @@ class EB_PV_ESS(ElectricBoiler):
     def _validate_parameters(self) -> None:
         """Electric-boiler parameters plus the PV, battery and inverter settings (at every run).
 
-        ``pv`` and ``ess`` are each read once here and type-checked (a live
-        weak proxy given as ``ess`` stands for the battery it refers to, as
-        the receiver of its object methods identifies it), and
-        the model then works on its own shallow copies of them
-        (:func:`~enex_analysis.solar_site.device_copy`):
-        their numbers are checked as given, range-checked as floats and
+        ``pv`` and ``ess`` are type-checked, and the model then works on its
+        own shallow copies of them: their numbers are checked as given, range-checked as floats and
         stored on the copies as Python floats (:func:`store_real_numbers`
         with ``device``), the PV copy is placed at the model's site and
         clock, and the run charges the battery copy.  So ``pv`` and ``ess``
-        are not changed, and the run computes with the values checked here:
-        code that a number's conversion runs, or any later code, can change
-        or replace the public devices only for the next check.
+        are not changed, and the run computes with the values checked here.
 
         Raises
         ------
         TypeError
             If ``pv`` is not TMHP's ``PhotovoltaicSystem`` itself or ``ess``
             not TMHP's ``EnergyStorageSystem`` itself (a subclass is rejected
-            too; a weak proxy whose battery cannot be established included),
-            or if either holds a value of its own under a name its class
-            defines other than a field
-            (:func:`~enex_analysis.solar_site.device_copy`), before any of
-            its numbers is checked.
+            too), or if either holds a value of its own under a name its
+            class defines other than a field
+            (:func:`~enex_analysis.solar_site.check_device_type`), before any
+            of its numbers is checked.
         MissingSolarClockError
             If ``site`` or ``start_time`` is ``None``.
         ValueError
@@ -343,17 +334,11 @@ class EB_PV_ESS(ElectricBoiler):
             [SOC_min, SOC_max].
         """
         super()._validate_parameters()
-        pv, ess = self.pv, _own_object(self.ess, _OBJECT_METHODS)  # a live weak proxy stands for its battery
-        check_device_type("pv", pv, PhotovoltaicSystem)
-        if _is_weak_proxy(type(ess)):
-            raise TypeError(
-                "ess is a weak proxy whose battery cannot be established (an expired proxy, or a battery whose methods "
-                "do not identify it): give the battery itself"
-            )
-        check_device_type("ess", ess, EnergyStorageSystem)
+        check_device_type("pv", self.pv, PhotovoltaicSystem)
+        check_device_type("ess", self.ess, EnergyStorageSystem)
         if not 0 < self.eta_inv <= 1:
             raise ValueError(f"eta_inv must be in (0, 1], got {self.eta_inv}")
-        pv, ess = device_copy("pv", pv), device_copy("ess", ess)  # the checks, placement and run use these
+        pv, ess = copy.copy(self.pv), copy.copy(self.ess)  # the checks, placement and run use these
         for prefix, device, fractions, positive, finite in (
             ("pv", pv, PV_FRACTIONS, PV_POSITIVE, PV_FINITE),
             ("ess", ess, ESS_FRACTIONS, ESS_POSITIVE, ()),
