@@ -14,14 +14,14 @@ dependencies = [
     # sampled operating points) and rejects water states below the melting line;
     # the floor keeps installs off the pre-8.1 values.
     "coolprop>=8.1.0",
-    # 0.8.0 removes make_offset, which the vendored TMHP and the enex cycle
-    # diagrams call for state labels. 0.7.1 adds figure_legend, which upstream
-    # TMHP (the next submodule pin) uses; the pinned TMHP does not.
+    # The compressor plots of the vendored TMHP need figure_legend (0.7.1) and
+    # two calls that 0.8.0 removes: simple_layout(mr=...) and
+    # avoid_tick_overlap (bet-lab/TMHP#350).
     "dartwork-mpl>=0.7.1,<0.8",
     "matplotlib>=3.11.2",
     # 2.3.5 fixes the spurious matmul RuntimeWarnings of macOS arm64 builds
-    # (NumPy 2.2.3-2.3.0) that upstream TMHP's quadrature G_FLS raises
-    # (bet-lab/TMHP#365); the pinned TMHP's G_FLS does not use matmul.
+    # (NumPy 2.2.3-2.3.0) that the vendored TMHP's quadrature G_FLS raises
+    # (bet-lab/TMHP#365).
     "numpy>=2.3.5",
     # 3.1.0 is the first release that rejects datetime64 units with a multiplier
     # in to_datetime (3.0 read datetime64[15m] as 1973) and reads CSV floats

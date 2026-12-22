@@ -232,12 +232,10 @@ class EB_PV_ESS(ElectricBoiler):
     discharged for each piece's width and ``SOC_ess`` of a step row is its
     end state.
     Before a piece is published its PV, battery and inverter ledger values
-    must be finite, the charge-controller, battery and inverter destructions
-    not negative beyond :data:`~enex_analysis.dynamic_context.DESTRUCTION_TOL_W`
-    and the state of charge within its bounds; otherwise the run stops.  The
-    PV cell destruction ``X_c_pv`` is only checked for finiteness: the TMHP
-    radiation-entropy correlation makes it slightly negative at near-zero
-    irradiance on the array plane (below about 1e-3 W/m², a few µW at most).
+    must be finite, the PV cell, charge-controller, battery and inverter
+    destructions not negative beyond
+    :data:`~enex_analysis.dynamic_context.DESTRUCTION_TOL_W` and the state of
+    charge within its bounds; otherwise the run stops.
     ``Xc_sub`` is the sum of the destructions the subsystems declare
     (:attr:`~enex_analysis.dynamic_context.SubsystemExergy.Xc`).
     The model does not change ``pv`` or ``ess``: it checks, places and
@@ -434,9 +432,13 @@ class EB_PV_ESS(ElectricBoiler):
             "E_inv_out": E_inv_out,
             "E_grid_import": E_grid_import,
             "E_dump": E_dump,
-            "X_c_pv": pv_r["X_c_pv"],
         }
-        destruction = {"X_c_ctrl": pv_r["X_c_ctrl"], "X_c_ess": ess_r["X_c_ess"], "X_c_inv": S_l_inv * T0_K}
+        destruction = {
+            "X_c_pv": pv_r["X_c_pv"],
+            "X_c_ctrl": pv_r["X_c_ctrl"],
+            "X_c_ess": ess_r["X_c_ess"],
+            "X_c_inv": S_l_inv * T0_K,
+        }
         self._check_ledger(ctx, ledger, destruction, ess_r["SOC_ess"])
         row.update(
             {

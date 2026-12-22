@@ -1,9 +1,8 @@
 """Cycle diagrams of a real operating point render with the dartwork-mpl release the project requires.
 
-The state labels of a cycle (compressor and expansion-valve inlet and outlet) are placed
-with ``dartwork_mpl.make_offset``;
-a row without refrigerant states draws only the saturation dome and never reaches
-that call, so these tests draw a converged operating point of the model.
+The state labels of a cycle (compressor and expansion-valve inlet and outlet) stand a fixed
+distance in points from their states. A row without refrigerant states draws only the
+saturation dome, so these tests draw a converged operating point of the model.
 """
 
 from __future__ import annotations
@@ -12,6 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 import matplotlib
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -54,6 +54,32 @@ def test_each_cycle_plot_labels_the_four_states_of_an_operating_point(plot, oper
     try:
         plot(ax, operating_point, "R134a")
         assert sorted(t.get_text() for t in ax.texts) == STATE_LABELS
+    finally:
+        plt.close(fig)
+
+
+@pytest.mark.parametrize("dpi", [72, 300])
+@pytest.mark.parametrize("plot", [viz.plot_ph_diagram, viz.plot_th_diagram, viz.plot_ts_diagram])
+def test_labels_keep_their_distance_in_points_at_any_resolution(plot, dpi, operating_point):
+    """Inlet and outlet labels stand 4 pt beside their states, the bound labels 2 pt off their lines."""
+    fig, ax = plt.subplots(dpi=dpi)
+    bounds = {"T_cond_bound": {"val": 55.0, "label": "hot"}, "T_evap_bound": {"val": 2.0, "label": "cold"}}
+    try:
+        plot(ax, operating_point, "R134a", **({} if plot is viz.plot_ph_diagram else bounds))
+        expected = {
+            "cmp,in": (4, 0),
+            "cmp,out": (4, 0),
+            "exp,in": (-4, 0),
+            "exp,out": (-4, 0),
+            "hot": (4, 2),
+            "cold": (4, -2),
+        }
+        for text in ax.texts:
+            name, at = text.get_text().split(":")[0], text.get_position()
+            base = ax.get_yaxis_transform() if name in ("hot", "cold") else ax.transData
+            shift = (text.get_transform().transform(at) - base.transform(at)) * 72 / dpi
+            np.testing.assert_allclose(shift, expected[name], atol=1e-6)
+        assert len(ax.texts) == (4 if plot is viz.plot_ph_diagram else 6)
     finally:
         plt.close(fig)
 

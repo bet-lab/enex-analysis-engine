@@ -9,6 +9,8 @@ import dartwork_mpl as dm
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.figure import Figure
+from matplotlib.transforms import ScaledTranslation
 
 from .tmhp import calc_util as cu
 
@@ -187,6 +189,11 @@ def print_simulation_summary(df: pd.DataFrame, simulation_time_step: int, dV_ou_
     print("=" * 50)
 
 
+def _shift_points(figure: Figure, dx: float, dy: float) -> ScaledTranslation:
+    """Shift of ``dx`` right and ``dy`` up [pt] on ``figure``, to add to the transform of a label."""
+    return ScaledTranslation(dx / 72, dy / 72, figure.dpi_scale_trans)
+
+
 def _draw_cycle_lines_and_annotations(
     ax: plt.Axes,
     pts_x: dict[str, float],
@@ -323,7 +330,7 @@ def _draw_cycle_lines_and_annotations(
         text_str = label_map.get(key, key)
 
         if fig is not None:
-            offset = dm.make_offset(dx, dy, fig)
+            offset = _shift_points(fig, dx, dy)
             ax.text(x_val, y_val, text_str, transform=ax.transData + offset, ha=ha, va=va, fontsize = dm.fs(-2))
         else:
             ax.annotate(
@@ -440,7 +447,7 @@ def plot_th_diagram(
         if pd.notna(val):
             val = float(val)  # type: ignore
             ax.axhline(y=val, color="oc.red5", linestyle=":", linewidth=dm.lw(0))
-            offset = dm.make_offset(4, 2, ax.figure) if ax.figure else None
+            offset = _shift_points(ax.figure, 4, 2) if ax.figure else None
             transform = trans + offset if offset else trans
             ax.text(
                 0.0,
@@ -459,7 +466,7 @@ def plot_th_diagram(
         if pd.notna(val):
             val = float(val)  # type: ignore
             ax.axhline(y=val, color="oc.orange5", linestyle=":", linewidth=dm.lw(0))
-            offset = dm.make_offset(4, -2, ax.figure) if ax.figure else None
+            offset = _shift_points(ax.figure, 4, -2) if ax.figure else None
             transform = trans + offset if offset else trans
             ax.text(
                 0.0,
@@ -638,7 +645,7 @@ def plot_ts_diagram(
         if pd.notna(val):
             val = float(val)  # type: ignore
             ax.axhline(y=val, color="oc.red5", linestyle=":", linewidth=dm.lw(0))
-            offset = dm.make_offset(4, 2, ax.figure) if ax.figure else None
+            offset = _shift_points(ax.figure, 4, 2) if ax.figure else None
             transform = trans + offset if offset else trans
             ax.text(
                 0.0,
@@ -657,7 +664,7 @@ def plot_ts_diagram(
         if pd.notna(val):
             val = float(val)  # type: ignore
             ax.axhline(y=val, color="oc.orange5", linestyle=":", linewidth=dm.lw(0))
-            offset = dm.make_offset(4, -2, ax.figure) if ax.figure else None
+            offset = _shift_points(ax.figure, 4, -2) if ax.figure else None
             transform = trans + offset if offset else trans
             ax.text(
                 0.0,
