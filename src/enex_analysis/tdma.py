@@ -43,13 +43,21 @@ def _banded(a, b, c, d):
 
 
 def _solve(ab, rhs):
-    """Solution of the banded system ``ab`` for ``rhs``; a singular matrix is a ``ValueError``."""
+    """Solution of the banded system ``ab`` for ``rhs``; a matrix singular to working precision is a ``ValueError``.
+
+    Elimination can leave a rounding error where a pivot is zero.  The
+    solution then has the size of its inverse, which the ratio
+    ``|A| |x| / |rhs|``, a lower bound of the condition number, shows.
+    """
     if ab.shape[1] == 1 and ab[1, 0] == 0.0:  # SciPy divides by a single zero pivot without an error
         raise ValueError("the tri-diagonal matrix is singular (a single zero coefficient)")
     try:
-        return solve_banded((1, 1), ab, rhs)
+        x = solve_banded((1, 1), ab, rhs)
     except LinAlgError as error:
         raise ValueError(f"the tri-diagonal matrix is singular ({error})") from error
+    if np.any(np.abs(ab).max() * np.abs(x).max(axis=0) > 1e14 * np.abs(rhs).max(axis=0)):
+        raise ValueError("the tri-diagonal matrix is singular to working precision")
+    return x
 
 
 def TDMA(a, b, c, d):

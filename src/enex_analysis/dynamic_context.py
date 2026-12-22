@@ -3728,6 +3728,8 @@ def _aggregate_pieces(pieces: pd.DataFrame, rules: dict, dt_s: float) -> pd.Data
         elif rule == "step_dt":
             vals = np.full(len(counts), float(dt_s))
         elif rule in ("any", "all"):
+            if pieces[col].isna().any():
+                raise ValueError(f"column {col!r} has a missing flag; {rule!r} needs a truth value from every piece")
             vals = (np.logical_or if rule == "any" else np.logical_and).reduceat(values(col, bool), first)
         elif rule == "sum":
             x = floats(col)

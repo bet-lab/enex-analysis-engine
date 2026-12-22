@@ -87,6 +87,8 @@ def test_a_singular_matrix_is_a_value_error():
         solve_tridiagonal_with_entry([0.0], [2.0, 2.0], [0.0], [1.0, 1.0], 0, 0, -2.0)
     with pytest.raises(ValueError, match="singular"):
         TDMA([], [0.0], [], [1.0])
+    with pytest.raises(ValueError, match="singular"):  # elimination leaves a pivot of 1e-16 instead of 0
+        TDMA([49.0], [1.0, 49.0], [1.0], [1.0, 2.0])
     with pytest.raises(ValueError, match="singular"):  # [[3, 6], [1, 2]], found as 1 + z = 1e-16
         solve_tridiagonal_with_entry([1.0], [3.0, 2.0], [1.0], [1.0, 2.0], 0, 1, 5.0)
 

@@ -100,11 +100,13 @@ def test_a_column_that_holds_no_numbers_is_named():
         (pd.date_range("2026-01-01", periods=4), "mean"),
         ([1 + 2j, 3j, 1j, 2 + 0j], None),
         (pd.array([True, False, True, pd.NA], dtype="boolean"), "any"),
+        ([False, math.nan, True, True], "any"),
+        ([True, None, True, True], "all"),
     ],
-    ids=["durations", "dates", "complex", "missing flag"],
+    ids=["durations", "dates", "complex", "missing flag", "NaN flag", "None flag"],
 )
 def test_values_without_a_time_average_or_truth_value_are_named(values, rule):
-    """NumPy casts dates to clock ticks and drops imaginary parts without an error."""
+    """NumPy casts dates to clock ticks, drops imaginary parts and reads NaN as true without an error."""
     with pytest.raises(ValueError, match=r"column 'meter \[W\]'"):
         _rows(_Column("meter [W]", list(values) if rule is None else values, rule))
 
