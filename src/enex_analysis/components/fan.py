@@ -353,6 +353,6 @@ class Fan:
                 ax.legend()
 
             plt.subplots_adjust(wspace=0.3)
-            dm.simple_layout(fig, margin=0.05)  # 5 % of the figure on every side
+            dm.simple_layout(fig, margin="2mm")
             pin_tick_label_sizes(fig)
             plt.show()

@@ -190,6 +190,6 @@ class Pump:
             ax.set_ylabel("Efficiency [-]", fontsize=dm.fs(0.5))
             ax.legend()
 
-            dm.simple_layout(fig, margin=0.05)  # 5 % of the figure on every side
+            dm.simple_layout(fig, margin="2mm")
             pin_tick_label_sizes(fig)
             plt.show()
