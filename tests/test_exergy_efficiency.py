@@ -230,9 +230,13 @@ def test_battery_store_change_follows_the_state_of_charge():
     np.testing.assert_allclose(df["X_natural_in [W]"], df["X_sol [W]"])
 
 
-def test_a_battery_back_at_its_start_is_no_fuel():
-    """A full battery runs the heater and the sun fills it again: nothing came from the grid or a store."""
-    settings = {**EB, "UA_tank": 0.4, "heater_capacity": 1000.0, "on_schedule": {"winter": [(10.0, 10.5)]}}
+@pytest.mark.parametrize("dt", [600, HOUR])
+def test_a_battery_back_at_its_start_is_no_fuel(dt):
+    """A full battery runs the heater and the sun fills it again: nothing came from the grid or a store.
+
+    An hour row holds the whole cycle, so its own battery change is already the rounding error.
+    """
+    settings = {**EB, "UA_tank": 0.4, "heater_capacity": 1000.0, "on_schedule": {"winter": [(10.0, 10.15)]}}
     model = EB_PV_ESS(
         pv=PhotovoltaicSystem(),
         ess=EnergyStorageSystem(SOC_init=1.0),
@@ -240,10 +244,12 @@ def test_a_battery_back_at_its_start_is_no_fuel():
         start_time="2026-06-21 00:00",
         **settings,
     )
-    sunny = [0.0] * 63 + [800.0] * 21
-    df = model.analyze_dynamic(14 * HOUR, 600, 45.0, [], [20.0] * 84, I_DN_schedule=sunny)
-    assert df["SOC_ess [-]"].min() < 0.999 and df["SOC_ess [-]"].iloc[-1] == 1.0
-    for rows in (df, model.pieces):
+    n = HOUR // dt
+    sunny = [0.0] * (10 * n) + [600.0] * n
+    df = model.analyze_dynamic(11 * HOUR, dt, 45.0, [], [20.0] * (11 * n), I_DN_schedule=sunny)
+    pieces = model.pieces
+    assert pieces["SOC_ess [-]"].min() < 0.999 and pieces["SOC_ess [-]"].iloc[-1] == 1.0
+    for rows in (df.iloc[-n:], pieces[pieces["step [-]"] >= 10 * n]):
         eff = period_exergy_efficiency(rows)
         assert eff.store_change["ess"] == eff.grid_fuel == eff.store_depletion == 0.0
         assert math.isnan(eff.X_eff_grid_fuel)
@@ -293,8 +299,8 @@ def test_speco_rule_puts_a_gained_store_in_the_product_and_a_lost_one_in_the_fue
 
 
 def test_a_small_change_of_a_store_counts_unless_it_is_rounding():
-    small = period_exergy_efficiency(_frame(**{"X_grid_fuel [W]": [0.0, 0.0], "Xst_ess [W]": [-1e-12, -1e-12]}))
-    assert small.store_change["ess"] == pytest.approx(-2e-11)
+    small = period_exergy_efficiency(_frame(**{"X_grid_fuel [W]": [0.0, 0.0], "Xst_ess [W]": [-1e-8, -1e-8]}))
+    assert small.store_change["ess"] == pytest.approx(-2e-7) and math.isfinite(small.X_eff_grid_fuel)
     back = period_exergy_efficiency(_frame(**{"X_grid_fuel [W]": [0.0, 0.0], "Xst_ess [W]": [-0.3, 0.1 + 0.2]}))
     assert back.store_change["ess"] == 0.0 and math.isnan(back.X_eff_grid_fuel)
 

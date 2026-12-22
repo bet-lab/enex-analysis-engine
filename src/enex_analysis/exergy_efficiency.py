@@ -58,8 +58,9 @@ class PeriodExergyEfficiency:
         ``P``, net service exergy (service water minus mains feed) [J].
     store_change : dict[str, float]
         ``ΔB`` of each store the rows report, keyed by the store name of
-        :data:`STORE_COLUMNS` (``"tank"``, ``"ess"``) [J]; 0 for a store back
-        at its start, within 1e-9 of what went in and out.
+        :data:`STORE_COLUMNS` (``"tank"``, ``"ess"``) [J]; 0 when it is
+        below 1e-9 of the exergy that passed through the system (all rate
+        columns, summed without sign): a store back at its start.
     store_gain : float
         ``Σ max(ΔB_k, 0)``, stored exergy counted as product [J].
     store_depletion : float
@@ -84,17 +85,6 @@ class PeriodExergyEfficiency:
 def _integral(df: pd.DataFrame, column: str, dt: np.ndarray) -> float:
     """``Σ x·Δt`` of a rate column [J]; NaN in any row gives NaN (never skipped)."""
     return math.fsum(df[column].to_numpy(dtype=float) * dt)
-
-
-def _store_change(df: pd.DataFrame, column: str, dt: np.ndarray) -> float:
-    """``ΔB`` of a store [J]; 0 when it is the rounding error of what went in and out.
-
-    A store back at its start (a battery emptied and filled again) sums to
-    about 1e-16 of its throughput, not to 0, and would count as a fuel.
-    """
-    change = _integral(df, column, dt)
-    throughput = math.fsum(np.abs(df[column].to_numpy(dtype=float) * dt))
-    return 0.0 if abs(change) < 1e-9 * throughput else change
 
 
 def _ratio(numerator: float, denominator: float) -> float:
@@ -146,7 +136,13 @@ def period_exergy_efficiency(df: pd.DataFrame) -> PeriodExergyEfficiency:
     product = _integral(df, "X_serv_net [W]", dt)
     grid_fuel = _integral(df, "X_grid_fuel [W]", dt)
     natural = _integral(df, "X_natural_in [W]", dt)
-    changes = {name: _store_change(df, col, dt) for name, col in STORE_COLUMNS.items() if col in df.columns}
+    stores = {name: col for name, col in STORE_COLUMNS.items() if col in df.columns}
+    # A store back at its start (a battery emptied and filled again) sums to a rounding error, not to 0, and would
+    # count as a fuel.  The error is far below the exergy that passed through the system.
+    terms = df[["X_serv_net [W]", "X_grid_fuel [W]", "X_natural_in [W]", *stores.values()]].to_numpy(dtype=float)
+    negligible = 1e-9 * float((np.abs(terms).sum(axis=1) * dt).sum())
+    changes = {name: _integral(df, col, dt) for name, col in stores.items()}
+    changes = {name: 0.0 if abs(v) < negligible else v for name, v in changes.items()}
     gain = math.fsum(max(v, 0.0) for v in changes.values())
     depletion = math.fsum(max(-v, 0.0) for v in changes.values())
     if any(math.isnan(v) for v in changes.values()):
