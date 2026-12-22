@@ -246,12 +246,12 @@ boiler). Attribute-based models expose balance mappings of the form
    from enex_analysis.enex_functions import print_balance
 
    heater = ElectricHeater()
-   heater.T0 = 5            # [°C]; converted to K in place by system_update()
-   heater.system_update()   # call once per object
+   heater.T0 = 5            # [°C]
+   heater.system_update()
    print_balance(heater.exergy_balance, decimal=1)
 
-``system_update()`` converts the temperature attributes to Kelvin in place, so
-create a fresh object for each calculation instead of calling it twice.
+The inputs keep their units and values, so change an attribute and call
+``system_update()`` again for another case.
 
 Energy Balance
 ^^^^^^^^^^^^^^

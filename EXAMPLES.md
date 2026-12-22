@@ -457,6 +457,7 @@ heater.T0 = 0  # 기준 온도 [°C]
 heater.T_mr = 15  # 방 표면 온도 [°C]
 heater.T_a_room = 20  # 실내 공기 온도 [°C]
 heater.T_init = 20  # 초기 온도 [°C]
+heater.convection_correlation = "churchill_chu"  # 자연대류 상관식 (다른 네 가지는 IO_DOCS.md)
 
 heater.dt = 10  # 시간 간격 [s]
 

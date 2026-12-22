@@ -7,7 +7,7 @@ from scipy.optimize import brentq
 from .._inputs import as_python_floats, require_finite
 from ..tmhp import calc_util as cu
 from ..tmhp.constants import sigma
-from ..tmhp.heat_transfer import calc_h_vertical_plate
+from ..tmhp.heat_transfer import VERTICAL_PLATE_CORRELATIONS, calc_h_vertical_plate
 
 # Steady-state tolerance as a fraction of the electric input (see ``system_update``).  A power, unlike the
 # temperature change per step, does not shrink with the time step.
@@ -97,6 +97,10 @@ class ElectricHeater:
         self.epsilon_hs = 1  # hs: heater surface
         self.epsilon_rs = 1  # rs: room surface
 
+        # Natural convection: "churchill_chu", "churchill_chu_laminar", "mcadams", "alamdari_hammond" or
+        # "awbi_hatton" (see ``system_update``)
+        self.convection_correlation = "churchill_chu"
+
         # Time step [s]
         self.dt = 10
 
@@ -142,15 +146,40 @@ class ElectricHeater:
            temperature: ``|E_heater + net radiation - A*h(T_hs)*(T_hs -
            T_a_room)| <= 1e-6 * E_heater``.
 
-        The second test re-evaluates ``h`` because TMHP's correlation drops by
-        4.7 % where the Rayleigh number reaches 1e9 (bet-lab/TMHP#343): a step
-        across it balances with the coefficient of the old side.  Because of
-        the same drop, inputs of about 392.4 to 398.2 W have two steady states
-        for the default heater, about 0.3 K apart; the march returns the one
-        reached from ``T_init``.
+        The second test re-evaluates ``h`` because a step uses the coefficient
+        of the surface temperature it starts from: a light body stores almost
+        nothing while that coefficient still changes.  The loss of the surface
+        rises with its temperature for every correlation, so an input has one
+        steady state, whatever ``T_init`` is.
 
-        The number of steps depends on ``dt``: the default heater needs 950
-        steps at 10 s and 9439 at 1 s.
+        The number of steps depends on ``dt``: the default heater needs 903
+        steps at 10 s and 8969 at 1 s.
+
+        ``convection_correlation`` names the natural-convection correlation of
+        ``tmhp.heat_transfer.calc_h_vertical_plate``, whose docstring gives
+        the equations and sources.  No choice is exact: the surfaces of this
+        heater have Rayleigh numbers of about 1e8 to 3e9, where the air layer
+        turns turbulent and published correlations differ by up to a factor of
+        2.  At 1000 W and otherwise default inputs:
+
+        ===========================  ===========  =======  ========
+        ``convection_correlation``   T_hs [°C]    h_cp     X_eff
+        ===========================  ===========  =======  ========
+        ``"churchill_chu"``          68.3         5.08     0.1614
+        ``"churchill_chu_laminar"``  73.2         3.76     0.1654
+        ``"mcadams"``                71.2         4.26     0.1639
+        ``"alamdari_hammond"``       68.9         4.89     0.1619
+        ``"awbi_hatton"``            66.3         5.69     0.1594
+        ===========================  ===========  =======  ========
+
+        ``"churchill_chu"`` (default) is one equation for laminar and
+        turbulent flow.  ``"churchill_chu_laminar"`` is for a surface that
+        stays laminar in still air, up to a Rayleigh number of 1e9 (1.9e9 in
+        the table, so its convection is too small there), ``"mcadams"`` has the coefficients of
+        earlier versions, ``"alamdari_hammond"`` is made for the surfaces of
+        rooms, and ``"awbi_hatton"`` was measured on heated walls of a
+        room-sized chamber and includes the air movement of the room.  The
+        model does not check that a correlation is within its own range.
 
         Raises
         ------
@@ -159,9 +188,10 @@ class ElectricHeater:
         ValueError
             For a NaN or infinite input; a power, time step, material property
             or dimension that is not positive; a temperature at or below
-            absolute zero; an emissivity outside [0, 1]; or a step that carries
-            the surface outside the range of the convection correlation (a
-            shorter ``dt`` helps).
+            absolute zero; an emissivity outside [0, 1]; an unknown
+            ``convection_correlation``; or a step that carries
+            the surface to a temperature where the convection correlation has
+            no value (a shorter ``dt`` helps).
         RuntimeError
             If the march is not steady after 10000 steps.
         """
@@ -177,6 +207,11 @@ class ElectricHeater:
                 raise ValueError(
                     f"ElectricHeater.{name} is an emissivity and must lie in [0, 1], got {getattr(self, name)}"
                 )
+        if self.convection_correlation not in VERTICAL_PLATE_CORRELATIONS:
+            raise ValueError(
+                f"ElectricHeater.convection_correlation must be one of {', '.join(VERTICAL_PLATE_CORRELATIONS)}, "
+                f"got {self.convection_correlation!r}"
+            )
         for name in ("T0", "T_mr", "T_init", "T_a_room"):
             kelvin = cu.C2K(getattr(self, name))
             if not kelvin > 0:
@@ -191,7 +226,11 @@ class ElectricHeater:
     def _convection_coefficient(self, T_hs, step):
         """Coefficient of the TMHP vertical-plate correlation at surface ``T_hs`` [W/m²K] after ``step`` steps."""
         try:
-            h = float(calc_h_vertical_plate(T_hs, self.T_a_room_K, self.H))
+            h = float(
+                calc_h_vertical_plate(
+                    T_hs, self.T_a_room_K, self.H, correlation=self.convection_correlation, width=self.W
+                )
+            )
         except (TypeError, ValueError, ArithmeticError):  # e.g. a complex Nusselt number beyond the air properties
             h = math.nan
         if not h >= 0.0:
