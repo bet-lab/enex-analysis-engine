@@ -830,5 +830,5 @@ X_c_tank: 555.56 [W]
 - `effective_conductivity(T_upper, T_lower)`: 이웃한 두 노드의 유효 열전도율
 - `info(as_dict=False, precision=3)`: 탱크 설정 요약
 
-노드 방정식은 `enex_analysis.tdma.solve_tridiagonal_with_entry` 로 풉니다(띠 행렬 풀이, 루프 계수가 띠 밖에 놓이면 Sherman–Morrison). 실수가 아닌 입력은 `TypeError`, 범위를 벗어난 입력은 이름을 담은 `ValueError` 입니다.
+노드 방정식은 `enex_analysis.tdma.solve_tridiagonal_with_entry` 로 풉니다(루프 계수가 띠 밖에 놓일 수 있어 N×N 행렬 전체를 풉니다). 실수가 아닌 입력은 `TypeError`, 범위를 벗어난 입력은 이름을 담은 `ValueError` 입니다.
 ---

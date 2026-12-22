@@ -101,8 +101,24 @@ def test_a_singular_matrix_is_a_value_error_for_any_right_hand_side(lower, main,
 def test_an_extra_coefficient_that_makes_the_matrix_singular_is_a_value_error(rhs):
     with pytest.raises(ValueError, match="singular"):
         solve_tridiagonal_with_entry([0.0], [2.0, 2.0], [0.0], rhs, 0, 0, -2.0)
-    with pytest.raises(ValueError, match="singular"):  # [[3, 6], [1, 2]], where the correction divides by 1e-16
+    with pytest.raises(ValueError, match="singular"):  # [[3, 6], [1, 2]]
         solve_tridiagonal_with_entry([1.0], [3.0, 2.0], [1.0], rhs, 0, 1, 5.0)
+
+
+def test_the_matrix_with_the_extra_coefficient_decides_not_the_band_alone():
+    """x[i] - 4 x[i-1] = 1 grows like 4^i as a band; closed to a ring it is well conditioned with x = -1/3."""
+    n = 24
+    band = np.full(n - 1, -4.0), np.ones(n), np.zeros(n - 1), np.ones(n)
+    np.testing.assert_allclose(solve_tridiagonal_with_entry(*band, 0, n - 1, -4.0), -1 / 3, rtol=1e-14)
+    np.testing.assert_allclose(  # a singular band, [[1, 1], [1, 1]], made regular
+        solve_tridiagonal_with_entry([1.0], [1.0, 1.0], [1.0], [3.0, 4.0], 0, 0, 1.0), [-1.0, 5.0], rtol=1e-14
+    )
+    lower = np.full(27, -4.0)  # too ill conditioned at 28 nodes, whichever argument holds the coefficient
+    with pytest.raises(ValueError, match="singular"):
+        TDMA(lower, np.ones(28), np.zeros(27), np.ones(28))
+    lower[13] = 0.0
+    with pytest.raises(ValueError, match="singular"):
+        solve_tridiagonal_with_entry(lower, np.ones(28), np.zeros(27), np.ones(28), 14, 13, -4.0)
 
 
 @pytest.mark.parametrize(("row", "col"), [(0, 3), (-1, 1), (3, 0)])

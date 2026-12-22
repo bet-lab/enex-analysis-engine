@@ -1,8 +1,8 @@
 """Tri-diagonal systems of the stratified tank.
 
 ``TDMA`` solves ``A x = d`` for a tri-diagonal ``A``;
-``solve_tridiagonal_with_entry`` adds one coefficient anywhere in the matrix
-(Sherman–Morrison); ``_add_loop_advection_terms`` writes the closed-loop
+``solve_tridiagonal_with_entry`` adds one coefficient anywhere in the matrix;
+``_add_loop_advection_terms`` writes the closed-loop
 coefficients of ``StratifiedTankTDMA``.
 
 The off-diagonals ``a`` (lower) and ``c`` (upper) of an N×N matrix with main
@@ -14,7 +14,7 @@ and ``A[i, i + 1] = c[i]`` (``a[0]`` and ``c[N - 1]`` are not used).
 import operator
 
 import numpy as np
-from scipy.linalg.lapack import dgtsvx
+from scipy.linalg.lapack import dgesvx, dgtsvx
 
 from ._inputs import as_float64, as_python_float
 
@@ -42,20 +42,16 @@ def _system(a, b, c, d):
     return a, b, c, d
 
 
-def _solve(a, b, c, rhs):
-    """``(x, error)``: solution of the system for each column of ``rhs`` and a bound of its relative error.
+def _solution(result):
+    """Solution in the output of a LAPACK expert driver, which also estimates the condition number of the matrix.
 
-    LAPACK's expert driver estimates the condition number of the matrix, so a
-    singular matrix whose elimination leaves a rounding error in place of a
-    zero pivot is found whatever the right-hand side is.
+    A singular matrix is therefore found whatever the right-hand side is, even
+    where the elimination leaves a rounding error in place of a zero pivot.
     """
-    n = b.size
-    if n == 1:  # the wrapper takes no empty off-diagonals
-        a = c = np.zeros(1)
-    *_, x, _, error, _, info = dgtsvx(a, b, c, rhs)
+    *_, x, _, _, _, info = result
     if info > 0:  # a zero pivot, or a reciprocal condition number below the machine precision
-        raise ValueError("the tri-diagonal matrix is singular to working precision")
-    return x, error
+        raise ValueError("the matrix is singular to working precision")
+    return x[:, 0]
 
 
 def TDMA(a, b, c, d):
@@ -85,14 +81,13 @@ def TDMA(a, b, c, d):
         1.1e-16).
     """
     a, b, c, d = _system(a, b, c, d)
-    return _solve(a, b, c, d[:, None])[0][:, 0]
+    if b.size == 1:  # the wrapper takes no empty off-diagonals
+        a = c = np.zeros(1)
+    return _solution(dgtsvx(a, b, c, d[:, None]))
 
 
 def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
-    """Solve ``(A + value · e_row e_colᵀ) x = d`` for a nonsingular tri-diagonal ``A``.
-
-    Two solves with ``A`` give ``y = A⁻¹ d`` and ``z = A⁻¹ value·e_row``, and
-    ``x = y - z · y[col] / (1 + z[col])`` (Sherman–Morrison).
+    """Solve ``(A + value · e_row e_colᵀ) x = d`` for a tri-diagonal ``A``, as a full N×N system.
 
     Parameters
     ----------
@@ -113,8 +108,8 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     TypeError
         As :func:`TDMA`, or for a position that is not an integer.
     ValueError
-        As :func:`TDMA` (``A`` itself must be nonsingular), for a position
-        outside the matrix, or if the matrix with the entry is singular.
+        As :func:`TDMA`, for the matrix with the coefficient, or for a
+        position outside the matrix.
     """
     a, b, c, d = _system(a, b, c, d)
     n = d.size
@@ -124,12 +119,9 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
     row, col = operator.index(row), operator.index(col)
     if not (0 <= row < n and 0 <= col < n):
         raise ValueError(f"extra coefficient position (row {row}, col {col}) lies outside a {n}x{n} matrix")
-    unit = np.zeros(n)
-    unit[row] = value
-    (y, z), (_, error) = (r.T for r in _solve(a, b, c, np.column_stack([d, unit])))
-    if abs(1.0 + z[col]) <= error * np.abs(z).max():  # zero within the error of z
-        raise ValueError("the matrix with the extra coefficient is singular")
-    return y - z * (y[col] / (1.0 + z[col]))
+    matrix = np.diag(b) + np.diag(a, -1) + np.diag(c, 1)
+    matrix[row, col] += value
+    return _solution(dgesvx(matrix, d[:, None], fact="N"))
 
 
 def _add_loop_advection_terms(a, b, c, d, in_idx, out_idx, G_loop, Q_loop):
