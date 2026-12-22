@@ -347,7 +347,7 @@ A model for an electric heater with transient analysis.
 - the stored power: `|Q_st| <= 1e-6 * E_heater`;
 - the surface balance with the convection coefficient re-evaluated at that surface temperature: `|E_heater + net radiation - A*h(T_hs)*(T_hs - T_a_room)| <= 1e-6 * E_heater`.
 
-The defaults reach 341.481 K after 903 steps. The number of steps depends on `dt` (8969 at `dt = 1` s); a march that is not steady after 10000 steps raises `RuntimeError`, and a longer `dt` helps. A step so long that the surface leaves the range of the convection correlation raises `ValueError`, and a shorter `dt` helps.
+The defaults reach 341.481 K after 903 steps. The number of steps depends on `dt` (8969 at `dt = 1` s); a march that is not steady after 10000 steps raises `RuntimeError`, and a longer `dt` helps. A step so long that the convection correlation has no value at the surface temperature raises `ValueError`, and a shorter `dt` helps.
 
 With every correlation the heat loss of the surface rises continuously with its temperature, so an input has one steady state, whatever `T_init` is.
 
@@ -356,12 +356,12 @@ With every correlation the heat loss of the surface rises continuously with its 
 | Name | Basis | Use it when | Surface [°C] | Convection share [%] | `X_eff` |
 |---|---|---|---|---|---|
 | `"churchill_chu"` (default) | Churchill and Chu 1975, full range: one equation for laminar and turbulent flow, up to Ra = 1e12 | you have no reason for another | 68.3 | 39.2 | 0.1614 |
-| `"churchill_chu_laminar"` | Same paper, laminar layer, up to Ra = 1e9 | the air is still and the surface is low or only warm, so that the layer stays laminar | 73.2 | 32.0 | 0.1654 |
+| `"churchill_chu_laminar"` | Same paper, laminar layer, up to Ra = 1e9; the values at 1000 W (Ra = 1.9e9) are beyond that and have too little convection | the air is still and the surface is low or only warm, so that the layer stays laminar | 73.2 | 32.0 | 0.1654 |
 | `"mcadams"` | The larger of 0.59 Ra^(1/4) (McAdams 1954) and 0.10 Ra^(1/3) (Warner and Arpaci 1968), which meet at Ra = 1.78e9 | you compare with results of earlier versions | 71.2 | 34.9 | 0.1639 |
 | `"alamdari_hammond"` | Alamdari and Hammond 1983, for the surfaces of rooms, made from data of plates; air only | you want the room-surface equation of building energy programs | 68.9 | 38.3 | 0.1619 |
 | `"awbi_hatton"` | Awbi and Hatton 1999, measured on heated walls of a room-sized chamber, with the air movement of the room; air only | the surface drives the air of the whole room, like a large heated wall | 66.3 | 42.1 | 0.1594 |
 
-The surfaces of this heater have Rayleigh numbers of about 1e8 to 3e9, where the air layer turns turbulent. Published correlations differ there by up to a factor of 2 (Khalifa 2001), so no single one is exact. If the convection matters for a conclusion, run the model with more than one. The docstring of `calc_h_vertical_plate` has the equations and sources.
+The surfaces of this heater have Rayleigh numbers of about 1e8 to 3e9, where the air layer turns turbulent. Published correlations differ there by up to a factor of 2 (Khalifa 2001), so no single one is exact. The model does not check that a correlation is within its own range of Ra or Gr. If the convection matters for a conclusion, run the model with more than one. The docstring of `calc_h_vertical_plate` has the equations and sources.
 
 A run first removes the results of an earlier one (time histories, `X_eff`, balance dictionaries), so a run that fails keeps none of them. Values that follow directly from the inputs (absolute temperatures, areas, the conduction coefficient) are overwritten by the next run.
 

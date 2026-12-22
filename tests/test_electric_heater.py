@@ -91,7 +91,7 @@ def test_balance_dictionaries_close():
 
 def test_the_first_step_uses_the_coefficient_of_the_initial_surface():
     """The first step's coefficient is that of ``T_init``, between the surface and room air.  With the body at
-    80 C in a 20 C room it is not 0, as it would be if evaluated at room air."""
+    80 C in a 20 C room it is 5.4 W/m2K, not the 0.02 W/m2K of a surface at room air."""
     from scipy.optimize import brentq
 
     from enex_analysis.tmhp.constants import sigma

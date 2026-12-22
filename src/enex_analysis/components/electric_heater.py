@@ -174,10 +174,12 @@ class ElectricHeater:
 
         ``"churchill_chu"`` (default) is one equation for laminar and
         turbulent flow.  ``"churchill_chu_laminar"`` is for a surface that
-        stays laminar in still air, ``"mcadams"`` has the coefficients of
+        stays laminar in still air, up to a Rayleigh number of 1e9 (1.9e9 in
+        the table, so its convection is too small there), ``"mcadams"`` has the coefficients of
         earlier versions, ``"alamdari_hammond"`` is made for the surfaces of
         rooms, and ``"awbi_hatton"`` was measured on heated walls of a
-        room-sized chamber and includes the air movement of the room.
+        room-sized chamber and includes the air movement of the room.  The
+        model does not check that a correlation is within its own range.
 
         Raises
         ------
@@ -188,8 +190,8 @@ class ElectricHeater:
             or dimension that is not positive; a temperature at or below
             absolute zero; an emissivity outside [0, 1]; an unknown
             ``convection_correlation``; or a step that carries
-            the surface outside the range of the convection correlation (a
-            shorter ``dt`` helps).
+            the surface to a temperature where the convection correlation has
+            no value (a shorter ``dt`` helps).
         RuntimeError
             If the march is not steady after 10000 steps.
         """
