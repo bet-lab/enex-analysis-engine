@@ -617,15 +617,16 @@ def test_history_samples_are_labelled_with_the_end_of_their_step(dt):
 # --- The exergy ratio counts the gross outward exergy -----------------------------------------
 
 
-def test_x_eff_is_gross_outward_exergy_per_electric_watt_and_can_exceed_one():
-    """``X_eff = (X_rad_hs + X_conv) / E_heater``: the surface radiation it counts includes re-emitted room
-    radiation, so at 10 W, T0 = -20 C and 20 C walls it is 2.41.  The net outward exergy per watt subtracts
-    the incoming room radiation ``X_rad_rs``.  (Which ratio to report is issue #17.)"""
+def test_x_eff_is_net_delivered_exergy_and_the_gross_ratio_can_exceed_one():
+    """#17: ``X_eff = (X_rad_hs + X_conv - X_rad_rs) / E_heater``, the net exergy delivered to the room per
+    electrical watt (0.138 at 10 W, T0 = -20 C and 20 C walls).  The former ``X_eff``, now
+    ``X_ratio_out_gross = (X_rad_hs + X_conv) / E_heater``, counts the re-emitted room radiation and is 2.41 there."""
     heater = _heater(E_heater=10.0, T0=-20.0, T_mr=20.0, dt=60.0)
-    assert heater.X_eff == (heater.X_rad_hs + heater.X_conv) / heater.E_heater
-    assert heater.X_eff > 1.0
-    net = (heater.X_rad_hs + heater.X_conv - heater.X_rad_rs) / heater.E_heater
-    assert 0.0 < net < 1.0
+    assert heater.X_eff == (heater.X_rad_hs + heater.X_conv - heater.X_rad_rs) / heater.E_heater
+    assert 0.0 < heater.X_eff < 1.0
+    assert heater.X_eff == pytest.approx(0.138, abs=5e-4)
+    assert heater.X_ratio_out_gross == (heater.X_rad_hs + heater.X_conv) / heater.E_heater
+    assert heater.X_ratio_out_gross == pytest.approx(2.414, abs=5e-4)
 
 
 # --- Properties and failed runs -----------------------------------------------------------------

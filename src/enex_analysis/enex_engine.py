@@ -242,7 +242,7 @@ class _AirSourceHeatPump:
         Inputs stay in °C and every derived value is recomputed, so repeated
         calls and changed inputs give the same result as a fresh instance.
         ``Q_r_int == 0`` is Off: every operating output, flow and exergy term
-        is 0.
+        is 0, and ``X_eff`` is NaN.
 
         Raises
         ------
@@ -297,7 +297,11 @@ class _AirSourceHeatPump:
 
         Components: internal unit, refrigerant loop, external unit and the
         mixing of the outdoor exhaust air with the environment.  Their
-        destructions add up to ``X_c = X_in - X_out``.  ``X_eff = X_out / X_in``.
+        destructions add up to ``X_c = X_in - X_out``.  ``X_eff = X_out / X_in``
+        is the signed exergy change of the indoor air per electrical watt (the
+        service-based definition of enex-analysis-engine#17): cooling air
+        towards ``T0`` gives a negative value, which is kept; a unit that is
+        off has ``X_eff = NaN``.
         """
         self.X_r_int = self._SIGN * self.Q_r_int * (1 - self.T0_K / self.T_r_int_K)
         self.X_r_ext = -self._SIGN * self.Q_r_ext * (1 - self.T0_K / self.T_r_ext_K)
@@ -329,7 +333,8 @@ class _AirSourceHeatPump:
         self.X_in = self.E_tot
         self.X_out = self.X_out_int
         self.X_c = self.X_in - self.X_out
-        self.X_eff = self.X_out / self.X_in if self.hp_is_on else 0.0
+        # A unit that is off takes in no exergy, so its efficiency is undefined: NaN, not 0.
+        self.X_eff = self.X_out / self.X_in if self.hp_is_on else math.nan
 
         self.exergy_balance = {
             "internal unit": {

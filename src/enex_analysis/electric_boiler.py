@@ -142,8 +142,8 @@ class ElectricBoiler(StorageTankModel):
 
     _progress_desc = "ElectricBoiler Simulating"
     _SOURCE_COLUMNS = ("heater_is_on", "E_heater [W]", "E_tot [W]")
-    _LEDGER_COLUMNS = ("X_heater [W]", "X_tot [W]", "Xc_tank [W]", "X_eff_sys [-]")
-    _RATIO_COLUMNS = ("X_eff_sys [-]",)
+    _LEDGER_COLUMNS = ("X_heater [W]", "X_tot [W]", "Xc_tank [W]", "X_ratio_mix_out_gross [-]")
+    _RATIO_COLUMNS = ("X_ratio_mix_out_gross [-]",)
 
     def __init__(
         self,
@@ -287,6 +287,7 @@ class ElectricBoiler(StorageTankModel):
             "T_tank_w [°C]": T_tank_w,
             "T_sup_w [°C]": self.T_sup_w,
             "T_tank_w_in [°C]": cu.K2C(self.T_tank_w_in_K),
+            "T_makeup_w [°C]": cu.K2C(self.T_tank_w_in_K),
             "T_mix_w_out [°C]": np.nan,
             "T0 [°C]": T0,
             "dV_mix_w_out [m3/s]": np.nan,
@@ -391,9 +392,9 @@ class ElectricBoiler(StorageTankModel):
         """Exergy columns of tank, valve and subsystems (formulas documented in IO_DOCS).
 
         Result: a copy of ``df`` (the run's piece rows, or with ``snapshot``
-        the one steady row) with ``X_tot = E_heater + subsystem purchased
-        exergy``, ``Xc_tank``, ``Xc_mix`` and exact ``Xst_tank``; the
-        efficiency follows in :meth:`_ratio_columns`.  Called once per run
+        the one steady row) with ``X_tot = E_heater + subsystem grid
+        electricity``, ``X_grid_fuel = X_tot``, ``Xc_tank``, ``Xc_mix`` and exact
+        ``Xst_tank``; the ratio follows in :meth:`_ratio_columns`.  Called once per run
         and per snapshot; nothing else computes exergy.
         """
         if df.empty:
@@ -404,15 +405,22 @@ class ElectricBoiler(StorageTankModel):
         self._electricity_exergy(df, columns)
         X_sub_tot, X_sub_in, X_sub_out = self._subsystem_exergy(df, T0_K, columns)
         df["X_tot [W]"] = df["E_heater [W]"] + X_sub_tot
+        df["X_grid_fuel [W]"] = df["X_tot [W]"]
         X_in_tank = df["E_heater [W]"] + df["X_tank_w_in [W]"] + X_sub_in
         X_out_tank = df["X_tank_w_out [W]"] + df["X_tank_loss [W]"] + df["Xst_tank [W]"] + X_sub_out
         df["Xc_tank [W]"] = X_in_tank - X_out_tank
         return df
 
     def _ratio_columns(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Unchanged efficiency definition ``X_eff_sys = X_mix_w_out / X_tot`` (in place)."""
+        """Instantaneous gross ratio ``X_ratio_mix_out_gross = X_mix_w_out / X_tot`` (in place).
+
+        This is the former ``X_eff_sys`` column, renamed by
+        enex-analysis-engine#17: it counts the feed water and the tank's stored
+        exergy as product and can exceed 1.  The exergy efficiency is a period
+        value, :func:`enex_analysis.exergy_efficiency.period_exergy_efficiency`.
+        """
         if not df.empty:
-            df["X_eff_sys [-]"] = df["X_mix_w_out [W]"] / df["X_tot [W]"].replace(0, np.nan)
+            df["X_ratio_mix_out_gross [-]"] = df["X_mix_w_out [W]"] / df["X_tot [W]"].replace(0, np.nan)
         return df
 
     def analyze_dynamic(

@@ -99,7 +99,7 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 
 #### `analyze_steady(T_tank_w, T0, Q_heat_target, return_dict=True)`
 
-정격 출력 스냅숏입니다. `Q_heat_target > 0` 이면 히터가 정격 `heater_capacity` 로 켜지고(출력 변조 없음), 탱크 수지는 풀지 않으며 손실은 0 으로 보고합니다. 스냅숏에는 엑서지 열이 이미 들어 있습니다(dict 와 `return_dict=False` 의 한 행 DataFrame 모두, 열과 순서가 같음). 시작 상태가 없으므로 `Xst_tank = 0` 이고, 유량이 없으므로(NaN) 유량에 기대는 항(`Xc_tank`, `X_eff_sys` 등)은 NaN 입니다. 서브시스템이 하나라도 붙었거나(집열기·UV 램프·사용자 장치) PV 배선이 있는 모델(`EB_PV_ESS`)은 그 장치의 상태가 동적 해석에서만 생기므로 스냅숏에 엑서지 열을 넣지 않습니다(값을 지어내지 않음).
+정격 출력 스냅숏입니다. `Q_heat_target > 0` 이면 히터가 정격 `heater_capacity` 로 켜지고(출력 변조 없음), 탱크 수지는 풀지 않으며 손실은 0 으로 보고합니다. 스냅숏에는 엑서지 열이 이미 들어 있습니다(dict 와 `return_dict=False` 의 한 행 DataFrame 모두, 열과 순서가 같음). 시작 상태가 없으므로 `Xst_tank = 0` 이고, 유량이 없으므로(NaN) 유량에 기대는 항(`Xc_tank`, `X_ratio_mix_out_gross` 등)은 NaN 입니다. 서브시스템이 하나라도 붙었거나(집열기·UV 램프·사용자 장치) PV 배선이 있는 모델(`EB_PV_ESS`)은 그 장치의 상태가 동적 해석에서만 생기므로 스냅숏에 엑서지 열을 넣지 않습니다(값을 지어내지 않음).
 
 #### `analyze_dynamic(simulation_period_sec, dt_s, T_tank_w_init_C, dhw_usage_schedule, T0_schedule, I_DN_schedule=None, I_dH_schedule=None, T_sup_w_schedule=None, tank_level_init=1.0, result_save_csv_path=None)`
 
@@ -107,14 +107,14 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 - 모든 스케줄은 스텝마다 유한한 값 하나이며, 길이가 맞지 않거나 NaN·무한대가 있으면 `ValueError` 입니다. 일사(`I_DN`·`I_dH`)는 0 이상, 사점·상수 온도는 0 K 초과여야 합니다.
 - `T_sup_w_schedule` [°C] 를 주면 그 스텝의 상수 온도가 밸브 우회수와 보충수 입구에 함께 쓰입니다(없으면 생성자의 `T_sup_w_C`·`T_tank_w_in_C`). 이때 보충수와 우회수가 같으므로 보충수 조건은 늘 맞습니다.
 - 히터는 각 부분 구간의 시작 온도로 켜고 끄며, 구간 안에서 상한에 닿으면 꺼집니다. 보고하는 `E_heater` 는 구간 전력의 스텝 시간 평균입니다. 구간 안에서 꺼진 히터는 다음 구간(스텝)을 꺼진 상태로 시작합니다. 온도조절기 경계 비교에는 1e-9 K 허용오차를 둡니다.
-- 엑서지 효율 `X_eff_sys = X_mix_w_out / X_tot` (정의는 바꾸지 않았습니다. `X_tot = E_heater + 서브시스템 구입 전력`).
+- 순간 비율 `X_ratio_mix_out_gross = X_mix_w_out / X_tot` (`X_tot = E_heater + 서브시스템 계통 전력`). 예전 `X_eff_sys` 열이며, 급수와 탱크 저장분을 제품에 넣으므로 1 을 넘을 수 있습니다. 엑서지 효율은 구간 값입니다([엑서지 효율](#엑서지-효율-이슈-17)).
 
 #### 하이브리드
 
 - `EB_STC_tank(*, stc, site, start_time, **kwargs)` — 집열기가 탱크 물을 순환(`tank_circuit`). 루프는 TMHP 집열기 제어기를 따릅니다(아래 [태양 시계와 집열기 보호](#태양-시계와-집열기-보호)).
 - `EB_STC_preheat(*, stc, site, start_time, **kwargs)` — 집열기가 보충 상수를 예열(`mains_preheat`). TMHP `STCPreheat` 처럼 집열기는 상수 배관 안에 있습니다. 집열기 유량은 탱크 보충 유량 `dV_tank_w_in` 자체이고, 음해법 풀이가 시도하는 탱크 온도마다 그 온도의 보충 유량으로 출구 온도를 다시 구합니다. 상수 압력이 물을 밀므로 펌프가 없습니다. `E_stc_pump [W]` 는 0 이고, 집열기에서 `E_tot`·`X_tot` 로 들어가는 항은 없습니다. 집열기는 다음이 모두 맞을 때 그 구간에 들어갑니다(TMHP `_run_subsystems`). 운전 창이 열려 있고(이 모델은 `stc_schedule` 을 받지 않고 집열기의 `preheat_start_hour`–`preheat_end_hour` 를 TMHP `SolarThermalCollector.is_preheat_on` 처럼 읽습니다. 순서 있는 반열린 구간 `시작 ≤ 시각 < 끝` 이라 자정을 넘지 않고, 시작이 끝 이상인 쌍(18–06 시)은 열리지 않습니다. 명시한 운전 창(아래 `schedule`·`stc_schedule`·`preheat_schedule`)은 다른 enex 일정처럼 시작이 끝보다 늦으면 자정을 넘는 창입니다. 다른 창은 `subsystems={"stc": SolarCollectorMainsPreheat(stc, schedule=[...])}` 처럼 어댑터의 `schedule` 로 주고, `GasBoilerTank` 은 `stc_schedule`, `SolarAssistedGasBoiler` 는 `preheat_schedule` 로 받습니다. 빈 목록은 집열기를 쓰지 않는다는 뜻입니다), 집열기 면 일사가 0 보다 크며, 동결 보호가 아니고, 구간 시작의 탱크 온도가 정하는 보충 유량(TMHP `_feed_flow` 와 같은 밸브 비율 × 급탕 요청, 용량 한계 포함)에서 계산한 출구가 상수보다 따뜻하고 `T_stc_tank_max` 보다 낮아야 합니다(이 유량이 0 이면 들어가지 않습니다). 들어간 구간에서는 `T_stc_w_in` = 상수, `T_stc_w_out` = `T_stc_pump_w_out` = 집열기 출구(펌프가 없으므로 같음)이고, 집열기를 지난 평균 유량 `dV_stc` 는 `stc_duty × dV_tank_w_in` 입니다. 운전 창이 스텝 일부만 덮으면 창 경계에서 스텝을 나눕니다. 창 안 구간의 보충수는 집열기를 지나고, 창 밖 구간의 보충수는 상수 온도로 들어가며, 스텝 행의 `T_tank_w_in` 은 두 구간의 보충 유량 가중 평균입니다(그래서 창 밖 구간에도 보충이 있었던 행은 `dV_stc` 가 `dV_tank_w_in` 보다 작습니다). 풀린 보충 유량에서 집열기 출구가 `T_stc_tank_max` 나 `T_stc_boil` 을 넘으면 그 구간의 나머지 동안 집열기를 우회합니다(TMHP `_preheat`). 이 배치의 `stc_duty [-]` 는 집열기가 배관에 든 비율 `min(경사(T_out, T_stc_tank_max), 경사(T_out, T_stc_boil))` 이고, 경사는 한계 위 0.05 K 에 걸쳐 1 에서 0 으로 줄며, 탱크 입구는 `T_mains + 비율 × max(0, T_out − T_mains)` 입니다. TMHP 가 `T_stc_tank_max < T_stc_boil` 을 요구하므로 끓음 경사는 저장 한계 경사보다 먼저 줄지 않습니다. 비율이 1 보다 작으면 `stc_limit_hold`(또는 `stc_boil_protected`)가 켜집니다. 이때 우회한 상수와 집열기 출구가 섞이는 엑서지 파괴는 `Xc_stc` 에 들어갑니다(펌프 항은 없습니다). 이 배치에는 루프 제어기도 펌프도 없으므로 `dT_stc_on`·`dT_stc_off`·`T_stc_lockout`·`E_stc_pump`·`dV_stc_w` 를 TMHP 기본값과 다르게 주면 그 이름을 담은 `ValueError` 입니다(설정이 조용히 무시되지 않게).
 - 집열기 열 항목(`Q_sol_stc`, `Q_l_stc`, `E_stc_pump`, `dV_stc` 등)은 운전 비율 `stc_duty [-]`(탱크 루프에서는 펌프가 돈 시간 비율, 상수 예열에서는 집열기가 배관에 든 비율)를 곱한 구간 값의 스텝 시간 평균이고, 온도는 운전 중의 값(나뉜 스텝에서는 집열기 유량 가중 평균)입니다. 쉬는 집열기는 흡수 열 0 으로 보고합니다(정체한 집열기는 흡수한 만큼 잃습니다). `I_sol_stc [W/m2]` 는 집열기 면의 일사, `T_stc_stag [°C]` 는 쉬는 집열기의 정체 온도이고, 보호 작동은 `stc_freeze_protected`·`stc_limit_hold`·`stc_boil_protected`·`stc_stagnation_lockout` [-] 로 나옵니다. 집열기 값은 생성 시와 실행마다 검사합니다. 먼저 실수인지 보고(이름을 담은 `ValueError`), 모델의 site·start_time 에 놓은 사본을 다시 만들어 TMHP 가 범위를 봅니다(`A_stc must be a finite number > 0, got nan` 처럼). 탱크 루프에서 루프 유량 `dV_stc_w` 는 `None` 이거나 양수·유한, 펌프 전력 `E_stc_pump` 는 유한하고 0 이상이어야 합니다. 예전 집중 모델의 값(`A_stc_pipe`, `alpha_stc`, `h_o_stc`, `h_r_stc`, `k_ins_stc`, `x_air_stc`, `x_ins_stc`)은 생성 때 TMHP 가 `DeprecationWarning` 과 함께 새 값(`A_stc`, `eta0_stc`, `a1_stc`)으로 바꿉니다. 생성 뒤에 넣어 집열기에 남아 있으면 `collector A_stc_pipe is a parameter of the former lumped collector model ...` 인 `ValueError` 입니다. 집열기는 TMHP `SolarThermalCollector` 그 자체여야 합니다(하위 클래스의 인스턴스나 다른 객체는 `TypeError`). 어댑터가 읽는 집열기 성능 값(`Q_sol_stc`, `S_sol_stc`, `X_sol_stc`, `Q_stc_w_in`, `Q_stc_w_out`, `Q_stc_pump_w_out`, `Q_l_stc`, `T_stc_w_out_K`, `T_stc_pump_w_out_K`, `T_stc_K`)이 유한하지 않으면 `collector performance Q_sol_stc is not finite`, 빠져 있으면 `collector performance lacks T_stc_K` 처럼 멈춥니다. 어댑터가 읽지 않는 값(설명 문자열, 쓰지 않는 NaN 항 등)은 보지 않습니다.
-- `EB_PV_ESS(pv=PhotovoltaicSystem(), ess=None, eta_inv=0.95, T_inv_K=313.15, *, site, start_time, **kwargs)` — PV 배열은 자기 면(`pv_tilt`, `pv_azimuth`)의 일사를 받고, 입사각 보정 뒤 일사가 `I_eff_pv [W/m2]` 로 나옵니다. 전기 부하(`E_tot`)를 PV → 충전 제어기 → DC 버스 → 인버터, 배터리, 계통 순으로 공급합니다. `E_inv_out = η_inv · E_dc_to_inv` 이고 계통 전력 `E_grid_import` 는 인버터 출력에 포함되지 않습니다. 기본 배터리는 `SOC_min` 에서 시작하며, 주어진 배터리의 `SOC_init` 이 `[SOC_min, SOC_max]` 밖이면 `ValueError` 입니다. 모델은 주어진 `pv`·`ess` 를 바꾸지 않습니다. 실행마다 두 장치의 사본으로 검사·배치·충전하고, 배터리 사본은 `SOC_init` 에서 시작합니다. 실행 중 충전 상태는 결과 열 `SOC_ess [-]` 에 나옵니다. `Xc_sys_tot` 은 호스트 항 `Xc_tank`, `Xc_mix`, `X_c_pv`, `X_c_ctrl`, `X_c_ess`, `X_c_inv` 와 서브시스템 파괴 합 `Xc_sub [W]` 의 합이고, 그중 하나라도 NaN 이면 NaN 입니다. `Xc_sub` 은 `calc_exergy` 를 가진 모든 서브시스템이 선언한 파괴(`SubsystemExergy.Xc`, 아래 [결합 계약](#서브시스템-결합-계약))를 구간마다 한 번씩 더한 값이고, `calc_exergy` 가 없는 서브시스템은 0 을 보탭니다(그 파괴는 `Xc_tank` 안에 있음). 그래서 내장 집열기든 사용자 장치든 같은 규칙으로 한 번만 들어갑니다. 예를 들어 탱크 안 전기 보조 히터를 사용자 서브시스템으로 붙인 3시간 실행에서 `Xc_sys_tot` 은 두 스텝에서 5,150.430 W, 4,132.955 W 로 경계 수지(입력 엑서지 − 생산물 − 손실 − 저장)와 같습니다. PV·배터리 값은 붙일 때와 실행마다 검사하며, 틀리면 그 필드 이름(`pv.eta_ctrl` 등)을 담은 `ValueError` 입니다. 효율(`eta_pv`, `eta_ctrl`, `alp_pv`, `eta_ess_chg`, `eta_ess_dis`)은 유한하고 (0, 1], 방향(`pv_tilt`, `pv_azimuth`)·`b0_pv`·`albedo` 는 유한한 실수(범위는 TMHP 가 봄), 면적·용량(`A_pv`, `C_ess_max`)과 `h_o` 는 유한한 양수, 온도(`T_ref_pv_K`, `T_ctrl_K`, `T_ess_K`)는 유한하고 0 K 초과, `beta_pv` 는 유한, 충전 상태 한계는 `0 ≤ SOC_min < SOC_max ≤ 1` 이어야 합니다. 모든 값은 먼저 실수여야 하고(`'0.9'`, `True`, `None` 은 `pv.eta_ctrl must be a real number` 처럼 이름을 담은 `ValueError`), `SOC_min`·`SOC_max`·`SOC_init` 은 셋 다 실수인지 본 뒤에 비교합니다. `SOC_min = SOC_init = 0` 은 됩니다. PV 성능 결과와 배터리 충방전 결과에서 읽는 항(`E_ctrl_out`, `X_c_ctrl`, `SOC_ess` 등)은 돌려받은 그대로 유한한 실수인지 보고, 그 Python float 로 배선 분기·DC 수지·충전 상태 한계 비교·결과 행을 계산합니다. 항이 빠졌거나 `bool`·복소수·시간 간격·NaN·무한대이면 `battery discharge result SOC_ess = True (bool) is not a finite real number in the piece starting at 0.0 s` 처럼 장치·항·구간을 담은 `ValueError` 입니다(예전에는 `np.float16` 제어기 출력 3,000 W 가 3,000.5 W 부하와 그 정밀도로 비교되어 DC 수지에서 0.5 W 가 사라졌고, `True` 충전 상태가 1.0 으로 공개되었습니다). 결과를 내기 전에 장부도 검사합니다. 장부 값이 유한하지 않거나, 충전 제어기·배터리·인버터 파괴(`X_c_ctrl`, `X_c_ess`, `X_c_inv`)가 `−1e-6 W`(`DESTRUCTION_TOL_W`)보다 작거나, 충전 상태가 한계를 벗어나면 그 항목 이름을 담은 `ValueError` 로 멈춥니다. `X_c_pv` 는 유한성만 봅니다. 고정된 TMHP PV 모델의 복사 엔트로피 상관식(`k·I^0.9`) 때문에 일사가 거의 0 일 때 유효한 입력에서도 조금 음수가 나오기 때문입니다(확산 1e-6 W/m² 만 받는 수평 기본 배열, 사점 20 °C 에서 −3.48e-6 W; 1e-3 W/m² 위에서는 양수). 이 값은 TMHP 쪽 문제이고 여기서 고치지 않습니다. PV·배터리가 부하를 덮고 남은 차이가 `1e-9 · max(부하, 1 W)` 이하이면 `/η·η` 반올림 오차로 보고 `E_grid_import = 0` 으로 둡니다. 분모가 이 허용오차 이하인 `cop_grid`·`ex_eff_sys` 는 NaN 입니다.
+- `EB_PV_ESS(pv=PhotovoltaicSystem(), ess=None, eta_inv=0.95, T_inv_K=313.15, *, site, start_time, **kwargs)` — PV 배열은 자기 면(`pv_tilt`, `pv_azimuth`)의 일사를 받고, 입사각 보정 뒤 일사가 `I_eff_pv [W/m2]` 로 나옵니다. 전기 부하(`E_tot`)를 PV → 충전 제어기 → DC 버스 → 인버터, 배터리, 계통 순으로 공급합니다. `E_inv_out = η_inv · E_dc_to_inv` 이고 계통 전력 `E_grid_import` 는 인버터 출력에 포함되지 않습니다. 기본 배터리는 `SOC_min` 에서 시작하며, 주어진 배터리의 `SOC_init` 이 `[SOC_min, SOC_max]` 밖이면 `ValueError` 입니다. 모델은 주어진 `pv`·`ess` 를 바꾸지 않습니다. 실행마다 두 장치의 사본으로 검사·배치·충전하고, 배터리 사본은 `SOC_init` 에서 시작합니다. 실행 중 충전 상태는 결과 열 `SOC_ess [-]` 에 나옵니다. `Xc_sys_tot` 은 호스트 항 `Xc_tank`, `Xc_mix`, `X_c_pv`, `X_c_ctrl`, `X_c_ess`, `X_c_inv` 와 서브시스템 파괴 합 `Xc_sub [W]` 의 합이고, 그중 하나라도 NaN 이면 NaN 입니다. `Xc_sub` 은 `calc_exergy` 를 가진 모든 서브시스템이 선언한 파괴(`SubsystemExergy.Xc`, 아래 [결합 계약](#서브시스템-결합-계약))를 구간마다 한 번씩 더한 값이고, `calc_exergy` 가 없는 서브시스템은 0 을 보탭니다(그 파괴는 `Xc_tank` 안에 있음). 그래서 내장 집열기든 사용자 장치든 같은 규칙으로 한 번만 들어갑니다. 예를 들어 탱크 안 전기 보조 히터를 사용자 서브시스템으로 붙인 3시간 실행에서 `Xc_sys_tot` 은 두 스텝에서 5,150.430 W, 4,132.955 W 로 경계 수지(입력 엑서지 − 생산물 − 손실 − 저장)와 같습니다. PV·배터리 값은 붙일 때와 실행마다 검사하며, 틀리면 그 필드 이름(`pv.eta_ctrl` 등)을 담은 `ValueError` 입니다. 효율(`eta_pv`, `eta_ctrl`, `alp_pv`, `eta_ess_chg`, `eta_ess_dis`)은 유한하고 (0, 1], 방향(`pv_tilt`, `pv_azimuth`)·`b0_pv`·`albedo` 는 유한한 실수(범위는 TMHP 가 봄), 면적·용량(`A_pv`, `C_ess_max`)과 `h_o` 는 유한한 양수, 온도(`T_ref_pv_K`, `T_ctrl_K`, `T_ess_K`)는 유한하고 0 K 초과, `beta_pv` 는 유한, 충전 상태 한계는 `0 ≤ SOC_min < SOC_max ≤ 1` 이어야 합니다. 모든 값은 먼저 실수여야 하고(`'0.9'`, `True`, `None` 은 `pv.eta_ctrl must be a real number` 처럼 이름을 담은 `ValueError`), `SOC_min`·`SOC_max`·`SOC_init` 은 셋 다 실수인지 본 뒤에 비교합니다. `SOC_min = SOC_init = 0` 은 됩니다. PV 성능 결과와 배터리 충방전 결과에서 읽는 항(`E_ctrl_out`, `X_c_ctrl`, `SOC_ess` 등)은 돌려받은 그대로 유한한 실수인지 보고, 그 Python float 로 배선 분기·DC 수지·충전 상태 한계 비교·결과 행을 계산합니다. 항이 빠졌거나 `bool`·복소수·시간 간격·NaN·무한대이면 `battery discharge result SOC_ess = True (bool) is not a finite real number in the piece starting at 0.0 s` 처럼 장치·항·구간을 담은 `ValueError` 입니다(예전에는 `np.float16` 제어기 출력 3,000 W 가 3,000.5 W 부하와 그 정밀도로 비교되어 DC 수지에서 0.5 W 가 사라졌고, `True` 충전 상태가 1.0 으로 공개되었습니다). 결과를 내기 전에 장부도 검사합니다. 장부 값이 유한하지 않거나, 충전 제어기·배터리·인버터 파괴(`X_c_ctrl`, `X_c_ess`, `X_c_inv`)가 `−1e-6 W`(`DESTRUCTION_TOL_W`)보다 작거나, 충전 상태가 한계를 벗어나면 그 항목 이름을 담은 `ValueError` 로 멈춥니다. `X_c_pv` 는 유한성만 봅니다. 고정된 TMHP PV 모델의 복사 엔트로피 상관식(`k·I^0.9`) 때문에 일사가 거의 0 일 때 유효한 입력에서도 조금 음수가 나오기 때문입니다(확산 1e-6 W/m² 만 받는 수평 기본 배열, 사점 20 °C 에서 −3.48e-6 W; 1e-3 W/m² 위에서는 양수). 이 값은 TMHP 쪽 문제이고 여기서 고치지 않습니다. PV·배터리가 부하를 덮고 남은 차이가 `1e-9 · max(부하, 1 W)` 이하이면 `/η·η` 반올림 오차로 보고 `E_grid_import = 0` 으로 둡니다. 분모가 이 허용오차 이하인 `cop_grid`·`X_ratio_store_mix_out` 은 NaN 입니다. `X_ratio_store_mix_out = (Xst_tank + X_mix_w_out) / X_tot_sys` 는 예전 `ex_eff_sys` 열입니다. 구간 효율에서 연료는 `X_grid_fuel = E_grid_import`, 자연 입력은 PV 일사 `X_sol` 이고, 배터리 저장 엑서지 변화율 `Xst_ess = (SOC_끝 − SOC_시작)·C_ess_max / dt` 가 저장분으로 들어갑니다.
 - 집열기, PV 배열, 배터리는 TMHP 의 `SolarThermalCollector`·`PhotovoltaicSystem`·`EnergyStorageSystem` 그 자체여야 합니다. 하위 클래스의 인스턴스는 `TypeError` 입니다. 모델은 장치의 사본을 자기 위치와 시계에 놓고 계산하므로, 장치 객체에 메서드를 덮어쓴 경우(저장해 둔 `ess.discharge` 를 `ess.discharge = saved` 로 되돌려 넣은 것 등)도 사본이 주어진 장치를 움직이지 않게 그 이름을 담은 `TypeError` 로 거부합니다. `del ess.discharge` 로 지우면 됩니다.
 
 ---
@@ -130,7 +130,8 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 
 #### 주요 출력 속성 (결과 DataFrame 내)
 - **에너지 항목**: `E_NG` (가스 입력), `Q_exh` (배기 손실), `Q_w_comb_out`·`Q_w_sup` (연소실 출입 물의 에너지)
-- **엑서지 항목**: `X_NG = 0.93 E_NG`, `X_exh`, `X_c_comb` (연소실 엑서지 파괴)
+- **엑서지 항목**: `X_NG = 0.93 E_NG`, `X_exh`, `X_c_comb` (연소실 엑서지 파괴), 급수 엑서지 `X_feed_w = X_w_sup + X_w_sup_mix`
+- **엑서지 효율** `X_eff = (X_w_serv − X_feed_w) / X_NG` [-]: 급탕수에서 연소실·혼합 밸브로 들어온 상수 엑서지를 뺀 서비스 기준(이슈 #17). 연료가 0 이면(정지) NaN. 예전 `X_eff = X_w_serv / X_NG` 는 `X_ratio_serv_gross` 로 남기며, 이 열도 정지 행에서는 예전의 0 대신 NaN 입니다.
 
 ---
 
@@ -160,7 +161,7 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 엑서지 위상:
 - 연소실(열전달 경계): `Xc_comb = X_NG − X_exh − X_comb_w`, `X_NG = 0.93 E_NG`, `X_comb_w = Q_comb_w (T_tank − T0)/T_tank_K`. 사점과의 온도차는 두 섭씨 온도의 차로 구하므로(배기 `X_exh`, 탱크 손실 `X_tank_loss`, 집열기 손실 `X_l_stc` 도 같습니다) 사점 가까이에서도 자릿수와 부호를 잃지 않습니다. 예전의 `1 − T0_K/T_K` 는 두 켈빈 값이 맞물려, `T0 = 20` °C 에서 1.4e-14 K 떨어진 물의 엑서지가 0, 1e-9 K 에서 상대 1.85e-5 작았고, 보통 실행에서도 계수가 상대 9.4e-13 까지 어긋났습니다. 상수는 연소실을 지나지 않으므로 탱크 입구에서 한 번만 셉니다.
 - 탱크: `Xc_tank = X_comb_w + X_tank_w_in + 서브시스템 유입 − X_tank_w_out − X_tank_loss − Xst_tank − 서브시스템 유출`.
-- 효율 `X_eff_sys = X_comb_w / X_tot` (정의 변경 없음, `X_tot = X_NG + 서브시스템 구입 전력`).
+- 순간 비율 `X_ratio_comb_out_gross = X_comb_w / X_tot` (`X_tot = X_NG + 서브시스템 계통 전력`). 예전 `X_eff_sys` 열이며 제품이 급탕수가 아니라 연소실이 탱크에 준 열입니다. 엑서지 효율은 구간 값입니다([엑서지 효율](#엑서지-효율-이슈-17)).
 - 집열기를 붙이면 일사의 엔트로피는 TMHP `SolarThermalCollector` 가 집열기 면의 성분으로 `S_sol_stc = Q_sol_stc · (k_D G_b^0.9 + k_d (G_sky + G_gnd)^0.9) / G_T` [W/K] 로 계산합니다(`G_T` 는 면 전체 일사, `k_D = 0.000462`, `k_d = 0.0014`, `tmhp.constants`). 집열기 엑서지 열(`X_sol_stc`, `Xc_stc` 등)은 이 값에서 나옵니다.
 
 ---
@@ -231,12 +232,12 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 - `X_c_int`, `X_c_r`, `X_c_ext` (float): 내부 유닛·냉매 루프·외부 유닛 엑서지 파괴 [W]
 - `X_c_exh` (float): 외부 유닛 배기 공기가 외기와 섞이며 잃는 엑서지 [W]. 실외기 입구 공기가 사점 상태이므로 실외 공기가 코일에서 얻은 엑서지 `X_out_ext` 와 같은 값입니다.
 - `X_in`, `X_out`, `X_c` (float): 입력(전력 합), 제품(실내 공기가 코일에서 얻은 엑서지 `X_out_int`), 총 파괴 `X_in − X_out` [W]. `X_c = X_c_int + X_c_r + X_c_ext + X_c_exh`
-- `X_eff` (float): 엑서지 효율 `X_out / X_in` [-]
+- `X_eff` (float): 엑서지 효율 `X_out / X_in` [-]. 제품은 실내 공기의 부호 있는 엑서지 변화이고(이슈 #17), 실내 공기를 T0 쪽으로 식히는 냉방은 음수가 나오며 그대로 둡니다. 정지(`Q_r_int = 0`)면 입력이 없으므로 NaN 입니다.
 
 **밸런스 (`exergy_balance`):** 내부 유닛, 냉매 루프, 외부 유닛, 배기 공기 혼합. 입구 공기 엑서지는 각 유닛의 `in` 에 있고, 각 항목은 `in − con − out = 0` 으로 닫힙니다. 공기가 얻은 엑서지는 출구와 입구 흐름 엑서지의 차입니다(반올림 오차 안에서 닫힘).
 
 **Off 와 오류:**
-- `Q_r_int = 0` 이면 Off 입니다. 운전 출력(동력·유량·`COP`·`COP_sys`·`X_eff`·엑서지)은 모두 0 이고, 입력값과 유도 온도는 그대로 남습니다. 음수 `Q_r_int` 는 `ValueError` 입니다.
+- `Q_r_int = 0` 이면 Off 입니다. 운전 출력(동력·유량·`COP`·`COP_sys`·엑서지)은 모두 0 이고, `X_eff` 는 NaN 입니다(입력이 없어 효율이 정의되지 않음). 입력값과 유도 온도는 그대로 남습니다. 음수 `Q_r_int` 는 `ValueError` 입니다.
 - 스칼라 입력은 유한한 실수여야 합니다(실수가 아니면 `TypeError`, NaN·무한대는 `ValueError`). `Q_r_max`, 냉방의 `COP_ref`, 네 온도차(`dT_*`)는 양수이고, 냉매 온도차는 같은 유닛의 공기 온도차보다 커야 하며, 모든 절대온도는 0 K 보다 높아야 합니다. Off 일 때도 검사합니다.
 - 상관식이 물리적으로 불가능한 COP 를 내면 원인과 입력값을 담은 `ValueError` 를 냅니다. 냉방 COP 가 0 이하일 때, 난방 COP 가 1 미만일 때, 두 냉매 온도 사이에 올릴 온도차가 없을 때(실내 20 °C, 기본 온도차의 냉방은 외기 −10 °C 이하), 두 냉매 온도의 Carnot COP 를 넘을 때입니다.
 - 송풍량은 팬 카탈로그 범위 `[0, 최대 유량]` 에서 공기 열수지 `c_a·ρ_a·ΔT·dV = |Q_coil ± E_fan(dV)|` 를 만족하는 가장 낮은 유량입니다. 범위 안에 그런 유량이 없으면 `ValueError` 입니다.
@@ -361,7 +362,8 @@ TMHP 의 수직판 상관식은 Rayleigh 수 1e9 에서 4.7 % 떨어집니다(be
 - `X_*_list`: 각 엑서지 항목의 시간 이력
 
 **최종 값:**
-- `X_eff` (float): 전기 1 W 당 바깥으로 나가는 총(gross) 엑서지 `(X_rad_hs + X_conv) / E_heater` [-]. `X_rad_hs` 는 표면이 내보내는 복사 전체이므로 방 표면에서 받아 다시 내보내는 복사(`X_rad_rs`)도 들어 있습니다. 그래서 전력이 작으면 1 을 넘을 수 있습니다(10 W, `T0 = -20` °C, 방 표면 20 °C 에서 2.414). 전기 1 W 당 순(net) 엑서지는 `(X_rad_hs + X_conv - X_rad_rs) / E_heater` 이고(같은 경우 0.138), 따로 속성으로 두지 않습니다. 어떤 비를 효율로 보고할지는 이슈 #17 에서 정합니다.
+- `X_eff` (float): 전기 1 W 당 방에 전달한 순(net) 엑서지 `(X_rad_hs + X_conv − X_rad_rs) / E_heater` [-] (서비스 기준, 이슈 #17). 10 W, `T0 = -20` °C, 방 표면 20 °C 에서 0.138 입니다.
+- `X_ratio_out_gross` (float): 예전 `X_eff`, 총(gross) 방출 엑서지 `(X_rad_hs + X_conv) / E_heater` [-]. `X_rad_hs` 는 방 표면에서 받아 다시 내보내는 복사(`X_rad_rs`)를 포함하므로 전력이 작으면 1 을 넘습니다(같은 경우 2.414).
 
 **밸런스:** 서브시스템별로 구성 (히터 본체, 히터 표면)
 
@@ -490,9 +492,9 @@ $$P = \frac{\Delta P \cdot \dot{V}}{\eta}$$
 - 스텝 `[t, t+dt)` 안에 어느 일정이든 값이 바뀌는 시각(경계)이 있으면 그 시각들에서 스텝을 **부분 구간**으로 나눕니다. 경계는 급탕 일정, 히터·버너 운전 창, 서브시스템(집열기 운전 창, UV 램프 점등)이 알려 줍니다. 스텝 양끝이나 앞 경계에서 1 µs(`BREAKPOINT_TOL_S`) 안에 있는 경계는 무시합니다. 각 구간은 중점의 일정 값을 씁니다. 시간 단위 운전 창(히터·버너·집열기 창)의 경계는 마이크로초로 반올림합니다.
 - 각 구간은 위의 후진 오일러 수지를 그 구간 폭 `dt_k` 와 그 구간의 상수 입력으로 풉니다. 온도조절기와 지연 보충은 구간 시작 상태로 정하고, 구간 안에서 상한에 닿아 꺼진 열원은 다음 구간을 꺼진 채로 시작합니다(스텝 사이와 같음). 그래서 급탕이 끝나는 순간 가능해진 보충은 같은 스텝 안에서 시작합니다.
 - 경계가 없는 스텝은 구간 하나이고, 예전과 똑같이 스텝 전체를 한 번에 풉니다(일정이 스텝 격자에 맞으면 결과가 비트 단위로 같습니다). 풀이 횟수는 구간 수만큼 늘어납니다.
-- 스텝 행은 구간들을 모아 만듭니다. 유량·전력·열·엑서지율·운전 비율은 시간 평균 `Σ x_k dt_k / dt`, 탱크 상태는 첫 구간 시작(`T_tank_w_start`, `tank_level_start`)과 마지막 구간 끝(`T_tank_w`, `tank_level`), 흐름 온도(`T_tank_w_in`, `T_tank_w_out`, `T_mix_w_out`, 집열기 온도)는 그 흐름의 유량 가중 평균, 잔차는 합입니다. 그래서 행의 에너지 수지는 보고된 열들로 닫힙니다. 비율 열(`X_eff_sys`, `cop_grid`, `ex_eff_sys` 등)은 평균한 값에서 다시 계산하고, 배터리 `SOC_ess` 는 스텝 끝 값입니다.
+- 스텝 행은 구간들을 모아 만듭니다. 유량·전력·열·엑서지율·운전 비율은 시간 평균 `Σ x_k dt_k / dt`, 탱크 상태는 첫 구간 시작(`T_tank_w_start`, `tank_level_start`)과 마지막 구간 끝(`T_tank_w`, `tank_level`), 흐름 온도(`T_tank_w_in`, `T_tank_w_out`, `T_mix_w_out`, 집열기 온도)는 그 흐름의 유량 가중 평균, 잔차는 합입니다. 그래서 행의 에너지 수지는 보고된 열들로 닫힙니다. 비율 열(`X_ratio_*`, `cop_grid`)은 평균한 값에서 다시 계산하고, 배터리 `SOC_ess` 는 스텝 끝 값입니다.
 - 장치 열은 따로 정하지 않으면 수는 시간 평균, 불리언은 하나라도 참이면 참, 그 밖은 마지막 구간 값입니다. 유량 가중 규칙에서 유량이 0·음수·결측인 구간은 가중치가 없고, 아무것도 흐르지 않은 스텝은 마지막 구간 값을 씁니다. 결측(`None`, `pd.NA`, NaN)이 든 평균과 합은 NaN 입니다. 수가 아닌 값을 평균하게 하면 그 열 이름을 담은 `ValueError` 입니다. 전력 열을 옮긴 엑서지 열(`X_heater`, `X_uv`, `X_stc_pump`)은 스텝 행에서도 그 전력 열과 같습니다. 장치가 이 엑서지 열에 준 규칙은 쓰지 않고, 전력 열의 규칙을 따릅니다.
-- 호스트가 계산한 `[W]` 열이 유한하지 않으면 결과를 내거나 CSV 를 쓰기 전에 열 이름과 구간을 담은 `ValueError` 로 멈춥니다. 정의되지 않을 때 NaN 인 열은 이 검사에 들지 않습니다. 급탕이 없을 때의 `T_mix_w_out [°C]`, 집열기가 쉴 때의 집열기 온도, 분모가 0 인 효율(`X_eff_sys`, `cop_grid`, `ex_eff_sys` [-])이 그렇습니다.
+- 호스트가 계산한 `[W]` 열이 유한하지 않으면 결과를 내거나 CSV 를 쓰기 전에 열 이름과 구간을 담은 `ValueError` 로 멈춥니다. 정의되지 않을 때 NaN 인 열은 이 검사에 들지 않습니다. 급탕이 없을 때의 `T_mix_w_out [°C]`, 집열기가 쉴 때의 집열기 온도, 분모가 0 인 비율(`X_ratio_*`, `cop_grid` [-])이 그렇습니다.
 - `n_pieces [-]` 열이 구간 수를 알려 줍니다. `model.pieces` 는 읽기 전용 진단 자료입니다. 마지막으로 성공한 실행의 구간 행(열 `step [-]` 로 스텝 번호 표시)을 복사해, 실행 전체가 성공한 뒤에만 넣습니다. 실패한 실행은 이전 `pieces`·`time`·`dt`·`w_use_frac` 을 그대로 둡니다. `result_save_csv_path` 의 CSV 저장도 실행의 일부라, 저장이 실패하면 실행이 실패한 것으로 다룹니다. 저장은 그 경로에 `pandas.DataFrame.to_csv` 를 그대로 부릅니다. 그래서 기존 파일을 비우고 그 자리에 쓰며, 쓰는 도중 실패하면(디스크 부족 등) 그때까지 쓴 내용이 파일에 남습니다. 이 값을 고쳐도 다음 결과는 바뀌지 않으며, 다시 입력으로 받는 함수도 없습니다.
 
 #### 보충 정책
@@ -585,10 +587,39 @@ pvlib 의 `pvlib.iotools.read_epw` 는 쓰지 않습니다. 시간당 레코드 
 
 - 비엑서지 `b(T) = T − T0 − T0 ln(T/T0)` (열용량당). 저장 엑서지 `Xst_tank = (C(L1) b(T1) − C(L0) b(T0_start)) / dt` 로 첫 스텝과 수위 변화를 포함합니다. 두 재고 모두 그 스텝의 사점 온도로 평가하므로, 사점 온도가 스텝 사이에 바뀔 때 생기는 재고 재평가분은 저장으로 보고하지 않습니다(각 스텝 수지는 그 스텝의 사점에서 닫힘).
 - `Xc_mix = X_tank_w_out + X_mix_sup_w_in − X_mix_w_out`, `Xc_tank` 는 위 모델별 정의. 모든 구성요소 파괴의 합은 경계 수지(입력 엑서지 − 생산물 − 손실 − 저장)와 같습니다.
-- 엑서지는 부분 구간마다 구간 상태로 계산한 뒤 시간 평균합니다(엑서지는 온도에 대해 선형이 아니라 평균 온도로는 구할 수 없음). 사점은 스텝 안에서 일정하므로 나뉜 스텝의 `Xst_tank` 는 구간 재고 차의 합, 곧 스텝 처음과 끝 재고의 차입니다. 엑서지는 실행 안에서 한 번만 계산합니다. 나뉜 행(`n_pieces > 1`)의 엑서지 열은 구간에서 적분한 값이고, 선형 합계(`X_tot_sys`, `Xc_sys_tot`)는 그 행의 항으로 다시 더하며, 비율 열(`X_eff_sys`, `cop_grid`, `ex_eff_sys`)은 구간 비율을 평균하지 않고 그 행의 적분한 율에서 다시 계산합니다. 결과 프레임을 다시 받아 엑서지를 계산하는 공개 함수는 없습니다(아래 「이전 호출 형식에서 옮기기」).
+- 엑서지는 부분 구간마다 구간 상태로 계산한 뒤 시간 평균합니다(엑서지는 온도에 대해 선형이 아니라 평균 온도로는 구할 수 없음). 사점은 스텝 안에서 일정하므로 나뉜 스텝의 `Xst_tank` 는 구간 재고 차의 합, 곧 스텝 처음과 끝 재고의 차입니다. 엑서지는 실행 안에서 한 번만 계산합니다. 나뉜 행(`n_pieces > 1`)의 엑서지 열은 구간에서 적분한 값이고, 선형 합계(`X_tot_sys`, `Xc_sys_tot`)는 그 행의 항으로 다시 더하며, 비율 열(`X_ratio_*`, `cop_grid`)은 구간 비율을 평균하지 않고 그 행의 적분한 율에서 다시 계산합니다. 결과 프레임을 다시 받아 엑서지를 계산하는 공개 함수는 없습니다(아래 「이전 호출 형식에서 옮기기」).
 - 전기 → 엑서지 복사는 허용 목록(`E_heater`, `E_uv`, `E_stc_pump`)만 적용하며 연료 열(`E_NG`)은 바꾸지 않습니다. 복사로 생긴 열(`X_heater`, `X_uv`, `X_stc_pump`)은 원래 전력 열의 주인(호스트 또는 그 전력을 낸 서브시스템) 것입니다. 다른 서브시스템이 같은 이름의 결과 열·엑서지 열을 내거나 그 열의 집계 규칙을 주면 `ValueError` 입니다. 나뉜 스텝에서도 복사 열은 집계한 전력 열과 같으므로 규칙은 전력 열에 줍니다. 집열기는 자기 `X_stc_pump` 를 엑서지 열로 낼 수 있습니다.
 
 ---
+
+#### 엑서지 효율 (이슈 #17)
+
+이슈 #17 에서 정한 서비스 기준 정의입니다. 탱크는 엑서지를 저장하므로 순간에는 급탕수 엑서지가 입력보다 크거나(방출) 0 일 수 있습니다(충전). 그래서 엑서지 효율은 **구간 값**으로만 정의하고, `enex_analysis.exergy_efficiency.period_exergy_efficiency(df)` 가 계산합니다. `df` 는 한 동적 실행의 연속된 행(전체 또는 하루 같은 일부)입니다.
+
+```text
+P      = Σ X_serv_net·Δt,   X_serv_net = X_mix_w_out − X_feed_w
+ΔB_k   = Σ Xst_k·Δt          (k = tank, ess)
+X_eff_sys       = (P + Σ max(ΔB_k,0)) / (Σ X_grid_fuel·Δt + Σ X_natural_in·Δt + Σ max(−ΔB_k,0))   (R2)
+X_eff_grid_fuel = (P + Σ max(ΔB_k,0)) / (Σ X_grid_fuel·Δt                       + Σ max(−ΔB_k,0))   (R1)
+```
+
+- `X_feed_w [W]`: 시스템으로 들어온 모든 상수의 엑서지입니다. 탱크 보충수는 상수 온도 `T_makeup_w [°C]`(예열 집열기를 지나기 전)로 계산하고, 혼합 밸브 냉수 `X_mix_sup_w_in` 을 더합니다. 그래서 예열기가 더한 엑서지는 시스템 안의 일로 남습니다.
+- `X_grid_fuel [W]`: 계통 전력과 연료 화학 엑서지(계통·연료 투입). 전기보일러·가스보일러 탱크는 `X_tot`, `EB_PV_ESS` 는 `E_grid_import` 입니다.
+- `X_natural_in [W]`: 자연에서 받은 엑서지(집열기 일사 `X_sol_stc`, PV 일사 `X_sol`). 사용자 서브시스템은 `SubsystemExergy.X_natural_add` 로 더합니다.
+- 저장분은 SPECO 관례(Lazzaretto·Tsatsaronis, *Energy* 31, 2006)를 따라 저장 장치마다 판단합니다. 재고가 늘면 제품에, 줄면 연료에 더합니다. 구간의 변화가 `|P| + F_gf + F_nat + Σ|ΔB_k|`(순 급탕, 계통·연료, 자연 입력, 저장 변화의 구간 적분)의 1e-9 보다 작으면 처음 상태로 돌아온 것으로 보고 0 으로 둡니다. 행을 어떤 간격으로 묶어도 기준은 같습니다.
+- `X_eff_sys` 는 모든 엑서지 입력을 연료로 세므로 엑서지 수지에 따라 1 이하입니다. 1 을 넘으면 모델 오류입니다. `X_eff_grid_fuel` 은 계통·연료만 세므로 태양 시스템에서는 1 을 넘을 수 있습니다. 분모가 0 이면 NaN 입니다. 아래쪽 한계는 0 이 아닙니다. 급탕수가 대신한 상수보다 `T0` 에 가까우면(예: `T0` 32 °C 에서 15 °C 상수로 40 °C 급탕) 제품이 음수이고, 저장 증가분이 이를 덮지 못하면 효율도 음수입니다.
+- 결과 `PeriodExergyEfficiency` 는 두 효율과 함께 적분한 항(`product`, `store_change`, `store_gain`, `store_depletion`, `grid_fuel`, `natural` [J], `duration` [s])을 담습니다.
+
+예전 열과의 대응:
+
+| 모델 | 예전 열 | 지금 열 (순간 비율, 효율 아님) |
+|---|---|---|
+| `ElectricBoiler`, `EB_STC_tank`, `EB_STC_preheat`, `EB_PV_ESS` | `X_eff_sys [-]` | `X_ratio_mix_out_gross [-]` |
+| `GasBoilerTank`, `SolarAssistedGasBoiler` | `X_eff_sys [-]` | `X_ratio_comb_out_gross [-]` |
+| `EB_PV_ESS` | `ex_eff_sys [-]` | `X_ratio_store_mix_out [-]` |
+| `GasBoiler` | `X_eff [-]` (`X_w_serv / X_NG`) | `X_ratio_serv_gross [-]`, 정지 행은 0 대신 NaN(예전 값은 `.fillna(0)`); `X_eff` 는 급수를 뺀 값 |
+| `ElectricHeater` | `X_eff` (총 방출) | `X_ratio_out_gross`; `X_eff` 는 순 전달 |
+| `AirSourceHeatPump_*` | 정지 시 `X_eff = 0` | 정지 시 `X_eff = NaN` |
 
 ## 보조 함수
 

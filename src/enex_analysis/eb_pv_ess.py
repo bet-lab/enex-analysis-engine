@@ -265,6 +265,7 @@ class EB_PV_ESS(ElectricBoiler):
         "E_ess_chg [W]",
         "E_ess_dis [W]",
         "SOC_ess [-]",
+        "Xst_ess [W]",
         "X_c_ess [W]",
         "X_l_ess [W]",
         "E_dc_to_inv [W]",
@@ -280,10 +281,10 @@ class EB_PV_ESS(ElectricBoiler):
         "X_tot_sys [W]",
         "Xc_sys_tot [W]",
         "cop_grid [-]",
-        "ex_eff_sys [-]",
+        "X_ratio_store_mix_out [-]",
     )
     _AGGREGATION = {"SOC_ess [-]": "last"}  # noqa: RUF012 - read-only class constant
-    _RATIO_COLUMNS = (*ElectricBoiler._RATIO_COLUMNS, "cop_grid [-]", "ex_eff_sys [-]")
+    _RATIO_COLUMNS = (*ElectricBoiler._RATIO_COLUMNS, "cop_grid [-]", "X_ratio_store_mix_out [-]")
     _STEP_TOTAL_COLUMNS = ("X_tot_sys [W]", "Xc_sys_tot [W]")
     _SUBSYSTEM_DESTRUCTION_COLUMN = "Xc_sub [W]"
 
@@ -402,6 +403,7 @@ class EB_PV_ESS(ElectricBoiler):
         )
         E_ctrl_out = pv_r["E_ctrl_out"]
         E_dc_req: float = load / self.eta_inv
+        soc_start = float(self._battery.SOC_ess)
 
         if E_ctrl_out >= E_dc_req:
             E_dc_to_inv = E_dc_req
@@ -453,6 +455,7 @@ class EB_PV_ESS(ElectricBoiler):
                 "E_ess_chg [W]": ess_r["E_ess_chg"],
                 "E_ess_dis [W]": ess_r["E_ess_dis"],
                 "SOC_ess [-]": ess_r["SOC_ess"],
+                "Xst_ess [W]": (ess_r["SOC_ess"] - soc_start) * float(self._battery.C_ess_max) / dt,
                 "X_c_ess [W]": ess_r["X_c_ess"],
                 "X_l_ess [W]": ess_r["X_l_ess"],
                 "E_dc_to_inv [W]": E_dc_to_inv,
@@ -491,10 +494,19 @@ class EB_PV_ESS(ElectricBoiler):
             raise ValueError(f"battery SOC_ess = {soc} left [SOC_min, SOC_max] = [{lo}, {hi}] {where}")
 
     def _postprocess(self, df: pd.DataFrame, columns: _RunColumns, *, snapshot: bool = False) -> pd.DataFrame:
-        """Electric-boiler exergy plus the system totals of :meth:`_system_totals`."""
+        """Electric-boiler exergy plus the system totals of :meth:`_system_totals`.
+
+        The system inputs of the period efficiencies (enex-analysis-engine#17)
+        follow the electricity routing: ``X_grid_fuel = E_grid_import`` (the
+        PV and battery supply the rest of ``X_tot``), and the PV array's
+        sunlight ``X_sol`` joins ``X_natural_in``.
+        """
         if df.empty:
             return df
-        return self._system_totals(super()._postprocess(df, columns, snapshot=snapshot))
+        df = super()._postprocess(df, columns, snapshot=snapshot)
+        df["X_grid_fuel [W]"] = df["E_grid_import [W]"]
+        df["X_natural_in [W]"] = df["X_natural_in [W]"] + df["X_sol [W]"]
+        return self._system_totals(df)
 
     def _system_totals(self, df: pd.DataFrame) -> pd.DataFrame:
         """System input and destruction totals of every row (in place).
@@ -519,7 +531,12 @@ class EB_PV_ESS(ElectricBoiler):
         return df
 
     def _ratio_columns(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Electric-boiler efficiency plus ``cop_grid`` and ``ex_eff_sys`` (definitions unchanged).
+        """Electric-boiler ratio plus ``cop_grid`` and ``X_ratio_store_mix_out``.
+
+        ``X_ratio_store_mix_out = (Xst_tank + X_mix_w_out) / X_tot_sys`` is the
+        former ``ex_eff_sys`` column, renamed by enex-analysis-engine#17 (it
+        does not subtract the feed water); the exergy efficiency is a period
+        value, :func:`enex_analysis.exergy_efficiency.period_exergy_efficiency`.
 
         Both are NaN where their denominator is within :func:`grid_tolerance`
         of the row's load.
@@ -531,5 +548,5 @@ class EB_PV_ESS(ElectricBoiler):
         grid = df["E_grid_import [W]"].where(df["E_grid_import [W]"].abs() > tol)
         x_tot = df["X_tot_sys [W]"].where(df["X_tot_sys [W]"].abs() > tol)
         df["cop_grid [-]"] = df["Q_tank_w_out [W]"] / grid
-        df["ex_eff_sys [-]"] = (df["Xst_tank [W]"] + df["X_mix_w_out [W]"]) / x_tot
+        df["X_ratio_store_mix_out [-]"] = (df["Xst_tank [W]"] + df["X_mix_w_out [W]"]) / x_tot
         return df

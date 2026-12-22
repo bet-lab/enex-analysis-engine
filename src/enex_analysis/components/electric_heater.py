@@ -42,7 +42,7 @@ _SAMPLE = (
     "X_c_hs",
 )
 _RESULTS = (
-    *("time", "h_cp", "X_eff", "energy_balance", "entropy_balance", "exergy_balance"),
+    *("time", "h_cp", "X_eff", "X_ratio_out_gross", "energy_balance", "entropy_balance", "exergy_balance"),
     *(name for name in _SAMPLE if name != "E_heater"),  # an input as well
     *(f"{name}_list" for name in _SAMPLE),
 )
@@ -120,13 +120,14 @@ class ElectricHeater:
         finite-step entropy ``C*V*ln(T_new/T_old)/dt``.  Hence each destruction
         equals ``T0 * S_gen`` and ``S_gen >= 0``.
 
-        ``X_eff = (X_rad_hs + X_conv) / E_heater`` is the *gross* outward
-        exergy (surface radiation plus convection) per electrical watt of the
-        final step.  ``X_rad_hs`` includes the room radiation ``X_rad_rs`` the
-        surface receives and re-emits, so the ratio can exceed 1 at low power
-        (2.414 at 10 W, ``T0 = -20`` °C and 20 °C room surfaces).  The net
-        ratio is ``(X_rad_hs + X_conv - X_rad_rs) / E_heater`` (0.138 there);
-        it is not stored.
+        ``X_eff = (X_rad_hs + X_conv - X_rad_rs) / E_heater`` is the *net*
+        exergy the heater delivers to the room per electrical watt of the
+        final step: surface radiation plus convection minus the room
+        radiation ``X_rad_rs`` the surface receives (service-based definition,
+        enex-analysis-engine#17); 0.138 at 10 W, ``T0 = -20`` °C and 20 °C room
+        surfaces.  ``X_ratio_out_gross = (X_rad_hs + X_conv) / E_heater`` is
+        the former ``X_eff``: ``X_rad_hs`` includes the room radiation the
+        surface re-emits, so it can exceed 1 at low power (2.414 there).
 
         The history lists hold one sample per implicit (backward Euler) step:
         ``time[k] = (k + 1) * dt`` is the end of step ``k``, ``T_hb_list[k]``
@@ -311,9 +312,11 @@ class ElectricHeater:
         )
 
     def _store_balances(self):
-        """Set ``X_eff`` and the balance dictionaries of the final step."""
-        # Gross outward exergy per electrical watt (see the system_update docstring).
-        self.X_eff = (self.X_rad_hs + self.X_conv) / self.X_heater
+        """Set ``X_eff``, ``X_ratio_out_gross`` and the balance dictionaries of the final step."""
+        # Net exergy delivered to the room per electrical watt (see the system_update docstring);
+        # the gross ratio counts the re-emitted room radiation and can exceed 1.
+        self.X_eff = (self.X_rad_hs + self.X_conv - self.X_rad_rs) / self.X_heater
+        self.X_ratio_out_gross = (self.X_rad_hs + self.X_conv) / self.X_heater
 
         def table(**groups):
             """``{group: {name: value}}``; ``into`` is the group ``in``, a Python keyword."""

@@ -68,9 +68,20 @@ m³/s. ``T0_schedule`` holds the outdoor temperature in °C for every step.
        T0_schedule=np.full(n_steps, 10.0),
    )
 
-   print(df[["T_tank_w [°C]", "E_heater [W]", "X_eff_sys [-]"]].tail(3))
+   print(df[["T_tank_w [°C]", "E_heater [W]", "X_serv_net [W]"]].tail(3))
    electricity_kWh = df["E_tot [W]"].sum() * dt_s / 3.6e6
    print(f"Electricity used: {electricity_kWh:.2f} kWh")
+
+   from enex_analysis.exergy_efficiency import period_exergy_efficiency
+
+   eff = period_exergy_efficiency(df)
+   print(f"Exergy efficiency over the run: {eff.X_eff_sys:.3f}")
+
+The exergy efficiency is a period value: ``period_exergy_efficiency`` integrates
+the net service exergy (service water minus the mains water fed in), the grid
+electricity and fuel, the natural inputs (sunlight) and the change of the tank's
+stored exergy over the rows it is given. An average of instantaneous ratios is
+not an efficiency, because a tank stores exergy.
 
 Basic Workflow
 --------------

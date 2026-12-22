@@ -533,10 +533,12 @@ def test_draw_starting_at_midnight_is_split_off_a_step_spanning_midnight(dt):
 
 @pytest.mark.parametrize("make", [lambda: ElectricBoiler(**BASE), lambda: GasBoilerTank()], ids=["eb", "gas"])
 def test_split_rows_recompute_efficiency_from_their_averaged_columns(make):
-    """X_eff_sys of a split row is the ratio of its averaged rates, not the mean of piece ratios."""
+    """The ratio of a split row (former X_eff_sys, #17) is the ratio of its averaged rates, not the mean of piece ratios."""
     model = make()
     df = model.analyze_dynamic(4 * HOUR, HOUR, 45.0, [("00:20", "00:50", 1.0), ("02:10", "02:40", 0.7)], [20.0] * 4)
     split = df[df["n_pieces [-]"] > 1]
     assert len(split) == 2
-    num = "X_mix_w_out [W]" if isinstance(model, ElectricBoiler) else "X_comb_w [W]"
-    np.testing.assert_allclose(split["X_eff_sys [-]"], split[num] / split["X_tot [W]"], rtol=1e-12)
+    eb = isinstance(model, ElectricBoiler)
+    num = "X_mix_w_out [W]" if eb else "X_comb_w [W]"
+    ratio = "X_ratio_mix_out_gross [-]" if eb else "X_ratio_comb_out_gross [-]"
+    np.testing.assert_allclose(split[ratio], split[num] / split["X_tot [W]"], rtol=1e-12)

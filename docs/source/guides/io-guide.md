@@ -153,7 +153,19 @@ Temperatures are in °C, flows in m³/s, powers, heat and exergy rates in W:
 - State and flows: `T_tank_w`, `tank_level`, `T_mix_w_out`, `dV_mix_w_out_req`, `dV_mix_w_out`, `dV_tank_w_out`, `dV_tank_w_in`, `dV_mix_sup_w_in`.
 - Unmet service: `dV_mix_w_out_unmet` and `Q_mix_w_out_unmet` (heat short of the set point relative to the mains, including water delivered below the set point).
 - Energy: the heat source (`E_heater` or `E_NG`, `Q_comb_w`, `Q_exh`), `Q_tank_loss`, `Q_sub_tank`, `E_sub`, `E_tot`.
-- Exergy: `X_tank_w_in`, `X_tank_w_out`, `X_mix_sup_w_in`, `X_mix_w_out`, `X_tank_loss`, `Xst_tank` (change of the tank's exergy inventory), the destructions `Xc_tank` and `Xc_mix`, `X_tot` and the efficiency `X_eff_sys`. The exergy of heat (tank loss, burner heat `X_comb_w`, exhaust `X_exh`, collector loss `X_l_stc`) is `Q (T - T0)/T_K`, its offset from the dead state the difference of the two Celsius temperatures, so it keeps its digits and its sign near the dead state.
+- Exergy: `X_tank_w_in`, `X_tank_w_out`, `X_mix_sup_w_in`, `X_mix_w_out`, `X_tank_loss`, `Xst_tank` (change of the tank's exergy inventory), the destructions `Xc_tank` and `Xc_mix`, `X_tot`, the mains feed `X_feed_w` and the net service `X_serv_net = X_mix_w_out - X_feed_w`, the system inputs `X_grid_fuel` and `X_natural_in`, and an instantaneous ratio `X_ratio_* [-]` (see below; not an efficiency). The exergy of heat (tank loss, burner heat `X_comb_w`, exhaust `X_exh`, collector loss `X_l_stc`) is `Q (T - T0)/T_K`, its offset from the dead state the difference of the two Celsius temperatures, so it keeps its digits and its sign near the dead state.
+
+**Exergy efficiency (issue #17).** A tank stores exergy, so the efficiency is a period value:
+`enex_analysis.exergy_efficiency.period_exergy_efficiency(df)` over consecutive rows of one run.
+
+```text
+P    = Σ X_serv_net·dt                 (service water minus all mains water fed in)
+ΔB_k = Σ Xst_k·dt                      (k = tank, battery)
+X_eff_sys       = (P + Σ max(ΔB_k,0)) / (Σ X_grid_fuel·dt + Σ X_natural_in·dt + Σ max(-ΔB_k,0))
+X_eff_grid_fuel = (P + Σ max(ΔB_k,0)) / (Σ X_grid_fuel·dt                    + Σ max(-ΔB_k,0))
+```
+
+The makeup is fed at its mains temperature `T_makeup_w` (before a preheat collector). `X_grid_fuel` is grid electricity and fuel chemical exergy (`X_tot`, or `E_grid_import` for `EB_PV_ESS`); `X_natural_in` is sunlight on a collector or PV array (`SubsystemExergy.X_natural_add` for a custom device). A store whose exergy grew adds to the product and one whose exergy fell to the fuel (SPECO). `X_eff_sys` counts every input and never exceeds 1; `X_eff_grid_fuel` may exceed 1 for a solar system. No fuel gives NaN. Both are negative when the delivered water is closer to the dead state than the mains water it replaces (40 °C water from 15 °C mains at `T0` = 32 °C) and no store gain covers that. Renamed columns: `X_eff_sys` is now `X_ratio_mix_out_gross` (electric boilers) or `X_ratio_comb_out_gross` (gas tanks), and `ex_eff_sys` of `EB_PV_ESS` is `X_ratio_store_mix_out`.
 
 The full contract (makeup policies, the mixing valve, subsystem coupling, the standalone step solve `solve_tank_step` and its inputs) is in `IO_DOCS.md` of the repository (in Korean) and in the API reference of `enex_analysis.dynamic_context`.
 
@@ -175,7 +187,7 @@ The full contract (makeup policies, the mixing valve, subsystem coupling, the st
 - `analyze_steady(T0, Q_heat_target, *, return_dict=True)`: `Q_heat_target` [W] is the heat delivered to the water; at or below the ignition threshold `Q_comb_load_threshold` (default 100 W) the boiler is off. The result carries the energy, entropy and exergy terms and the `energy_balance`, `entropy_balance` and `exergy_balance` dictionaries.
 - `analyze_dynamic(simulation_period_sec, dt_s, dhw_usage_schedule, T0_schedule, heater_capacity_const=None, heater_capacity_schedule=None, result_save_csv_path=None)`: one row per step. A capacity (at most one of the two arguments) caps the heat delivered to the water; without a tank it applies to each part of a step with its own draw, and the shortfall is reported as `dV_w_serv_unmet [m3/s]` and `Q_w_serv_unmet [W]`.
 
-Main result columns: `E_NG`, `Q_w_comb_out`, `Q_exh`, `Q_w_serv` [W]; `X_NG = 0.93 E_NG`, `X_exh`, `X_w_serv`, `X_c_comb`, `X_c_mix`, `X_c_tot` [W] and `X_eff` [-].
+Main result columns: `E_NG`, `Q_w_comb_out`, `Q_exh`, `Q_w_serv` [W]; `X_NG = 0.93 E_NG`, `X_exh`, `X_w_serv`, `X_c_comb`, `X_c_mix`, `X_c_tot`, `X_feed_w = X_w_sup + X_w_sup_mix` [W], the exergy efficiency `X_eff = (X_w_serv - X_feed_w) / X_NG` [-] (service-based, issue #17; NaN when off) and the former gross ratio `X_ratio_serv_gross = X_w_serv / X_NG` [-] (also NaN when off, where the former column gave 0).
 
 ---
 
@@ -241,12 +253,12 @@ All offsets must be positive, and each refrigerant offset must exceed the matchi
 - `X_c_int`, `X_c_r`, `X_c_ext`: Exergy destroyed in the internal unit, refrigerant loop and external unit [W]
 - `X_c_exh`: Exergy of the external exhaust air, destroyed as it mixes with the environment [W]; the outdoor inlet air is at the dead state, so it is the exergy the outdoor air gains in the coil, `X_out_ext`
 - `X_in`, `X_out`, `X_c`: Input (electric power), product (the exergy the room air gains in the coil, `X_out_int`) and total destruction `X_in - X_out` [W]; `X_c = X_c_int + X_c_r + X_c_ext + X_c_exh`
-- `X_eff`: Exergy efficiency `X_out / X_in` [-]
+- `X_eff`: Exergy efficiency `X_out / X_in` [-]; the product is the signed exergy change of the room air (issue #17), so cooling air towards `T0` gives a negative value, which is kept. Off gives NaN.
 
 `exergy_balance` has the entries internal unit, refrigerant loop, external unit and exhaust air mixing. Inlet air is listed under `in`, and every entry closes as `in - con - out = 0`. The exergy an air stream gains is the difference of its outlet and inlet flow exergies (the entries close to rounding).
 
 **Off and errors:**
-- `Q_r_int = 0` is Off: every operating output (power, flow, `COP`, `COP_sys`, `X_eff` and exergy) is 0, and the inputs and derived temperatures keep their values. A negative `Q_r_int` raises `ValueError`.
+- `Q_r_int = 0` is Off: every operating output (power, flow, `COP`, `COP_sys` and exergy) is 0, and `X_eff` is NaN (no exergy input). The inputs and derived temperatures keep their values. A negative `Q_r_int` raises `ValueError`.
 - Scalar inputs must be finite real numbers (`TypeError` for anything that is not a real number, `ValueError` for NaN and infinity). `Q_r_max`, the cooling `COP_ref` and the four offsets `dT_*` must be positive, each refrigerant offset must exceed the air offset of its unit, and every absolute temperature must be above 0 K. This is checked in Off as well.
 - A non-physical COP from the correlation raises `ValueError` naming the reason and the inputs: a cooling COP at or below 0, a heating COP below 1, no temperature lift between the refrigerant temperatures (in cooling with 20 °C room air and the default offsets, outdoor air at or below -10 °C), or a COP above the Carnot COP of the refrigerant temperatures.
 - Each air flow is the lowest flow in the fan catalog range `[0, maximum]` that satisfies the air-side balance `c_a*rho_a*dT*dV = |Q_coil ± E_fan(dV)|`; if there is none, `ValueError` is raised.
@@ -355,7 +367,8 @@ A run first removes the results of an earlier one (time histories, `X_eff`, bala
 - `X_*_list`: Exergy-related lists [W]
 
 **Final values:**
-- `X_eff`: Gross outward exergy per electrical watt, `(X_rad_hs + X_conv) / E_heater` [-]. `X_rad_hs` is all the radiation the surface emits, so it includes the room radiation (`X_rad_rs`) the surface receives and re-emits, and the ratio can exceed 1 at low power (2.414 at 10 W, `T0 = -20` °C and 20 °C room surfaces). The net outward exergy per electrical watt is `(X_rad_hs + X_conv - X_rad_rs) / E_heater` (0.138 in the same case); it is not stored as an attribute. Which ratio to report as the efficiency is decided in issue #17.
+- `X_eff`: Net exergy delivered to the room per electrical watt, `(X_rad_hs + X_conv - X_rad_rs) / E_heater` [-] (service-based, issue #17); 0.138 at 10 W, `T0 = -20` °C and 20 °C room surfaces.
+- `X_ratio_out_gross`: the former `X_eff`, gross outward exergy `(X_rad_hs + X_conv) / E_heater` [-]. `X_rad_hs` includes the room radiation the surface re-emits, so it can exceed 1 at low power (2.414 in the same case).
 
 ---
 

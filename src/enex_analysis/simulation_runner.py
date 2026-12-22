@@ -73,8 +73,9 @@ def simulate_ashp_step(args):
     refrigerant-side indoor coil heat.  The net heat delivered to room air,
     including the indoor fan's heat, is reported as ``Q_a_int``.  Off
     (``abs(q_load) < 100`` W) does not evaluate the heat pump; every operating
-    output in the row (power, flow, ``COP``, ``COP_sys``, ``X_eff``, exergy and
-    the totals) is 0, while the inputs (``T0``, ``Q_r_max``, ``COP_ref``, ...)
+    output in the row (power, flow, ``COP``, ``COP_sys``, exergy and the
+    totals) is 0 and ``X_eff``/``X_Eff_percent`` are NaN (no exergy input, so
+    no efficiency; enex-analysis-engine#17), while the inputs (``T0``, ``Q_r_max``, ``COP_ref``, ...)
     and the derived temperatures keep their values.  A failing operating point (for example
     a COP outside its physical range) returns an error row with ``Error`` and
     ``E_tot = 0``; a NaN or infinite ``q_load`` returns one whose ``Error``

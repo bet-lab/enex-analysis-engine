@@ -274,12 +274,14 @@ def test_exergy_balance_dictionary_closes_with_inlet_air_as_input(cls):
 
 @pytest.mark.parametrize("cls", MODELS)
 def test_off_state_is_all_zero_and_finite(cls):
+    """Off: every output is 0, except the efficiency, which has no input and is NaN (#17)."""
     model = _solved(cls, load=0.0)
     assert model.hp_is_on is False
     for name in ("E_cmp", "E_fan_int", "E_fan_ext", "E_tot", "Q_r_ext", "Q_a_int", "Q_a_ext", "dV_int", "dV_ext"):
         assert getattr(model, name) == 0.0, name
-    for name in ("X_in", "X_out", "X_c", "X_c_int", "X_c_r", "X_c_ext", "X_c_exh", "X_eff", "COP", "COP_sys"):
+    for name in ("X_in", "X_out", "X_c", "X_c_int", "X_c_r", "X_c_ext", "X_c_exh", "COP", "COP_sys"):
         assert getattr(model, name) == 0.0, name
+    assert math.isnan(model.X_eff)
     values = [v for ledger in model.exergy_balance.values() for part in ledger.values() for v in part.values()]
     assert values
     assert all(v == 0.0 for v in values)

@@ -61,8 +61,9 @@ def test_quickstart_blocks_produce_the_documented_results(capsys):
     assert namespace["snapshot"]["E_heater [W]"] == 6000.0
     df = namespace["df"]
     assert len(df) == 120
-    assert {"T_tank_w [°C]", "E_heater [W]", "X_eff_sys [-]", "E_tot [W]"} <= set(df.columns)
+    assert {"T_tank_w [°C]", "E_heater [W]", "X_serv_net [W]", "E_tot [W]"} <= set(df.columns)
     assert namespace["electricity_kWh"] > 0.0
+    assert 0.0 < namespace["eff"].X_eff_sys <= 1.0
 
 
 def test_user_guide_blocks_produce_the_documented_results(capsys):
