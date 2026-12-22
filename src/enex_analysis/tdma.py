@@ -14,15 +14,15 @@ and ``A[i, i + 1] = c[i]`` (``a[0]`` and ``c[N - 1]`` are not used).
 import operator
 
 import numpy as np
-from scipy.linalg import LinAlgError, solve_banded
+from scipy.linalg.lapack import dgtsvx
 
 from ._inputs import as_float64, as_python_float
 
 __all__ = ["TDMA", "solve_tridiagonal_with_entry"]
 
 
-def _banded(a, b, c, d):
-    """``(ab, d)``: the matrix in the banded storage of :func:`scipy.linalg.solve_banded` and the right-hand side."""
+def _system(a, b, c, d):
+    """``(a, b, c, d)`` as checked float64 arrays with compact off-diagonals."""
     a, b, c, d = (
         np.atleast_1d(as_float64(f"TDMA argument {name}", x)) for name, x in zip("abcd", (a, b, c, d), strict=True)
     )
@@ -39,25 +39,23 @@ def _banded(a, b, c, d):
     for name, x in zip("abcd", (a, b, c, d), strict=True):
         if not np.isfinite(x).all():
             raise ValueError(f"TDMA argument {name} must hold finite numbers")
-    return np.vstack([np.r_[0.0, c], b, np.r_[a, 0.0]]), d
+    return a, b, c, d
 
 
-def _solve(ab, rhs):
-    """Solution of the banded system ``ab`` for ``rhs``; a matrix singular to working precision is a ``ValueError``.
+def _solve(a, b, c, rhs):
+    """``(x, error)``: solution of the system for each column of ``rhs`` and a bound of its relative error.
 
-    Elimination can leave a rounding error where a pivot is zero.  The
-    solution then has the size of its inverse, which the ratio
-    ``|A| |x| / |rhs|``, a lower bound of the condition number, shows.
+    LAPACK's expert driver estimates the condition number of the matrix, so a
+    singular matrix whose elimination leaves a rounding error in place of a
+    zero pivot is found whatever the right-hand side is.
     """
-    if ab.shape[1] == 1 and ab[1, 0] == 0.0:  # SciPy divides by a single zero pivot without an error
-        raise ValueError("the tri-diagonal matrix is singular (a single zero coefficient)")
-    try:
-        x = solve_banded((1, 1), ab, rhs)
-    except LinAlgError as error:
-        raise ValueError(f"the tri-diagonal matrix is singular ({error})") from error
-    if np.any(np.abs(ab).max() * np.abs(x).max(axis=0) > 1e14 * np.abs(rhs).max(axis=0)):
+    n = b.size
+    if n == 1:  # the wrapper takes no empty off-diagonals
+        a = c = np.zeros(1)
+    *_, x, _, error, _, info = dgtsvx(a, b, c, rhs)
+    if info > 0:  # a zero pivot, or a reciprocal condition number below the machine precision
         raise ValueError("the tri-diagonal matrix is singular to working precision")
-    return x
+    return x, error
 
 
 def TDMA(a, b, c, d):
@@ -82,9 +80,12 @@ def TDMA(a, b, c, d):
         For an argument that does not hold real numbers.
     ValueError
         For lengths that do not fit together, a NaN or infinite coefficient
-        (the message names the argument) or a singular matrix.
+        (the message names the argument) or a matrix that is singular to
+        working precision (estimated reciprocal condition number below
+        1.1e-16).
     """
-    return _solve(*_banded(a, b, c, d))
+    a, b, c, d = _system(a, b, c, d)
+    return _solve(a, b, c, d[:, None])[0][:, 0]
 
 
 def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
@@ -115,7 +116,7 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
         As :func:`TDMA` (``A`` itself must be nonsingular), for a position
         outside the matrix, or if the matrix with the entry is singular.
     """
-    ab, d = _banded(a, b, c, d)
+    a, b, c, d = _system(a, b, c, d)
     n = d.size
     value = as_python_float("extra coefficient", value)
     if not np.isfinite(value):
@@ -125,8 +126,8 @@ def solve_tridiagonal_with_entry(a, b, c, d, row, col, value):
         raise ValueError(f"extra coefficient position (row {row}, col {col}) lies outside a {n}x{n} matrix")
     unit = np.zeros(n)
     unit[row] = value
-    y, z = _solve(ab, np.column_stack([d, unit])).T
-    if abs(1.0 + z[col]) <= 1e-14 * abs(z[col]):  # zero up to the rounding of z
+    (y, z), (_, error) = (r.T for r in _solve(a, b, c, np.column_stack([d, unit])))
+    if abs(1.0 + z[col]) <= error * np.abs(z).max():  # zero within the error of z
         raise ValueError("the matrix with the extra coefficient is singular")
     return y - z * (y[col] / (1.0 + z[col]))
 

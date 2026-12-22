@@ -80,17 +80,29 @@ def test_coefficients_that_are_not_finite_real_numbers_are_rejected():
             TDMA([1.0], bad, [1.0], [1.0, 1.0])
 
 
-def test_a_singular_matrix_is_a_value_error():
+@pytest.mark.parametrize(
+    ("lower", "main", "upper"),
+    [
+        pytest.param([1.0], [1.0, 1.0], [1.0], id="zero pivot"),
+        pytest.param([49.0], [1.0, 49.0], [1.0], id="pivot of 1e-16 left by the elimination"),
+        pytest.param([1.0, 1.0], [1.0, 2.0, 1.0], [1.0, 1.0], id="three nodes"),
+        pytest.param([], [0.0], [], id="one node"),
+    ],
+)
+def test_a_singular_matrix_is_a_value_error_for_any_right_hand_side(lower, main, upper):
+    """Loads without a solution, one that leaves a moderate false solution, and one with infinitely many solutions."""
+    n = len(main)
+    for rhs in (np.arange(1.0, n + 1), np.r_[100.0, 4899.0, 7.0][:n], dense(lower, main, upper).sum(axis=1)):
+        with pytest.raises(ValueError, match="singular"):
+            TDMA(lower, main, upper, rhs)
+
+
+@pytest.mark.parametrize("rhs", [[1.0, 2.0], [3.0, 1.0], [100.0, 33.0]])
+def test_an_extra_coefficient_that_makes_the_matrix_singular_is_a_value_error(rhs):
     with pytest.raises(ValueError, match="singular"):
-        TDMA([1.0], [1.0, 1.0], [1.0], [1.0, 2.0])
-    with pytest.raises(ValueError, match="singular"):
-        solve_tridiagonal_with_entry([0.0], [2.0, 2.0], [0.0], [1.0, 1.0], 0, 0, -2.0)
-    with pytest.raises(ValueError, match="singular"):
-        TDMA([], [0.0], [], [1.0])
-    with pytest.raises(ValueError, match="singular"):  # elimination leaves a pivot of 1e-16 instead of 0
-        TDMA([49.0], [1.0, 49.0], [1.0], [1.0, 2.0])
-    with pytest.raises(ValueError, match="singular"):  # [[3, 6], [1, 2]], found as 1 + z = 1e-16
-        solve_tridiagonal_with_entry([1.0], [3.0, 2.0], [1.0], [1.0, 2.0], 0, 1, 5.0)
+        solve_tridiagonal_with_entry([0.0], [2.0, 2.0], [0.0], rhs, 0, 0, -2.0)
+    with pytest.raises(ValueError, match="singular"):  # [[3, 6], [1, 2]], where the correction divides by 1e-16
+        solve_tridiagonal_with_entry([1.0], [3.0, 2.0], [1.0], rhs, 0, 1, 5.0)
 
 
 @pytest.mark.parametrize(("row", "col"), [(0, 3), (-1, 1), (3, 0)])
