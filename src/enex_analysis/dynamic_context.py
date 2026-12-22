@@ -28,16 +28,20 @@ The hot-water withdrawal ``V̇_out`` follows the three-way valve at the solved
 temperature ``T1`` and is limited to the water above the minimum level.  Any
 service demand that cannot be met is reported as unmet flow and unmet heat.
 
-Sub-steps at schedule breakpoints
----------------------------------
+Pieces of a step
+----------------
 Every time schedule of a model (service-water draws, heat-source and
 collector operating windows, UV lamp switching) is piecewise constant.  A
-step ``[t, t + dt)`` that contains a breakpoint of any of them is split at
-those breakpoints into *pieces*; each piece is solved with the balances above
-(width ``dt_k``) and the piece's constant inputs, the thermostat and refill
-decisions are taken at the start of each piece, and the in-piece thermostat
-cutoff is handed to the next piece exactly as between steps.  A step without
-a breakpoint is one piece and is solved exactly as before.
+step ``[t, t + dt)`` is split into *pieces* at every breakpoint of any of them
+inside it and at every whole minute of the simulation (:data:`MAX_PIECE_S`);
+each piece is solved with the balances above (width ``dt_k``) and the piece's
+constant inputs, the thermostat and refill decisions are taken at the start of
+each piece, and the in-piece thermostat cutoff is handed to the next piece
+exactly as between steps.  The control therefore reacts within a minute
+whatever ``dt`` is.  A step of 1 h has the pieces of the same hour in steps of
+60 s, and its row is their average where the inputs are the same.  A solar
+device converts the step's mean irradiance once, for the whole step, so its
+output, and any pump or thermostat it drives, still depends on ``dt``.
 
 The reported row of a step aggregates its pieces: rates (flows, powers, heat
 and exergy rates, duties) are time averages ``Σ x_k dt_k / dt``; tank states
@@ -117,9 +121,12 @@ THERMOSTAT_TOL_K: float = 1e-9
 bound counts as having reached it, so a round-off below the upper bound after
 an in-step cutoff does not keep the heat source on."""
 BREAKPOINT_TOL_S: float = 1e-6
-"""Threshold [s] of the step splitting: a schedule breakpoint within this distance of a step edge, or of the
-breakpoint before it, does not split the step (:meth:`PeriodicSchedule.breakpoints`,
+"""Threshold [s] of the step splitting: a breakpoint or whole minute within this distance of a step edge, or of the
+cut before it, does not split the step (:meth:`PeriodicSchedule.breakpoints`,
 :meth:`StorageTankModel._breakpoints`)."""
+MAX_PIECE_S: float = 60.0
+"""Longest piece [s] a step is solved in: a step is cut at every multiple of it.  The thermostat and the refill are decided at the start of a piece and the
+balance is backward Euler over it, so a 1 h step solved at once misses a tank that cools through the lower bound."""
 
 
 # ------------------------------------------------------------------
@@ -4453,10 +4460,11 @@ class StorageTankModel:
         return steps
 
     def _breakpoints(self, draw: PeriodicSchedule, t0: float, t1: float) -> list[float]:
-        """Sorted instants in ``(t0, t1)`` [s] where any schedule of the model changes.
+        """Sorted instants in ``(t0, t1)`` [s] at which the step is split into pieces.
 
-        Gathers the draw schedule, the heat-source windows and every
-        subsystem offering ``breakpoints``; an instant is kept only when it
+        Gathers the changes of the draw schedule, of the heat-source windows
+        and of every subsystem offering ``breakpoints``, and the multiples of
+        :data:`MAX_PIECE_S`; an instant is kept only when it
         lies more than :data:`BREAKPOINT_TOL_S` inside the step and more than
         that after the previous kept instant, each a float comparison.
 
@@ -4486,6 +4494,7 @@ class StorageTankModel:
                             "it must be a finite real number [s]"
                         )
                     cuts.append(number)
+        cuts += [k * MAX_PIECE_S for k in range(math.floor(t0 / MAX_PIECE_S) + 1, math.ceil(t1 / MAX_PIECE_S))]
         merged: list[float] = []
         for t in sorted(cuts):
             if t0 + BREAKPOINT_TOL_S < t < t1 - BREAKPOINT_TOL_S and (not merged or t - merged[-1] > BREAKPOINT_TOL_S):
@@ -4520,11 +4529,10 @@ class StorageTankModel:
         (column ``step [-]``) before exergy, and the step start times, step
         width and step-average usage fractions for the model to keep after
         the run succeeded.  Each step is split at the breakpoints of the draw
-        schedule, the heat-source windows and the subsystems
-        (:meth:`_breakpoints`); a piece takes the schedule values at its
-        midpoint, its own thermostat and refill decisions from its start
-        state, and hands its end state and thermostat cutoff to the next
-        piece.  A step without breakpoints is one piece of width ``dt_s``.
+        schedule, the heat-source windows and the subsystems and at every
+        whole minute (:meth:`_breakpoints`); a piece takes the schedule values at its midpoint, its own thermostat and refill
+        decisions from its start state, and hands its end state and
+        thermostat cutoff to the next piece.
         Effects: resets run-local device state first (:meth:`_reset_run_state`),
         so repeated runs give identical results; records custom devices'
         columns in ``columns``.

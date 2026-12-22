@@ -228,9 +228,9 @@ class EB_PV_ESS(ElectricBoiler):
 
     Notes
     -----
-    The routing runs once per piece of a step (pieces only differ when a
-    schedule changes within the step): the battery is charged or discharged
-    for each piece's width and ``SOC_ess`` of a step row is its end state.
+    The routing runs once per piece of a step: the battery is charged or
+    discharged for each piece's width and ``SOC_ess`` of a step row is its
+    end state.
     Before a piece is published its PV, battery and inverter ledger values
     must be finite, the charge-controller, battery and inverter destructions
     not negative beyond :data:`~enex_analysis.dynamic_context.DESTRUCTION_TOL_W`
@@ -511,7 +511,9 @@ class EB_PV_ESS(ElectricBoiler):
     def _system_totals(self, df: pd.DataFrame) -> pd.DataFrame:
         """System input and destruction totals of every row (in place).
 
-        Result: ``X_tot_sys = X_sol + E_grid_import`` and ``Xc_sys_tot`` the
+        Result: ``X_tot_sys = X_grid_fuel + X_natural_in`` (the grid, the
+        sunlight on the PV array and on a collector, and the natural input a
+        custom device reports) and ``Xc_sys_tot`` the
         sum of :data:`SYSTEM_DESTRUCTION_COLUMNS` (a NaN in any term gives
         NaN, it is never skipped): the host's tank, valve, PV,
         charge-controller, battery and inverter destructions and ``Xc_sub``,
@@ -522,7 +524,7 @@ class EB_PV_ESS(ElectricBoiler):
         on how pandas stores the columns (``DataFrame.sum(axis=1)`` adds a
         frame of several blocks block by block from pandas 3.1).
         """
-        df["X_tot_sys [W]"] = df["X_sol [W]"] + df["E_grid_import [W]"]
+        df["X_tot_sys [W]"] = df["X_grid_fuel [W]"] + df["X_natural_in [W]"]
         first, *rest = SYSTEM_DESTRUCTION_COLUMNS
         total = df[first].astype(float)
         for name in rest:

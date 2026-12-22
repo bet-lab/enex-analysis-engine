@@ -444,7 +444,7 @@ class ElectricBoiler(StorageTankModel):
         ``T_sup_w_schedule`` [°C], when given, sets the mains temperature of
         both the valve bypass and the makeup inlet.
         Result: per-step DataFrame with core, subsystem and exergy columns; a
-        step split at schedule breakpoints aggregates its pieces
+        step is solved in pieces of at most 60 s and its row aggregates them
         (``n_pieces [-]``, see :mod:`enex_analysis.dynamic_context`).
         Effects: optionally writes the CSV at ``result_save_csv_path``, then
         sets the read-only diagnostic ``self.pieces``; a run that fails,

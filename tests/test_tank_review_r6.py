@@ -112,6 +112,7 @@ def test_cold_makeup_set_after_construction_fails_every_call(make, change):
     assert m.pieces is pieces
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_a_supply_schedule_sets_the_makeup_to_the_mains():
     """A scheduled mains is both bypass and makeup, so a valid model runs at any scheduled value."""
     m = _boiler()
@@ -248,6 +249,7 @@ def _grid(target_K: float) -> np.ndarray:
     return grid
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize(
     "bypass, flow, dt",
     [(10.0, 3e-4, 3600), (15.0, 1e-4, 600), (35.0, 2e-4, 3600), (20.0, 3e-4, 21600), (15.0, 2e-5, 600)],
@@ -321,6 +323,7 @@ def _lamp_run(dt: float) -> tuple[float, float]:
     return float(df["T_tank_w [°C]"].iloc[-1]), float((df["E_heater [W]"] * dt).sum())
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_source_off_cutoff_agrees_with_the_fine_step_reference():
     """The lamp passes 45 °C with the heater off, so the one-hour step delivers no heater energy.
 
@@ -514,6 +517,7 @@ def test_numpy_ratings_are_accepted():
 # ------------------------------------------------------ W6 mutation witnesses
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_every_declared_destruction_is_summed_across_split_steps():
     """Keeping only the last declared destruction gave Xc_sub 20 instead of 30 W (sixth review, P3-5).
 

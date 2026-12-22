@@ -309,14 +309,14 @@ def node_energy_residuals(
       evaluated on the old profile; k_eff may not fall below the molecular
       conductivity k_w, since buoyant mixing can only add to conduction;
     - wall loss UA_i (T_amb - T'_i);
-    - draw: mains water enters the bottom node, every node receives the water
-      of the node below it and the top node is drawn off;
-    - loop: water leaves at ``out_node`` and returns at ``in_node`` with
-      T'_out + Q_loop / G_loop; inside the tank each node between the two ports
-      receives the stream from its neighbour on the return side.
+    - ports: mains water enters the bottom node and the top node is drawn off;
+      the loop leaves at ``out_node`` and returns at ``in_node`` with
+      T'_out + Q_loop / G_loop;
+    - displacement: the water between two nodes moves with the net flow that
+      closes the mass balance of the nodes above, at its upstream temperature.
     """
     n = T.size
-    terms = np.zeros((n, 6))  # storage, conduction, wall, heater, draw, loop
+    terms = np.zeros((n, 6))  # storage, conduction, wall, heater, ports, displacement
     terms[:, 0] = tank.C * tank.V * (T_next - T) / dt
     for i in range(n - 1):
         k_eff = tank.effective_conductivity(T[i], T[i + 1])
@@ -327,16 +327,22 @@ def node_energy_residuals(
     terms[:, 2] = tank.UA * (T_amb - T_next)
     if heater_node is not None:
         terms[heater_node - 1, 3] = heater
-    G_use = c_w * rho_w * dV_use
-    upstream = np.r_[T_next[1:], T_in]  # node i receives water from node i + 1; the bottom from mains
-    terms[:, 4] = G_use * (upstream - T_next)
+    G_use, G = c_w * rho_w * dV_use, c_w * rho_w * dV_loop
+    out_of_tank = np.zeros(n)  # net flow through each node's ports [W/K]
+    out_of_tank[0] += G_use
+    out_of_tank[-1] -= G_use
+    terms[0, 4] -= G_use * T_next[0]
+    terms[-1, 4] += G_use * T_in
     if dV_loop > 0.0:
-        G = c_w * rho_w * dV_loop
-        ret, out = in_node - 1, out_node - 1
-        step = 1 if out > ret else -1
-        terms[ret, 5] += G * (T_next[out] + Q_loop / G - T_next[ret])
-        for k in range(ret + step, out + step, step):
-            terms[k, 5] += G * (T_next[k - step] - T_next[k])
+        out_of_tank[out_node - 1] += G
+        out_of_tank[in_node - 1] -= G
+        terms[out_node - 1, 4] -= G * T_next[out_node - 1]
+        terms[in_node - 1, 4] += G * T_next[out_node - 1] + Q_loop
+    for i in range(n - 1):
+        upward = out_of_tank[: i + 1].sum()  # what the nodes above lose through their ports comes from below
+        carried = upward * (T_next[i + 1] if upward > 0.0 else T_next[i])
+        terms[i, 5] += carried
+        terms[i + 1, 5] -= carried
     residual = terms[:, 0] - terms[:, 1:].sum(axis=1)
     scale = np.abs(terms).max(axis=1)
     return residual, scale
@@ -502,6 +508,31 @@ def test_effective_conductivity_matches_hand_calculated_correlation(T_upper, T_l
     tank = make_tank(10)
     assert tank.dh == 0.1
     np.testing.assert_allclose(tank.effective_conductivity(T_upper, T_lower), expected, rtol=1e-12)
+
+
+def test_a_loop_against_an_equal_draw_moves_no_water_between_the_nodes():
+    """Four adiabatic nodes, 0.05 kg/s drawn from the top and 0.05 kg/s returned there from the bottom.
+
+    The mains replaces what the loop takes from the bottom node and the return what is drawn from the top one, so
+    the nodes between exchange heat by conduction alone.  Carrying the two streams separately mixed the tank with
+    209 W/K and put node 2 at 50.80 °C.
+    """
+    tank = make_tank(4)
+    tank.UA = np.zeros(4)
+    T = np.array([60.0, 55.0, 45.0, 40.0]) + 273.15
+    dt, dV, Q = 300.0, 5e-5, 1000.0
+    T_next = tank.update_tank_temp(
+        T, dt, 283.15, dV, T_AMB, T_AMB, loop_outlet_node=4, loop_inlet_node=1, dV_loop=dV, Q_loop=Q
+    )
+    G, K = c_w * rho_w * dV, tank.K_eff
+    matrix = np.diag(np.full(4, tank.C * tank.V / dt))
+    for i, k in enumerate(K):
+        matrix[i : i + 2, i : i + 2] += k * np.array([[1.0, -1.0], [-1.0, 1.0]])
+    matrix[0, 0] += G  # drawn from the top
+    matrix[0, 3] -= G  # the return comes back at the bottom node's temperature, Q warmer
+    matrix[3, 3] += G  # taken from the bottom
+    rhs = tank.C * tank.V / dt * T + np.array([Q, 0.0, 0.0, G * 283.15])
+    np.testing.assert_allclose(T_next, np.linalg.solve(matrix, rhs), rtol=1e-12)
 
 
 def test_effective_conductivity_reads_its_temperatures_as_floats():

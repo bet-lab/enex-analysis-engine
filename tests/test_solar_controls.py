@@ -677,6 +677,7 @@ def test_the_in_line_share_ramps_the_feed_to_the_mains_above_the_storage_limit(T
     assert state["T_tank_w_in_override_K"](330.0, 0.0) == 288.15
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_a_makeup_that_falls_within_the_step_bypasses_the_collector_for_part_of_it():
     """A strong heater warms the tank within the hour, so the valve draws less makeup than at the start: the
     collector, in line at the start-of-step flow, passes the storage limit at the solved flow and is bypassed

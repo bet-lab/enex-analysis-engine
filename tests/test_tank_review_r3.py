@@ -72,6 +72,7 @@ def test_each_inlet_override_alone_closes_inlet_energy_and_exergy(key):
     assert r["solver_converged [-]"]
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_inlet_override_check_runs_per_piece():
     """Overrides in different pieces are fine: only one device heats the makeup at a time."""
 
@@ -112,6 +113,7 @@ def test_lamp_exergy_converted_by_the_host_belongs_to_the_lamp(extra, match):
         _with_lamp(extra).analyze_dynamic(*SPLIT_RUN)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_lamp_alone_reports_its_electricity_as_exergy():
     df = _with_lamp(_Column("E_custom [W]")).analyze_dynamic(*SPLIT_RUN)
     assert df["n_pieces [-]"].iloc[0] == 3
@@ -203,6 +205,7 @@ MODELS = {
 }
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_ratio_of_a_split_row_is_never_an_average_of_piece_ratios():
     """A zero-denominator piece made the averaged ratio NaN; the step ratio is 0.4594."""
     model = ElectricBoiler(**{**BASE, "on_schedule": {"winter": [(0.0, 100.0 / 3600.0)]}})
@@ -385,6 +388,7 @@ def test_idle_streams_keep_their_undefined_temperatures():
 # --------------------------------------- T9 aggregation and piece witnesses
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_unequal_pieces_close_the_row_energy_balance():
     """Flow-weighted outlet temperature needs the piece duration (176,596 J error without it)."""
     model = ElectricBoiler(**BASE)
@@ -418,6 +422,7 @@ def test_breakpoints_within_a_microsecond_are_merged():
     np.testing.assert_allclose(model.pieces["dt [s]"], [60.0, 2e-6, 60.0 - 2e-6], rtol=0, atol=1e-9)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_level_band_refill_resumes_after_a_draw_within_the_step():
     """The refill hysteresis carries from piece to piece: it pauses for the draw and then reaches 0.9."""
     model = ElectricBoiler(
@@ -437,6 +442,7 @@ def test_level_band_refill_resumes_after_a_draw_within_the_step():
     assert model.pieces["dV_tank_w_in [m3/s]"].iloc[1] == 0.0
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_cutoff_inside_a_step_switches_the_next_piece_off(monkeypatch):
     """Without the thermostat tolerance only the cutoff state keeps the burner off (12,578 W otherwise)."""
     monkeypatch.setattr(dc, "THERMOSTAT_TOL_K", 0.0)
@@ -451,6 +457,7 @@ def test_cutoff_inside_a_step_switches_the_next_piece_off(monkeypatch):
     assert p["Q_comb_w [W]"].iloc[1] == 0.0
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_partial_window_collector_outlet_is_flow_weighted():
     """An idle last piece must not make the step's collector outlet NaN: it is the active piece's outlet."""
     model = preheat(preheat_end_hour=0.5)
