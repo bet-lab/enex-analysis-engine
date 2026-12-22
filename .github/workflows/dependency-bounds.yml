@@ -15,7 +15,7 @@ name: Dependency bounds
 #
 # Neither job uses continue-on-error, so a failure turns the run red. A release
 # made after a merge can turn either job red without a code change (lowest
-# through a transitive dependency, highest through a new release); the weekly
+# through a transitive dependency, highest through a new release); the monthly
 # run shows that.
 
 on:
@@ -25,7 +25,7 @@ on:
   release:
     types: [published]
   schedule:
-    - cron: "17 3 * * 1"
+    - cron: "17 3 2 * *"
   workflow_dispatch:
 
 permissions:

@@ -2,7 +2,7 @@
 
 The [scientific](../.github/workflows/scientific-contracts.yml) and
 [dependency](../.github/workflows/dependency-bounds.yml) checks run on every PR,
-push to `main`, published release, Monday and manual dispatch. They use the TMHP
+push to `main`, published release, once a month and on manual dispatch. They use the TMHP
 commit recorded by the repository. Python 3.12 remains the minimum.
 
 | Dependency selection | Python | Coverage |
@@ -53,7 +53,7 @@ bash .github/ci/contracts.sh "$minor" -W error::DeprecationWarning -W error::Fut
 ## Maintenance
 
 - Run [Compatibility probes](../.github/workflows/compatibility-probes.yml)
-  manually or inspect the Monday run. Python 3.15 checks installation only.
+  manually; they have no schedule. Python 3.15 checks installation only.
   Support requires a separate review of the test matrix and numerical results.
   The install probe alone uses uv 0.14.0 to obtain managed CPython 3.15.3.
   On a fresh Ubuntu runner, uv 0.12.9 with `--python 3.15` selected 3.15.0rc2.

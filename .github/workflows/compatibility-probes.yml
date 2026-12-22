@@ -1,8 +1,6 @@
 name: Compatibility probes
 
 on:
-  schedule:
-    - cron: "37 3 * * 1"
   workflow_dispatch:
 
 permissions:
