@@ -25,6 +25,7 @@ Utilities & Constants
    enex_analysis.tmhp.constants
    enex_analysis.tmhp.weather
    enex_analysis.solar_site
+   enex_analysis.epw
 
 Core Functions
 --------------

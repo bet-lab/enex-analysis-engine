@@ -185,6 +185,62 @@ The PV array is TMHP's plane-of-array model (`pv_tilt`, `pv_azimuth`, incidence-
 
 The former lumped collector model is gone. TMHP's `SolarThermalCollector` still converts its old constructor arguments (`A_stc_pipe` to `A_stc`, `alpha_stc` to `eta0_stc`, the construction parameters `h_o_stc`, `h_r_stc`, `k_ins_stc`, `x_air_stc`, `x_ins_stc` to `a1_stc`) with a `DeprecationWarning`; a collector that still carries one of them at run time (set after construction) is rejected with a `ValueError`. The models' `T_stc_w_max_C` is not accepted (the boiling protection `T_stc_boil` replaces it), and `calc_stc_performance` takes `collector=`, `site=`, `start_time=` and `time_s=`.
 
+### Weather from EnergyPlus EPW files
+
+`enex_analysis.epw.read_epw(path, year=None)` reads an hourly EnergyPlus weather (EPW) file into the inputs above; it adds no model parameter. The result carries `site` (from the `LOCATION` line: latitude, longitude east positive as EPW writes it, and the time zone in hours ahead of UTC), `start_time` (local standard midnight of the first record's day) and the hourly `data`; `schedules(dt_s, simulation_period_sec=None)` returns `T0_schedule`, `I_DN_schedule` and `I_dH_schedule` with one value per step, as keyword arguments of `analyze_dynamic`, and `starting_at(day)` starts the run at a later midnight of the file.
+
+- **Time convention.** EPW is in local standard time. The record of hour N covers (N−1, N]: its direct normal (DNI) and diffuse horizontal (DHI) radiation, energy over the hour in Wh/m², are the hour's mean irradiance in W/m², and its dry-bulb temperature is the value at N:00. A `dt_s` (a whole number of seconds) that divides 3600 s holds the hour's irradiance in each step; a whole multiple of 3600 s averages its hours. The temperature of a step is the step mean of the straight line through the record instants (the midpoint value for steps of an hour or less); the first hour starts the line from the record before `start_time`, or holds the first record's value when there is none. Any other `dt_s` raises `ValueError`, and a file with more than one record per hour raises `EPWFormatError`.
+- **Year rule.** The records are placed on the calendar of the first record's year, or of `year=`, and each must be the hour that follows its predecessor there (month, day and hour; the later records' year fields are not read, since a typical year takes its months from different years). Otherwise `EPWCalendarError` names the record: a typical year without 29 February whose first record falls in a leap year asks for a non-leap `year`, and a file with 29 February for a leap one.
+- **Missing values.** A dry-bulb temperature of 99.9, a DNI or DHI of 9999 (the EPW missing codes), a blank or non-finite field, or a value outside the EPW range (dry-bulb in (−70, 70) °C, DNI and DHI in [0, 9999) W/m²) raises `EPWMissingValueError` for the first such record; the reader does not fill gaps.
+- **Steps shorter than an hour.** The mean DNI of the sunrise and sunset hours also falls on the steps of that hour in which the sun is down; the model drops the beam there and, where it exceeds 1 W/m², warns with `BeamBelowHorizonWarning`, although the file matches its clock (a clear June day at Seoul at 10-minute steps: three steps before sunrise, and the day's PV energy within 0.1 % of the hourly run). Hourly steps do not spread an hour's beam over separate steps (the models still split them at every schedule change), but a warning can still appear for an hour whose small DNI (above 1 W/m²) comes from a sun just above the horizon that the model's solar position, sampled every 10 minutes, places below it.
+
+```python
+import tempfile
+from pathlib import Path
+
+from enex_analysis.eb_pv_ess import EB_PV_ESS
+from enex_analysis.epw import read_epw
+from enex_analysis.tmhp.subsystems import PhotovoltaicSystem
+
+# One day in EPW form: eight header lines, then a record per hour (year, month, day, hour, minute,
+# flags, dry bulb [°C] in field 7, ..., DNI and DHI [Wh/m2] in fields 15 and 16, ...; 35 fields).
+header = [
+    "LOCATION,Seoul,,KOR,example,471080,37.57,126.98,9.0,86.0",
+    "DESIGN CONDITIONS,0",
+    "TYPICAL/EXTREME PERIODS,0",
+    "GROUND TEMPERATURES,0",
+    "HOLIDAYS/DAYLIGHT SAVINGS,No,0,0,0",
+    "COMMENTS 1,",
+    "COMMENTS 2,",
+    "DATA PERIODS,1,1,Data,Monday, 6/ 1, 6/ 1",
+]
+dni = [0] * 6 + [100, 300, 500, 650, 700, 720, 700, 650, 500, 300, 100] + [0] * 7
+records = [
+    f"2026,6,1,{h + 1},60,?,{18 + 6 * min(h, 24 - h) / 12:.1f},12,60,101325,0,0,0,0,{dni[h]},{dni[h] // 5}" + ",0" * 19
+    for h in range(24)
+]
+with tempfile.TemporaryDirectory() as folder:
+    path = Path(folder) / "seoul.epw"
+    path.write_text("\n".join(header + records) + "\n", encoding="ascii")
+    weather = read_epw(path)
+
+pv_home = EB_PV_ESS(
+    pv=PhotovoltaicSystem(),
+    site=weather.site,  # Site(latitude=37.57, longitude=126.98, utc_offset_h=9.0)
+    start_time=weather.start_time,  # 2026-06-01 00:00
+    heater_capacity=3000.0,
+    V_tank_full=0.2,
+    T_sup_w_C=15.0,
+    T_tank_w_lower_bound_C=50.0,
+    T_tank_w_upper_bound_C=60.0,
+    T_tank_w_in_C=15.0,
+    T_mix_w_out_C=40.0,
+    dV_mix_w_out_max=1e-4,
+)
+pv_day = pv_home.analyze_dynamic(86400, 3600, 45.0, [("07:00", "08:00", 1.0)], **weather.schedules(dt_s=3600))
+print(pv_day["E_pv_out [W]"].max() > 0)  # True
+```
+
 See the [I/O reference](IO_DOCS.md#동적-저장-탱크-모델) for the result columns and the subsystem coupling contract.
 
 This is a synthetic interface example, not a validated operating point or annual calculation. The older zero-argument `ElectricBoiler()` / `system_update()` example does not describe this class. Component imports load shared helpers from the pinned TMHP submodule; this example does not establish compatibility or physical validity of every other model. Consult the source and [I/O guide](docs/source/guides/io-guide.md) before adapting a study.
@@ -242,6 +298,7 @@ Source documentation includes [installation](docs/source/getting-started/install
 - [Electric boiler](src/enex_analysis/electric_boiler.py), [gas boiler](src/enex_analysis/gas_boiler.py) and [system engines](src/enex_analysis/enex_engine.py): system calculations.
 - [Shared functions](src/enex_analysis/enex_functions.py): balance formatting and shared calculations.
 - [Stratified storage](src/enex_analysis/tank_stratification_model.py): tank model.
+- [Solar site](src/enex_analysis/solar_site.py) and [EPW weather](src/enex_analysis/epw.py): the site and clock of the solar models, and EnergyPlus weather files as their inputs.
 - [Documentation sources](docs/source/), [project configuration](pyproject.toml) and [submodule configuration](.gitmodules): environment and interface reference.
 
 The heat-pump cycle implementation is embedded under `src/enex_analysis/tmhp`; preserve its submodule identity and its model-specific units, reference-state and balance conventions when comparing systems.
