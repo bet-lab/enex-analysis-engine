@@ -205,36 +205,51 @@ class _AirSourceHeatPump:
         """COP [-] of the ``tmhp.cop`` correlation at the current inputs."""
         raise NotImplementedError
 
-    def _checked_cop(self):
-        """COP [-] of the correlation, rejected unless physical.
+    def _run(self):
+        """Set ``COP``, ``E_cmp``, ``Q_r_ext`` and the outdoor air flow and fan power of an operating unit."""
+        raise NotImplementedError
+
+    def _checked_correlation(self):
+        """COP [-] of the correlation, rejected unless physical: positive in cooling, at least 1 in heating.
 
         The ``tmhp.cop`` correlations document no fitted temperature range
-        (only the part-load ratio is clamped to [0.2, 1]), so the check uses
-        physical limits: a positive cooling COP, a heating COP of at least 1
-        (all compressor work becomes indoor heat), a refrigerant temperature
-        lift, and a COP not above the Carnot COP ``T_r_int_K / lift``, beyond
-        which the refrigerant loop would destroy negative exergy.
+        (only the part-load ratio is clamped to [0.2, 1]), so the checks use
+        physical limits.
         """
         try:
             cop = self._correlation()
         except ArithmeticError:  # a denominator of zero or an overflow
             cop = math.inf
-        where = (
-            f"T0={self.T0} °C, T_a_room={self.T_a_room} °C, Q_r_int={self.Q_r_int} W, Q_r_max={self.Q_r_max} W; "
-            "the correlation is outside its valid regime"
-        )
-        name = f"{type(self).__name__}: {self._MODE} COP {cop:.6g} from calc_ASHP_{self._MODE}_COP"
         if not (cop >= 1 if self._SIGN > 0 else cop > 0):
-            raise ValueError(f"{name} is not physical (must be {'>= 1' if self._SIGN > 0 else '> 0'}) at {where}")
+            raise ValueError(
+                f"{type(self).__name__}: {self._MODE} COP {cop:.6g} from calc_ASHP_{self._MODE}_COP is not physical "
+                f"(must be {'>= 1' if self._SIGN > 0 else '> 0'}) at {self._where()}"
+            )
+        return cop
+
+    def _check_carnot(self, E_cmp):
+        """Reject a compressor power [W] below the Carnot limit ``Q_r_int * lift / T_r_int_K``.
+
+        ``lift`` is the difference of the refrigerant temperatures.  Below
+        that power the refrigerant loop would destroy negative exergy.
+        """
         lift = self._SIGN * (self.T_r_int_K - self.T_r_ext_K)
         if not lift > 0:
             raise ValueError(
                 f"{type(self).__name__}: no {self._MODE} temperature lift between refrigerant temperatures "
                 f"{self.T_r_int} °C (indoor) and {self.T_r_ext} °C (outdoor), so the Carnot COP is undefined"
             )
-        if cop * lift > self.T_r_int_K:
-            raise ValueError(f"{name} exceeds the Carnot limit {self.T_r_int_K / lift:.6g} at {where}")
-        return cop
+        if E_cmp * self.T_r_int_K < self.Q_r_int * lift * (1 - 1e-12):  # the limit itself, but for rounding, passes
+            raise ValueError(
+                f"{type(self).__name__}: compressor power {E_cmp:.6g} W for {self.Q_r_int:.6g} W at the indoor coil "
+                f"is beyond the Carnot limit ({self._MODE} COP {self.T_r_int_K / lift:.6g}) at {self._where()}"
+            )
+
+    def _where(self):
+        return (
+            f"T0={self.T0} °C, T_a_room={self.T_a_room} °C, Q_r_int={self.Q_r_int} W, Q_r_max={self.Q_r_max} W; "
+            "the correlation is outside its valid regime"
+        )
 
     def system_update(self):
         """Compute COP, flows, powers and the exergy balance from the current inputs.
@@ -252,8 +267,9 @@ class _AirSourceHeatPump:
             For a NaN or infinite input, a rated capacity or ``COP_ref`` that
             is not positive, a negative load, offsets or temperatures that
             give no heat pump (:meth:`_derive_temperatures`), a COP outside
-            the physical limits (:meth:`_checked_cop`) or a coil heat no
-            catalog air flow can carry.
+            the physical limits (:meth:`_checked_correlation`,
+            :meth:`_check_carnot`) or a coil heat no catalog air flow can
+            carry.
         """
         for result in self._RESULTS:
             self.__dict__.pop(result, None)
@@ -273,23 +289,18 @@ class _AirSourceHeatPump:
 
         self.hp_is_on = self.Q_r_int > 0
         if self.hp_is_on:
-            self.COP = self._checked_cop()  # COP [-]
-            self.E_cmp = self.Q_r_int / self.COP  # compressor power input [W]
-            self.Q_r_ext = self.Q_r_int - sign * self.E_cmp  # refrigerant heat at the external unit [W]
             # Volumetric flow rate [m3/s] and fan power [W]; each fan's power heats its own air stream.
             self.dV_int, self.E_fan_int = _air_flow_with_fan_heat(
                 self.fan_int, sign * self.Q_r_int, self.dT_a_int, "internal unit"
             )
-            self.dV_ext, self.E_fan_ext = _air_flow_with_fan_heat(
-                self.fan_ext, -sign * self.Q_r_ext, self.dT_a_ext, "external unit"
-            )
+            self._run()
         else:
             self.COP = self.E_cmp = self.Q_r_ext = 0.0
             self.dV_int = self.E_fan_int = self.dV_ext = self.E_fan_ext = 0.0
         self.Q_a_int = self.Q_r_int + sign * self.E_fan_int  # net heat exchanged with the room air [W]
         self.Q_a_ext = self.Q_r_ext - sign * self.E_fan_ext  # net heat exchanged with the outdoor air [W]
         self.E_tot = self.E_fan_int + self.E_cmp + self.E_fan_ext  # total electric input [W]
-        self.COP_sys = self.Q_r_int / self.E_tot if self.hp_is_on else 0.0  # system COP [-]
+        self.COP_sys = self.Q_r_int / self.E_tot if self.hp_is_on else 0.0  # COP of the whole unit [-]
         self._exergy()
 
     def _exergy(self):
@@ -386,6 +397,10 @@ class AirSourceHeatPump_cooling(_AirSourceHeatPump):
       temperatures; ``dT_*`` [K] -- approach offsets from which the air
       outlet and refrigerant temperatures are derived on every call.
 
+    The correlation gives the compressor's ``COP = Q_r_int / E_cmp`` from
+    ``COP_ref``; the power of the two fans is added to it (``COP_sys =
+    Q_r_int / E_tot``).
+
     The indoor fan's power heats the indoor air stream, so the net heat
     removed from room air is ``Q_a_int = Q_r_int - E_fan_int``.  Likewise
     the outdoor air receives ``Q_a_ext = Q_r_ext + E_fan_ext``.  Kelvin
@@ -400,8 +415,17 @@ class AirSourceHeatPump_cooling(_AirSourceHeatPump):
     def __post_init__(self):
         super().__post_init__()
         self.T0 = 32  # environmental (dead-state) and outdoor air temperature [°C]
-        self.COP_ref = 4  # rated COP of the correlation [-]
+        self.COP_ref = 4  # rated COP of the correlation, without the fans [-]
         self._derive_temperatures()
+
+    def _run(self):
+        self.COP = self._checked_correlation()  # COP of the compressor [-]
+        self.E_cmp = self.Q_r_int / self.COP  # compressor power input [W]
+        self._check_carnot(self.E_cmp)
+        self.Q_r_ext = self.Q_r_int + self.E_cmp  # refrigerant heat at the external unit [W]
+        self.dV_ext, self.E_fan_ext = _air_flow_with_fan_heat(
+            self.fan_ext, self.Q_r_ext, self.dT_a_ext, "external unit"
+        )
 
     def _correlation(self):
         return calc_ASHP_cooling_COP(self.T_a_int_out_K, self.T_a_ext_in_K, self.Q_r_int, self.Q_r_max, self.COP_ref)
@@ -421,6 +445,11 @@ class AirSourceHeatPump_heating(_AirSourceHeatPump):
     heat delivered to room air is ``Q_a_int = Q_r_int + E_fan_int``; the
     outdoor air gives up ``Q_a_ext = Q_r_ext - E_fan_ext``.  Temperatures
     are inputs in °C with Kelvin twins in ``*_K`` attributes.
+
+    The correlation was fitted to the electricity of whole units (Sustainability
+    2023, 15(3), 1880), so it gives ``COP_sys = Q_r_int / E_tot`` with both
+    fans inside ``E_tot``.  The compressor takes what the fans leave,
+    ``E_cmp = E_tot - E_fan_int - E_fan_ext``, and ``COP = Q_r_int / E_cmp``.
     """
 
     _SIGN = 1.0
@@ -430,6 +459,28 @@ class AirSourceHeatPump_heating(_AirSourceHeatPump):
         super().__post_init__()
         self.T0 = 0  # environmental (dead-state) and outdoor air temperature [°C]
         self._derive_temperatures()
+
+    def _run(self):
+        E_tot = self.Q_r_int / self._checked_correlation()  # electricity of the unit, fans included [W]
+        # What the room air gains beyond the electricity comes from the outdoor air (first law of the unit).
+        Q_a_ext = self.Q_r_int + self.E_fan_int - E_tot
+        self.dV_ext = Q_a_ext / (c_a * rho_a * self.dT_a_ext)
+        if self.dV_ext > max(self.fan_ext["flow rate"]):
+            raise ValueError(
+                f"external unit: {Q_a_ext:.6g} W with a {self.dT_a_ext} K air temperature change cannot be carried "
+                f"by any air flow in the fan catalog range [0, {max(self.fan_ext['flow rate'])}] m3/s"
+            )
+        self.E_fan_ext = Fan().get_power(self.fan_ext, self.dV_ext)
+        fans = self.E_fan_int + self.E_fan_ext
+        if not fans < E_tot:
+            raise ValueError(
+                f"{type(self).__name__}: the fans take {fans:.6g} W of the {E_tot:.6g} W the correlation gives the "
+                "whole unit; larger air temperature changes dT_a_int and dT_a_ext need less air"
+            )
+        self.E_cmp = E_tot - fans  # compressor power input [W]
+        self._check_carnot(self.E_cmp)
+        self.COP = self.Q_r_int / self.E_cmp  # COP of the compressor [-]
+        self.Q_r_ext = self.Q_r_int - self.E_cmp  # refrigerant heat at the external unit [W]
 
     def _correlation(self):
         return calc_ASHP_heating_COP(T0=self.T0_K, Q_r_int=self.Q_r_int, Q_r_max=self.Q_r_max)

@@ -197,7 +197,7 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 
 **성능 파라미터:**
 - `Q_r_max` (float, 기본값: 20000): 최대 냉방 용량 [W]
-- `COP_ref` (float, 기본값: 4): 기준 COP [-]
+- `COP_ref` (float, 기본값: 4): 팬을 뺀 압축기의 기준 COP [-]
 
 **온도 파라미터 [°C]:**
 - `T0` (float, 기본값: 32): 외기 온도이자 엑서지 기준 온도
@@ -215,7 +215,7 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 #### 출력 속성
 
 **에너지 항목:**
-- `COP` (float): 계산된 COP [-]
+- `COP` (float): 압축기 COP, `Q_r_int / E_cmp` [-]. 냉방 상관식이 `COP_ref` 에서 이 값을 냅니다(팬 동력은 따로 더함).
 - `E_cmp` (float): 압축기 입력 전력 [W]
 - `E_fan_int`, `E_fan_ext` (float): 내부·외부 팬 입력 전력 [W]
 - `E_tot` (float): 총 입력 전력 `E_fan_int + E_cmp + E_fan_ext` [W]
@@ -223,7 +223,7 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 - `Q_a_int` (float): 실내 공기에서 실제로 뺀 순열량 `Q_r_int − E_fan_int` [W] (팬 열은 실내 공기로 들어감)
 - `Q_a_ext` (float): 외기가 받는 열량 `Q_r_ext + E_fan_ext` [W]
 - `dV_int`, `dV_ext` (float): 내부·외부 유닛 공기 유량 [m³/s]. 공기 엔탈피 변화가 코일 열량 + 팬 동력과 같도록 풉니다.
-- `COP_sys` (float): `Q_r_int / E_tot` [-]
+- `COP_sys` (float): 두 팬을 포함한 기기 전체의 COP, `Q_r_int / E_tot` [-]
 - `hp_is_on` (bool): Off 이면 False
 
 **엑서지 항목:**
@@ -239,7 +239,7 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 **Off 와 오류:**
 - `Q_r_int = 0` 이면 Off 입니다. 운전 출력(동력·유량·`COP`·`COP_sys`·엑서지)은 모두 0 이고, `X_eff` 는 NaN 입니다(입력이 없어 효율이 정의되지 않음). 입력값과 유도 온도는 그대로 남습니다. 음수 `Q_r_int` 는 `ValueError` 입니다.
 - 스칼라 입력은 유한한 실수여야 합니다(실수가 아니면 `TypeError`, NaN·무한대는 `ValueError`). `Q_r_max`, 냉방의 `COP_ref`, 네 온도차(`dT_*`)는 양수이고, 냉매 온도차는 같은 유닛의 공기 온도차보다 커야 하며, 모든 절대온도는 0 K 보다 높아야 합니다. Off 일 때도 검사합니다.
-- 상관식이 물리적으로 불가능한 COP 를 내면 원인과 입력값을 담은 `ValueError` 를 냅니다. 냉방 COP 가 0 이하일 때, 난방 COP 가 1 미만일 때, 두 냉매 온도 사이에 올릴 온도차가 없을 때(실내 20 °C, 기본 온도차의 냉방은 외기 −10 °C 이하), 두 냉매 온도의 Carnot COP 를 넘을 때입니다.
+- 상관식이 물리적으로 불가능한 COP 를 내면 원인과 입력값을 담은 `ValueError` 를 냅니다. 냉방 COP 가 0 이하일 때, 난방 COP(기기 전체)가 1 미만일 때, 두 냉매 온도 사이에 올릴 온도차가 없을 때(실내 20 °C, 기본 온도차의 냉방은 외기 −10 °C 이하), 압축기 COP 가 두 냉매 온도의 Carnot COP 를 넘을 때입니다.
 - 송풍량은 팬 카탈로그 범위 `[0, 최대 유량]` 에서 공기 열수지 `c_a·ρ_a·ΔT·dV = |Q_coil ± E_fan(dV)|` 를 만족하는 가장 낮은 유량입니다. 범위 안에 그런 유량이 없으면 `ValueError` 입니다.
 - 공기 흐름의 엑서지는 `x = (T − T0)/T0_K` 로 `c_a·ρ_a·dV·T0_K·(x − ln(1 + x))`, 냉매 열의 엑서지는 `Q·(1 − T0_K/T_r_K)` 입니다. 네 구성요소의 파괴를 더하면 `X_c = X_in − X_out` 입니다.
 - `system_update()` 는 이전 계산의 운전 결과를 먼저 지웁니다. 그래서 실패한 계산에는 이전 `X_eff` 나 `exergy_balance` 가 남지 않습니다.
@@ -272,8 +272,12 @@ time_seconds = time_hours * cu.h2s  # 9000 초
 
 - `Q_a_int = Q_r_int + E_fan_int`: 실내 공기에 전달되는 순열량 [W]
 - `Q_a_ext = Q_r_ext − E_fan_ext`: 외기에서 빼는 순열량 [W]
-- 난방 COP 가 1 미만이거나 Carnot COP 를 넘으면 `ValueError` 를 냅니다. 예: 외기 −20 °C, 20 kW 에서 상관식 COP 는 −0.38 입니다.
-- COP = 1 은 받아들입니다. 압축기 일이 모두 실내 열이 되고(`E_cmp = Q_r_int`), 외부 코일 열 `Q_r_ext` 는 0 이므로 외부 유닛 송풍량과 팬 동력도 0 입니다. 예: 외기 −35 °C, `Q_r_int = 7829.0179185593` W.
+- 난방 상관식은 기기 전체의 소비전력을 잰 자료에 맞춘 식이라(*Sustainability* 2023, 15(3), 1880) `COP_sys` 를 냅니다. 두 팬은 그 전력 안에 있고, 압축기는 나머지를 씁니다.
+  - `E_tot = Q_r_int / COP_sys`, `E_cmp = E_tot − E_fan_int − E_fan_ext`, `COP = Q_r_int / E_cmp`
+  - 예: 외기 0 °C, 10 kW 에서 `E_tot` 은 2,306 W 이고 `COP_sys` 는 4.34 입니다. 예전에는 이 전력을 압축기 몫으로 보고 팬을 더해 2,733 W(3.66)였습니다.
+  - 상관식의 난방량은 `Q_r_int` 로 봅니다. 실내 팬이 더하는 열은 난방량에 넣지 않습니다(10 kW 에서 약 2 %).
+- 상관식 COP 가 1 미만이거나 압축기 COP 가 Carnot COP 를 넘으면 `ValueError` 를 냅니다. 예: 외기 −20 °C, 20 kW 에서 상관식 COP 는 −0.38 입니다.
+- 공기 온도차가 작아 두 팬이 기기 전체 전력보다 많이 쓰면 `ValueError` 입니다(예: 외기 0 °C, 100 W, `dT_a_ext` 0.05 K). `dT_a_int`·`dT_a_ext` 를 키우면 송풍량이 줄어듭니다.
 
 ---
 

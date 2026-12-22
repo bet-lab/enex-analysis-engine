@@ -229,14 +229,14 @@ Scalar inputs are checked and converted to Python `float` when `system_update()`
 | `dT_a_ext` | float | K | 10 | External air outlet minus outdoor air (`T_a_ext_out = T0 + dT_a_ext`) |
 | `dT_r_ext` | float | K | 15 | External refrigerant minus outdoor air (`T_r_ext = T0 + dT_r_ext`) |
 | `Q_r_int` | float | W | 6000 | Heat absorbed by the refrigerant at the indoor coil (gross coil capacity, the load of the COP correlation); `>= 0`, `0` is Off |
-| `COP_ref` | float | - | 4 | Reference COP at standard conditions |
+| `COP_ref` | float | - | 4 | Reference COP of the compressor at standard conditions, without the fans |
 
 All offsets must be positive, and each refrigerant offset must exceed the matching air offset.
 
 #### Output Attributes
 
 **Energy-related:**
-- `COP`: Calculated COP [-]
+- `COP`: COP of the compressor, `Q_r_int / E_cmp` [-]. The cooling correlation gives it from `COP_ref`; the fans are added to it.
 - `E_cmp`: Compressor power [W]
 - `E_fan_int`, `E_fan_ext`: Internal and external fan power [W]
 - `E_tot`: Total electric input `E_fan_int + E_cmp + E_fan_ext` [W]
@@ -244,7 +244,7 @@ All offsets must be positive, and each refrigerant offset must exceed the matchi
 - `Q_a_int`: Net heat removed from room air, `Q_r_int - E_fan_int` [W]; the indoor fan's power heats the room air
 - `Q_a_ext`: Heat given to outdoor air, `Q_r_ext + E_fan_ext` [W]
 - `dV_int`, `dV_ext`: Air flow rates [m³/s], solved so that each air stream's enthalpy change equals coil heat plus fan power
-- `COP_sys`: `Q_r_int / E_tot` [-]
+- `COP_sys`: COP of the whole unit with both fans, `Q_r_int / E_tot` [-]
 - `hp_is_on`: `False` in the Off state
 
 **Exergy-related:**
@@ -260,7 +260,7 @@ All offsets must be positive, and each refrigerant offset must exceed the matchi
 **Off and errors:**
 - `Q_r_int = 0` is Off: every operating output (power, flow, `COP`, `COP_sys` and exergy) is 0, and `X_eff` is NaN (no exergy input). The inputs and derived temperatures keep their values. A negative `Q_r_int` raises `ValueError`.
 - Scalar inputs must be finite real numbers (`TypeError` for anything that is not a real number, `ValueError` for NaN and infinity). `Q_r_max`, the cooling `COP_ref` and the four offsets `dT_*` must be positive, each refrigerant offset must exceed the air offset of its unit, and every absolute temperature must be above 0 K. This is checked in Off as well.
-- A non-physical COP from the correlation raises `ValueError` naming the reason and the inputs: a cooling COP at or below 0, a heating COP below 1, no temperature lift between the refrigerant temperatures (in cooling with 20 °C room air and the default offsets, outdoor air at or below -10 °C), or a COP above the Carnot COP of the refrigerant temperatures.
+- A non-physical COP from the correlation raises `ValueError` naming the reason and the inputs: a cooling COP at or below 0, a heating COP (of the whole unit) below 1, no temperature lift between the refrigerant temperatures (in cooling with 20 °C room air and the default offsets, outdoor air at or below -10 °C), or a compressor COP above the Carnot COP of the refrigerant temperatures.
 - Each air flow is the lowest flow in the fan catalog range `[0, maximum]` that satisfies the air-side balance `c_a*rho_a*dT*dV = |Q_coil ± E_fan(dV)|`; if there is none, `ValueError` is raised.
 - The exergy of an air stream is `c_a*rho_a*dV*T0_K*(x - ln(1 + x))` with `x = (T - T0)/T0_K`, and that of the refrigerant heat `Q*(1 - T0_K/T_r_K)`. The destructions of the four components add up to `X_c = X_in - X_out`.
 - `system_update()` first removes the operating results of an earlier run, so a run that fails keeps no earlier `X_eff` or `exergy_balance`.
@@ -291,8 +291,9 @@ A steady-state air-source heat pump in heating mode, using `tmhp.cop.calc_ASHP_h
 The attribute names match `AirSourceHeatPump_cooling`, with these differences:
 - `Q_a_int = Q_r_int + E_fan_int`: net heat delivered to room air [W]
 - `Q_a_ext = Q_r_ext - E_fan_ext`: net heat taken from outdoor air [W]
-- A heating COP below 1 or above the Carnot COP raises `ValueError`. For example, the correlation gives COP -0.38 at -20 °C and 20 kW.
-- `COP = 1` is accepted: all compressor work becomes indoor heat (`E_cmp = Q_r_int`), the outdoor coil carries no heat (`Q_r_ext = 0`), and the outdoor unit runs with zero air flow and fan power. The correlation gives this at -35 °C and `Q_r_int = 7829.0179185593` W.
+- The heating correlation was fitted to the measured electricity of whole units (*Sustainability* 2023, 15(3), 1880), so it gives `COP_sys`. Both fans are inside that electricity and the compressor takes the rest: `E_tot = Q_r_int / COP_sys`, `E_cmp = E_tot - E_fan_int - E_fan_ext`, `COP = Q_r_int / E_cmp`. At 0 °C and 10 kW, `E_tot` is 2306 W and `COP_sys` 4.34; reading that power as the compressor's and adding the fans used to give 2733 W and 3.66. The heat of the correlation is taken as `Q_r_int`, without the heat the indoor fan adds (about 2 % at 10 kW).
+- A correlation COP below 1, or a compressor COP above the Carnot COP, raises `ValueError`. For example, the correlation gives COP -0.38 at -20 °C and 20 kW.
+- Air temperature changes so small that the fans need more than the electricity of the whole unit raise `ValueError` (0 °C, 100 W and `dT_a_ext` = 0.05 K). Larger `dT_a_int` and `dT_a_ext` need less air.
 
 ---
 

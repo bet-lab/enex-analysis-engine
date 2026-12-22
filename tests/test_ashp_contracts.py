@@ -118,7 +118,7 @@ def test_cop_above_carnot_limit_raises(cls, monkeypatch):
     import enex_analysis.enex_engine as engine
 
     name = "calc_ASHP_cooling_COP" if cls is AirSourceHeatPump_cooling else "calc_ASHP_heating_COP"
-    monkeypatch.setattr(engine, name, lambda *args, **kwargs: 1000.0)
+    monkeypatch.setattr(engine, name, lambda *args, **kwargs: 15.0)
     with pytest.raises(ValueError, match=r"Carnot"):
         cls().system_update()
 
@@ -134,10 +134,15 @@ def test_a_cop_at_the_carnot_limit_is_a_reversible_loop(cls, dT_r_ext, monkeypat
     lift = abs(model.T_r_int_K - model.T_r_ext_K)
     assert lift == 64.0
     limit = model.T_r_int_K / lift
-    name = "calc_ASHP_cooling_COP" if cls is AirSourceHeatPump_cooling else "calc_ASHP_heating_COP"
-    monkeypatch.setattr(engine, name, lambda *args, **kwargs: limit)
+    if cls is AirSourceHeatPump_cooling:
+        monkeypatch.setattr(engine, "calc_ASHP_cooling_COP", lambda *args, **kwargs: limit)
+    else:  # the heating correlation covers the fans as well
+        E_cmp = model.Q_r_int / limit
+        _, E_fan_ext = engine._air_flow_with_fan_heat(model.fan_ext, E_cmp - model.Q_r_int, model.dT_a_ext, "ext")
+        unit = model.Q_r_int / (E_cmp + model.E_fan_int + E_fan_ext)
+        monkeypatch.setattr(engine, "calc_ASHP_heating_COP", lambda *args, **kwargs: unit)
     model.system_update()
-    assert limit == model.COP
+    assert pytest.approx(limit, rel=1e-12) == model.COP
     assert model.X_c_r == pytest.approx(0.0, abs=1e-9 * model.Q_r_int)
 
 
@@ -316,20 +321,14 @@ def test_flow_beyond_the_fan_catalog_is_rejected():
         model.system_update()
 
 
-def test_heating_flow_is_found_when_fan_heat_outgrows_the_air_capacity_at_maximum_flow():
-    # At a 0.3 K indoor air rise the fan heat grows faster than c*rho*dT*dV, so
-    # the balance residual peaks inside the catalog range and falls again at the
-    # maximum flow; a 100 W operating point is still met inside the range.
+@pytest.mark.parametrize("offset", ["dT_a_int", "dT_a_ext"])
+def test_fans_that_need_more_than_the_units_electricity_are_rejected(offset):
+    """Heating 100 W with a 0.05 K air temperature change takes more fan power than the 27 W of the whole unit."""
     model = AirSourceHeatPump_heating()
     model.Q_r_int = 100.0
-    model.dT_a_int = 0.3
-    model.system_update()
-    assert 0.0 < model.dV_int < max(model.fan_int["flow rate"])
-    assert _air_heat_gain(model, "int") == pytest.approx(model.Q_r_int + model.E_fan_int, rel=1e-9)
-    # The lowest balancing flow is reported (least fan power).
-    capacity = c_a * rho_a * model.dT_a_int
-    for dV in [model.dV_int * k / 50 for k in range(1, 50)]:
-        assert capacity * dV < model.Q_r_int + Fan().get_power(model.fan_int, dV)
+    setattr(model, offset, 0.05)
+    with pytest.raises(ValueError, match=r"the fans take .* W of the 26\.5\d* W|flow"):
+        model.system_update()
 
 
 @pytest.mark.parametrize(
@@ -350,55 +349,41 @@ def test_lowest_balancing_flow_is_found_in_a_narrow_window(unit: str, dT_air: fl
     assert capacity * dV == pytest.approx(coil_heat + E_fan, rel=1e-9)
 
 
-# Heating at T0 = -35 C and this load gives exactly COP = 1 from the correlation.
-COP_ONE_OUTDOOR = -35.0
-COP_ONE_LOAD = 7829.0179185593
+@pytest.mark.parametrize(("outdoor", "load"), [(-10.0, 5000.0), (0.0, 10000.0), (7.0, 10000.0), (7.0, 500.0)])
+def test_the_heating_correlation_gives_the_electricity_of_the_whole_unit(outdoor, load):
+    """The fit was measured on whole units, so both fans are inside ``Q_r_int / COP``, not on top of it."""
+    from enex_analysis.tmhp.cop import calc_ASHP_heating_COP
+
+    model = _solved(AirSourceHeatPump_heating, T0=outdoor, load=load)
+    unit_cop = calc_ASHP_heating_COP(T0=outdoor + 273.15, Q_r_int=load, Q_r_max=model.Q_r_max)
+    assert model.COP_sys == pytest.approx(unit_cop, rel=1e-12)
+    assert model.E_tot == pytest.approx(load / unit_cop, rel=1e-12)
+    assert pytest.approx(load / model.E_cmp, rel=1e-12) == model.COP
+    assert model.COP_sys < model.COP
+    # First law of the unit, and the outdoor stream carries what its coil and fan leave.
+    assert model.Q_a_int - model.Q_a_ext == pytest.approx(model.E_tot, rel=1e-12)
+    assert _air_heat_gain(model, "ext") == pytest.approx(-model.Q_a_ext, rel=1e-12)
 
 
-def _assert_cop_one_heating(model: Any) -> None:
-    """Hand values at COP = 1: compressor work equals the indoor coil heat."""
-    assert model.COP == 1.0
-    assert model.E_cmp == model.Q_r_int
-    assert model.Q_r_ext == 0.0
-    # The outdoor coil carries no heat, so the outdoor unit moves no air.
-    assert model.dV_ext == 0.0
-    assert model.E_fan_ext == 0.0
-    assert model.Q_a_ext == 0.0
-    assert model.E_tot == model.E_cmp + model.E_fan_int
-    # The indoor unit still runs and its air carries coil heat plus fan heat.
-    assert model.dV_int > 0.0
-    assert _air_heat_gain(model, "int") == pytest.approx(model.Q_r_int + model.E_fan_int, rel=1e-9)
-    # All electricity ends up as room heat.
-    assert model.Q_a_int == pytest.approx(model.E_tot, rel=1e-12)
-    # Refrigerant loop destroys E_cmp - Q*(1 - T0/T_r_int) = Q*T0/T_r_int.
-    assert model.X_c_r == pytest.approx(model.Q_r_int * model.T0_K / model.T_r_int_K, rel=1e-12)
-    for name in ("X_r_ext", "X_c_ext", "X_c_exh", "X_a_ext_in", "X_a_ext_out"):
-        assert getattr(model, name) == 0.0, name
+def test_heating_10_kw_at_0_c_takes_the_measured_2306_w():
+    """COP = 4.34 - 7.46*(0.5 - 0.477)**2 = 4.33605; adding the fans to it gave 2733 W."""
+    model = _solved(AirSourceHeatPump_heating, T0=0.0, load=10000.0)
+    assert model.E_tot == pytest.approx(10000.0 / 4.33605366, rel=1e-9)
+    assert model.E_tot == pytest.approx(2306.24, abs=5e-3)
+
+
+def test_a_unit_cop_of_one_is_accepted(monkeypatch):
+    """The physical floor of heating: the outdoor air then gives only what the indoor fan adds to the coil heat."""
+    import enex_analysis.enex_engine as engine
+
+    monkeypatch.setattr(engine, "calc_ASHP_heating_COP", lambda *args, **kwargs: 1.0)
+    model = _solved(AirSourceHeatPump_heating)
+    assert model.COP_sys == pytest.approx(1.0, rel=1e-12)
+    assert model.Q_a_ext == pytest.approx(model.E_fan_int, rel=1e-9)
     for name, ledger in model.exergy_balance.items():
         residual = sum(ledger["in"].values()) - sum(ledger["con"].values()) - sum(ledger["out"].values())
         assert residual == pytest.approx(0.0, abs=1e-9 * model.Q_r_int), name
     assert model.X_in == pytest.approx(model.X_out + model.X_c, rel=1e-12)
-
-
-def test_heating_correlation_at_cop_one_runs_with_an_idle_outdoor_unit():
-    """COP = 1 is the physical floor, not an error.
-
-    The outdoor flow solver used to raise "fan heat 0 W cancels the coil heat
-    -0 W", and the simulation worker returned E_tot = 0 for this point.
-    """
-    from enex_analysis.simulation_runner import simulate_ashp_step
-
-    _assert_cop_one_heating(_solved(AirSourceHeatPump_heating, T0=COP_ONE_OUTDOOR, load=COP_ONE_LOAD))
-    row = simulate_ashp_step((0, -COP_ONE_LOAD, COP_ONE_OUTDOOR))
-    assert "Error" not in row
-    assert row["E_tot"] == row["E_cmp"] + row["E_fan_int"] > 0.0
-
-
-def test_heating_cop_exactly_one_is_accepted(monkeypatch):
-    import enex_analysis.enex_engine as engine
-
-    monkeypatch.setattr(engine, "calc_ASHP_heating_COP", lambda *args, **kwargs: 1.0)
-    _assert_cop_one_heating(_solved(AirSourceHeatPump_heating))
 
 
 @pytest.mark.parametrize("outdoor", [-38.0, np.float64(-38.0)])
@@ -435,12 +420,12 @@ def test_no_refrigerant_temperature_lift_is_rejected(cls, monkeypatch):
 # --- Numeric input types: one result for every real type of equal value ---------------------
 
 # Each scenario's inputs are exactly representable in float16, float32 and float64, except the
-# offsets 0.05 and 0.3, which NumPy rounds to a different value per type; the reference always
+# offsets 0.3 and 3.3, which NumPy rounds to a different value per type; the reference always
 # uses the Python float of the value the NumPy scalar actually holds.
 SCENARIOS = (
-    (AirSourceHeatPump_heating, {"T0": 0.0, "Q_r_int": 100.0, "dT_a_ext": 0.05}),
+    (AirSourceHeatPump_heating, {"T0": 0.0, "Q_r_int": 100.0, "dT_a_ext": 0.3}),
     (AirSourceHeatPump_heating, {"T0": 0.0, "Q_r_int": 100.0, "dT_a_ext": 1.0}),
-    (AirSourceHeatPump_heating, {"T0": 2.0, "T_a_room": 21.0, "Q_r_int": 4000.0, "dT_a_ext": 0.3}),
+    (AirSourceHeatPump_heating, {"T0": 2.0, "T_a_room": 21.0, "Q_r_int": 4000.0, "dT_a_ext": 3.3}),
     (AirSourceHeatPump_cooling, {"T0": 30.0, "T_a_room": 22.0, "Q_r_int": 3000.0, "COP_ref": 3.0}),
     (AirSourceHeatPump_cooling, {"T0": 8.0, "Q_r_int": 200.0, "dT_a_ext": 1.0}),
 )
@@ -490,11 +475,11 @@ def _decimal_air_exergy_destruction(dV: float, delta: float, T0_C: float) -> flo
 
 
 @pytest.mark.parametrize("kind", [float, np.float16, np.float32, np.float64], ids=lambda kind: kind.__name__)
-@pytest.mark.parametrize("dT_a_ext", [0.05, 0.3, 1.0])
+@pytest.mark.parametrize("dT_a_ext", [0.3, 1.0])
 def test_exhaust_mixing_destruction_is_positive_and_matches_the_log1p_value(kind, dT_a_ext):
-    """Small air temperature changes lost every digit: X_c_exh = -0.000250 W instead of +0.00219 W.
+    """Small air temperature changes lost digits: at 0.05 K, X_c_exh = -0.000250 W instead of +0.00219 W.
 
-    The old form ``(T - T0) - T0*log(T/T0)`` subtracts two numbers of 0.05 K / 273 K relative size;
+    The old form ``(T - T0) - T0*log(T/T0)`` subtracts two numbers of 0.3 K / 273 K relative size;
     ``x - log1p(x)`` with ``x = (T - T0)/T0`` keeps them.
     """
     model = _model(AirSourceHeatPump_heating, {"T0": kind(0), "Q_r_int": 100.0, "dT_a_ext": kind(dT_a_ext)})
