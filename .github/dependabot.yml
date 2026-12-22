@@ -1,0 +1,13 @@
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: "/"
+    schedule:
+      interval: monthly
+    # Respect all bounds and exact pins in pyproject.toml, including Hypothesis.
+    versioning-strategy: lockfile-only
+    allow:
+      - dependency-type: all
+    groups:
+      uv-lock:
+        patterns: ["*"]
