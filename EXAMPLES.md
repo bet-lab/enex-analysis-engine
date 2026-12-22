@@ -976,13 +976,13 @@ for column in ("E_pv_out [W]", "E_heater [W]", "E_ess_dis [W]", "E_grid_import [
 print(f"배열면 유효 일사 최고값: {day['I_eff_pv [W/m2]'].max():.0f} W/m²")
 print(f"PV 엑서지 파괴: {day['X_c_pv [W]'].sum() * to_kWh:.2f} kWh")
 
-#         E_pv_out [W]:   8.51 kWh
+#         E_pv_out [W]:   8.50 kWh
 #         E_heater [W]:  19.26 kWh
 #        E_ess_dis [W]:   1.21 kWh
 #    E_grid_import [W]:  16.50 kWh
-#           E_dump [W]:   5.33 kWh
+#           E_dump [W]:   5.32 kWh
 # 배열면 유효 일사 최고값: 920 W/m²
-# PV 엑서지 파괴: 38.06 kWh
+# PV 엑서지 파괴: 38.07 kWh
 ```
 
 ### 예시 20: 1차원 열성층화 온수 탱크(TDMA) 시뮬레이션

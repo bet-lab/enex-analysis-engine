@@ -7,6 +7,7 @@ single-mode ground-source classes could not run against the pinned TMHP COP
 signature and were removed.
 """
 
+import dataclasses
 import math
 import warnings
 
@@ -75,8 +76,8 @@ def test_old_and_new_names_are_bit_identical_over_a_mixed_series():
         assert mismatched == []
 
 
-def test_the_load_and_outdoor_temperature_are_given_by_keyword():
-    """``Q_r_iu`` and ``T0`` follow TMHP's ``gfunc_boundary_condition`` field, so they are given by keyword.
+def test_the_load_and_outdoor_temperature_follow_sim_hours():
+    """``Q_r_iu`` and ``T0`` come after ``sim_hours`` by position, and can be given by keyword.
 
     One heating step at −8 kW and 2 °C serves the request in full (the rated
     heating capacity is 16.45 kW), with a heating COP above 1 that is the
@@ -84,6 +85,10 @@ def test_the_load_and_outdoor_temperature_are_given_by_keyword():
     """
     model = engine.GroundSourceHeatPumpEmpirical(sim_hours=24, Q_r_iu=-8000.0, T0=2.0)
     assert (model.Q_r_iu, model.T0, model.gfunc_boundary_condition) == (-8000.0, 2.0, "UBWT")
+    names = [f.name for f in dataclasses.fields(model) if not f.kw_only]
+    before = [getattr(model, name) for name in names[: names.index("sim_hours")]]
+    by_position = engine.GroundSourceHeatPumpEmpirical(*before, 24, -8000.0, 2.0)
+    assert dataclasses.astuple(by_position) == dataclasses.astuple(model)
     model.system_update()
     assert model.Q_iu == -8000.0
     cop = model.COP

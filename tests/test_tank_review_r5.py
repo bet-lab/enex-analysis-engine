@@ -484,11 +484,12 @@ def _bad_ess(monkeypatch, soc, **kwargs):
     [
         (lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "X_c_ctrl", -1.0), **BASE), "X_c_ctrl"),
         (lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "X_c_pv", float("nan")), **BASE), "X_c_pv"),
+        (lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "X_c_pv", -1.0), **BASE), "X_c_pv = -1 W is negative"),
         (lambda mp: pv_model(ess=_bad_ess(mp, float("nan"), SOC_init=0.8)), "SOC_ess"),
         (lambda mp: pv_model(ess=_bad_ess(mp, 1.2, SOC_init=0.8)), "SOC_ess"),
         (lambda mp: pv_model(ess=_bad_ess(mp, 0.05, SOC_init=0.8)), "SOC_ess"),
     ],
-    ids=["negative-ctrl", "nan-pv", "nan-soc", "soc-above-max", "soc-below-min"],
+    ids=["negative-ctrl", "nan-pv", "negative-pv", "nan-soc", "soc-above-max", "soc-below-min"],
 )
 def test_invalid_ledger_outputs_are_not_published(make, name, monkeypatch):
     """At night the load discharges the battery; in sun the PV ledger is published."""
@@ -504,6 +505,7 @@ def test_valid_pv_configurations_pass_the_ledger_checks(I, soc, load):
     m = pv_model(ess=EnergyStorageSystem(SOC_init=soc), heater_capacity=load)
     df = m.analyze_dynamic(2 * HOUR, 600, 45.0, FULL_DAY, [20.0] * 12, I_DN_schedule=[I] * 12, I_dH_schedule=[I] * 12)
     assert np.isfinite(df["Xc_sys_tot [W]"]).all()
+    assert (df["X_c_pv [W]"] >= 0.0).all() and (df["X_sol [W]"] >= df["E_pv_out [W]"]).all()
 
 
 # ------------------------------------------- V4 a failed direct run publishes nothing
