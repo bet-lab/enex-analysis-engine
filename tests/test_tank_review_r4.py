@@ -80,6 +80,7 @@ def test_models_offer_no_reprocessing_method(model):
         assert not hasattr(dc, name)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_pv_destruction_total_includes_the_collector():
     """A fresh model's reprocessed total dropped Xc_stc (U1): the total is the sum of every destruction term,
     the collector's own balance included, and a second fresh model gives the same frame."""
@@ -107,6 +108,7 @@ def test_pv_destruction_total_includes_the_collector():
     pd.testing.assert_frame_equal(runs[0], runs[1], check_exact=True)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_split_row_exergy_is_integrated_over_its_pieces():
     """Without n_pieces the step was recomputed from averages: Xc_mix 4.748 became 49.427 W (U2)."""
     model = ElectricBoiler(**BASE)
@@ -456,6 +458,7 @@ def test_collector_rating_changed_after_construction_is_rejected_at_every_run(ho
 # ------------------------------------------------ U6 valve root below target
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("mains", [39.99, 39.999, 39.999999, 39.9999999, 39.99999999])
 @pytest.mark.parametrize("T_init", [10.0, 12.0, 15.0, 25.0, 35.0, 38.5])
 def test_hot_makeup_with_mains_just_below_the_target_converges(mains, T_init):

@@ -173,6 +173,7 @@ def test_gas_boiler_tank_snapshot_near_the_dead_state(T0):
     assert_heat_exergy([row["X_comb_w [W]"]], [row["Q_comb_w [W]"]], [T0 + offset], [T0])
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("T0", [-15.0, 0.0, 20.0, 40.0])
 def test_gas_boiler_tank_day(T0):
     """One day with three draws: every row's burner exergy terms are exact to a few roundings."""
@@ -186,6 +187,7 @@ def test_gas_boiler_tank_day(T0):
 # ------------------------------------------------------------------ tank heat loss
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("offset", [1e-12, 1e-9, 30.0], ids=repr)
 def test_tank_loss_exergy_near_the_dead_state(offset):
     """A tank ``offset`` K above the dead state, heater off, no draw: the loss exergy of the reported loss.
@@ -198,6 +200,7 @@ def test_tank_loss_exergy_near_the_dead_state(offset):
     assert_heat_exergy(df["X_tank_loss [W]"], df["Q_tank_loss [W]"], df["T_tank_w [°C]"], df["T0 [°C]"])
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("T0", [-15.0, 0.0, 20.0, 40.0])
 def test_collector_loss_exergy_over_a_day(T0):
     """The collector loss exergy of a clear day, row by row, and the tank loss of the same run."""

@@ -28,16 +28,18 @@ The hot-water withdrawal ``V̇_out`` follows the three-way valve at the solved
 temperature ``T1`` and is limited to the water above the minimum level.  Any
 service demand that cannot be met is reported as unmet flow and unmet heat.
 
-Sub-steps at schedule breakpoints
----------------------------------
+Pieces of a step
+----------------
 Every time schedule of a model (service-water draws, heat-source and
 collector operating windows, UV lamp switching) is piecewise constant.  A
 step ``[t, t + dt)`` that contains a breakpoint of any of them is split at
-those breakpoints into *pieces*; each piece is solved with the balances above
+those breakpoints, and an interval longer than :data:`MAX_PIECE_S` (60 s)
+into equal parts, into *pieces*; each piece is solved with the balances above
 (width ``dt_k``) and the piece's constant inputs, the thermostat and refill
 decisions are taken at the start of each piece, and the in-piece thermostat
-cutoff is handed to the next piece exactly as between steps.  A step without
-a breakpoint is one piece and is solved exactly as before.
+cutoff is handed to the next piece exactly as between steps.  The control
+therefore reacts within a minute whatever ``dt`` is: a step of 1 h gives the
+averages of the same hour computed in steps of 60 s.
 
 The reported row of a step aggregates its pieces: rates (flows, powers, heat
 and exergy rates, duties) are time averages ``Σ x_k dt_k / dt``; tank states
@@ -120,6 +122,9 @@ BREAKPOINT_TOL_S: float = 1e-6
 """Threshold [s] of the step splitting: a schedule breakpoint within this distance of a step edge, or of the
 breakpoint before it, does not split the step (:meth:`PeriodicSchedule.breakpoints`,
 :meth:`StorageTankModel._breakpoints`)."""
+MAX_PIECE_S: float = 60.0
+"""Longest piece [s] a step is solved in.  The thermostat and the refill are decided at the start of a piece and the
+balance is backward Euler over it, so a 1 h step solved at once misses a tank that cools through the lower bound."""
 
 
 # ------------------------------------------------------------------
@@ -4492,6 +4497,19 @@ class StorageTankModel:
                 merged.append(t)
         return merged
 
+    def _piece_bounds(self, draw: PeriodicSchedule, t0: float, t1: float) -> list[float]:
+        """Bounds [s] of the pieces of the step ``[t0, t1]``: its breakpoints, no further apart than :data:`MAX_PIECE_S`.
+
+        A longer interval between breakpoints is divided into equal pieces.
+        """
+        bounds = [t0]
+        for end in (*self._breakpoints(draw, t0, t1), t1):
+            start = bounds[-1]
+            n = max(1, math.ceil((end - start) / MAX_PIECE_S - 1e-9))
+            bounds += [start + (end - start) * i / n for i in range(1, n)]
+            bounds.append(end)
+        return bounds
+
     def _simulate(
         self,
         simulation_period_sec: float,
@@ -4520,11 +4538,11 @@ class StorageTankModel:
         (column ``step [-]``) before exergy, and the step start times, step
         width and step-average usage fractions for the model to keep after
         the run succeeded.  Each step is split at the breakpoints of the draw
-        schedule, the heat-source windows and the subsystems
-        (:meth:`_breakpoints`); a piece takes the schedule values at its
-        midpoint, its own thermostat and refill decisions from its start
-        state, and hands its end state and thermostat cutoff to the next
-        piece.  A step without breakpoints is one piece of width ``dt_s``.
+        schedule, the heat-source windows and the subsystems into pieces no
+        longer than :data:`MAX_PIECE_S` (:meth:`_piece_bounds`); a piece takes
+        the schedule values at its midpoint, its own thermostat and refill
+        decisions from its start state, and hands its end state and
+        thermostat cutoff to the next piece.
         Effects: resets run-local device state first (:meth:`_reset_run_state`),
         so repeated runs give identical results; records custom devices'
         columns in ``columns``.
@@ -4588,7 +4606,7 @@ class StorageTankModel:
         rows: list[dict] = []
         for n in tqdm(range(tN), desc=self._progress_desc):
             t_s = float(time[n])
-            bounds = [t_s, *self._breakpoints(draw, t_s, t_s + float(dt_s)), t_s + float(dt_s)]
+            bounds = self._piece_bounds(draw, t_s, t_s + float(dt_s))
             for k in range(len(bounds) - 1):
                 t_k = bounds[k]
                 dt_k = float(dt_s) if len(bounds) == 2 else bounds[k + 1] - bounds[k]

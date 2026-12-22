@@ -113,6 +113,22 @@ def test_period_terms_are_the_integrals_of_the_rows(name):
     assert eff.X_eff_sys == pytest.approx((eff.product + gain) / (eff.grid_fuel + eff.natural + loss), rel=1e-12)
 
 
+LOSSES = ("X_tank_loss", "X_exh", "X_l_stc", "X_l_pv", "X_l_ctrl", "X_l_ess", "X_l_inv", "E_dump")
+DESTRUCTIONS = ("Xc_tank", "Xc_mix", "Xc_comb", "Xc_stc", "X_c_pv", "X_c_ctrl", "X_c_ess", "X_c_inv")
+
+
+@pytest.mark.parametrize("name", list(MODELS))
+def test_the_system_boundary_closes_in_every_row(name):
+    """Grid, fuel and sunlight leave as net service, stored exergy, losses and destruction, none of it negative."""
+    df = run_days(MODELS[name](), T0=5.0, T_init=55.0, days=1)
+    terms = df[[f"{c} [W]" for c in (*LOSSES, *DESTRUCTIONS) if f"{c} [W]" in df.columns]].fillna(0.0)
+    stores = df[[c for c in ("Xst_tank [W]", "Xst_ess [W]") if c in df.columns]]
+    supplied = df["X_grid_fuel [W]"] + df["X_natural_in [W]"]
+    used = df["X_serv_net [W]"] + stores.sum(axis=1) + terms.sum(axis=1)
+    np.testing.assert_allclose(used, supplied, rtol=0.0, atol=1e-9)
+    assert terms.to_numpy().min() >= -1e-9
+
+
 def test_tank_store_change_is_the_inventory_difference():
     """ΔB of the tank over the run is B(end) − B(start) of the fully mixed tank, C·[(T − T0) − T0·ln(T/T0)]."""
     model = ElectricBoiler(**EB)

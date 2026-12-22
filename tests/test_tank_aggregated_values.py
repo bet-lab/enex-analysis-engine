@@ -41,6 +41,7 @@ def _rows(device: Any, dt: float = 600.0) -> pd.DataFrame:
     return _boiler(subsystems={"meter": device}).analyze_dynamic(1200, dt, 45.0, [], [20.0] * n)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize(
     "rule, expected",
     [
@@ -58,18 +59,21 @@ def test_each_rule_gives_its_row(rule, expected):
     assert df["meter [W]"].tolist() == pytest.approx(expected, rel=1e-15, nan_ok=True)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_a_mean_of_equal_pieces_is_that_value():
     """0.1 over 100 s and 500 s is 0.1, not 0.1 rounded through the sum."""
     df = _rows(_Column("meter [W]", [0.1] * 4, cut=100.0))
     assert df["meter [W]"].tolist() == [0.1, 0.1]
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_flags_default_to_any_and_text_to_the_last_piece():
     assert _rows(_Column("on [-]", [False, True, False, False]))["on [-]"].tolist() == [True, False]
     assert _rows(_Column("on [-]", [False, True, True, True], "all"))["on [-]"].tolist() == [False, True]
     assert _rows(_Column("mode", ["a", "b", "c", "d"]))["mode"].tolist() == ["b", "d"]
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_a_flow_weighted_temperature_leaves_out_the_pieces_without_flow():
     """10 °C at 2e-4 m³/s over 100 s and 20 °C at 1e-4 m³/s over 500 s mix to 120/7 °C.  A piece whose flow is
     zero, negative or missing has no weight, whatever its temperature, and a step where nothing flows reports
@@ -82,17 +86,20 @@ def test_a_flow_weighted_temperature_leaves_out_the_pieces_without_flow():
         assert df["T [°C]"].tolist() == [30.0, 26.0]
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("missing", [None, math.nan, pd.NA])
 def test_an_average_over_a_missing_value_is_missing(missing):
     df = _rows(_Column("meter [W]", [missing, 2.0, 3.0, 5.0], "mean"))
     assert df["meter [W]"].astype(float).tolist() == pytest.approx([math.nan, 4.0], nan_ok=True)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_a_column_that_holds_no_numbers_is_named():
     with pytest.raises(ValueError, match=r"column 'meter \[W\]' cannot be aggregated"):
         _rows(_Column("meter [W]", [1.0, "oops", 3.0, 5.0], "mean"))
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize(
     ("values", "rule"),
     [
@@ -111,16 +118,19 @@ def test_values_without_a_time_average_or_truth_value_are_named(values, rule):
         _rows(_Column("meter [W]", list(values) if rule is None else values, rule))
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_a_rule_that_does_not_exist_is_named():
     with pytest.raises(ValueError, match=r"unknown aggregation rule 'median' for column 'meter \[W\]'"):
         _rows(_Column("meter [W]", [1.0, 2.0, 3.0, 5.0], "median"))
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_a_flow_weight_nobody_reports_is_named():
     with pytest.raises(ValueError, match=r"'meter' weights its column 'T \[°C\]' by the column 'q \[m3/s\]'"):
         _rows(_Column("T [°C]", [1.0, 2.0, 3.0, 5.0], ("flow", "q [m3/s]")))
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_unsplit_steps_keep_their_piece():
     df = _rows(_Column("meter [W]", [1.0, 2.0, 3.0, 5.0], "mean"), dt=300.0)
     assert df["meter [W]"].tolist() == [1.0, 2.0, 3.0, 5.0]
@@ -143,6 +153,7 @@ class _Lamp:
         return {"E_uv [W]": self.power}
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_exergy_copied_from_an_electricity_column_equals_it_in_every_row():
     df = _rows(_Lamp())
     assert df["E_uv [W]"].tolist() == df["X_uv [W]"].tolist() == [310.0, 910.0]

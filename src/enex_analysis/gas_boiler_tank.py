@@ -482,9 +482,9 @@ class GasBoilerTank(StorageTankModel):
         schedule has one value per step; DHW entries repeat every day;
         irradiance schedules [W/m²] feed the collector; ``T_sup_w_schedule``
         [°C] overrides the mains temperature per step.
-        Result: per-step DataFrame including exergy columns; a step split at
-        schedule breakpoints aggregates its pieces (``n_pieces [-]``, see
-        :mod:`enex_analysis.dynamic_context`).
+        Result: per-step DataFrame including exergy columns; a step is solved
+        in pieces of at most 60 s and its row aggregates them
+        (``n_pieces [-]``, see :mod:`enex_analysis.dynamic_context`).
         Effects: optionally writes ``result_save_csv_path``, then sets the
         read-only diagnostic ``self.pieces``; a run that fails, including a
         failed CSV write, leaves the model state (``pieces``, cached results)

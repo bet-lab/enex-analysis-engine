@@ -12,7 +12,7 @@ import math
 import numpy as np
 
 from ._inputs import as_float64, as_python_float
-from .tdma import _add_loop_advection_terms, solve_tridiagonal_with_entry
+from .tdma import solve_tridiagonal_with_entry
 from .tmhp.constants import beta, c_w, g, k_w, mu_w, rho_w
 
 
@@ -394,7 +394,10 @@ class StratifiedTankTDMA:
         where primed temperatures are unknown and k_eff is evaluated from
         ``T``. Draw water leaves the top node and mains water enters the
         bottom node. The loop leaves at ``loop_outlet_node`` and returns at
-        ``loop_inlet_node`` at ``T'_out + Q_loop / G_loop``. Summed over all
+        ``loop_inlet_node`` at ``T'_out + Q_loop / G_loop``. Between two nodes
+        the water moves with the net flow of draw and loop, at the
+        temperature of the node it leaves: a loop returning at the top against
+        an equal draw moves nothing between the nodes. Summed over all
         nodes, the step satisfies exactly (to rounding)::
 
             Σ C·V·(T'_i - T_i)/dt = heater + Q_loop
@@ -507,26 +510,33 @@ class StratifiedTankTDMA:
         if heater_idx is not None:
             S[heater_idx] = heater
 
+        # ---- Net upward flow through the face below each node but the last [W/K] ---
+        flow = np.full(N - 1, G_use)  # draw: mains enters at the bottom, hot water leaves at the top
+        if G_loop > 0.0 and in_idx > out_idx:
+            flow[out_idx:in_idx] += G_loop
+        elif G_loop > 0.0:
+            flow[in_idx:out_idx] -= G_loop
+        up, down = np.maximum(flow, 0.0), np.maximum(-flow, 0.0)
+
         # ---- Padded-N coefficients: a[i]·T'[i-1] + b[i]·T'[i] + c[i]·T'[i+1] = d[i] ----
         cap = self.C * self.V / dt  # storage coefficient of one node [W/K]
         K_up = np.r_[0.0, K_eff]  # conduction to the node above (none for the top)
         K_dn = np.r_[K_eff, 0.0]  # conduction to the node below (none for the bottom)
-        a = -K_up
-        b = cap + G_use + K_up + K_dn + UA
-        c = -(K_dn + G_use)  # draw: each node receives water from the node below
-        c[N - 1] = 0.0
+        a = -(K_up + np.r_[0.0, down])
+        b = cap + UA + K_up + K_dn + np.r_[G_use, up] + np.r_[down, 0.0]
+        c = -(K_dn + np.r_[up, 0.0])
         d = cap * T + UA * T_amb + S
         d[N - 1] += G_use * T_in  # mains water enters the bottom node
 
-        # ---- External loop (forced advection across node range) ---------------------
-        extra = 0.0
+        # ---- External loop: leaves at T'_out, returns at T'_out + Q_loop / G_loop -----
         row = col = 0
         if G_loop > 0.0:
             row, col = in_idx, out_idx
-            extra = _add_loop_advection_terms(a, b, c, d, in_idx, out_idx, G_loop, Q_loop)
+            b[col] += G_loop
+            d[row] += Q_loop
 
-        # ---- Solve (tri-diagonal plus the loop return coupling, if off-band) --------
-        T_next = solve_tridiagonal_with_entry(a, b, c, d, row, col, extra)
+        # ---- Solve (tri-diagonal plus the return's coupling to the outlet node) -------
+        T_next = solve_tridiagonal_with_entry(a, b, c, d, row, col, -G_loop)
 
         # ---- Cache on the instance only after the step succeeded -------------------
         self.T0 = T0  # Dead-state temperature

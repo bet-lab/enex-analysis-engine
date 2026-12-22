@@ -124,6 +124,7 @@ def test_partial_collector_window_closes_the_system_exergy_ledger(dt, frac):
     assert_closed(df, model)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_split_step_reports_piece_count_and_flow_weighted_temperatures():
     """A step split at the window edge reports its pieces and an inlet temperature weighted by flow."""
     model = preheat(preheat_end_hour=0.5)
@@ -335,6 +336,7 @@ def test_two_subsystem_aggregations_of_one_column_are_rejected():
         model.analyze_dynamic(*SPLIT_RUN)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_subsystem_aggregation_of_its_own_column_is_used():
     """A subsystem's rule for its own column applies to split steps."""
     model = ElectricBoiler(**BASE, subsystems={"a": _Rule("x [-]", {"x [-]": "sum"})})
@@ -520,6 +522,7 @@ def test_flow_checker_keeps_nan():
 # ------------------------------- S9 period-edge breakpoints and split ratios
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("dt", [3600, 18000])
 def test_draw_starting_at_midnight_is_split_off_a_step_spanning_midnight(dt):
     """A 00:00–01:00 draw on a 5 h grid: the step 20:00–01:00 is cut at the day edge, not lost."""
@@ -531,6 +534,7 @@ def test_draw_starting_at_midnight_is_split_off_a_step_spanning_midnight(dt):
         assert df["n_pieces [-]"].iloc[-1] == 2
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("make", [lambda: ElectricBoiler(**BASE), lambda: GasBoilerTank()], ids=["eb", "gas"])
 def test_split_rows_recompute_efficiency_from_their_averaged_columns(make):
     """The ratio of a split row (former X_eff_sys, #17) is the ratio of its averaged rates, not the mean of piece ratios."""

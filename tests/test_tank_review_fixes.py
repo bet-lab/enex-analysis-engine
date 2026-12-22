@@ -67,6 +67,7 @@ def gas_cutoff_run(T_sup: float, irr: float) -> pd.DataFrame:
     return model.analyze_dynamic(7200, 3600, 45.0, [("01:00", "02:00", 1.0)], [20.0, 20.0], I_DN_schedule=[irr, 0.0])
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("T_sup", [10.0, 15.0])
 @pytest.mark.parametrize("irr", [120.0, 130.0, 150.0, 200.0, 600.0, 800.0])
 def test_step_after_cutoff_matches_start_at_bound(T_sup, irr):
@@ -87,6 +88,7 @@ def test_step_after_cutoff_matches_start_at_bound(T_sup, irr):
         assert second[col] == pytest.approx(control[col], rel=1e-9, abs=1e-9)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_cutoff_state_is_passed_without_thermostat_tolerance(monkeypatch):
     """The cut-off itself, not the temperature tolerance, switches the next step off."""
     monkeypatch.setattr(dynamic_context, "THERMOSTAT_TOL_K", 0.0)
@@ -103,6 +105,7 @@ def test_thermostat_bounds_tolerate_round_off():
     assert determine_heat_source_on_off(62.0, 60.0, 65.0, True, 0.0, [(0.0, 24.0)])
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_electric_cutoff_step_then_heater_off():
     """The electric heater cut off at 60 °C stays off in the next step without a draw."""
     model = boiler(UA_tank=2.0)
@@ -179,6 +182,7 @@ def test_preheat_partial_band_refill_stays_physical():
     np.testing.assert_allclose(collector_energy_residual(df), 0.0, atol=1e-9)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_preheat_window_part_of_step_splits_the_step():
     """Makeup after the window closes bypasses the collector in its own piece."""
     stc = SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=0.5)

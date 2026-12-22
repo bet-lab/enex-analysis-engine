@@ -98,6 +98,7 @@ def test_cold_makeup_below_the_bypass_is_rejected(bypass, makeup, power, dt):
         _valve_boiler(bypass, makeup, power)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("gap", [4.3e-8, 1e-7, 1e-9, 0.0])
 def test_root_just_below_the_valve_kink_is_reached(gap):
     """A tank-only root ``gap`` K below the target is the root (stop-gate review: 60 °C, 0.180 L,
@@ -111,6 +112,7 @@ def test_root_just_below_the_valve_kink_is_reached(gap):
     assert r["E_heater [W]"] == power
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("power, expected", [(6000.0, 22.304472465152994), (9000.0, None)])
 def test_two_hour_step_on_the_tank_branch(power, expected):
     """roots.py inputs with makeup at the bypass: the tank-only backward-Euler end."""
@@ -135,6 +137,7 @@ def test_one_minute_steps_withdraw_the_full_hour():
     assert (df["dV_tank_w_out [m3/s]"] * 60).sum() * 1000 == pytest.approx(360.0, rel=1e-12)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize(
     "makeup, bypass", [(10.0, 10.0), (60.0, 39.99), (39.99, 39.99), (60.0, 30.0), (39.99, 10.0), (10.0, 40.0)]
 )
@@ -163,6 +166,7 @@ def test_end_temperature_is_the_first_root_from_the_start(makeup, bypass, power,
         assert _residual(90.0, **full) < 0
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_hot_makeup_above_the_bypass_still_mixes_just_above_the_target():
     """Hot makeup drives the tank through the target by itself (fourth review, finding 6): unchanged."""
     m = _valve_boiler(39.99, 60.0, 0.0, UA=2.0)
@@ -261,6 +265,7 @@ def test_cutoff_postcondition_rejects_a_source_off_end_below_the_bound(monkeypat
         dc.solve_tank_step(inputs, 9000.0, 313.15)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("dt", [3600, 7200])
 def test_gas_tank_rejects_cold_makeup_below_the_bypass(dt):
     """GasBoilerTank shares the check: an explicit makeup below a 39.99 °C mains fails at run and snapshot."""
@@ -306,6 +311,7 @@ class _Boost:
         return dc.SubsystemExergy(columns={"Xc_boost [W]": xc}, Xc=xc, X_tot_add=e)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize(
     "draw, boundary",
     [(FULL_DAY, 5150.430300067937), ([("00:02", "00:08", 1.0)], 4132.955184188644)],
@@ -641,6 +647,7 @@ def test_step_rows_publish_the_average_draw():
     assert list(m.w_use_frac) == [pytest.approx(0.1, rel=1e-12)]
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_burner_window_splits_and_closes_the_burner():
     """gas_boiler_tank: ignoring on_schedule fired the burner for the whole unsplit hour."""
     m = GasBoilerTank(on_schedule=[(0.5, 1.0)])

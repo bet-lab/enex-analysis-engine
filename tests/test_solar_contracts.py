@@ -170,6 +170,7 @@ def test_an_empty_electric_preheat_window_never_runs():
 # ------------------------------------------------------- in-step protection flags
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize(
     "limits, flag, value",
     [
@@ -197,6 +198,7 @@ def test_a_protection_that_stops_the_tank_loop_within_the_piece_is_flagged(limit
     assert row[flag]
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_the_boiling_share_applies_to_the_outlet_after_the_pump():
     """65 °C storage limit, 66 °C boiling: the tank stays below 65 °C, the outlet after the pump passes 66 °C.
 
@@ -278,6 +280,7 @@ def test_the_tank_loop_heat_is_tmhps_at_the_solved_tank_temperature():
     assert model._subsystems["stc"]._controller["pump_on"]
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_a_tank_whose_end_temperature_lies_on_the_pump_heat_drop_slides_on_it():
     """Running, the 1 W pump heat alone overshoots the switching point; stopped, the tank cools below it.
 
@@ -358,6 +361,7 @@ def ramp_end_K(V: float, dt: float, area: float = 8.0, T_start_C: float = 38.0) 
     return float(brentq(balance, lo, lo + 0.05, xtol=1e-14, rtol=4 * np.finfo(float).eps))
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize(
     "V, dt, target, T_end_C",
     [(0.02, 3600.0, 40.0, 39.049718866), (0.05, 7200.0, 40.0, 39.049648607), (0.05, 7200.0, 35.0, 39.049648607)],
@@ -383,6 +387,7 @@ def test_a_tank_on_the_storage_ramp_ends_at_the_root_of_its_continuous_balance(V
     assert row["E_stc_pump [W]"] == pytest.approx(row["stc_duty [-]"] * 50.0, rel=1e-12)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("V", [0.01, 0.02, 0.05, 0.1])
 def test_storage_ramps_of_small_tanks_solve_on_the_ramp_share(V):
     """2–32 m² collectors over 0.5–6 h steps: every run solves, and the duty is the ramp share at its end."""
@@ -396,6 +401,7 @@ def test_storage_ramps_of_small_tanks_solve_on_the_ramp_share(V):
             ), (area, dt)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_refinement_alone_closes_a_brent_end_point_beyond_the_tolerance(monkeypatch):
     """50 L, 2 h: Brent's end point leaves more than the energy tolerance; refining in temperature closes it.
 
@@ -421,6 +427,7 @@ def test_refinement_alone_closes_a_brent_end_point_beyond_the_tolerance(monkeypa
     assert row["T_tank_w [°C]"] + 273.15 == pytest.approx(ramp_end_K(0.05, 7200.0), abs=1e-9)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_a_steep_ramp_within_float64_resolution_solves():
     """32 m² on 2 L over 6 h: ``dt·|dQ/dT|·ulp(T)`` is below the tolerance, and the step ends at the root."""
     V, area, dt = 0.002, 32.0, 21600.0
@@ -470,6 +477,7 @@ def test_a_draw_above_the_former_rated_flow_runs_in_line_below_a_low_storage_lim
     assert r["T_tank_w_in [°C]"] == pytest.approx(T_out, abs=1e-9)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_the_mixing_of_a_partial_bypass_is_the_exergy_the_collector_ledger_adds():
     """Bypassed for part of the step (the makeup falls within it), the collector outlet mixes with mains water.
 
@@ -631,6 +639,7 @@ def sunrise_pv(**options):
     return EB_PV_ESS(pv=east_wall_pv(), **(BASE | clock | {"heater_capacity": 0.0} | options))
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize(
     ("options", "draw"),
     [({}, ()), ({"on_schedule": {"winter": [(1 / 3, 2 / 3)]}}, ()), ({}, [("00:20", "00:40", 0.5)])],
@@ -1179,6 +1188,7 @@ def test_a_collector_start_time_changed_to_a_calendar_time_is_still_compared_wit
 # ------------------------------------------------- flows of a split preheat step
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_a_split_preheat_step_lacks_collector_flow_by_the_time_average_of_the_bypassed_makeup():
     """The step's makeup minus collector flow is the piece time average of ``(1 − stc_duty) × dV_tank_w_in``.
 
@@ -1228,6 +1238,7 @@ def test_a_midpoint_on_an_edge_in_seconds_can_divide_to_just_below_it_in_hours()
     assert [bool(active) for active in pieces["stc_active [-]"]] == seconds_oracle(start_h, 1.0, pieces)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize(("cast", "bits"), [(np.float16, 13), (np.float32, 26)], ids=["float16", "float32"])
 def test_a_numpy_hour_field_is_compared_at_its_own_precision_by_tmhp_but_as_a_python_float_by_enex(cast, bits):
     """Opening at a NumPy 1 h: the piece just before 3,600 s is off in enex, on in the device's ``is_preheat_on``.

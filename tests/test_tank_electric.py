@@ -316,6 +316,7 @@ def test_wall_mass_needs_wall_specific_heat():
 # ------------------------------------------------------------ A11 inputs
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_supply_schedule_is_honored():
     """The per-step mains temperature feeds both the bypass and the makeup inlet."""
     temps = {}

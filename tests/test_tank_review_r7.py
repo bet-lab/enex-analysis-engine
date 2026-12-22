@@ -74,6 +74,7 @@ def _tolerance_J(model, start_C: float) -> float:
 # --------------------------------------------- W1 NumPy thermostat bounds
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("kind", ["electric", "gas"])
 @pytest.mark.parametrize("dtype", NUMPY_FLOATS, ids=lambda t: t.__name__)
 @pytest.mark.parametrize("start", [50.01, 50.000001])
@@ -95,6 +96,7 @@ def test_a_numpy_lower_bound_keeps_the_source_off_just_above_it(kind, dtype, sta
     assert abs(_residual_J(m, r, start, 600, kind)) <= _tolerance_J(m, start)
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize(
     "kind, source_W", [("electric", 2638.1111111111113), ("gas", 1304.0362658967088)], ids=["electric", "gas"]
 )
@@ -119,6 +121,7 @@ def test_a_numpy_upper_bound_ends_the_cutoff_step_at_the_bound(kind, source_W, d
 # ------------------------------------------------------- W2 NumPy ratings
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 @pytest.mark.parametrize("kind", ["electric", "gas"])
 @pytest.mark.parametrize("dtype", NUMPY_FLOATS, ids=lambda t: t.__name__)
 @pytest.mark.parametrize(
@@ -153,6 +156,7 @@ def test_a_numpy_capacity_is_used_as_its_float(kind, dtype, case, start, dt, dra
         assert r[SOURCE[kind]] == 3000.0
 
 
+@pytest.mark.usefixtures("whole_step_pieces")
 def test_the_reviewer_full_draw_hour_closes_in_float64():
     """The P2 witness: 837200 (T − 40) − 3600 [3000 − 2 (T − 20) − 418.6 (T − 15)] from the published T."""
     r = _run(_boiler(heater_capacity=np.float32(3000.0)), 40.0, HOUR, FULL_DAY).iloc[0]

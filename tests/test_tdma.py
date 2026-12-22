@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from enex_analysis.tdma import TDMA, _add_loop_advection_terms, solve_tridiagonal_with_entry
+from enex_analysis.tdma import TDMA, solve_tridiagonal_with_entry
 
 
 def dense(lower, main, upper):
@@ -130,22 +130,3 @@ def test_a_position_outside_the_matrix_is_rejected(row, col):
 def test_a_position_that_is_not_an_integer_is_rejected():
     with pytest.raises(TypeError):
         solve_tridiagonal_with_entry([1.0, 1.0], [4.0] * 3, [1.0, 1.0], [1.0] * 3, 1.5, 0, 1.0)
-
-
-@pytest.mark.parametrize(("in_idx", "out_idx"), [(4, 0), (0, 4), (3, 1), (2, 3), (3, 2)])
-def test_loop_terms_add_exactly_the_loop_heat(in_idx, out_idx):
-    """The added rows sum to Q_loop for any temperatures: each column of the matrix part sums to zero."""
-    n, G_loop, Q_loop = 5, 700.0, 2500.0
-    a, b, c, d = (np.zeros(n) for _ in range(4))
-    extra = _add_loop_advection_terms(a, b, c, d, in_idx, out_idx, G_loop, Q_loop)
-    matrix = dense(a[1:], b, c[:-1])
-    matrix[in_idx, out_idx] += extra
-    np.testing.assert_array_equal(matrix.sum(axis=0), 0.0)
-    np.testing.assert_array_equal(matrix.sum(axis=1), 0.0)  # a uniform tank stays uniform without heat
-    np.testing.assert_array_equal(d, np.where(np.arange(n) == in_idx, Q_loop, 0.0))
-
-
-@pytest.mark.parametrize(("in_idx", "out_idx", "G_loop"), [(1, 1, 100.0), (0, 5, 100.0), (0, 1, 0.0), (0, 1, -1.0)])
-def test_loop_terms_need_distinct_nodes_and_a_positive_flow(in_idx, out_idx, G_loop):
-    with pytest.raises(ValueError):
-        _add_loop_advection_terms(*(np.zeros(5) for _ in range(4)), in_idx, out_idx, G_loop, 0.0)
