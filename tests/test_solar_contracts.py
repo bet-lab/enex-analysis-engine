@@ -806,7 +806,7 @@ SOLSTICE = pd.Timestamp("2026-06-21")
         (datetime.datetime(2026, 6, 20, 15, tzinfo=ZoneInfo("UTC")), SOLSTICE),
         (np.datetime64("2026-06-21"), SOLSTICE),
         (np.datetime64("2026-06-21T00:00", "ns"), SOLSTICE),
-        (np.datetime64("2026-06-21T00:00", "15m"), SOLSTICE),
+        (np.datetime64("2026-06-21T00:00", ("m", 15)), SOLSTICE),
         (SOLSTICE, SOLSTICE),
         (pd.Timestamp("2026-06-21", tz="Asia/Seoul"), SOLSTICE),
     ],
