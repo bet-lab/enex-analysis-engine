@@ -631,9 +631,12 @@ def calc_stc_performance(
     Raises
     ------
     MissingSolarClockError
-        If ``site`` or ``start_time`` is ``None``.
+        If ``site`` or ``start_time`` is ``None``: checked after the
+        arguments and the collector below, and before the type of ``site``.
     TypeError
-        If ``collector`` is not a TMHP ``SolarThermalCollector``.
+        If ``collector`` is not TMHP's ``SolarThermalCollector`` itself (a
+        subclass is rejected too; checked first), or if ``site`` is not a
+        :class:`~enex_analysis.solar_site.Site`.
     ValueError
         Checked before either branch, each message naming the argument:
         if ``T0_K`` or ``T_stc_w_in_K`` is not a finite real number above
@@ -660,12 +663,16 @@ def calc_stc_performance(
         If ``I_DN_stc`` is above 1 W/m² while the sun is below the horizon;
         the beam is dropped (TMHP's rule).
     """
-    from .dynamic_context import absolute_temperature, check_live_collector, finite_number, positive_step
+    from .dynamic_context import (
+        absolute_temperature,
+        check_live_collector,
+        check_solar_collector,
+        finite_number,
+        positive_step,
+    )
     from .solar_site import BeamLog, SolarClock
-    from .tmhp.subsystems import SolarThermalCollector
 
-    if not isinstance(collector, SolarThermalCollector):
-        raise TypeError(f"collector must be a SolarThermalCollector, got {type(collector)!r}")
+    check_solar_collector("collector", collector)
     T0 = absolute_temperature("T0_K", T0_K)  # both branches below rely on a valid ambient temperature
     # Every number reaches TMHP as its checked Python float: a NumPy float16 scalar would keep TMHP's
     # arithmetic (day of year, energy balance) in half precision.
@@ -678,7 +685,7 @@ def calc_stc_performance(
         raise ValueError(f"dV_stc must be positive and finite, got {flow}")
     checked = check_live_collector(collector)  # the models' check of the live values, on a copy
     clock = SolarClock.require(site, start_time, "calc_stc_performance")
-    placed = clock.place(checked, "collector", getattr(collector, "start_time", None))
+    placed = clock.place(checked, "collector")
     beam = BeamLog("collector")
     plane = beam.plane(placed, I_DN, I_dH, time, width)
     beam.warn(stacklevel=2)

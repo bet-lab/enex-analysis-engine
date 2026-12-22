@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .dynamic_context import SolarCollectorMainsPreheat, is_solar_collector
+from .dynamic_context import SolarCollectorMainsPreheat, check_solar_collector
 from .electric_boiler import ElectricBoiler
 from .solar_site import Site
 
@@ -44,16 +44,7 @@ class EB_STC_preheat(ElectricBoiler):
     ----------
     stc : SolarThermalCollector
         TMHP collector; its window ``preheat_start_hour``/``preheat_end_hour``
-        (TMHP's ``is_preheat_on``: ``start <= hour < end``, not over midnight,
-        at the resolution of every enex window: each edge is rounded
-        separately to the nearest microsecond, a breakpoint splits a step
-        only when it lies more than 1 µs (``BREAKPOINT_TOL_S``, a float
-        comparison) after the step start, before the step end and after the
-        previous kept breakpoint, and each piece takes the window's value
-        at its midpoint, compared in seconds with the hours as Python floats;
-        ``is_preheat_on`` compares the midpoint hour with the hours as stored,
-        so the two can differ near an edge or with NumPy hours of lower
-        precision)
+        (TMHP's ``is_preheat_on``: ``start <= hour < end``, not over midnight)
         and the protections ``T_stc_freeze``, ``T_stc_tank_max`` and
         ``T_stc_boil`` are used.  The pump and loop settings ``E_stc_pump``
         and ``dV_stc_w`` and the controller settings ``dT_stc_on``,
@@ -74,18 +65,25 @@ class EB_STC_preheat(ElectricBoiler):
     Raises
     ------
     TypeError
-        If ``stc`` is not a TMHP ``SolarThermalCollector``.
+        If ``stc`` is not TMHP's ``SolarThermalCollector`` itself (a subclass
+        is rejected too), or if ``site`` is neither ``None`` nor a
+        :class:`~enex_analysis.solar_site.Site` (checked before
+        ``start_time``).
     MissingSolarClockError
-        If ``site`` or ``start_time`` is ``None``.
+        If ``site`` or ``start_time`` is ``None``, after a given ``site`` and
+        ``start_time`` pass their own checks: a ``start_time`` that is not
+        local standard midnight (or no calendar time), or a timezone-aware
+        one without ``site``, whose local standard time needs the site's
+        offset, is the ``ValueError`` first.
     ValueError
         If ``subsystems`` already contains ``"stc"``, for an invalid collector
-        value or start time, or for any :class:`ElectricBoiler` error.
+        value or start time, or for an invalid value :class:`ElectricBoiler`
+        checks.
     """
 
     def __init__(self, *, stc: Any, site: Site | None, start_time: Any, **kwargs: Any) -> None:
         """Register the preheat collector and build the electric boiler."""
-        if not is_solar_collector(stc):
-            raise TypeError(f"stc must be a SolarThermalCollector instance, got {type(stc)!r}")
+        check_solar_collector("stc", stc)
         self.stc = stc
         super().__init__(site=site, start_time=start_time, **kwargs)
 
@@ -95,7 +93,7 @@ class EB_STC_preheat(ElectricBoiler):
         Raises
         ------
         TypeError
-            If ``stc`` is no longer a TMHP ``SolarThermalCollector``.
+            If ``stc`` is no longer TMHP's ``SolarThermalCollector`` itself.
         ValueError
             If ``subsystems`` contains ``"stc"``, or for invalid collector values.
         """

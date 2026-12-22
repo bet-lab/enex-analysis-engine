@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from typing import Any
 
 import numpy as np
 import pytest
@@ -439,39 +440,54 @@ def test_invalid_pv_and_battery_ratings_are_named(device, attr, value, when):
         one_step(m, T_init=45.0)
 
 
-class _BadPV(PhotovoltaicSystem):
-    def __init__(self, key, value):
-        super().__init__()
-        self.key, self.value = key, value
+def _bad_pv(monkeypatch: pytest.MonkeyPatch, key: str, value: Any) -> PhotovoltaicSystem:
+    """A TMHP PV array whose performance reports ``key`` as ``value`` (TMHP's method, patched for one test).
 
-    def calc_performance(self, I_DN, I_dH, T0_K, **kw):
-        return {**super().calc_performance(I_DN, I_dH, T0_K, **kw), self.key: self.value}
+    The models take TMHP's own class only, so the double patches the class
+    method instead of subclassing it.
+    """
+    calc = PhotovoltaicSystem.calc_performance
+
+    def calc_performance(self: PhotovoltaicSystem, *args: Any, **kw: Any) -> dict:
+        return {**calc(self, *args, **kw), key: value}
+
+    monkeypatch.setattr(PhotovoltaicSystem, "calc_performance", calc_performance)
+    return PhotovoltaicSystem()
 
 
-class _BadESS(EnergyStorageSystem):
-    def __init__(self, soc, **kwargs):
-        super().__init__(**kwargs)
-        self.bad_soc = soc
+def _bad_ess(monkeypatch, soc, **kwargs):
+    """A TMHP battery whose discharge reports the state of charge it holds as ``bad_soc`` (``soc`` at first).
 
-    def discharge(self, E_req_dis, dt, T0_K):
-        return {**super().discharge(E_req_dis, dt, T0_K), "SOC_ess": self.bad_soc}
+    The models accept TMHP's battery class itself only, so the class's ``discharge`` is patched for the test: it
+    reports ``bad_soc`` for a battery holding one (the model's copy shares it) and its own result otherwise.
+    """
+    discharge = EnergyStorageSystem.discharge
+
+    def reporting(self, E_req_dis, dt, T0_K):
+        result = discharge(self, E_req_dis, dt, T0_K)
+        return {**result, "SOC_ess": self.bad_soc} if "bad_soc" in vars(self) else result
+
+    monkeypatch.setattr(EnergyStorageSystem, "discharge", reporting)
+    ess = EnergyStorageSystem(**kwargs)
+    ess.bad_soc = soc
+    return ess
 
 
 @pytest.mark.parametrize(
     "make, name",
     [
-        (lambda: EB_PV_ESS(pv=_BadPV("X_c_ctrl", -1.0), **BASE), "X_c_ctrl"),
-        (lambda: EB_PV_ESS(pv=_BadPV("X_c_pv", float("nan")), **BASE), "X_c_pv"),
-        (lambda: pv_model(ess=_BadESS(float("nan"), SOC_init=0.8)), "SOC_ess"),
-        (lambda: pv_model(ess=_BadESS(1.2, SOC_init=0.8)), "SOC_ess"),
-        (lambda: pv_model(ess=_BadESS(0.05, SOC_init=0.8)), "SOC_ess"),
+        (lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "X_c_ctrl", -1.0), **BASE), "X_c_ctrl"),
+        (lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "X_c_pv", float("nan")), **BASE), "X_c_pv"),
+        (lambda mp: pv_model(ess=_bad_ess(mp, float("nan"), SOC_init=0.8)), "SOC_ess"),
+        (lambda mp: pv_model(ess=_bad_ess(mp, 1.2, SOC_init=0.8)), "SOC_ess"),
+        (lambda mp: pv_model(ess=_bad_ess(mp, 0.05, SOC_init=0.8)), "SOC_ess"),
     ],
     ids=["negative-ctrl", "nan-pv", "nan-soc", "soc-above-max", "soc-below-min"],
 )
-def test_invalid_ledger_outputs_are_not_published(make, name):
+def test_invalid_ledger_outputs_are_not_published(make, name, monkeypatch):
     """At night the load discharges the battery; in sun the PV ledger is published."""
     with pytest.raises(ValueError, match=name):
-        one_step(make(), T_init=45.0, I_DN=0.0 if name == "SOC_ess" else 800.0)
+        one_step(make(monkeypatch), T_init=45.0, I_DN=0.0 if name == "SOC_ess" else 800.0)
 
 
 @pytest.mark.parametrize("I", [0.0, 1e-6, 1e-4, 1.0, 100.0, 800.0, 1200.0])

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .dynamic_context import SolarCollectorTankLoop, is_solar_collector
+from .dynamic_context import SolarCollectorTankLoop, check_solar_collector
 from .electric_boiler import ElectricBoiler
 from .solar_site import Site
 
@@ -48,18 +48,25 @@ class EB_STC_tank(ElectricBoiler):
     Raises
     ------
     TypeError
-        If ``stc`` is not a TMHP ``SolarThermalCollector``.
+        If ``stc`` is not TMHP's ``SolarThermalCollector`` itself (a subclass
+        is rejected too), or if ``site`` is neither ``None`` nor a
+        :class:`~enex_analysis.solar_site.Site` (checked before
+        ``start_time``).
     MissingSolarClockError
-        If ``site`` or ``start_time`` is ``None``.
+        If ``site`` or ``start_time`` is ``None``, after a given ``site`` and
+        ``start_time`` pass their own checks: a ``start_time`` that is not
+        local standard midnight (or no calendar time), or a timezone-aware
+        one without ``site``, whose local standard time needs the site's
+        offset, is the ``ValueError`` first.
     ValueError
         If ``subsystems`` already contains ``"stc"``, for an invalid collector
-        value or start time, or for any :class:`ElectricBoiler` error.
+        value or start time, or for an invalid value :class:`ElectricBoiler`
+        checks.
     """
 
     def __init__(self, *, stc: Any, site: Site | None, start_time: Any, **kwargs: Any) -> None:
         """Register the collector loop and build the electric boiler."""
-        if not is_solar_collector(stc):
-            raise TypeError(f"stc must be a SolarThermalCollector instance, got {type(stc)!r}")
+        check_solar_collector("stc", stc)
         self.stc = stc
         super().__init__(site=site, start_time=start_time, **kwargs)
 
@@ -69,7 +76,7 @@ class EB_STC_tank(ElectricBoiler):
         Raises
         ------
         TypeError
-            If ``stc`` is no longer a TMHP ``SolarThermalCollector``.
+            If ``stc`` is no longer TMHP's ``SolarThermalCollector`` itself.
         ValueError
             If ``subsystems`` contains ``"stc"``, or for invalid collector values.
         """

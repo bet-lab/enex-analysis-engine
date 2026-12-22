@@ -16,6 +16,7 @@ denominator lies within that tolerance are NaN.
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Mapping
 from functools import partial
@@ -33,7 +34,7 @@ from .dynamic_context import (
     store_real_numbers,
 )
 from .electric_boiler import ElectricBoiler
-from .solar_site import BeamLog, Site
+from .solar_site import BeamLog, Site, check_device_type
 from .tmhp import calc_util as cu
 from .tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
 
@@ -178,9 +179,11 @@ class EB_PV_ESS(ElectricBoiler):
         :mod:`enex_analysis.solar_site` states; it must be local standard
         midnight.
     ess : EnergyStorageSystem, optional
-        Battery; by default a TMHP battery starting at its minimum state of
-        charge.  Its ``SOC_init`` must lie in ``[SOC_min, SOC_max]``; the state
-        of charge is reset to ``SOC_init`` at the start of every run.
+        Battery, TMHP's ``EnergyStorageSystem`` itself (a subclass is
+        rejected, as for ``pv``); by default one starting at its minimum
+        state of charge.  Its ``SOC_init`` must lie in ``[SOC_min, SOC_max]``;
+        the state of charge is reset to ``SOC_init`` at the start of every
+        run.
     eta_inv : float
         Inverter efficiency in (0, 1].
     T_inv_K : float
@@ -205,12 +208,23 @@ class EB_PV_ESS(ElectricBoiler):
     Raises
     ------
     TypeError
-        If ``pv`` is not a ``PhotovoltaicSystem``.
+        If ``pv`` is not TMHP's ``PhotovoltaicSystem`` itself or ``ess`` not
+        TMHP's ``EnergyStorageSystem`` itself (a subclass is rejected too,
+        :func:`~enex_analysis.solar_site.check_device_type`), or
+        if ``site`` is neither ``None`` nor a
+        :class:`~enex_analysis.solar_site.Site` (checked before
+        ``start_time``).
     MissingSolarClockError
-        If ``site`` or ``start_time`` is ``None``.
+        If ``site`` or ``start_time`` is ``None``, after a given ``site`` and
+        ``start_time`` pass their own checks: a ``start_time`` that is not
+        local standard midnight (or no calendar time), or a timezone-aware
+        one without ``site``, whose local standard time needs the site's
+        offset, is the ``ValueError`` first.
     ValueError
         For an invalid PV or battery rating, an infeasible initial state of
-        charge, inverter efficiency or inverter temperature.
+        charge, inverter efficiency or inverter temperature, a ``start_time``
+        that is not local standard midnight, or an invalid value
+        :class:`ElectricBoiler` checks.
 
     Notes
     -----
@@ -226,7 +240,10 @@ class EB_PV_ESS(ElectricBoiler):
     irradiance on the array plane (below about 1e-3 W/m², a few µW at most).
     ``Xc_sub`` is the sum of the destructions the subsystems declare
     (:attr:`~enex_analysis.dynamic_context.SubsystemExergy.Xc`).
-    A run that fails leaves the battery at the state of charge it had before.
+    The model does not change ``pv`` or ``ess``: it checks, places and
+    charges its own copies of them (:meth:`_validate_parameters`), so the
+    battery's state of charge over a run is the ``SOC_ess [-]`` column
+    alone, and a run, failed or not, leaves both objects as it found them.
     A steady snapshot (``analyze_steady``) carries no PV or battery state, so
     it has no exergy columns.
     """
@@ -292,41 +309,45 @@ class EB_PV_ESS(ElectricBoiler):
     def _validate_parameters(self) -> None:
         """Electric-boiler parameters plus the PV, battery and inverter settings (at every run).
 
+        ``pv`` and ``ess`` are type-checked, and the model then works on its
+        own shallow copies of them: their numbers are checked as given, range-checked as floats and
+        stored on the copies as Python floats (:func:`store_real_numbers`
+        with ``device``), the PV copy is placed at the model's site and
+        clock, and the run charges the battery copy.  So ``pv`` and ``ess``
+        are not changed, and the run computes with the values checked here.
+
         Raises
         ------
         TypeError
-            If ``pv`` is not a ``PhotovoltaicSystem`` or ``ess`` not an
-            ``EnergyStorageSystem``.
+            If ``pv`` is not TMHP's ``PhotovoltaicSystem`` itself or ``ess``
+            not TMHP's ``EnergyStorageSystem`` itself (a subclass is rejected
+            too), or if either holds a value of its own under a name its
+            class defines other than a field
+            (:func:`~enex_analysis.solar_site.check_device_type`), before any
+            of its numbers is checked.
         MissingSolarClockError
             If ``site`` or ``start_time`` is ``None``.
         ValueError
             For a PV or battery number that is not a real number or lies
             outside its range (see the class docstring; the message names the
             field), ``eta_inv`` outside (0, 1] or ``SOC_init`` outside
-            [SOC_min, SOC_max].  The device's numbers are checked as given,
-            then range-checked as floats, and only then is a number that is
-            not already a plain Python ``float`` or ``int`` stored back on
-            the device as its Python float (:func:`store_real_numbers` with
-            ``device``), so the TMHP device computes with the floats, a
-            device rejected by its own check is left as it was, and a later
-            failure leaves the numbers already stored as their floats
-            (``float(value)``, the same value for every NumPy float).
+            [SOC_min, SOC_max].
         """
         super()._validate_parameters()
-        if not isinstance(self.pv, PhotovoltaicSystem):
-            raise TypeError(f"pv must be a PhotovoltaicSystem instance, got {type(self.pv)!r}")
-        if not isinstance(self.ess, EnergyStorageSystem):
-            raise TypeError(f"ess must be an EnergyStorageSystem instance, got {type(self.ess)!r}")
+        check_device_type("pv", self.pv, PhotovoltaicSystem)
+        check_device_type("ess", self.ess, EnergyStorageSystem)
         if not 0 < self.eta_inv <= 1:
             raise ValueError(f"eta_inv must be in (0, 1], got {self.eta_inv}")
+        pv, ess = copy.copy(self.pv), copy.copy(self.ess)  # the checks, placement and run use these
         for prefix, device, fractions, positive, finite in (
-            ("pv", self.pv, PV_FRACTIONS, PV_POSITIVE, PV_FINITE),
-            ("ess", self.ess, ESS_FRACTIONS, ESS_POSITIVE, ()),
+            ("pv", pv, PV_FRACTIONS, PV_POSITIVE, PV_FINITE),
+            ("ess", ess, ESS_FRACTIONS, ESS_POSITIVE, ()),
         ):
             names = (*fractions, *positive, *finite, *(ESS_SOC if prefix == "ess" else ()))
             check = partial(_check_device, prefix, fractions, positive, finite)
             store_real_numbers(device, {name: f"{prefix}.{name}" for name in names}, check=check, device=True)
-        self._pv_placed = self._solar_clock("the PV array (pv)").place(self.pv, "pv")
+        self._pv_placed = self._solar_clock("the PV array (pv)").place(pv, "pv")
+        self._battery = ess
 
     def _number_fields(self) -> dict[str, str]:
         """Electric-boiler numbers plus the inverter efficiency and loss temperature."""
@@ -343,30 +364,20 @@ class EB_PV_ESS(ElectricBoiler):
         )
 
     def _reset_run_state(self) -> None:
-        """Restore the battery to its initial state of charge and clear the PV's dropped-beam log before a run."""
-        self.ess.SOC_ess = self.ess.SOC_init
+        """Start the model's battery copy at its initial state of charge and clear the PV's dropped-beam log."""
+        self._battery.SOC_ess = self._battery.SOC_init
         self._pv_beam_log.reset()
 
     def _beam_logs(self) -> list[BeamLog]:
         """The collectors' logs and the PV array's."""
         return [*super()._beam_logs(), self._pv_beam_log]
 
-    def _save_run_state(self) -> Any:
-        """The battery and its state of charge before the run (``None`` for a device that is no battery)."""
-        return (self.ess, self.ess.SOC_ess) if isinstance(self.ess, EnergyStorageSystem) else None
-
-    def _restore_run_state(self, saved: Any) -> None:
-        """Put the battery back to the state of charge it had before a failed run."""
-        if saved is not None:
-            ess, soc = saved
-            ess.SOC_ess = soc
-
     def _augment_results(self, row: dict, ctx: StepContext, state: TankStepState) -> dict:
         """Route the piece's AC load (``E_tot``) through PV, battery and grid.
 
         Result: ``row`` with PV, battery and routing columns.  Effects: updates
-        the battery state of charge (one charge or discharge call per piece,
-        over the piece width ``state.dt``).  The terms read from the PV
+        the state of charge of the model's battery copy (one charge or
+        discharge call per piece, over the piece width ``state.dt``).  The terms read from the PV
         performance and from the charge or discharge result are checked as
         returned and used as their Python floats (:func:`_result_floats`) by
         the routing, the DC balance, the state-of-charge bounds and the row.
@@ -395,12 +406,12 @@ class EB_PV_ESS(ElectricBoiler):
         if E_ctrl_out >= E_dc_req:
             E_dc_to_inv = E_dc_req
             ess_r = _result_floats(
-                "battery charge", self.ess.charge(E_ctrl_out - E_dc_req, dt, T0_K), ESS_RESULT_KEYS, where
+                "battery charge", self._battery.charge(E_ctrl_out - E_dc_req, dt, T0_K), ESS_RESULT_KEYS, where
             )
             E_dump = max(0.0, E_ctrl_out - E_dc_req - ess_r["E_ess_chg"])
         else:
             ess_r = _result_floats(
-                "battery discharge", self.ess.discharge(E_dc_req - E_ctrl_out, dt, T0_K), ESS_RESULT_KEYS, where
+                "battery discharge", self._battery.discharge(E_dc_req - E_ctrl_out, dt, T0_K), ESS_RESULT_KEYS, where
             )
             E_dc_to_inv = E_ctrl_out + ess_r["E_ess_dis"]
             E_dump = 0.0
@@ -475,7 +486,7 @@ class EB_PV_ESS(ElectricBoiler):
                     f"PV/battery destruction {name} = {value:.6g} W is negative beyond the round-off tolerance "
                     f"{DESTRUCTION_TOL_W} W {where}"
                 )
-        lo, hi = self.ess.SOC_min, self.ess.SOC_max
+        lo, hi = self._battery.SOC_min, self._battery.SOC_max
         if not (math.isfinite(soc) and lo - 1e-12 <= soc <= hi + 1e-12):
             raise ValueError(f"battery SOC_ess = {soc} left [SOC_min, SOC_max] = [{lo}, {hi}] {where}")
 

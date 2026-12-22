@@ -9,6 +9,8 @@ each protection set by the user changes what the collector does.
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -91,6 +93,108 @@ def test_a_missing_site_or_start_time_is_a_named_error_at_construction(make, giv
     """A collector without the model's site and start time stops the construction, naming what is missing."""
     with pytest.raises(MissingSolarClockError, match=rf"needs the model's site and start_time.*{missing}|{missing}"):
         make(given)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda start: EB_STC_tank(stc=SolarThermalCollector(), **(BASE | {"site": None, "start_time": start})),
+        lambda start: EB_STC_preheat(stc=SolarThermalCollector(), **(BASE | {"site": None, "start_time": start})),
+        lambda start: EB_PV_ESS(pv=PhotovoltaicSystem(), **(BASE | {"site": None, "start_time": start})),
+        lambda start: GasBoilerTank(stc=SolarThermalCollector(), dV_mix_w_out_max=1e-4, start_time=start),
+        lambda start: SolarAssistedGasBoiler(stc=SolarThermalCollector(), dV_mix_w_out_max=1e-4, start_time=start),
+        lambda start: ElectricBoiler(
+            subsystems={"stc": dc.SolarCollectorTankLoop(SolarThermalCollector())}, **NO_CLOCK, start_time=start
+        ),
+    ],
+    ids=["eb-loop", "eb-preheat", "pv", "gas-loop", "solar-gas", "subsystem"],
+)
+def test_a_solar_model_without_a_site_reports_the_site_or_the_aware_time_it_cannot_read(make):
+    """No site: a naive midnight leaves the site to be reported missing; an aware time (its local standard time needs
+    the site's offset) or a naive time that is not midnight is rejected first."""
+    with pytest.raises(MissingSolarClockError, match="needs the model's site"):
+        make(MIDNIGHT)
+    with pytest.raises(ValueError, match="carries a time zone.*give the model site="):
+        make(pd.Timestamp("2026-06-21 00:00", tz="UTC"))
+    with pytest.raises(ValueError, match="must be local standard midnight"):
+        make("2026-06-21 12:00")
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda site, start: EB_STC_tank(stc=SolarThermalCollector(), **(BASE | {"site": site, "start_time": start})),
+        lambda site, start: EB_PV_ESS(pv=PhotovoltaicSystem(), **(BASE | {"site": site, "start_time": start})),
+        lambda site, start: GasBoilerTank(stc=SolarThermalCollector(), site=site, start_time=start),
+        lambda site, start: GasBoilerTank(site=site, start_time=start),
+        lambda site, start: ElectricBoiler(**NO_CLOCK, site=site, start_time=start),
+    ],
+    ids=["eb-loop", "pv", "gas-loop", "gas", "electric"],
+)
+@pytest.mark.parametrize("start", [MIDNIGHT, pd.Timestamp("2026-06-21 00:00", tz="UTC")], ids=["naive", "aware"])
+def test_a_site_that_is_no_site_is_a_type_error_before_the_start_time_is_read(make, start):
+    """With or without a device that needs the sun, and whatever the start time, a site of another type is rejected
+    first, as a plain TypeError (not the missing-input subclass)."""
+    with pytest.raises(TypeError, match="^site must be an enex_analysis.solar_site.Site, got str$") as caught:
+        make("Seoul", start)
+    assert type(caught.value) is TypeError
+
+
+def test_a_site_reassigned_to_another_type_is_rejected_at_the_next_run():
+    model = ElectricBoiler(**NO_CLOCK)
+    model.site = "Seoul"
+    with pytest.raises(TypeError, match="^site must be an enex_analysis.solar_site.Site, got str$"):
+        model.analyze_dynamic(120, 60, 45.0, [], [20.0, 20.0])
+
+
+@pytest.mark.parametrize("call", ["validate", "steady", "dynamic"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: EB_STC_tank(stc=SolarThermalCollector(), **BASE),
+        lambda: EB_PV_ESS(pv=PhotovoltaicSystem(), **BASE),
+        lambda: GasBoilerTank(
+            stc=SolarThermalCollector(), dV_mix_w_out_max=1e-4, site=BASE["site"], start_time=MIDNIGHT
+        ),
+        lambda: SolarAssistedGasBoiler(
+            stc=SolarThermalCollector(), dV_mix_w_out_max=1e-4, site=BASE["site"], start_time=MIDNIGHT
+        ),
+    ],
+    ids=["eb-loop", "pv", "gas-loop", "solar-gas"],
+)
+def test_a_cleared_site_reports_an_aware_start_time_before_the_missing_site(make, call):
+    """The clock order of every check: with ``site=None`` an aware start time is the ValueError (its local time needs
+    the site's offset); a naive midnight leaves the device to report the missing site."""
+    model = make()
+    model.site = None
+
+    def run() -> object:
+        if call == "validate":
+            return model.validate_configuration()
+        if call == "steady":
+            return model.analyze_steady(45.0, 20.0, 1000.0)
+        return model.analyze_dynamic(120, 60, 45.0, [], [20.0, 20.0])
+
+    model.start_time = pd.Timestamp("2026-06-21 03:00", tz="UTC")
+    with pytest.raises(ValueError, match="carries a time zone"):
+        run()
+    model.start_time = MIDNIGHT
+    with pytest.raises(MissingSolarClockError, match="needs the model's site"):
+        run()
+
+
+class LocalSite(Site):
+    """A subclass of Site, which is a Site."""
+
+
+def test_a_subclass_of_site_is_a_site():
+    """A Site subclass runs the frame of the Site with the same values, bit for bit."""
+
+    def run(site: Site) -> pd.DataFrame:
+        model = EB_STC_tank(stc=SolarThermalCollector(), **(BASE | {"site": site}))
+        return model.analyze_dynamic(600, 600, 45.0, [], [20.0], I_DN_schedule=[800.0], I_dH_schedule=[100.0])
+
+    pd.testing.assert_frame_equal(run(LocalSite(*dataclasses.astuple(BASE["site"]))), run(BASE["site"]))
 
 
 def test_a_model_without_a_collector_needs_no_site():
@@ -178,10 +282,11 @@ MODELS_WITH_A_CLOCK = {
         ("2026-06-21 12:00", "12:00:00"),
         ("2026-06-21 00:00:01", "00:00:01"),
         ("2026-06-21 00:00:00.5", "00:00:00.500000"),
+        (np.datetime64("2026-06-21T00:00:00.000000001", "ns"), "00:00:00.000000001"),
         (pd.Timestamp("2026-06-21 00:00", tz="UTC"), "09:00:00"),
         ("2026-06-21 00:00+02:00", "07:00:00"),
     ],
-    ids=["noon", "one-second", "half-second", "aware-utc", "aware-offset"],
+    ids=["noon", "one-second", "half-second", "nanosecond", "aware-utc", "aware-offset"],
 )
 def test_a_start_time_that_is_not_local_midnight_is_rejected(make, start_time, local):
     """Every schedule counts the hour of day from second 0 as local midnight, so start_time must be midnight.
@@ -262,7 +367,7 @@ def test_a_model_without_a_solar_device_accepts_midnight_or_no_start_time(make):
 
 
 def test_an_aware_start_time_without_a_site_cannot_be_read_in_local_standard_time():
-    """Without site there is no utc_offset_h to read an aware start time in: it is rejected, a naive one is not."""
+    """Without site there is no utc_offset_h to read an aware start time in: it is rejected, a naive midnight is not."""
     with pytest.raises(ValueError, match="start_time = .* carries a time zone.*give the model site="):
         ElectricBoiler(**NO_CLOCK, start_time=pd.Timestamp("2026-06-21 00:00", tz="UTC"))
 

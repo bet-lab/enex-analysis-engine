@@ -1,18 +1,85 @@
 # Deterministic contracts
 
-The `Scientific contracts` workflow adds a scientific verification baseline;
-it does not measure or claim a speed improvement over the documentation build.
+The [scientific](../.github/workflows/scientific-contracts.yml) and
+[dependency](../.github/workflows/dependency-bounds.yml) checks run on every PR,
+push to `main`, published release, Monday and manual dispatch. They use the TMHP
+commit recorded by the repository. Python 3.12 remains the minimum.
 
-Run the same installed-package environment and checks locally:
+| Dependency selection | Python | Coverage |
+| --- | --- | --- |
+| Committed `uv.lock` | 3.12 | Full suite, Ruff and mypy |
+| Committed `uv.lock` | 3.13, 3.14 | ASHP balances, simulation, installed TMHP, cycle rendering and API |
+| Lowest direct dependencies | 3.12 | Floor verification, extra imports, Ruff, mypy and full suite |
+| Highest allowed stable releases | 3.12, 3.13, 3.14 | Full suite with deprecations and future warnings as errors |
+
+Use uv 0.12.9 in a clean checkout as an unprivileged user. The
+[test runner](../.github/ci/contracts.sh) verifies the interpreter and TMHP commit,
+logs the installed versions and runs `uv pip check`. It rejects skips, empty runs
+and missing representative tests. These include real filesystem errors in the API
+routes (HTTP 422 for denied access and 404 for missing data).
+
+Run the locked baseline locally with the following commands.
 
 ```sh
 git submodule update --init --recursive
-uv sync --locked --extra dev --no-editable
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+uv sync --python 3.12 --locked --extra dev --extra api --no-editable
 uv run --no-sync ruff check tests
 uv run --no-sync ruff format --check tests
 uv run --no-sync mypy --follow-imports=skip tests
-uv run --no-sync pytest -q --durations=10 --junitxml=contracts.xml
+bash .github/ci/contracts.sh 3.12
 ```
+
+For the locked integration job, set `minor` to 3.13 or 3.14.
+
+```sh
+minor=3.14
+uv sync --python "$minor" --locked --extra dev --extra api --no-editable
+bash .github/ci/contracts.sh "$minor" \
+  tests/test_ashp_contracts.py tests/test_simulation_runner.py \
+  tests/test_tmhp_import.py tests/test_cycle_diagram_rendering.py tests/test_api_router.py
+```
+
+To check new stable releases independently of the lock, start with a fresh
+virtual environment for each minor from 3.12 through 3.14.
+
+```sh
+minor=3.14
+uv venv --python "$minor"
+uv pip install --refresh --resolution highest --prerelease disallow ".[dev,api]"
+bash .github/ci/contracts.sh "$minor" -W error::DeprecationWarning -W error::FutureWarning
+```
+
+## Maintenance
+
+- Run [Compatibility probes](../.github/workflows/compatibility-probes.yml)
+  manually or inspect the Monday run. Python 3.15 checks installation only.
+  Support requires a separate review of the test matrix and numerical results.
+  The install probe alone uses uv 0.14.0 to obtain managed CPython 3.15.3.
+  On a fresh Ubuntu runner, uv 0.12.9 with `--python 3.15` selected 3.15.0rc2.
+  When refreshing the pins, confirm the uv version provides the intended final
+  CPython patch on a fresh Ubuntu runner. Update the interpreter request and
+  version check together, then verify the logged version before dependency
+  installation and check that the install and `uv pip check` pass.
+  An independent Python 3.14 job checks out TMHP `main` in place of the submodule,
+  logs its commit, resolves both projects together and verifies the loaded source.
+  The steady solve and cycle fixture explicitly use R134a because the
+  `/cycle-diagram` route draws R134a even when the upstream default changes.
+  The probe checks COP against delivered heat and power and verifies cycle
+  rendering. It makes no assumption that COP stays equal across TMHP revisions.
+  Probe failures are visible outside PR checks. Investigate the failing dependency
+  or upstream commit before proposing a pin change.
+- Review [monthly grouped Dependabot updates](../.github/dependabot.yml) to
+  `uv.lock` against the numerical and API checks. Merge manually. Keep all bounds
+  and explicit pins, including Hypothesis, intact. Review any change to a pin or
+  to the TMHP commit in a separate PR with before-and-after results.
+- Each year after the Python feature release, review the minimum against
+  [CPython support dates](https://devguide.python.org/versions/), upstream wheel
+  availability, downstream users and the latest CI results. Record the decision.
+  If the minimum changes, update `requires-python`, `.python-version`, tooling,
+  the lock, CI and documentation together in a reviewed compatibility PR.
+
+## Coverage
 
 The suite covers fixed-capacity electric-boiler steady snapshots, both output
 forms, isolated installed TMHP imports, simulation-worker load transfer, Off

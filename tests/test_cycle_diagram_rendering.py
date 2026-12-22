@@ -30,8 +30,10 @@ STATE_LABELS = ["cmp,in", "cmp,out", "exp,in", "exp,out"]
 
 @pytest.fixture(scope="module")
 def operating_point() -> dict[str, Any]:
-    """Refrigerant states of one converged steady operating point."""
-    row = AirSourceHeatPumpBoiler().analyze_steady(T_tank_w=50.0, T0=7.0, Q_ref_tank=4000.0)
+    """Solve with the R134a refrigerant used by the cycle diagram route."""
+    model = AirSourceHeatPumpBoiler(ref="R134a")
+    assert model.ref == "R134a"
+    row = model.analyze_steady(T_tank_w=50.0, T0=7.0, Q_ref_tank=4000.0)
     assert isinstance(row, dict) and row["converged"] and row["hp_is_on"]
     return {k: v for k, v in row.items() if k.endswith(STATE_UNITS)} | {"hp_is_on": True}
 

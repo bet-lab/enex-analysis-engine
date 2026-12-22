@@ -25,15 +25,12 @@ dependencies = [
     "numpy>=2.3.5",
     # 3.1.0 is the first release that rejects datetime64 units with a multiplier
     # in to_datetime (3.0 read datetime64[15m] as 1973) and reads CSV floats
-    # exactly by default; unknown time-zone names raise from 3.0.0.
+    # exactly by default.
     "pandas>=3.1.0",
     # The vendored TMHP requires 0.16.2: older pvlib reads DatetimeIndex.dayofyear,
     # which pandas 3.1 deprecates.
     "pvlib>=0.16.2",
     "pygfunction>=2.3.1",
-    # solar_site reads start_time strings with dateutil's parser to find a date part pandas fills in from today;
-    # 2.9.0 (pandas' own floor) gives the same start_time verdicts as 4.0.0 on every host.
-    "python-dateutil>=2.9.0",
     "requests>=2.32.2",
     "scipy>=1.15.2",
     "tqdm>=4.67.1",

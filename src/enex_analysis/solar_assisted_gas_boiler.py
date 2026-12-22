@@ -35,15 +35,7 @@ class SolarAssistedGasBoiler(GasBoilerTank):
         collector is governed by its controller alone, a mains-preheat
         collector by its own ``preheat_start_hour`` / ``preheat_end_hour``
         window, read as TMHP's ``is_preheat_on`` (``start <= hour < end``,
-        not over midnight; at the resolution of every enex window: each edge is rounded
-        separately to the nearest microsecond, a breakpoint splits a step
-        only when it lies more than 1 µs (``BREAKPOINT_TOL_S``, a float
-        comparison) after the step start, before the step end and after the
-        previous kept breakpoint, and each piece takes the window's value
-        at its midpoint, compared in seconds with the hours as Python floats;
-        ``is_preheat_on`` compares the midpoint hour with the hours as stored,
-        so the two can differ near an edge or with NumPy hours of lower
-        precision).  A public attribute (``stc_schedule`` is
+        not over midnight).  A public attribute (``stc_schedule`` is
         the same list), read at every run.
     I_DN_schedule, I_dH_schedule : array-like, optional
         Default irradiance schedules [W/m²] used when ``analyze_dynamic`` is
@@ -55,9 +47,21 @@ class SolarAssistedGasBoiler(GasBoilerTank):
     Raises
     ------
     ValueError
-        For an unsupported ``stc_mode`` or any :class:`GasBoilerTank` error.
+        For an unsupported ``stc_mode`` or an invalid value
+        :class:`GasBoilerTank` checks.
+    TypeError
+        If ``site`` is neither ``None`` nor a
+        :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``),
+        or if ``stc`` is not ``None`` and is neither TMHP's
+        ``SolarThermalCollector`` itself nor a lamp or an object with a
+        callable ``step`` (a collector subclass is rejected by name even with
+        its own ``step``; checked again at every run).
     MissingSolarClockError
-        If a collector is configured and ``site`` or ``start_time`` is missing.
+        If a collector is configured and ``site`` or ``start_time`` is
+        missing, after a given ``site`` and ``start_time`` pass their own checks: a
+        ``start_time`` that is not local standard midnight (or no calendar
+        time), or a timezone-aware one without ``site``, whose local standard
+        time needs the site's offset, is the ``ValueError`` first.
     """
 
     _progress_desc = "SolarAssistedGasBoiler Simulating"
