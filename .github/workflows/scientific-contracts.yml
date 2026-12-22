@@ -7,7 +7,7 @@ on:
   release:
     types: [published]
   schedule:
-    - cron: "17 3 * * 1"
+    - cron: "17 3 2 * *"
   workflow_dispatch:
 
 permissions:
