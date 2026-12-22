@@ -12,13 +12,13 @@ import importlib
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import RHO_C, flow
+from tank_checks import RHO_C, flow, noon_sun_clock
 from test_tank_review_fixes import _Heater, one_step, preheat
 from test_tank_solar_pv import BASE, assert_closed, collector_energy_residual, pv_model
 
 import enex_analysis.tmhp.subsystems
 from enex_analysis import dynamic_context
-from enex_analysis.dynamic_context import STC_T_W_MAX_C, SubsystemExergy
+from enex_analysis.dynamic_context import SubsystemExergy
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
 from enex_analysis.eb_stc_tank import EB_STC_tank
 from enex_analysis.electric_boiler import ElectricBoiler
@@ -51,7 +51,7 @@ def totals(df: pd.DataFrame) -> dict[str, float]:
             scale = 1000.0 if col.startswith("dV") else 1.0
             out[key] = float((df[col].to_numpy(dtype=float) * dt).sum() * scale)
     if "stc_duty [-]" in df.columns:
-        out["pump_s"] = float((df["stc_duty [-]"].to_numpy(dtype=float) * dt).sum())
+        out["collector_s"] = float((df["stc_duty [-]"].to_numpy(dtype=float) * dt).sum())
     return out
 
 
@@ -69,27 +69,20 @@ def test_disjoint_collector_and_draw_windows_run_no_collector(dt):
 
 
 @pytest.mark.parametrize("dt", [60, 360, 1800, 3600])
-@pytest.mark.parametrize("rated", [1e-5, 1e-4])
-def test_pump_never_runs_longer_than_the_draw(dt, rated):
-    """A 6-minute draw lets the preheat pump run at most 6 minutes, whatever the step."""
-    model = preheat(dV_stc_w=rated, preheat_end_hour=1.0)
+def test_the_preheat_collector_carries_water_only_while_water_is_drawn(dt):
+    """A 6-minute draw puts the preheat collector in line for exactly those 6 minutes, whatever the step.
+
+    The collector carries the makeup itself, driven by the mains: its water is
+    the makeup water and no pump energy is spent.
+    """
+    model = preheat(preheat_end_hour=1.0)
     n = HOUR // dt
     df = model.analyze_dynamic(HOUR, dt, 60.0, [("00:00", "00:06", 1.0)], [20.0] * n, I_DN_schedule=[800.0] * n)
     got = totals(df)
-    assert 0.0 < got["pump_s"] <= 360.0 + 1e-9
-    assert got["pump_J"] == pytest.approx(50.0 * got["pump_s"], rel=1e-12)
-    if rated == 1e-5:
-        # The makeup exceeds the rated flow: the pump runs exactly while water is drawn.
-        assert got["pump_s"] == pytest.approx(360.0, rel=1e-12)
-    else:
-        # Below the rated flow the pump time follows the valve, i.e. the tank
-        # trajectory, which backward Euler resolves differently per step.
-        ref = totals(
-            preheat(dV_stc_w=rated, preheat_end_hour=1.0).analyze_dynamic(
-                HOUR, 60, 60.0, [("00:00", "00:06", 1.0)], [20.0] * 60, I_DN_schedule=[800.0] * 60
-            )
-        )
-        assert got["pump_s"] == pytest.approx(ref["pump_s"], rel=5e-2)
+    assert got["collector_s"] == pytest.approx(360.0, rel=1e-12)
+    assert got["collector_L"] == pytest.approx(got["makeup_L"], rel=1e-12)
+    assert got["collector_L"] > 0.0
+    assert got["pump_J"] == 0.0
 
 
 # -------------------------------------- S2 partial window closes the ledger
@@ -114,15 +107,16 @@ def preheat_system_residual(r: pd.Series) -> float:
     return float(boundary - destruction)
 
 
-@pytest.mark.parametrize("rated", [1e-3, 1e-5])
+@pytest.mark.parametrize("frac", [0.1, 1.0])
 @pytest.mark.parametrize("dt", [600, 1800, 3600])
-def test_partial_collector_window_closes_the_system_exergy_ledger(dt, rated):
+def test_partial_collector_window_closes_the_system_exergy_ledger(dt, frac):
     """A collector window closing inside the step leaves no unreported mixing destruction."""
-    model = preheat(preheat_end_hour=0.5, dV_stc_w=rated)
+    model = preheat(preheat_end_hour=0.5)
     n = HOUR // dt
     df = model.analyze_dynamic(
-        HOUR, dt, 60.0, [("00:00", "24:00", 0.1)], [20.0] * n, I_DN_schedule=[800.0] * n, T_sup_w_schedule=[15.0] * n
+        HOUR, dt, 60.0, [("00:00", "24:00", frac)], [20.0] * n, I_DN_schedule=[800.0] * n, T_sup_w_schedule=[15.0] * n
     )
+    assert df["stc_active [-]"].any()
     for _, r in df.iterrows():
         scale = abs(r["X_tot [W]"]) + abs(r["X_sol_stc [W]"]) + abs(r["X_mix_w_out [W]"]) + 1.0
         assert preheat_system_residual(r) == pytest.approx(0.0, abs=1e-9 * scale)
@@ -132,8 +126,8 @@ def test_partial_collector_window_closes_the_system_exergy_ledger(dt, rated):
 
 def test_split_step_reports_piece_count_and_flow_weighted_temperatures():
     """A step split at the window edge reports its pieces and an inlet temperature weighted by flow."""
-    model = preheat(preheat_end_hour=0.5, dV_stc_w=1e-5)
-    r = one_step(model, frac=0.1, dt=HOUR)
+    model = preheat(preheat_end_hour=0.5)
+    r = one_step(model, frac=0.5, dt=HOUR)
     assert r["n_pieces [-]"] == 2
     pieces = model.pieces
     assert len(pieces) == 2
@@ -169,12 +163,15 @@ def test_delayed_refill_is_not_suppressed_for_whole_steps(dt):
 
 @pytest.mark.parametrize("dt", STEPS)
 def test_schedule_volumes_and_energies_do_not_depend_on_step(dt):
-    """Draw, served water, makeup, UV, pump and collector water agree for every step width."""
+    """Draw, served water, makeup, UV, pump and collector water agree for every step width; the sun is the step mean."""
 
-    def run(step: int) -> dict[str, float]:
+    from enex_analysis.solar_site import SolarClock
+
+    def run(step: int) -> tuple[dict[str, float], float]:
         lamp = UVLamp(lamp_watts=100.0, exposure_sec=60.0, period_sec=3600.0, num_switching=1)
+        stc = SolarThermalCollector(preheat_start_hour=0.25, preheat_end_hour=1.25)
         model = EB_STC_preheat(
-            stc=SolarThermalCollector(preheat_start_hour=0.25, preheat_end_hour=1.25, dV_stc_w=1e-5),
+            stc=stc,
             subsystems={"uv": lamp},
             **{**BASE, "heater_capacity": 0.0, "UA_tank": 0.0, "T_mix_w_out_C": 70.0},
         )
@@ -188,17 +185,27 @@ def test_schedule_volumes_and_energies_do_not_depend_on_step(dt):
             I_DN_schedule=[800.0] * n,
             T_sup_w_schedule=[15.0] * n,
         )
-        return totals(df)
+        # The weather row of a step is an interval mean: every piece of the
+        # step absorbs TMHP's plane irradiance over the whole step, here
+        # recomputed per step and weighted by the step's in-line time.
+        placed = SolarClock.require(BASE["site"], BASE["start_time"], "test").place(stc, "test")
+        absorbed = [placed.absorbed_irradiance(placed.plane_irradiance(800.0, 0.0, k * step, step)) for k in range(n)]
+        in_line_s = df["stc_duty [-]"].to_numpy(dtype=float) * step
+        return totals(df), float(stc.A_stc * np.dot(absorbed, in_line_s))
 
-    ref, got = run(60), run(dt)
+    (ref, _), (got, solar_J) = run(60), run(dt)
     # A target above the tank keeps the valve fully open, so the makeup equals
-    # the draw and every total is fixed by the schedules alone.
+    # the draw and every total but the sun is fixed by the schedules alone.
     for key, value in ref.items():
-        assert got[key] == pytest.approx(value, rel=1e-9, abs=1e-9), key
+        if key != "solar_J":
+            assert got[key] == pytest.approx(value, rel=1e-9, abs=1e-9), key
+    assert got["solar_J"] == pytest.approx(solar_J, rel=1e-12)
     # Collector window 00:15–01:15: 5 min of the full draw and 15 min of the
-    # 40 % draw, both above the rated loop flow, so the pump runs 20 min.
+    # 40 % draw, both warmed well below the storage limit, so the collector is
+    # in line for 20 min and carries their makeup; no pump energy is spent.
     assert ref["uv_J"] == pytest.approx(12000.0, rel=1e-12)
-    assert ref["pump_s"] == pytest.approx(1200.0, rel=1e-12)
+    assert ref["collector_s"] == pytest.approx(1200.0, rel=1e-12)
+    assert ref["pump_J"] == 0.0
     assert ref["collector_L"] == pytest.approx(300 * 0.1 + 900 * 0.04, rel=1e-12)
     assert ref["makeup_L"] == pytest.approx(600 * 0.1 + 2100 * 0.04, rel=1e-12)
 
@@ -376,7 +383,7 @@ def test_two_subsystems_reporting_one_column_in_different_steps_are_rejected():
 @pytest.mark.parametrize(
     "make",
     [
-        pytest.param(lambda: GasBoilerTank(stc=SolarThermalCollector()), id="gas-collector"),
+        pytest.param(lambda: GasBoilerTank(**noon_sun_clock(), stc=SolarThermalCollector()), id="gas-collector"),
         pytest.param(lambda: GasBoilerTank(uv=UVLamp(lamp_watts=100.0, exposure_sec=60.0)), id="gas-uv"),
         pytest.param(lambda: EB_STC_preheat(stc=SolarThermalCollector(), **BASE), id="eb-preheat"),
         pytest.param(lambda: EB_STC_tank(stc=SolarThermalCollector(), **BASE), id="eb-loop"),
@@ -466,11 +473,12 @@ def test_temperatures_changed_after_construction_are_rechecked_in_steady(make, a
 # ------------------------------------- S8 collector guards and test checker
 
 
-def test_preheat_idle_without_makeup_ignores_rated_outlet():
-    """Without makeup the pump is idle, so a rated outlet above the cap is no error."""
-    model = preheat(dV_stc_w=1e-6)
+def test_preheat_idle_without_makeup():
+    """Without makeup no water passes the collector: it is bypassed and reports no flow."""
+    model = preheat()
     r = one_step(model, frac=0.0)
     assert r["dV_tank_w_in [m3/s]"] == 0.0
+    assert not r["stc_active [-]"]
     assert r["E_stc_pump [W]"] == 0.0
     assert r["dV_stc [m3/s]"] == 0.0
     r = one_step(model, T_sup=40.0)
@@ -478,18 +486,24 @@ def test_preheat_idle_without_makeup_ignores_rated_outlet():
     assert r["E_stc_pump [W]"] == 0.0
 
 
-def test_preheat_outlet_above_default_cap_is_rejected():
-    """A tiny rated flow heats the preheat water to ~191 °C: the default 100 °C cap stops it."""
-    assert STC_T_W_MAX_C == 100.0
-    with pytest.raises(RuntimeError, match=r"maximum operating temperature 100\.0"):
-        one_step(preheat(dV_stc_w=1e-6), frac=0.001)
+def test_preheat_outlet_above_the_protections_bypasses_the_collector():
+    """A tiny makeup would leave the collector near its ~130 °C stagnation temperature: the storage limit
+    and the boiling protection bypass the collector, and the tank receives the mains."""
+    r = one_step(preheat(), frac=0.001)
+    assert r["dV_tank_w_in [m3/s]"] > 0
+    assert r["stc_limit_hold [-]"] and r["stc_boil_protected [-]"]
+    assert not r["stc_active [-]"]
+    assert r["E_stc_pump [W]"] == 0.0 and r["dV_stc [m3/s]"] == 0.0
+    assert r["T_tank_w_in [°C]"] == 15.0
 
 
-def test_tank_loop_outlet_above_default_cap_is_rejected():
-    """The tank-loop collector obeys the same default cap."""
-    model = EB_STC_tank(stc=SolarThermalCollector(preheat_start_hour=0.0, dV_stc_w=1e-6), **BASE)
-    with pytest.raises(RuntimeError, match=r"maximum operating temperature 100\.0"):
-        one_step(model, frac=0.0)
+def test_tank_loop_outlet_above_the_boiling_point_keeps_the_pump_off():
+    """The tank-loop collector obeys the same boiling protection; with the lock-out off only boiling acts."""
+    collector = SolarThermalCollector(dV_stc_w=1e-6, T_stc_lockout=None)
+    r = one_step(EB_STC_tank(stc=collector, **BASE), frac=0.0)
+    assert r["stc_boil_protected [-]"] and not r["stc_stagnation_lockout [-]"] and not r["stc_limit_hold [-]"]
+    assert not r["stc_active [-]"]
+    assert r["E_stc_pump [W]"] == 0.0 and r["Q_sub_tank [W]"] == 0.0
 
 
 def test_flow_checker_rejects_missing_column():

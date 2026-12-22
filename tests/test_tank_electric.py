@@ -152,7 +152,11 @@ def test_solver_residual_failure_raises(monkeypatch):
     def bad_root(f, a, b, **kw):
         return (a, type("R", (), {"converged": True})())
 
+    def unrefined(inputs, Q_source, lo, hi, tol_e):
+        return dynamic_context._tank_residual(lo, inputs, Q_source), None
+
     monkeypatch.setattr(dynamic_context, "brentq", bad_root)
+    monkeypatch.setattr(dynamic_context, "_refine_temperature", unrefined)
     with pytest.raises(RuntimeError, match="energy"):
         run(boiler(), 1, 600, [("00:00", "01:00", 1.0)])
 
@@ -237,17 +241,36 @@ def test_destructions_close_boundary_and_are_nonnegative(T0, T_init, frac, psf):
 # ---------------------------------------------------------- A5 UV coupling
 
 
-def test_uv_lamp_heat_and_electricity_counted_once():
-    """A 100 W lamp adds 100 W of heat to the tank and 100 W to the input ledger."""
-    uv = UVLamp(lamp_watts=100.0, exposure_sec=3 * HOUR, num_switching=1, period_sec=3 * HOUR)
+@pytest.mark.parametrize("fraction", [0.9, 0.0, 1.0])
+def test_uv_lamp_heats_the_tank_with_its_in_tank_share(fraction):
+    """A 100 W lamp buys 100 W; ``heat_to_water_fraction`` of it heats the tank, the rest leaves and is destroyed.
+
+    Independent energy balance of a closed, lossless tank without draws:
+    ``C · ΔT = fraction · 100 W · 1 h`` (TMHP's lamp: 90, 0 and 100 W).
+    """
+    uv = UVLamp(
+        lamp_watts=100.0, exposure_sec=3 * HOUR, num_switching=1, period_sec=3 * HOUR, heat_to_water_fraction=fraction
+    )
     model = boiler(heater_capacity=0.0, UA_tank=0.0, subsystems={"uv": uv})
     df = run(model, 1, 600, [("00:00", "00:00", 0.0)], T_init=50.0, T0=20.0)
     gain = model.C_tank * (df["T_tank_w [°C]"].iloc[-1] - 50.0) / HOUR
-    assert gain == pytest.approx(100.0, rel=1e-9)
+    assert gain == pytest.approx(100.0 * fraction, rel=1e-9, abs=1e-9)
     np.testing.assert_allclose(df["E_tot [W]"], 100.0)
     np.testing.assert_allclose(df["X_tot [W]"], 100.0)
-    np.testing.assert_allclose(df["Q_sub_tank [W]"], 100.0)
+    np.testing.assert_allclose(df["Q_sub_tank [W]"], 100.0 * fraction)
+    np.testing.assert_allclose(df["Q_uv_tank [W]"], 100.0 * fraction)
+    np.testing.assert_allclose(df["Xc_uv [W]"], 100.0 * (1.0 - fraction), atol=1e-12)
     assert_closed(df, model)
+
+
+@pytest.mark.parametrize("fraction", [-0.1, 1.1, float("nan"), True, "0.9"])
+def test_uv_lamp_fraction_is_checked_at_every_run(fraction):
+    """The fraction is re-read at every run: a value set after construction outside [0, 1] or not real fails."""
+    uv = UVLamp(lamp_watts=100.0, exposure_sec=60.0, num_switching=1, period_sec=3600.0)
+    model = boiler(heater_capacity=0.0, subsystems={"uv": uv})
+    uv.heat_to_water_fraction = fraction
+    with pytest.raises(ValueError, match="heat_to_water_fraction"):
+        run(model, 1, 600, [("00:00", "00:00", 0.0)])
 
 
 # ------------------------------------------------------- A6 multi-day draws

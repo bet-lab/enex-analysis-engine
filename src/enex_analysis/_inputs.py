@@ -58,7 +58,12 @@ def as_float64(name: str, value: object) -> "float | np.ndarray":
 
     Anything else array-like (a pandas Series, for example) is converted with
     :func:`numpy.asarray` and must then have an integer or floating dtype.
+
+    A masked array with masked entries raises :class:`ValueError`: the cast
+    would read the numbers under the mask as measurements.
     """
+    if np.ma.is_masked(value):
+        raise ValueError(f"{name} has masked (missing) entries")
     if isinstance(value, (list, tuple)):
         tree = _real_tree(f"{name} element", value)
         try:

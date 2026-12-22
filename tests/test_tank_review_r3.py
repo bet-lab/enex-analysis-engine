@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import RHO_C, energy_residual
+from tank_checks import RHO_C, energy_residual, noon_sun_clock
 from test_tank_review_fixes import one_step, preheat
 from test_tank_review_r2 import SPLIT_RUN, _Column, _Exergy, _Rule, preheat_system_residual
 from test_tank_solar_pv import BASE, assert_closed, pv_model
@@ -47,9 +47,7 @@ class _InlineHeater:
 
 
 def _inlet_devices(keys):
-    collector = SolarCollectorMainsPreheat(
-        SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=1e-4)
-    )
+    collector = SolarCollectorMainsPreheat(SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0))
     devices = {"stc": collector, "boost": _InlineHeater()}
     return ElectricBoiler(**BASE, subsystems={k: devices[k] for k in keys})
 
@@ -85,9 +83,7 @@ def test_inlet_override_check_runs_per_piece():
         def breakpoints(self, t0, t1):
             return [1800.0] if t0 < 1800.0 < t1 else []
 
-    collector = SolarCollectorMainsPreheat(
-        SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=0.5, dV_stc_w=1e-4)
-    )
+    collector = SolarCollectorMainsPreheat(SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=0.5))
     model = ElectricBoiler(**BASE, subsystems={"stc": collector, "boost": _Late()})
     df = model.analyze_dynamic(HOUR, HOUR, 60.0, [("00:00", "01:00", 1.0)], [20.0], I_DN_schedule=[800.0])
     assert df["n_pieces [-]"].iloc[0] == 2
@@ -132,13 +128,22 @@ def test_converted_columns_of_the_host_and_of_the_collector_are_owned(column):
         one_step(model)
 
 
-@pytest.mark.parametrize("make", [lambda: EB_STC_tank, lambda: EB_STC_preheat])
-def test_collector_may_report_its_own_converted_pump_exergy(make):
+def test_collector_may_report_its_own_converted_pump_exergy():
     """The built-in collector writes X_stc_pump next to the host's conversion of its E_stc_pump."""
-    model = make()(stc=SolarThermalCollector(preheat_start_hour=0.0), **BASE)
+    model = EB_STC_tank(stc=SolarThermalCollector(preheat_start_hour=0.0), **BASE)
     r = one_step(model, T_init=40.0)
     assert r["E_stc_pump [W]"] > 0
     assert r["X_stc_pump [W]"] == r["E_stc_pump [W]"]
+
+
+def test_the_mains_preheat_collector_draws_no_electricity():
+    """The mains pressure drives the preheat collector: its pump power and exergy are 0 and E_tot is the heater."""
+    model = EB_STC_preheat(stc=SolarThermalCollector(preheat_start_hour=0.0), **BASE)
+    r = one_step(model, T_init=40.0)
+    assert r["stc_active [-]"]
+    assert r["E_stc_pump [W]"] == r["X_stc_pump [W]"] == 0.0
+    assert r["E_tot [W]"] == r["E_heater [W]"]
+    assert r["X_tot [W]"] == r["X_heater [W]"]
 
 
 def test_subsystem_result_named_like_internal_refill_state_is_kept():
@@ -177,7 +182,9 @@ def test_pv_without_collector_needs_no_collector_destruction():
 # ----------------------------------------------- T6 reprocessing pieces
 
 DRAWS = [("00:10", "00:20", 1.0), ("01:00", "01:40", 0.4)]
-COLLECTOR = dict(preheat_start_hour=0.0, preheat_end_hour=1.5, dV_stc_w=3e-4)
+COLLECTOR = dict(preheat_start_hour=0.0, preheat_end_hour=1.5)
+#: The tank loop at a loop flow of its own (the mains-preheat collector carries the makeup flow).
+LOOP_COLLECTOR = COLLECTOR | {"dV_stc_w": 3e-4}
 
 
 def _lamp():
@@ -188,10 +195,10 @@ MODELS = {
     "electric": lambda: ElectricBoiler(**BASE, subsystems={"uv": _lamp()}),
     "gas": lambda: GasBoilerTank(uv=_lamp(), dV_mix_w_out_max=1e-4),
     "pv": lambda: pv_model(ess=EnergyStorageSystem(SOC_init=0.55)),
-    "loop": lambda: EB_STC_tank(stc=SolarThermalCollector(**COLLECTOR), **BASE),
+    "loop": lambda: EB_STC_tank(stc=SolarThermalCollector(**LOOP_COLLECTOR), **BASE),
     "preheat": lambda: EB_STC_preheat(stc=SolarThermalCollector(**COLLECTOR), **BASE),
     "solar-gas": lambda: SolarAssistedGasBoiler(
-        stc=SolarThermalCollector(**COLLECTOR), stc_mode="mains_preheat", dV_mix_w_out_max=1e-4
+        **noon_sun_clock(), stc=SolarThermalCollector(**COLLECTOR), stc_mode="mains_preheat", dV_mix_w_out_max=1e-4
     ),
 }
 
@@ -243,7 +250,7 @@ def test_valve_fraction_is_continuous_in_the_tank_temperature(T_cold):
 @pytest.mark.parametrize("T_init", [20.0, 35.0, 39.0, 40.0, 41.0])
 def test_mains_at_target_supplies_the_service_alone(pre, T_init):
     """With 40 °C mains a 20 °C tank used to deliver 21.5 °C water (and unmet heat) the mains alone meets."""
-    model = preheat(dV_stc_w=1e-4, preheat_end_hour=24) if pre else ElectricBoiler(**BASE)
+    model = preheat(preheat_end_hour=24) if pre else ElectricBoiler(**BASE)
     r = one_step(model, T_init=T_init, dt=120, T_sup=40.0)
     assert r["dV_tank_w_out [m3/s]"] == 0.0
     assert r["dV_mix_sup_w_in [m3/s]"] == r["dV_mix_w_out [m3/s]"] == r["dV_mix_w_out_req [m3/s]"] > 0
@@ -258,7 +265,7 @@ def test_mains_at_target_supplies_the_service_alone(pre, T_init):
 def test_tank_crossing_the_target_has_a_root_at_every_step(dt, T_init, T_sup):
     """dt 120 and 3,600 s stopped with a 63,400 J residual at 313.15 K; the residual check stays."""
     n = HOUR // dt
-    model = preheat(dV_stc_w=1e-4, preheat_end_hour=24)
+    model = preheat(preheat_end_hour=24)
     df = model.analyze_dynamic(
         HOUR, dt, T_init, [("00:00", "00:02", 1.0)], [20.0] * n, I_DN_schedule=[800.0] * n, T_sup_w_schedule=[T_sup] * n
     )
@@ -433,17 +440,19 @@ def test_level_band_refill_resumes_after_a_draw_within_the_step():
 def test_cutoff_inside_a_step_switches_the_next_piece_off(monkeypatch):
     """Without the thermostat tolerance only the cutoff state keeps the burner off (12,578 W otherwise)."""
     monkeypatch.setattr(dc, "THERMOSTAT_TOL_K", 0.0)
-    model = GasBoilerTank(stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=15.0, dV_mix_w_out_max=1e-4)
-    model.analyze_dynamic(7200, 7200, 45.0, [("01:00", "02:00", 1.0)], [20.0], I_DN_schedule=[120.0])
+    model = GasBoilerTank(
+        **noon_sun_clock(), stc=SolarThermalCollector(preheat_start_hour=0.0), T_sup_w=10.0, dV_mix_w_out_max=1e-4
+    )
+    model.analyze_dynamic(7200, 7200, 45.0, [("01:00", "02:00", 1.0)], [20.0], I_DN_schedule=[400.0])
     p = model.pieces
     assert len(p) == 2
-    assert p["T_tank_w [°C]"].iloc[0] < 65.0
+    assert 65.0 - 1e-9 < p["T_tank_w [°C]"].iloc[0] < 65.0
     assert p["Q_comb_w [W]"].iloc[0] > 0
     assert p["Q_comb_w [W]"].iloc[1] == 0.0
 
 
 def test_partial_window_collector_outlet_is_flow_weighted():
-    """An idle last piece must not make the step's collector outlet NaN (15.3725 °C)."""
+    """An idle last piece must not make the step's collector outlet NaN: it is the active piece's outlet."""
     model = preheat(preheat_end_hour=0.5)
     r = one_step(model, frac=0.1, dt=HOUR)
     p = model.pieces
@@ -451,7 +460,10 @@ def test_partial_window_collector_outlet_is_flow_weighted():
     assert np.isnan(p["T_stc_w_out [°C]"].iloc[-1])
     for col in ["T_stc_w_in [°C]", "T_stc_w_out [°C]", "T_stc_pump_w_out [°C]", "T_stc [°C]"]:
         assert r[col] == pytest.approx((p[col] * w).sum() / w.sum(), rel=1e-12)
-    assert r["T_stc_w_out [°C]"] == pytest.approx(15.3725, abs=1e-4)
+    active = p[w > 0]
+    assert len(active) == 1
+    assert r["T_stc_w_out [°C]"] == pytest.approx(active["T_stc_w_out [°C]"].iloc[0], rel=1e-12)
+    assert r["T_stc_w_out [°C]"] > 15.0
 
 
 def test_rule_for_another_subsystems_exergy_column_is_rejected():

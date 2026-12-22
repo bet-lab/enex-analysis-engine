@@ -25,23 +25,25 @@ Exergy topology
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from .dynamic_context import (
     STC_MODES,
-    STC_T_W_MAX_C,
     StepContext,
     StorageTankModel,
     _RunColumns,
     _tank_core_exergy,
+    _working,
     celsius_K,
     heat_exergy,
     is_solar_collector,
     make_solar_subsystem,
     real_number,
 )
+from .solar_site import Site
 from .tmhp import calc_util as cu
 from .tmhp.constants import ex_eff_NG
 from .tmhp.heat_transfer import calc_simple_tank_UA
@@ -81,22 +83,39 @@ class GasBoilerTank(StorageTankModel):
         :mod:`enex_analysis.dynamic_context`), so the burner is offered only
         for the part of the step inside it.
     stc : SolarThermalCollector, optional
-        TMHP collector, placed according to ``stc_mode``.
+        TMHP's collector, placed according to ``stc_mode``; ``None`` (the
+        default) runs without one.  It must be TMHP's
+        ``SolarThermalCollector`` itself: an instance of a subclass is a
+        ``TypeError``.  Any other value is adapted as a subsystem
+        (:func:`~enex_analysis.dynamic_context.adapt_subsystem`): a TMHP
+        ``UVLamp``, or an object with a callable ``step`` used as given,
+        except that a collector adapter runs as the model's own copy.
     uv : UVLamp, optional
-        TMHP UV lamp dissipating its electricity in the tank.
+        TMHP UV lamp; its ``heat_to_water_fraction`` of the electricity heats the tank water.
     stc_mode : str
-        ``"tank_circuit"`` (default) or ``"mains_preheat"``.
+        ``"tank_circuit"`` (default; a pumped loop on the tank) or
+        ``"mains_preheat"`` (the collector in the mains makeup line, driven
+        by the mains pressure at the makeup flow, without a pump; see
+        :class:`enex_analysis.dynamic_context.SolarCollectorMainsPreheat`).
     stc_schedule : list of (start_h, end_h), optional
-        Pump windows overriding the collector's own preheat window.
-    T_stc_w_max_C : float
-        Maximum collector water temperature [°C]; a collector outlet above it
-        stops the run with ``RuntimeError`` (default
-        :data:`~enex_analysis.dynamic_context.STC_T_W_MAX_C`).
+        Hour windows in which the collector may run (a window whose start is
+        after its end runs over midnight).  Default ``None``: a tank-circuit
+        collector is governed by its controller alone, a mains-preheat
+        collector by its own ``preheat_start_hour`` / ``preheat_end_hour``
+        window, read as TMHP's ``is_preheat_on`` (``start <= hour < end``,
+        not over midnight).
+    site : Site, optional
+        Location and time zone (:class:`enex_analysis.solar_site.Site`);
+        required with a collector.
+    start_time : str, datetime, pandas.Timestamp or numpy.datetime64, optional
+        Local standard time of simulation second 0, read as
+        :mod:`enex_analysis.solar_site` states; required with a collector, and
+        it must be local standard midnight.
 
-    ``stc``, ``uv``, ``stc_mode``, ``stc_schedule`` and ``T_stc_w_max_C`` stay
-    public attributes; the devices, their placement, windows and ratings are
-    read and checked at the start of every run, so a change applies from the
-    next run.
+    ``stc``, ``uv``, ``stc_mode``, ``stc_schedule``, ``site`` and
+    ``start_time`` stay public attributes; the devices, their placement,
+    windows, ratings and protections are read and checked at the start of
+    every run, so a change applies from the next run.
 
     Attributes
     ----------
@@ -107,11 +126,26 @@ class GasBoilerTank(StorageTankModel):
     Raises
     ------
     ValueError
-        For an invalid efficiency, capacity, makeup policy, tank description,
+        For a ``start_time`` that is not local standard midnight, or is
+        timezone-aware while ``site`` is ``None``, an invalid efficiency,
+        capacity, makeup policy, tank description,
         ``stc_mode``, or a temperature (exhaust, mains, service target,
         thermostat bounds) that is not finite and above 0 K, or an explicit
         makeup ``T_tank_w_in_K`` colder than the mains while the valve can mix
         (checked again at every run and snapshot).
+    TypeError
+        If ``site`` is neither ``None`` nor a
+        :class:`~enex_analysis.solar_site.Site` (checked before ``start_time``),
+        or if ``stc`` is not ``None`` and is neither TMHP's
+        ``SolarThermalCollector`` itself nor a lamp or an object with a
+        callable ``step`` (a collector subclass is rejected by name even with
+        its own ``step``; checked again at every run).
+    MissingSolarClockError
+        If a collector is configured and ``site`` or ``start_time`` is
+        missing, after a given ``site`` and ``start_time`` pass their own checks: a
+        ``start_time`` that is not local standard midnight (or no calendar
+        time), or a timezone-aware one without ``site``, whose local standard
+        time needs the site's offset, is the ``ValueError`` first.
     """
 
     _progress_desc = "GasBoilerTank Simulating"
@@ -171,7 +205,8 @@ class GasBoilerTank(StorageTankModel):
         # 7. Tank details ----------------------------------
         tank_level_min: float = 0.05,
         C_tank_wall: float = 0.0,
-        T_stc_w_max_C: float = STC_T_W_MAX_C,
+        site: Site | None = None,
+        start_time: Any = None,
     ):
         """Store and validate the configuration (see class docstring)."""
         self.eta_comb: float = eta_comb
@@ -212,7 +247,8 @@ class GasBoilerTank(StorageTankModel):
         self.uv = uv
         self.stc_mode: str = stc_mode
         self.stc_schedule: list[tuple[float, float]] | None = stc_schedule
-        self.T_stc_w_max_C: float = T_stc_w_max_C
+        self.site = site
+        self.start_time = start_time
 
         self.validate_configuration()
 
@@ -231,7 +267,7 @@ class GasBoilerTank(StorageTankModel):
         subsystems: dict = {}
         if self.stc is not None:
             if is_solar_collector(self.stc):
-                subsystems["stc"] = make_solar_subsystem(self.stc, self.stc_mode, self.stc_schedule, self.T_stc_w_max_C)
+                subsystems["stc"] = make_solar_subsystem(self.stc, self.stc_mode, self.stc_schedule)
             else:
                 subsystems["stc"] = self.stc
         if self.uv is not None:
@@ -281,10 +317,10 @@ class GasBoilerTank(StorageTankModel):
         self.T_mix_w_out = cu.K2C(real_number("T_mix_w_out_K", value))
 
     def _number_fields(self) -> dict[str, str]:
-        """Tank numbers plus burner, exhaust, mains, service target, thermostat bounds and collector limit."""
+        """Tank numbers plus burner, exhaust, mains, service target and thermostat bounds."""
         names = (
             *("eta_comb", "burner_capacity", "T_exh", "T_sup_w", "T_mix_w_out"),
-            *("T_tank_w_lower_bound", "T_tank_w_upper_bound", "T_stc_w_max_C"),
+            *("T_tank_w_lower_bound", "T_tank_w_upper_bound"),
         )
         return {**super()._number_fields(), **{name: name for name in names}}
 
@@ -337,34 +373,49 @@ class GasBoilerTank(StorageTankModel):
 
         Raises
         ------
+        TypeError
+            As ``validate_configuration``, which the snapshot calls first: for a
+            ``site`` that is neither ``None`` nor a
+            :class:`~enex_analysis.solar_site.Site`, or a device that
+            implements no supported interface; and
+            :class:`~enex_analysis.solar_site.MissingSolarClockError` (a
+            ``TypeError``) for a device that needs the sun while ``site`` or
+            ``start_time`` is ``None``, after the ``start_time`` checks below
+            (the clock order of ``validate_configuration``).
         ValueError
-            If the configuration is invalid (see ``validate_configuration``),
-            ``T_tank_w`` or ``T0`` is not finite and above 0 K, or
-            ``Q_heat_target`` is not finite.
+            If a configuration value is invalid (see
+            ``validate_configuration``: a ``start_time`` that is not local
+            standard midnight, or is timezone-aware while ``site`` is
+            ``None``, included), ``T_tank_w`` or ``T0`` is not finite and
+            above 0 K, or ``Q_heat_target`` is not finite.
+        RuntimeError
+            If the model is being checked or run already, in any thread
+            (:func:`~enex_analysis.dynamic_context._working`).
         """
-        self.validate_configuration()
-        T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
-        on = Q_heat_target > 0
-        result = {
-            "burner_is_on": on,
-            "T_tank_w [°C]": T_tank_w,
-            "T_sup_w [°C]": self.T_sup_w,
-            "T_tank_w_in [°C]": cu.K2C(self.T_tank_w_in_K),
-            "T_makeup_w [°C]": cu.K2C(self.T_tank_w_in_K),
-            "T_mix_w_out [°C]": np.nan,
-            "dV_mix_w_out [m3/s]": np.nan,
-            "dV_tank_w_out [m3/s]": np.nan,
-            "dV_tank_w_in [m3/s]": np.nan,
-            "dV_mix_sup_w_in [m3/s]": np.nan,
-            "T_exh [°C]": self.T_exh,
-            "T0 [°C]": T0,
-            "T_NG [K]": cu.C2K(T0) / (1.0 - ex_eff_NG),
-            "Q_tank_loss [W]": 0.0,
-            "tank_level [-]": 1.0,
-        }
-        result.update(self._combustion(self.burner_capacity if on else 0.0))
-        result["E_tot [W]"] = result["E_NG [W]"]
-        return self._steady_result(result, return_dict)
+        with _working(self, "takes its steady snapshot"):
+            self._check_configuration()
+            T_tank_w, T0, Q_heat_target = self._check_steady_inputs(T_tank_w, T0, Q_heat_target)
+            on = Q_heat_target > 0
+            result = {
+                "burner_is_on": on,
+                "T_tank_w [°C]": T_tank_w,
+                "T_sup_w [°C]": self.T_sup_w,
+                "T_tank_w_in [°C]": cu.K2C(self.T_tank_w_in_K),
+                "T_makeup_w [°C]": cu.K2C(self.T_tank_w_in_K),
+                "T_mix_w_out [°C]": np.nan,
+                "dV_mix_w_out [m3/s]": np.nan,
+                "dV_tank_w_out [m3/s]": np.nan,
+                "dV_tank_w_in [m3/s]": np.nan,
+                "dV_mix_sup_w_in [m3/s]": np.nan,
+                "T_exh [°C]": self.T_exh,
+                "T0 [°C]": T0,
+                "T_NG [K]": cu.C2K(T0) / (1.0 - ex_eff_NG),
+                "Q_tank_loss [W]": 0.0,
+                "tank_level [-]": 1.0,
+            }
+            result.update(self._combustion(self.burner_capacity if on else 0.0))
+            result["E_tot [W]"] = result["E_NG [W]"]
+            return self._steady_result(result, return_dict)
 
     # =============================================================
     # Dynamic hooks
@@ -442,10 +493,25 @@ class GasBoilerTank(StorageTankModel):
 
         Raises
         ------
+        TypeError
+            As ``validate_configuration``, which the run calls first: for a
+            ``site`` that is neither ``None`` nor a
+            :class:`~enex_analysis.solar_site.Site`, or a device that
+            implements no supported interface; and
+            :class:`~enex_analysis.solar_site.MissingSolarClockError` (a
+            ``TypeError``) for a device that needs the sun while ``site`` or
+            ``start_time`` is ``None``, after the ``start_time`` checks below
+            (the clock order of ``validate_configuration``).
         ValueError
-            For invalid inputs.
+            For an invalid configuration value (``validate_configuration``: a
+            ``start_time`` that is not local standard midnight, or is
+            timezone-aware while ``site`` is ``None``, included) or an
+            invalid input.
         RuntimeError
-            If a step cannot be solved within tolerance.
+            If a step cannot be solved within tolerance; or as
+            ``validate_configuration`` and ``_run_dynamic``, for code the run
+            calls that checks or runs this model again, or sets or deletes a
+            setting of it.
         """
         return self._run_dynamic(
             simulation_period_sec,

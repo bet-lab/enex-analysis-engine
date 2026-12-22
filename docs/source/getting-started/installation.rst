@@ -46,7 +46,7 @@ Core dependencies (installed by default):
 * `matplotlib <https://pypi.org/project/matplotlib/>`_ (>=3.11.2)
 * `numpy <https://pypi.org/project/numpy/>`_ (>=2.3.5)
 * `pandas <https://pypi.org/project/pandas/>`_ (>=3.1.0)
-* `pvlib <https://pypi.org/project/pvlib/>`_ (>=0.15.0)
+* `pvlib <https://pypi.org/project/pvlib/>`_ (>=0.16.2)
 * `pygfunction <https://pypi.org/project/pygfunction/>`_ (>=2.3.1)
 * `requests <https://pypi.org/project/requests/>`_ (>=2.32.2), used by the weather and water-temperature loaders
 * `scipy <https://pypi.org/project/scipy/>`_ (>=1.15.2)

@@ -15,6 +15,7 @@ import re
 import numpy as np
 import pandas as pd
 import pytest
+from tank_checks import noon_sun_clock
 from test_tank_review_fixes import one_step, preheat
 from test_tank_review_r2 import SPLIT_RUN, _Column, _Exergy, _Rule
 from test_tank_solar_pv import BASE, assert_closed, pv_model
@@ -37,7 +38,7 @@ SUNNY = dict(I_DN_schedule=[800.0])
 
 
 def _collector(**kw):
-    return SolarThermalCollector(**{"preheat_start_hour": 0.0, "preheat_end_hour": 24.0, "dV_stc_w": 1e-4, **kw})
+    return SolarThermalCollector(**{"preheat_start_hour": 0.0, "preheat_end_hour": 24.0, **kw})
 
 
 # ------------------------------------- U1–U3, U7 no result frame goes back in
@@ -80,7 +81,8 @@ def test_models_offer_no_reprocessing_method(model):
 
 
 def test_pv_destruction_total_includes_the_collector():
-    """A fresh model's reprocessed total dropped Xc_stc: 5,497.044 instead of 6,793.374 W (U1)."""
+    """A fresh model's reprocessed total dropped Xc_stc (U1): the total is the sum of every destruction term,
+    the collector's own balance included, and a second fresh model gives the same frame."""
     runs = []
     for _ in range(2):
         model = pv_model(subsystems={"sun": _collector()})
@@ -90,8 +92,18 @@ def test_pv_destruction_total_includes_the_collector():
             terms = frame[list(SYSTEM_DESTRUCTION_COLUMNS)]
             np.testing.assert_allclose(frame["Xc_sys_tot [W]"], terms.sum(axis=1), rtol=1e-13)
         runs.append(df)
-    assert runs[0]["Xc_stc [W]"].iloc[0] == pytest.approx(1296.3298, abs=1e-4)
-    assert runs[0]["Xc_sys_tot [W]"].iloc[0] == pytest.approx(6793.3738, abs=1e-4)
+    row = runs[0].iloc[0]
+    # The collector is the only subsystem, so the subsystem destruction is the collector's.
+    assert row["Xc_sub [W]"] == row["Xc_stc [W]"]
+    collector_balance = (
+        row["X_sol_stc [W]"]
+        + row["X_stc_w_in [W]"]
+        + row["E_stc_pump [W]"]
+        - row["X_stc_pump_w_out [W]"]
+        - row["X_l_stc [W]"]
+    )
+    assert row["Xc_stc [W]"] > 0
+    assert row["Xc_stc [W]"] == pytest.approx(collector_balance, rel=1e-12)
     pd.testing.assert_frame_equal(runs[0], runs[1], check_exact=True)
 
 
@@ -133,8 +145,8 @@ class _FailLate:
 def test_failed_run_leaves_the_last_results(make, t_fail):
     """A failed 3,600 s run made the last 600 s pieces rebuild as 3,600 s: −13,765 J instead of −2,294 J (U3).
 
-    The failing run resets the battery to ``SOC_init`` before its first piece;
-    the model puts back the state of charge the last successful run left.
+    The runs charge the model's own copy of the battery: the battery given keeps its state of charge,
+    and the charge a run leaves is in its results.
     """
     device = _FailLate()
     device.t_fail = t_fail
@@ -144,7 +156,7 @@ def test_failed_run_leaves_the_last_results(make, t_fail):
     kept["frac"] = model.w_use_frac.copy()
     pieces = model.pieces
     soc = model.ess.SOC_ess if hasattr(model, "ess") else None
-    assert soc is None or soc != model.ess.SOC_init  # the run moved the battery
+    assert soc is None or df["SOC_ess [-]"].iat[-1] != soc  # the run charged the model's copy
     device.armed = True
     with pytest.raises(RuntimeError, match="device failed"):
         model.analyze_dynamic(2 * HOUR, 1200, 30.0, SPLIT_RUN[3], [20.0] * 6, I_DN_schedule=[800.0] * 6)
@@ -162,7 +174,7 @@ def test_failed_run_leaves_the_last_results(make, t_fail):
     "make",
     [
         lambda: pv_model(ess=EnergyStorageSystem(SOC_init=0.55)),
-        lambda: GasBoilerTank(stc=_collector(), dV_mix_w_out_max=1e-4),
+        lambda: GasBoilerTank(**noon_sun_clock(), stc=_collector(), dV_mix_w_out_max=1e-4),
     ],
     ids=["pv", "gas"],
 )
@@ -221,7 +233,7 @@ def test_pieces_are_a_copy_of_the_run_state():
 STEADY = {
     "electric": lambda: ElectricBoiler(**BASE),
     "gas": lambda: GasBoilerTank(),
-    "solar-gas without collector": lambda: SolarAssistedGasBoiler(),
+    "solar-gas without collector": lambda: SolarAssistedGasBoiler(**noon_sun_clock()),
 }
 
 
@@ -239,7 +251,7 @@ def test_steady_snapshot_carries_its_exergy(name):
 
 
 SNAPSHOT_ONLY = {
-    "gas-collector": lambda: GasBoilerTank(stc=SolarThermalCollector()),
+    "gas-collector": lambda: GasBoilerTank(**noon_sun_clock(), stc=SolarThermalCollector()),
     "gas-uv": lambda: GasBoilerTank(uv=UVLamp(lamp_watts=100.0, exposure_sec=60.0)),
     "eb-preheat": lambda: EB_STC_preheat(stc=SolarThermalCollector(), **BASE),
     "eb-loop": lambda: EB_STC_tank(stc=SolarThermalCollector(), **BASE),
@@ -264,14 +276,16 @@ def _run(model):
 
 
 def test_reassigned_pv_is_used_by_the_next_run():
-    """A 10 m² PV assigned after construction reported 559.5 W instead of 1,119 W."""
+    """A 10 m² PV assigned after construction reported the 5 m² array's output instead of twice it."""
     model = pv_model()
-    _run(model)
+    before = _run(model)
     model.pv = PhotovoltaicSystem(A_pv=10.0)
     got = _run(model)
     fresh = EB_PV_ESS(**{**BASE, "pv": PhotovoltaicSystem(A_pv=10.0)})
     pd.testing.assert_frame_equal(got, _run(fresh), check_exact=True)
-    assert got["E_pv_out [W]"].iloc[0] == pytest.approx(1119.0, rel=1e-3)
+    # The cell temperature does not depend on the area, so the output scales with it.
+    assert PhotovoltaicSystem().A_pv == 5.0
+    assert got["E_pv_out [W]"].iloc[0] == pytest.approx(2.0 * before["E_pv_out [W]"].iloc[0], rel=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -305,16 +319,26 @@ def _lamp():
     return UVLamp(lamp_watts=100.0, exposure_sec=60.0, period_sec=3600.0, num_switching=1)
 
 
-@pytest.mark.parametrize("attr, value", [("lamp_watts", 200.0), ("exposure_sec", 120.0), ("num_switching", 0)])
+@pytest.mark.parametrize("attr, value", [("lamp_watts", 200.0), ("exposure_sec", 120.0), ("num_switching", 2)])
 def test_lamp_changed_after_construction_is_used_by_the_next_run(attr, value):
-    """The lamp schedule compiled at construction kept spending 6,000 J (12,000, 12,000 and 0 J fresh)."""
+    """The lamp schedule compiled at construction kept spending 6,000 J (12,000 J fresh in each case)."""
     lamp = _lamp()
     model = ElectricBoiler(**BASE, subsystems={"uv": lamp})
     _run(model)
     setattr(lamp, attr, value)
     got = _run(model)
     pd.testing.assert_frame_equal(got, _run(ElectricBoiler(**BASE, subsystems={"uv": lamp})), check_exact=True)
-    assert got["E_uv [W]"].iloc[0] * HOUR == pytest.approx({"num_switching": 0.0}.get(attr, 12000.0), abs=1e-9)
+    assert got["E_uv [W]"].iloc[0] * HOUR == pytest.approx(12000.0, abs=1e-9)
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.5, float("nan"), True])
+def test_lamp_switching_count_below_one_after_construction_is_rejected(value):
+    """TMHP's contract at every run: an integer >= 1; a lamp is disabled by not attaching it."""
+    lamp = _lamp()
+    model = ElectricBoiler(**BASE, subsystems={"uv": lamp})
+    lamp.num_switching = value
+    with pytest.raises(ValueError, match="num_switching must be an integer >= 1"):
+        _run(model)
 
 
 def test_lamp_with_invalid_ratings_after_construction_is_rejected():
@@ -355,9 +379,11 @@ def test_subsystem_added_after_construction_is_used():
 COLLECTOR_HOSTS = {
     "loop": lambda c: EB_STC_tank(stc=c, **BASE),
     "preheat": lambda c: EB_STC_preheat(stc=c, **BASE),
-    "gas-loop": lambda c: GasBoilerTank(stc=c, dV_mix_w_out_max=1e-4),
-    "gas-preheat": lambda c: GasBoilerTank(stc=c, stc_mode="mains_preheat", dV_mix_w_out_max=1e-4),
-    "solar-gas": lambda c: SolarAssistedGasBoiler(stc=c, preheat_schedule=[(0.0, 24.0)], dV_mix_w_out_max=1e-4),
+    "gas-loop": lambda c: GasBoilerTank(**noon_sun_clock(), stc=c, dV_mix_w_out_max=1e-4),
+    "gas-preheat": lambda c: GasBoilerTank(**noon_sun_clock(), stc=c, stc_mode="mains_preheat", dV_mix_w_out_max=1e-4),
+    "solar-gas": lambda c: SolarAssistedGasBoiler(
+        **noon_sun_clock(), stc=c, preheat_schedule=[(0.0, 24.0)], dV_mix_w_out_max=1e-4
+    ),
     "electric-subsystem": lambda c: ElectricBoiler(**BASE, subsystems={"sun": c}),
 }
 
@@ -366,19 +392,27 @@ COLLECTOR_HOSTS = {
 def test_reassigned_collector_is_used_by_the_next_run(host):
     model = COLLECTOR_HOSTS[host](_collector())
     _run(model)
-    model.stc = _collector(dV_stc_w=3e-4)
-    pd.testing.assert_frame_equal(_run(model), _run(COLLECTOR_HOSTS[host](_collector(dV_stc_w=3e-4))), check_exact=True)
+    model.stc = _collector(A_stc=3.0)
+    pd.testing.assert_frame_equal(_run(model), _run(COLLECTOR_HOSTS[host](_collector(A_stc=3.0))), check_exact=True)
 
 
 def test_collector_placement_and_window_are_read_at_every_run():
-    model = GasBoilerTank(stc=_collector(), dV_mix_w_out_max=1e-4)
+    model = GasBoilerTank(**noon_sun_clock(), stc=_collector(), dV_mix_w_out_max=1e-4)
     model.stc_mode = "mains_preheat"
     model.stc_schedule = [(0.1, 0.5)]
-    fresh = GasBoilerTank(stc=_collector(), stc_mode="mains_preheat", stc_schedule=[(0.1, 0.5)], dV_mix_w_out_max=1e-4)
+    fresh = GasBoilerTank(
+        **noon_sun_clock(),
+        stc=_collector(),
+        stc_mode="mains_preheat",
+        stc_schedule=[(0.1, 0.5)],
+        dV_mix_w_out_max=1e-4,
+    )
     pd.testing.assert_frame_equal(_run(model), _run(fresh), check_exact=True)
-    solar = SolarAssistedGasBoiler(stc=_collector(), dV_mix_w_out_max=1e-4)
+    solar = SolarAssistedGasBoiler(**noon_sun_clock(), stc=_collector(), dV_mix_w_out_max=1e-4)
     solar.preheat_schedule = [(0.1, 0.5)]
-    other = SolarAssistedGasBoiler(stc=_collector(), preheat_schedule=[(0.1, 0.5)], dV_mix_w_out_max=1e-4)
+    other = SolarAssistedGasBoiler(
+        **noon_sun_clock(), stc=_collector(), preheat_schedule=[(0.1, 0.5)], dV_mix_w_out_max=1e-4
+    )
     pd.testing.assert_frame_equal(_run(solar), _run(other), check_exact=True)
     model.stc_mode = "roof"
     with pytest.raises(ValueError, match="stc_mode"):
@@ -438,7 +472,7 @@ def test_hot_makeup_with_mains_just_below_the_target_converges(mains, T_init):
 @pytest.mark.parametrize("T_init", [39.4, 39.5])
 def test_preheated_makeup_with_mains_just_below_the_target_converges(mains, T_init):
     """The collector sweep stopped at 3.8, 76 and −3.1 J (tolerance 0.26 J) a microkelvin below target."""
-    model = preheat(dV_stc_w=1e-4, preheat_end_hour=24)
+    model = preheat(preheat_end_hour=24)
     r = one_step(model, T_init=T_init, T_sup=mains, dt=120)
     assert r["solver_converged [-]"]
     assert abs(r["r_energy_tank [J]"]) <= 1e-9 * model.C_tank * (T_init + 273.15) + 1e-6

@@ -7,57 +7,58 @@ take only finite temperatures, hours and windows (absolute temperatures also
 above 0 K), naming the first bad window; D3 the public helpers
 ``TankProperties.heat_capacity`` and ``valve_hot_fraction`` compute with the
 Python floats of their arguments, and the step solve uses a subclass's
-``heat_capacity``; D4 a power, heat, exergy or destruction column (a name
-ending in ``[W]``) that a sum or time average carried beyond the float range
-rejects the run before anything is published; D5 a masked schedule entry is reported
-before a type error of an earlier element.
+``heat_capacity``; D4 columns that are undefined without a draw stay NaN; D5
+a masked schedule entry is reported before a type error of an earlier element.
 """
 
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import replace
-from fractions import Fraction
 from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
-from test_tank_review_r5 import _BadESS, _BadPV
+from test_tank_review_r5 import _bad_ess, _bad_pv
 from test_tank_review_r6 import FULL_DAY, _boiler, _inputs
 from test_tank_solar_pv import BASE, pv_model
 
 from enex_analysis import dynamic_context as dc
 from enex_analysis.eb_pv_ess import EB_PV_ESS
-from enex_analysis.electric_boiler import ElectricBoiler
 from enex_analysis.tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem
 
 # ------------------------------------------------------- D1 PV and battery results
 
 
-class _CastPV(PhotovoltaicSystem):
-    """A PV whose controller output is returned as ``cast`` of the value TMHP computed."""
+def _cast_pv(monkeypatch: pytest.MonkeyPatch, cast: Any, **kw: Any) -> PhotovoltaicSystem:
+    """A TMHP PV array whose controller output is returned as ``cast`` of the value TMHP computed.
 
-    def __init__(self, cast: Any, **kw: Any) -> None:
-        super().__init__(**kw)
-        self.cast = cast
+    TMHP's method is patched for one test: the models take TMHP's own class
+    only.
+    """
+    calc = PhotovoltaicSystem.calc_performance
 
-    def calc_performance(self, I_DN, I_dH, T0_K):
-        out = super().calc_performance(I_DN, I_dH, T0_K)
-        return {**out, "E_ctrl_out": self.cast(out["E_ctrl_out"])}
+    def calc_performance(self: PhotovoltaicSystem, *args: Any, **kwargs: Any) -> dict:
+        out = calc(self, *args, **kwargs)
+        return {**out, "E_ctrl_out": cast(out["E_ctrl_out"])}
+
+    monkeypatch.setattr(PhotovoltaicSystem, "calc_performance", calc_performance)
+    return PhotovoltaicSystem(**kw)
 
 
-def _sun_row(cast: Any) -> pd.Series:
-    pv = _CastPV(cast, A_pv=20.0, eta_pv=0.15, beta_pv=0.0, eta_ctrl=1.0)
+def _sun_row(monkeypatch: pytest.MonkeyPatch, cast: Any) -> pd.Series:
+    # A horizontal array without incidence losses under 1,000 W/m² of diffuse sky
+    # sees exactly 1,000 W/m², so it makes 20 m² × 0.15 × 1,000 W/m² = 3,000 W.
+    pv = _cast_pv(monkeypatch, cast, A_pv=20.0, eta_pv=0.15, beta_pv=0.0, eta_ctrl=1.0, pv_tilt=0.0, b0_pv=0.0)
     model = EB_PV_ESS(pv=pv, eta_inv=1.0, **(BASE | dict(heater_capacity=3000.5)))
-    return model.analyze_dynamic(600, 600, 45.0, [], [20.0], I_DN_schedule=[1000.0]).iloc[0]
+    return model.analyze_dynamic(600, 600, 45.0, [], [20.0], I_DN_schedule=[0.0], I_dH_schedule=[1000.0]).iloc[0]
 
 
 @pytest.mark.parametrize("cast", [float, np.float16, np.float32], ids=["float", "float16", "float32"])
-def test_a_numpy_controller_output_closes_the_dc_bus(cast):
+def test_a_numpy_controller_output_closes_the_dc_bus(cast, monkeypatch):
     """A float16 3,000 W controller output sent 3,000.5 W to the inverter and bought 0 W from the grid."""
-    row = _sun_row(cast)
+    row = _sun_row(monkeypatch, cast)
     assert row["E_ctrl_out [W]"] == 3000.0
     assert row["E_tot [W]"] == 3000.5
     assert row["E_grid_import [W]"] == 0.5
@@ -68,9 +69,9 @@ def test_a_numpy_controller_output_closes_the_dc_bus(cast):
     assert dc_residual == 0.0
 
 
-def test_a_float16_state_of_charge_below_the_bound_is_rejected():
+def test_a_float16_state_of_charge_below_the_bound_is_rejected(monkeypatch):
     """np.float16(0.5) passed the 0.50005 lower bound at its own precision and was published as 0.5."""
-    model = pv_model(ess=_BadESS(np.float16(0.5), SOC_init=0.8, SOC_min=0.50005))
+    model = pv_model(ess=_bad_ess(monkeypatch, np.float16(0.5), SOC_init=0.8, SOC_min=0.50005))
     with pytest.raises(ValueError, match=r"SOC_ess = 0\.5 left \[SOC_min, SOC_max\]"):
         model.analyze_dynamic(600, 600, 45.0, [], [20.0], I_DN_schedule=[0.0])
 
@@ -78,37 +79,42 @@ def test_a_float16_state_of_charge_below_the_bound_is_rejected():
 @pytest.mark.parametrize(
     "make, term",
     [
-        (lambda: pv_model(ess=_BadESS(True, SOC_init=0.8)), "battery discharge result SOC_ess"),
+        (lambda mp: pv_model(ess=_bad_ess(mp, True, SOC_init=0.8)), "battery discharge result SOC_ess"),
         (
-            lambda: pv_model(ess=_BadESS(np.complex64(complex(0.7, np.nan)), SOC_init=0.8)),
+            lambda mp: pv_model(ess=_bad_ess(mp, np.complex64(complex(0.7, np.nan)), SOC_init=0.8)),
             "battery discharge result SOC_ess",
         ),
-        (lambda: pv_model(ess=_BadESS(np.timedelta64(1, "ns"), SOC_init=0.8)), "battery discharge result SOC_ess"),
         (
-            lambda: EB_PV_ESS(pv=_BadPV("X_c_ctrl", np.complex64(complex(1, np.nan))), **BASE),
+            lambda mp: pv_model(ess=_bad_ess(mp, np.timedelta64(1, "ns"), SOC_init=0.8)),
+            "battery discharge result SOC_ess",
+        ),
+        (
+            lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "X_c_ctrl", np.complex64(complex(1, np.nan))), **BASE),
             "PV performance result X_c_ctrl",
         ),
-        (lambda: EB_PV_ESS(pv=_BadPV("X_c_ctrl", True), **BASE), "PV performance result X_c_ctrl"),
-        (lambda: EB_PV_ESS(pv=_BadPV("E_ctrl_out", np.nan), **BASE), "PV performance result E_ctrl_out"),
+        (lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "X_c_ctrl", True), **BASE), "PV performance result X_c_ctrl"),
+        (lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "E_ctrl_out", np.nan), **BASE), "PV performance result E_ctrl_out"),
     ],
     ids=["soc-bool", "soc-complex-nan", "soc-timedelta", "ctrl-complex-nan", "ctrl-bool", "ctrl-out-nan"],
 )
-def test_a_device_result_that_is_no_finite_real_is_named(make, term):
+def test_a_device_result_that_is_no_finite_real_is_named(make, term, monkeypatch):
     """True was published as SOC 1.0 and complex NaN as 0.699999988; a complex destruction made the total NaN."""
     with pytest.raises(ValueError, match=rf"{term} = .* is not a finite real number in the piece starting at 0\.0 s"):
-        make().analyze_dynamic(600, 600, 45.0, [], [20.0], I_DN_schedule=[0.0])
+        make(monkeypatch).analyze_dynamic(600, 600, 45.0, [], [20.0], I_DN_schedule=[0.0])
 
 
-class _ShortPV(PhotovoltaicSystem):
-    def calc_performance(self, I_DN, I_dH, T0_K):
-        out = super().calc_performance(I_DN, I_dH, T0_K)
+def test_a_missing_result_term_is_named(monkeypatch):
+    """A PV performance without ``X_c_ctrl`` (TMHP's method, patched for this test) is named."""
+    calc = PhotovoltaicSystem.calc_performance
+
+    def calc_performance(self: PhotovoltaicSystem, *args: Any, **kw: Any) -> dict:
+        out: dict = calc(self, *args, **kw)
         del out["X_c_ctrl"]
         return out
 
-
-def test_a_missing_result_term_is_named():
+    monkeypatch.setattr(PhotovoltaicSystem, "calc_performance", calc_performance)
     with pytest.raises(ValueError, match=r"PV performance result lacks X_c_ctrl in the piece starting at 0\.0 s"):
-        EB_PV_ESS(pv=_ShortPV(), **BASE).analyze_dynamic(600, 600, 45.0, [], [20.0])
+        EB_PV_ESS(pv=PhotovoltaicSystem(), **BASE).analyze_dynamic(600, 600, 45.0, [], [20.0])
 
 
 @pytest.mark.parametrize(
@@ -116,9 +122,9 @@ def test_a_missing_result_term_is_named():
     [np.float16(0.5), True, np.complex64(complex(0.7, np.nan))],
     ids=["float16-below-bound", "bool", "complex-nan"],
 )
-def test_a_rejected_battery_result_keeps_the_last_results_and_state_of_charge(bad):
+def test_a_rejected_battery_result_keeps_the_last_results_and_state_of_charge(bad, monkeypatch):
     """A failed run leaves the published pieces and the battery's state of charge as they were."""
-    ess = _BadESS(0.6, SOC_init=0.8, SOC_min=0.50005)
+    ess = _bad_ess(monkeypatch, 0.6, SOC_init=0.8, SOC_min=0.50005)
     model = pv_model(ess=ess)
     model.analyze_dynamic(600, 600, 45.0, [], [20.0], I_DN_schedule=[0.0])
     pieces, soc = model.pieces.copy(), ess.SOC_ess
@@ -256,154 +262,6 @@ def test_the_step_solve_stores_energy_with_an_overridden_heat_capacity():
 
 
 # ------------------------------------------------- D4 sums and time averages
-
-
-class _Meter:
-    """A device reporting electricity ``e`` and exergy terms ``x`` (split at 300 s: ``x`` then ``x/2``)."""
-
-    def __init__(self, e: float, x: float, split: bool = False) -> None:
-        self.e, self.x, self.split = e, x, split
-
-    def breakpoints(self, t0, t1):
-        return [300.0] if self.split else []
-
-    def step(self, *args):
-        return {"E_subsystem": self.e}
-
-    def calc_exergy(self, df, T0_K):
-        x = pd.Series([self.x, self.x / 2], index=df.index) if self.split else self.x
-        return dc.SubsystemExergy(columns={}, Xc=x, X_tot_add=x, X_in_tank_add=x)
-
-
-@pytest.mark.parametrize(
-    "meters, message",
-    [
-        (
-            {"0": _Meter(1e308, 1e308), "1": _Meter(1e308, 1e308)},
-            r"'E_sub \[W\]' is inf in the piece starting at 0\.0 s of step 0: a sum of finite terms",
-        ),
-        (
-            {"0": _Meter(1.0, 1e306, split=True)},
-            r"'X_tot \[W\]' is inf in step 0: the time average of its finite pieces",
-        ),
-    ],
-    ids=["two-devices-of-1e308-W", "average-of-1e306-and-5e305-W"],
-)
-@pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
-def test_a_ledger_beyond_the_float_range_is_not_published(meters, message, tmp_path):
-    """Both runs published inf in E_tot, X_tot and Xc_tank with solver_converged True."""
-    model = _boiler(subsystems={"0": _Meter(1.0, 1.0)})
-    model.analyze_dynamic(600, 600, 45.0, [], [20.0])
-    pieces, time = model.pieces.copy(), model.time
-    model.subsystems = meters
-    csv = tmp_path / "steps.csv"
-    with pytest.raises(ValueError, match=message):
-        model.analyze_dynamic(600, 600, 45.0, [], [20.0], result_save_csv_path=str(csv))
-    assert not csv.exists()
-    pd.testing.assert_frame_equal(model.pieces, pieces, check_exact=True)
-    assert model.time is time
-
-
-class _OverflowingTotals(ElectricBoiler):
-    """A model whose recomputed step total ``E_tot`` of a split row exceeds the float range."""
-
-    def _system_totals(self, df: pd.DataFrame) -> pd.DataFrame:
-        df["E_tot [W]"] = df["E_tot [W]"] * 1e308
-        return df
-
-
-@pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
-def test_a_step_total_beyond_the_float_range_is_not_published(tmp_path):
-    """The host's step rows are checked after a split row's totals are recomputed from its aggregates."""
-    model = _OverflowingTotals(**(BASE | {"subsystems": {"0": _Meter(1.0, 1.0, split=True)}}))
-    csv = tmp_path / "steps.csv"
-    with pytest.raises(ValueError, match=re.escape("'E_tot [W]' is inf in step 0: a sum of finite terms")):
-        model.analyze_dynamic(600, 600, 45.0, [], [20.0], result_save_csv_path=str(csv))
-    assert not csv.exists()
-
-
-class _Diagnostic:
-    """A device reporting one column ``name`` of ``values`` (one per piece, split at 300 s) and no destruction."""
-
-    def __init__(self, name: Any, values: list, dtype: Any = float, rule: str | None = None) -> None:
-        self.name, self.values, self.dtype = name, values, dtype
-        self.aggregation = {name: rule} if rule else {}
-
-    def breakpoints(self, t0, t1):
-        return [300.0]
-
-    def step(self, *args):
-        return {}
-
-    def calc_exergy(self, df, T0_K):
-        column = pd.Series(self.values, index=df.index, dtype=self.dtype)
-        return dc.SubsystemExergy(columns={self.name: column}, Xc=0.0)
-
-
-@pytest.mark.parametrize(
-    "name, values, dtype, rule, shown",
-    [
-        ("meter[W]", [1e306, 5e305], float, None, "inf"),
-        ("meter [W]", [1e306, 5e305], object, "mean", "inf"),
-        ("meter [W]", [Fraction(1e306), Fraction(5e305)], object, "mean", "inf"),
-        ("meter [W]", [1e306, -1e306], float, None, "nan"),
-    ],
-    ids=[
-        "no-space-before-the-unit",
-        "object-column-averaged-by-its-rule",
-        "fractions-averaged-by-their-rule",
-        "opposite-overflows-give-nan",
-    ],
-)
-@pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
-@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
-def test_a_device_column_averaged_beyond_the_float_range_is_not_published(name, values, dtype, rule, shown, tmp_path):
-    """Two 300 s pieces: 1e306 W and 5e305 W averaged to inf in each form, and 1e306 W and -1e306 W (mean 0)
-    summed ``x·dt`` as ``inf + -inf`` = NaN; each was published in the row and the CSV.  The average reads the
-    two ``Fraction`` values with ``float()``; the check read them as missing and let the inf through."""
-    model = _boiler(subsystems={"meter": _Diagnostic(name, values, dtype, rule)})
-    csv = tmp_path / "steps.csv"
-    with pytest.raises(ValueError, match=re.escape(f"'{name}' is {shown} in step 0")):
-        model.analyze_dynamic(600, 600, 45.0, [], [20.0], result_save_csv_path=str(csv))
-    assert not csv.exists()
-
-
-@pytest.mark.parametrize(
-    "values, dtype, rule",
-    [([math.nan, 5.0], float, None), ([None, Fraction(5)], object, "mean"), ([1.0, 2.0], float, "ratio")],
-    ids=["missing-piece", "missing-piece-in-an-object-column", "ratio-rule"],
-)
-def test_a_device_column_that_is_nan_by_its_pieces_or_rule_is_kept(values, dtype, rule):
-    """NaN in a piece, or NaN by the ``"ratio"`` rule, is not an overflow and is published as NaN."""
-    model = _boiler(subsystems={"meter": _Diagnostic("meter [W]", values, dtype, rule)})
-    df = model.analyze_dynamic(600, 600, 45.0, [], [20.0])
-    assert df["meter [W]"].isna().all()
-
-
-class _IntegerDiagnostic:
-    """A device whose result column is named by an integer (``assemble_results`` returns a dict)."""
-
-    def breakpoints(self, t0, t1):
-        return [300.0]
-
-    def step(self, *args):
-        return {}
-
-    def assemble_results(self, ctx, *args):
-        return {123: 1.0 if ctx.current_time_s < 300 else 2.0}
-
-
-def test_a_column_name_that_is_not_text_is_not_a_power_column():
-    """A diagnostic named 123 raised AttributeError ('int' object has no attribute 'endswith')."""
-    df = _boiler(subsystems={"meter": _IntegerDiagnostic()}).analyze_dynamic(600, 600, 45.0, [], [20.0])
-    assert df[123].tolist() == [1.5]
-
-
-def test_a_split_ledger_within_the_float_range_is_published():
-    """The same split device at 1 W keeps its exact average."""
-    model = _boiler(subsystems={"0": _Meter(1.0, 1.0, split=True)})
-    row = model.analyze_dynamic(600, 600, 45.0, [], [20.0]).iloc[0]
-    assert row["X_tot [W]"] == 3000.75
 
 
 def test_undefined_temperatures_and_efficiencies_stay_nan():

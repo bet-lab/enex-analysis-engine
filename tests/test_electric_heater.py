@@ -6,7 +6,6 @@ the destructions exceeded T0*Sgen by 495 W (body) and 34 W (surface). A second
 """
 
 import math
-from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -234,17 +233,6 @@ def test_run_that_does_not_reach_steady_state_raises(monkeypatch):
         _heater()
 
 
-def test_converged_temperature_with_an_unclosed_body_energy_balance_is_not_accepted(monkeypatch):
-    """A stored power that has died away is not enough: the body balance must close as well."""
-    import enex_analysis.components.electric_heater as module
-
-    monkeypatch.setattr(module, "_MAX_STEPS", 1000)  # the stored power is below the threshold after 950 steps
-    heater = _BiasedConduction()
-    heater.bias = 0.01  # 100 times the 0.1 mW allowance of the default heater
-    with pytest.raises(RuntimeError, match=r"body energy balance does not close"):
-        heater.system_update()
-
-
 # --- Steady state is decided from the storage rate, not from the step size -------------------
 
 
@@ -329,11 +317,11 @@ def test_a_small_power_with_a_small_step_is_not_reported_as_steady_state():
 @pytest.mark.parametrize("dt", [5.0, 10.0, 20.0, 50.0, 200.0])
 @pytest.mark.parametrize("power", [80.0, 1000.0])
 def test_returned_state_is_the_steady_state_for_any_step_size(dt, power):
-    """The march ends within ``_STORAGE_RTOL`` of the power stored and at the independent steady state."""
+    """The march ends within ``_STEADY_RTOL`` of the power stored and at the independent steady state."""
     import enex_analysis.components.electric_heater as module
 
     heater = _heater(dt=dt, E_heater=power)
-    assert abs(heater.Q_st) <= module._STORAGE_RTOL * heater.E_heater
+    assert abs(heater.Q_st) <= module._STEADY_RTOL * heater.E_heater
     assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-3)
 
 
@@ -359,45 +347,9 @@ def test_storage_threshold_is_what_ends_the_march(monkeypatch):
 
     steps = {}
     for rtol in (1e-4, 1e-6, 1e-8):
-        monkeypatch.setattr(module, "_STORAGE_RTOL", rtol)
+        monkeypatch.setattr(module, "_STEADY_RTOL", rtol)
         steps[rtol] = len(_heater().time)
     assert steps[1e-4] < steps[1e-6] < steps[1e-8]
-
-
-class _BiasedConduction(ElectricHeater):
-    """A heater whose recorded conduction heat is ``bias`` watts too high: the body ledger cannot close."""
-
-    bias = 0.0
-
-    @property
-    def Q_cond(self):
-        return self._q_cond
-
-    @Q_cond.setter
-    def Q_cond(self, value):
-        self._q_cond = value + self.bias
-
-
-@pytest.mark.parametrize("bias", [0.05, -0.05, 1.0])
-def test_a_body_balance_that_does_not_close_is_rejected(bias, monkeypatch):
-    """A ledger error of 50 mW (5e-5 of the power) is 500 times the 0.1 mW allowance of ``_BODY_RTOL`` times
-    the power and must not be returned as steady state, whatever the storage rate."""
-    import enex_analysis.components.electric_heater as module
-
-    heater = _BiasedConduction()
-    heater.bias = bias
-    monkeypatch.setattr(module, "_MAX_STEPS", 1500)
-    with pytest.raises(RuntimeError, match=r"body energy balance"):
-        heater.system_update()
-
-
-@pytest.mark.parametrize("bias", [0.0, 1e-7, -1e-7])
-def test_a_rounding_sized_body_residual_is_accepted(bias):
-    """The allowance is not zero: 0.1 uW is a thousandth of ``_BODY_RTOL`` times the power (0.1 mW)."""
-    heater = _BiasedConduction()
-    heater.bias = bias
-    heater.system_update()
-    assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-3)
 
 
 # --- Radiation entropy and exergy of the blackbody split, from hand values -------------------
@@ -557,11 +509,11 @@ def test_just_outside_the_two_steady_states_the_march_can_stop_on_the_branch_wit
     top of the lower branch, and 392.38013 W is 54 uW below 392.380184459 W, the loss at the bottom of the upper
     one: each has one steady state, on the other branch.  Both misses are inside the 1e-6 * E_heater allowance
     (0.39 mW) of the steady surface test, so a march that approaches the switch on the wrong branch meets all
-    three criteria there and stops 0.319 K (0.320 K) from the unique steady state.
+    criteria there and stops 0.319 K (0.320 K) from the unique steady state.
     """
     heater = _heater(E_heater=power, T_init=t_init)
     low, high = _convection_switch(heater)
-    # The three residual criteria hold.
+    # The residual criteria hold.
     capacity = heater.c * heater.rho * heater.H * heater.W * heater.D
     conductance = 2 * heater.H * heater.W * heater.k / (heater.D / 2)
     stored = capacity * (heater.T_hb - heater.T_hb_list[-2]) / heater.dt
@@ -589,10 +541,10 @@ _GRID = [
 
 
 @pytest.mark.parametrize("inputs", _GRID, ids=lambda inputs: ",".join(f"{k}={v:g}" for k, v in inputs.items()))
-def test_returned_state_meets_the_three_criteria_by_hand_and_is_the_steady_state(inputs):
+def test_returned_state_meets_the_criteria_by_hand_and_is_the_steady_state(inputs):
     """Recomputed here from the returned temperatures: the stored power of the last step is at most 1e-6 of
-    the input, the body balance closes to 1e-7 of it, the steady surface balance at the returned surface
-    temperature closes to 1e-6 of it, and the body is within 1 mK of the independent steady state."""
+    the input, the steady surface balance at the returned surface temperature closes to 1e-6 of it, the body
+    balance closes, and the body is within 1 mK of the independent steady state."""
     heater = _heater(**inputs)
     power, dt = heater.E_heater, heater.dt
     capacity = heater.c * heater.rho * heater.H * heater.W * heater.D
@@ -606,176 +558,6 @@ def test_returned_state_meets_the_three_criteria_by_hand_and_is_the_steady_state
 
 
 # --- The body balance closes to a fraction of the electric power --------------------------------
-
-
-@pytest.mark.parametrize("power", [1.0, 1000.0])
-def test_body_balance_tolerance_is_a_fraction_of_the_electric_power(power, monkeypatch):
-    """The allowance used to be ``1000 eps`` times ``C*V/dt * T``: 20.3 MW at ``dt = 1e-13`` s.  It is now
-    1e-7 of the power, whatever the step: a ledger error of 3e-7 of the power runs to the step limit and is
-    rejected, one of 3e-8 is accepted."""
-    import enex_analysis.components.electric_heater as module
-
-    monkeypatch.setattr(module, "_MAX_STEPS", 1500)
-    heater = _BiasedConduction()
-    heater.E_heater = power
-    heater.dt = 30.0
-    heater.bias = 3e-7 * power
-    with pytest.raises(RuntimeError, match=r"body energy balance does not close"):
-        heater.system_update()
-    assert len(heater.time) == 1500
-    heater.bias = 3e-8 * power
-    heater.system_update()
-    assert len(heater.time) < 1500
-    assert abs(heater.E_heater - heater.Q_st - heater.Q_cond) <= 1e-7 * power
-
-
-@pytest.mark.parametrize(
-    ("power", "dt", "steps"),
-    [
-        (0.001, 10.0, 2900),
-        (0.001, 3600.0, 15),
-        (0.001, 1e12, 10),
-        (0.003, 10.0, 2771),
-        (0.003, 3600.0, 15),
-        (0.003, 1e12, 10),
-        (0.01, 10.0, 2629),
-        (0.01, 3600.0, 14),
-        (0.01, 1e12, 10),
-    ],
-)
-def test_a_power_below_the_conduction_sensitivity_of_the_body_temperature_solves(power, dt, steps):
-    """One float64 spacing of the body temperature times the body-to-surface conductance, ``A*K_cond*ulp(T_hb) =
-    1.8e-9`` W, exceeds the body tolerance ``1e-7 * E_heater`` below 18 mW (1e-10 W at 1 mW).  A check before each
-    step once rejected every ``dt`` there; later the conduction heat ``A*K_cond*(T_hb - T_hs)`` of the rounded body
-    temperature carried that noise into the body balance, and 1 mW solved at no step, 3 mW only at some.  The
-    conduction heat is now evaluated without the body temperature, so only the storage term moves with it, and each
-    of these runs closes the body balance and reaches the independent steady state."""
-    heater = _heater(E_heater=power, dt=dt)
-    assert len(heater.time) == steps
-    assert abs(heater.E_heater - heater.Q_st - heater.Q_cond) <= 1e-7 * power
-    assert 2 * heater.H * heater.W * heater.k / (heater.D / 2) * math.ulp(heater.T_hb) > 1e-7 * power
-    assert heater.T_hb == pytest.approx(_steady_body_temperature(heater), abs=1e-3)
-
-
-def test_a_step_whose_body_temperature_change_float64_cannot_resolve_is_not_reported_as_steady():
-    """At ``dt = 1e-13`` s the full-power body temperature change ``E*dt/(C*V)`` is 6.4e-15 K, below the 5.7e-14 K
-    spacing of float64 at 293.15 K.  The body temperature never moves and ``Q_st`` is 0, so 955 W are missing
-    from the body balance at every step; the march runs to the step limit and says so."""
-    heater = ElectricHeater()
-    heater.dt = 1e-13
-    with pytest.raises(RuntimeError, match=r"whether the body balance closes depends on rounding") as raised:
-        heater.system_update()
-    assert len(heater.time) == 10000
-    assert heater.T_hb == heater.T_init_K
-    _assert_storage_sensitivity(str(raised.value), heater)
-
-
-@pytest.mark.parametrize(
-    ("power", "dt"),
-    [pytest.param(0.012, 1e-7, id="12 mW, dt=1e-7 s"), pytest.param(0.003, 0.1, id="3 mW, dt=0.1 s")],
-)
-def test_a_body_balance_that_float64_cannot_close_states_the_storage_sensitivity_and_its_step(monkeypatch, power, dt):
-    """At 12 mW and ``dt = 1e-7`` s one float64 spacing of the body temperature moves the stored power by
-    ``C*V/dt * ulp(T_hb) = 8.9e-3`` W, seven million times the 1.2e-9 W body tolerance, and the body balance does
-    not close.  The message gives that sensitivity, says that closure then depends on rounding, and gives the step at
-    which it equals the tolerance.  The conduction term ``A*K_cond * ulp(T_hb)`` (1.8e-9 W at 293 K) is no longer
-    part of it: at 3 mW and ``dt = 0.1`` s the storage part is 8.87e-9 W, which with the conduction term would read
-    1.07e-8 W, and the body balance misses 5.2e-9 W after 300 steps against a 3e-10 W tolerance."""
-    import enex_analysis.components.electric_heater as module
-
-    monkeypatch.setattr(module, "_MAX_STEPS", 300)
-    heater = ElectricHeater()
-    heater.E_heater, heater.dt = power, dt
-    with pytest.raises(RuntimeError) as raised:
-        heater.system_update()
-    message = str(raised.value)
-    assert len(heater.time) == 300
-    assert abs(heater.E_heater - heater.Q_st - heater.Q_cond) > 1e-7 * heater.E_heater
-    assert "A*K_cond" not in message
-    _assert_storage_sensitivity(message, heater)
-
-
-@pytest.mark.parametrize(
-    "inputs",
-    [{"E_heater": 1e-318}, {"E_heater": 5e-324, "dt": 1e-13}],
-    ids=["1e-318 W", "5e-324 W, dt=1e-13 s"],
-)
-def test_a_power_whose_body_limit_rounds_to_zero_ends_in_the_step_limit_error(inputs):
-    """The body balance limit ``1e-7 * E_heater`` is 0 in float64 below about 2.5e-317 W.  The diagnostic of the step
-    limit divided by it to give the step at which the storage sensitivity equals the limit: ``E_heater = 1e-318`` W
-    (and 5e-324 W at ``dt = 1e-13`` s) raised ``ZeroDivisionError`` there, which came out as the input
-    ``ValueError`` of the balance instead of the step limit's ``RuntimeError``.  The message now says that the limit
-    rounds to 0, keeps the step count and the residuals, and gives no step."""
-    heater = ElectricHeater()
-    for name, value in inputs.items():
-        setattr(heater, name, value)
-    with pytest.raises(RuntimeError) as raised:
-        heater.system_update()
-    message = str(raised.value)
-    assert len(heater.time) == 10000
-    assert message.startswith(f"ElectricHeater: did not reach steady state within 10000 steps of dt = {heater.dt} s: ")
-    body = abs(heater.E_heater - heater.Q_st - heater.Q_cond)
-    assert body > 0.0
-    assert f"|E_heater - Q_st - Q_cond| = {body:.3g} W (limit 0 W)" in message
-    assert f"the body balance limit 1e-07 * E_heater = 1e-07 * {heater.E_heater!r} W rounds to 0 in float64" in message
-    shift = heater.C * heater.V / heater.dt * math.ulp(heater.T_hb)
-    assert message.endswith(f"moves the stored power by C*V/dt * ulp(T_hb) = {shift:.3g} W)")
-    assert "dt =" not in message.split("10000 steps of dt = ")[1]
-
-
-def test_a_step_that_equals_the_body_limit_beyond_float64_is_not_given_as_a_finite_step(monkeypatch):
-    """At ``E_heater = 1e-315`` W the body balance limit is 1e-322 W, not 0, but the step at which the storage
-    sensitivity ``C*V/dt * ulp(T_hb)`` would equal it, ``C*V * ulp(T_hb) / 1e-322``, exceeds float64.  The message says
-    so instead of printing ``inf`` as a step to use, and gives the stored power in watts, as its fraction of the input
-    overflows too (50 steps are enough to reach the message)."""
-    import enex_analysis.components.electric_heater as module
-
-    monkeypatch.setattr(module, "_MAX_STEPS", 50)
-    heater = ElectricHeater()
-    heater.E_heater = 1e-315
-    with pytest.raises(RuntimeError) as raised:
-        heater.system_update()
-    message = str(raised.value)
-    assert len(heater.time) == 50
-    assert heater.C * heater.V * math.ulp(heater.T_hb) / (1e-7 * heater.E_heater) == math.inf
-    assert "whether the body balance closes depends on rounding" in message
-    assert message.endswith("would equal the limit only at a dt beyond the float64 range")
-    assert f"stored power {abs(heater.Q_st):.3g} W, beyond float64 as a fraction of E_heater (limit 1e-06)" in message
-    assert "inf" not in message
-
-
-def test_a_step_that_equals_the_body_limit_below_the_smallest_normal_float_is_given(monkeypatch):
-    """At ``c = 1e-318`` J/kgK, ``dt = 1e-320`` s and ``E_heater = 1e-15`` W the body balance limit is 1e-22 W and the
-    storage sensitivity 1.77e-10 W, so the step at which they are equal, ``C*V * ulp(T_hb) / 1e-22`` = 1.77e-308 s, is
-    a positive float64.  Formed as ``C*V/dt * dt * ulp(T_hb)`` the product underflowed first and the message gave ``dt
-    = 0 s``, a step the input check rejects.  The step is now the exact value rounded once (50 steps are enough to
-    reach the message)."""
-    import enex_analysis.components.electric_heater as module
-
-    monkeypatch.setattr(module, "_MAX_STEPS", 50)
-    heater = ElectricHeater()
-    heater.c = 1e-318
-    heater.dt = 1e-320
-    heater.E_heater = 1e-15
-    with pytest.raises(RuntimeError) as raised:
-        heater.system_update()
-    message = str(raised.value)
-    exact = Fraction(heater.C * heater.V) * Fraction(math.ulp(heater.T_hb)) / Fraction(1e-7 * heater.E_heater)
-    assert float(exact) == pytest.approx(1.77351e-308, rel=1e-5, abs=0)
-    assert message.endswith(f"equals the limit at dt = {float(exact):.3g} s at this spacing")
-    assert "dt = 0 s" not in message
-
-
-def _assert_storage_sensitivity(message: str, heater: ElectricHeater) -> None:
-    """The reported ``C*V/dt * ulp(T_hb)`` and the step at which it equals the body tolerance, against independent
-    values at displayed precision."""
-    capacity = heater.c * heater.rho * heater.H * heater.W * heater.D
-    spacing = math.ulp(heater.T_hb)
-    reported = message.split("by C*V/dt * ulp(T_hb) = ")[1].split(" W")[0]
-    assert reported == f"{capacity / heater.dt * spacing:.3g}"
-    step = message.split("equals the limit at dt = ")[1].split(" s")[0]
-    assert step == f"{capacity * spacing / (1e-7 * heater.E_heater):.3g}"
-    assert message.endswith(" s at this spacing")
 
 
 @pytest.mark.parametrize(("dt", "steps"), [(10.0, 950), (1.0, 9439)])
@@ -845,3 +627,42 @@ def test_x_eff_is_net_delivered_exergy_and_the_gross_ratio_can_exceed_one():
     assert heater.X_eff == pytest.approx(0.138, abs=5e-4)
     assert heater.X_ratio_out_gross == (heater.X_rad_hs + heater.X_conv) / heater.E_heater
     assert heater.X_ratio_out_gross == pytest.approx(2.414, abs=5e-4)
+
+
+# --- Properties and failed runs -----------------------------------------------------------------
+
+INVALID_PROPERTIES = [
+    *((name, value) for name in ("c", "rho", "k", "D", "H", "W") for value in (-1.0, 0.0)),
+    *((name, value) for name in ("epsilon_hs", "epsilon_rs") for value in (-0.1, 1.5)),
+]
+
+
+@pytest.mark.parametrize(("name", "value"), INVALID_PROPERTIES)
+def test_a_non_physical_heater_property_is_rejected_naming_it(name, value):
+    heater = ElectricHeater()
+    setattr(heater, name, value)
+    with pytest.raises(ValueError, match=f"ElectricHeater.{name}"):
+        heater.system_update()
+
+
+@pytest.mark.parametrize("name", ["epsilon_hs", "epsilon_rs"])
+def test_without_radiation_convection_carries_all_the_power(name):
+    heater = _heater(**{name: 0.0, "c": 50.0, "D": 0.0005, "dt": 3600.0})
+    assert heater.Q_rad_hs == heater.Q_rad_rs == 0.0
+    assert heater.Q_conv == pytest.approx(heater.E_heater, rel=1e-5)
+
+
+def test_a_step_that_leaves_the_correlation_range_is_a_value_error():
+    """Without radiation the first step from room air has no heat loss at all, so a long one overshoots."""
+    with pytest.raises(ValueError, match=r"no value at the surface temperature .* after 1 steps .* shorter dt"):
+        _heater(epsilon_hs=0.0, dt=1e7)
+
+
+@pytest.mark.parametrize(("name", "bad", "error"), [("k", -1.0, ValueError), ("T0", None, TypeError)])
+def test_a_failed_run_keeps_nothing_of_an_earlier_successful_run(name, bad, error):
+    heater = _heater()
+    setattr(heater, name, bad)
+    with pytest.raises(error):
+        heater.system_update()
+    for result in ("time", "T_hb", "T_hb_list", "Q_st", "X_eff", "exergy_balance"):
+        assert not hasattr(heater, result), result

@@ -28,6 +28,7 @@ from enex_analysis.exergy_efficiency import PeriodExergyEfficiency, period_exerg
 from enex_analysis.gas_boiler import GasBoiler
 from enex_analysis.gas_boiler_tank import GasBoilerTank
 from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
+from enex_analysis.solar_site import Site
 from enex_analysis.tmhp.subsystems import EnergyStorageSystem, PhotovoltaicSystem, SolarThermalCollector
 
 HOUR = 3600
@@ -44,15 +45,16 @@ EB = dict(
     UA_tank=2.0,
     prevent_simultaneous_flow=False,
 )
+CLOCK = {"site": Site(37.57, 126.98, 9.0), "start_time": "2026-03-21 00:00"}
 DRAWS = [("07:00", "08:00", 1.0), ("12:00", "12:30", 0.5), ("19:00", "21:00", 0.6)]
 MODELS = {
     "electric": lambda: ElectricBoiler(**EB),
     "gas": lambda: GasBoilerTank(dV_mix_w_out_max=1e-4),
-    "stc-tank": lambda: EB_STC_tank(stc=SolarThermalCollector(), **EB),
-    "stc-preheat": lambda: EB_STC_preheat(stc=SolarThermalCollector(), **EB),
-    "pv-ess": lambda: EB_PV_ESS(pv=PhotovoltaicSystem(), ess=EnergyStorageSystem(SOC_init=0.5), **EB),
+    "stc-tank": lambda: EB_STC_tank(stc=SolarThermalCollector(), **CLOCK, **EB),
+    "stc-preheat": lambda: EB_STC_preheat(stc=SolarThermalCollector(), **CLOCK, **EB),
+    "pv-ess": lambda: EB_PV_ESS(pv=PhotovoltaicSystem(), ess=EnergyStorageSystem(SOC_init=0.5), **CLOCK, **EB),
     "solar-gas": lambda: SolarAssistedGasBoiler(
-        stc=SolarThermalCollector(), stc_mode="mains_preheat", dV_mix_w_out_max=1e-4
+        stc=SolarThermalCollector(), stc_mode="mains_preheat", dV_mix_w_out_max=1e-4, **CLOCK
     ),
 }
 SOLAR = {"stc-tank", "stc-preheat", "pv-ess", "solar-gas"}
@@ -167,7 +169,7 @@ def test_discharging_tank_without_heating_is_fuelled_by_its_store():
 
 def test_preheated_makeup_is_fed_at_the_mains_temperature():
     """With a preheat collector the tank inlet is warmer than the mains; the feed is counted at the mains."""
-    model = EB_STC_preheat(stc=SolarThermalCollector(), **EB)
+    model = EB_STC_preheat(stc=SolarThermalCollector(), **CLOCK, **EB)
     df = run_days(model, T0=0.0, T_init=55.0, days=1)
     heated = df["dV_tank_w_in [m3/s]"].gt(0) & df["T_tank_w_in [°C]"].gt(df["T_makeup_w [°C]"] + 0.05)
     assert heated.any()
@@ -179,7 +181,7 @@ def test_preheated_makeup_is_fed_at_the_mains_temperature():
 def test_battery_store_change_follows_the_state_of_charge():
     """Xst_ess integrates to the battery's stored-energy change (SOC_end − SOC_init)·C_ess_max."""
     ess = EnergyStorageSystem(SOC_init=0.5)
-    model = EB_PV_ESS(pv=PhotovoltaicSystem(), ess=ess, **EB)
+    model = EB_PV_ESS(pv=PhotovoltaicSystem(), ess=ess, **CLOCK, **EB)
     df = run_days(model, T0=10.0, T_init=50.0, days=1)
     eff = period_exergy_efficiency(df)
     expected = (df["SOC_ess [-]"].iloc[-1] - 0.5) * ess.C_ess_max
