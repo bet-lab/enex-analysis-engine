@@ -117,9 +117,8 @@ Storage tanks and the tri-diagonal solver:
   one-node tank helpers of `enex_functions`, and the tankless `GasBoiler`.
 - `test_stratified_tank.py`: `StratifiedTankTDMA` construction, node
   conductances and the closed-loop energy balance.
-- `test_tdma.py`: both off-diagonal conventions, input validation, the strict
-  row dominance the solvers require and the error bound derived in
-  `enex_analysis.tdma`.
+- `test_tdma.py`: both off-diagonal conventions, the extra coefficient against
+  a dense solve, the loop terms and input checks.
 - `test_docs_api_reference.py`: the committed API reference pages and the I/O
   guide name what the package provides (no removed name stays listed, the
   storage-tank sections describe `analyze_steady`/`analyze_dynamic`).
