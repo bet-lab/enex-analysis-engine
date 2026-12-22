@@ -612,7 +612,7 @@ X_eff_grid_fuel = (P + Σ max(ΔB_k,0)) / (Σ X_grid_fuel·Δt                  
 - `X_feed_w [W]`: 시스템으로 들어온 모든 상수의 엑서지입니다. 탱크 보충수는 상수 온도 `T_makeup_w [°C]`(예열 집열기를 지나기 전)로 계산하고, 혼합 밸브 냉수 `X_mix_sup_w_in` 을 더합니다. 그래서 예열기가 더한 엑서지는 시스템 안의 일로 남습니다.
 - `X_grid_fuel [W]`: 계통 전력과 연료 화학 엑서지(계통·연료 투입). 전기보일러·가스보일러 탱크는 `X_tot`, `EB_PV_ESS` 는 `E_grid_import` 입니다.
 - `X_natural_in [W]`: 자연에서 받은 엑서지(집열기 일사 `X_sol_stc`, PV 일사 `X_sol`). 사용자 서브시스템은 `SubsystemExergy.X_natural_add` 로 더합니다.
-- 저장분은 SPECO 관례(Lazzaretto·Tsatsaronis, *Energy* 31, 2006)를 따라 저장 장치마다 판단합니다. 재고가 늘면 제품에, 줄면 연료에 더합니다. 처음 상태로 돌아온 저장 장치의 변화(드나든 양의 1e-9 미만)는 0 으로 봅니다.
+- 저장분은 SPECO 관례(Lazzaretto·Tsatsaronis, *Energy* 31, 2006)를 따라 저장 장치마다 판단합니다. 재고가 늘면 제품에, 줄면 연료에 더합니다. 구간의 변화가 시스템을 드나든 엑서지의 1e-9 보다 작으면 처음 상태로 돌아온 것으로 보고 0 으로 둡니다.
 - `X_eff_sys` 는 모든 엑서지 입력을 연료로 세므로 엑서지 수지에 따라 1 이하입니다. 1 을 넘으면 모델 오류입니다. `X_eff_grid_fuel` 은 계통·연료만 세므로 태양 시스템에서는 1 을 넘을 수 있습니다. 분모가 0 이면 NaN 입니다. 아래쪽 한계는 0 이 아닙니다. 급탕수가 대신한 상수보다 `T0` 에 가까우면(예: `T0` 32 °C 에서 15 °C 상수로 40 °C 급탕) 제품이 음수이고, 저장 증가분이 이를 덮지 못하면 효율도 음수입니다.
 - 결과 `PeriodExergyEfficiency` 는 두 효율과 함께 적분한 항(`product`, `store_change`, `store_gain`, `store_depletion`, `grid_fuel`, `natural` [J], `duration` [s])을 담습니다.
 
