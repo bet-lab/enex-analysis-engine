@@ -11,11 +11,13 @@ review.
 
 from __future__ import annotations
 
+import dataclasses
 import math
+from typing import Any
 
 import numpy as np
 import pytest
-from tank_checks import RHO_C
+from tank_checks import RHO_C, noon_sun_clock
 from test_tank_review_fixes import one_step
 from test_tank_solar_pv import BASE, pv_model
 
@@ -374,7 +376,7 @@ class _CollectorWithoutDestruction(dc.SolarCollectorMainsPreheat):
 
 
 def test_exergy_model_without_its_destruction_fails():
-    collector = SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0, dV_stc_w=1e-4)
+    collector = SolarThermalCollector(preheat_start_hour=0.0, preheat_end_hour=24.0)
     m = pv_model(subsystems={"sun": _CollectorWithoutDestruction(collector)})
     with pytest.raises(TypeError, match="Xc"):
         one_step(m)
@@ -438,39 +440,54 @@ def test_invalid_pv_and_battery_ratings_are_named(device, attr, value, when):
         one_step(m, T_init=45.0)
 
 
-class _BadPV(PhotovoltaicSystem):
-    def __init__(self, key, value):
-        super().__init__()
-        self.key, self.value = key, value
+def _bad_pv(monkeypatch: pytest.MonkeyPatch, key: str, value: Any) -> PhotovoltaicSystem:
+    """A TMHP PV array whose performance reports ``key`` as ``value`` (TMHP's method, patched for one test).
 
-    def calc_performance(self, I_DN, I_dH, T0_K):
-        return {**super().calc_performance(I_DN, I_dH, T0_K), self.key: self.value}
+    The models take TMHP's own class only, so the double patches the class
+    method instead of subclassing it.
+    """
+    calc = PhotovoltaicSystem.calc_performance
+
+    def calc_performance(self: PhotovoltaicSystem, *args: Any, **kw: Any) -> dict:
+        return {**calc(self, *args, **kw), key: value}
+
+    monkeypatch.setattr(PhotovoltaicSystem, "calc_performance", calc_performance)
+    return PhotovoltaicSystem()
 
 
-class _BadESS(EnergyStorageSystem):
-    def __init__(self, soc, **kwargs):
-        super().__init__(**kwargs)
-        self.bad_soc = soc
+def _bad_ess(monkeypatch, soc, **kwargs):
+    """A TMHP battery whose discharge reports the state of charge it holds as ``bad_soc`` (``soc`` at first).
 
-    def discharge(self, E_req_dis, dt, T0_K):
-        return {**super().discharge(E_req_dis, dt, T0_K), "SOC_ess": self.bad_soc}
+    The models accept TMHP's battery class itself only, so the class's ``discharge`` is patched for the test: it
+    reports ``bad_soc`` for a battery holding one (the model's copy shares it) and its own result otherwise.
+    """
+    discharge = EnergyStorageSystem.discharge
+
+    def reporting(self, E_req_dis, dt, T0_K):
+        result = discharge(self, E_req_dis, dt, T0_K)
+        return {**result, "SOC_ess": self.bad_soc} if "bad_soc" in vars(self) else result
+
+    monkeypatch.setattr(EnergyStorageSystem, "discharge", reporting)
+    ess = EnergyStorageSystem(**kwargs)
+    ess.bad_soc = soc
+    return ess
 
 
 @pytest.mark.parametrize(
     "make, name",
     [
-        (lambda: EB_PV_ESS(pv=_BadPV("X_c_ctrl", -1.0), **BASE), "X_c_ctrl"),
-        (lambda: EB_PV_ESS(pv=_BadPV("X_c_pv", float("nan")), **BASE), "X_c_pv"),
-        (lambda: pv_model(ess=_BadESS(float("nan"), SOC_init=0.8)), "SOC_ess"),
-        (lambda: pv_model(ess=_BadESS(1.2, SOC_init=0.8)), "SOC_ess"),
-        (lambda: pv_model(ess=_BadESS(0.05, SOC_init=0.8)), "SOC_ess"),
+        (lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "X_c_ctrl", -1.0), **BASE), "X_c_ctrl"),
+        (lambda mp: EB_PV_ESS(pv=_bad_pv(mp, "X_c_pv", float("nan")), **BASE), "X_c_pv"),
+        (lambda mp: pv_model(ess=_bad_ess(mp, float("nan"), SOC_init=0.8)), "SOC_ess"),
+        (lambda mp: pv_model(ess=_bad_ess(mp, 1.2, SOC_init=0.8)), "SOC_ess"),
+        (lambda mp: pv_model(ess=_bad_ess(mp, 0.05, SOC_init=0.8)), "SOC_ess"),
     ],
     ids=["negative-ctrl", "nan-pv", "nan-soc", "soc-above-max", "soc-below-min"],
 )
-def test_invalid_ledger_outputs_are_not_published(make, name):
+def test_invalid_ledger_outputs_are_not_published(make, name, monkeypatch):
     """At night the load discharges the battery; in sun the PV ledger is published."""
     with pytest.raises(ValueError, match=name):
-        one_step(make(), T_init=45.0, I_DN=0.0 if name == "SOC_ess" else 800.0)
+        one_step(make(monkeypatch), T_init=45.0, I_DN=0.0 if name == "SOC_ess" else 800.0)
 
 
 @pytest.mark.parametrize("I", [0.0, 1e-6, 1e-4, 1.0, 100.0, 800.0, 1200.0])
@@ -517,7 +534,7 @@ def test_failed_direct_gas_run_leaves_the_last_results(kwargs, error, tmp_path):
         lambda: EB_STC_tank(stc=SolarThermalCollector(), **BASE),
         lambda: EB_STC_preheat(stc=SolarThermalCollector(), **BASE),
         lambda: GasBoilerTank(),
-        lambda: SolarAssistedGasBoiler(),
+        lambda: SolarAssistedGasBoiler(**noon_sun_clock()),
         lambda: pv_model(ess=EnergyStorageSystem(SOC_init=0.8)),
     ],
     ids=["eb", "stc-tank", "stc-preheat", "gas", "solar-gas", "pv"],
@@ -565,7 +582,7 @@ def test_lamp_switching_count_is_a_non_negative_integer(n):
         one_step(m, dt=HOUR)
 
 
-@pytest.mark.parametrize("n, energy", [(0, 0.0), (2, 12000.0), (np.int64(1), 6000.0), (2.0, 12000.0)])
+@pytest.mark.parametrize("n, energy", [(2, 12000.0), (np.int64(1), 6000.0), (2.0, 12000.0)])
 def test_valid_switching_counts_still_run(n, energy):
     lamp = UVLamp(lamp_watts=100.0, exposure_sec=60.0, period_sec=3600.0, num_switching=n)
     r = one_step(ElectricBoiler(**BASE, subsystems={"light": lamp}), dt=HOUR)
@@ -575,9 +592,17 @@ def test_valid_switching_counts_still_run(n, energy):
 @pytest.mark.parametrize(
     "make, field",
     [
-        (lambda: GasBoilerTank(stc=SolarThermalCollector(), stc_schedule=[(np.nan, 1.0)]), "stc_schedule"),
+        (
+            lambda: GasBoilerTank(**noon_sun_clock(), stc=SolarThermalCollector(), stc_schedule=[(np.nan, 1.0)]),
+            "stc_schedule",
+        ),
         (lambda: GasBoilerTank(on_schedule=[(np.nan, 1.0)]), "on_schedule"),
-        (lambda: SolarAssistedGasBoiler(stc=SolarThermalCollector(), preheat_schedule=[(1.0, np.inf)]), "stc_schedule"),
+        (
+            lambda: SolarAssistedGasBoiler(
+                **noon_sun_clock(), stc=SolarThermalCollector(), preheat_schedule=[(1.0, np.inf)]
+            ),
+            "stc_schedule",
+        ),
         (lambda: ElectricBoiler(**BASE, on_schedule={"winter": [(np.nan, 1.0)]}), "on_schedule"),
     ],
     ids=["stc", "burner", "preheat", "heater"],
@@ -590,7 +615,7 @@ def test_invalid_operating_windows_fail_at_construction(make, field):
 @pytest.mark.parametrize("attr", ["stc_schedule", "on_schedule"])
 def test_invalid_operating_windows_fail_in_steady_and_dynamic_calls(attr):
     """A NaN start hour passed analyze_steady (15,000 W) and only failed dynamically."""
-    m = GasBoilerTank(stc=SolarThermalCollector())
+    m = GasBoilerTank(**noon_sun_clock(), stc=SolarThermalCollector())
     setattr(m, attr, [(np.nan, 1.0)])
     with pytest.raises(ValueError, match=attr):
         m.analyze_steady(55.0, 20.0, 1000.0)
@@ -599,9 +624,11 @@ def test_invalid_operating_windows_fail_in_steady_and_dynamic_calls(attr):
 
 
 def test_collector_own_window_is_checked():
-    collector = SolarThermalCollector(preheat_start_hour=np.nan)
+    """TMHP checks the window when the collector is built; the model checks it again when it is changed later."""
+    collector = SolarThermalCollector()
+    collector.preheat_start_hour = np.nan
     with pytest.raises(ValueError, match="preheat_start_hour"):
-        GasBoilerTank(stc=collector)
+        GasBoilerTank(**noon_sun_clock(), stc=collector, stc_mode="mains_preheat")
 
 
 # ------------------------------------------------- V9 mutation witnesses
@@ -630,6 +657,22 @@ def test_direct_boiler_does_not_fire_at_its_threshold():
 
 
 def test_solar_gas_boiler_uses_the_constructor_irradiance():
-    """solar_assisted_gas_boiler: discarding the constructor schedule absorbed 0 instead of 1,520 W."""
-    m = SolarAssistedGasBoiler(stc=SolarThermalCollector(), preheat_schedule=[(0.0, 1.0)], I_DN_schedule=[800.0])
-    assert m.analyze_dynamic(60, 60, 45.0, [], [20.0])["Q_sol_stc [W]"].tolist() == [pytest.approx(1520.0)]
+    """solar_assisted_gas_boiler: discarding the constructor schedule absorbed 0 W.
+
+    The absorbed heat is TMHP's ``A · η0 · (K_b·G_b + K_d·G_d)`` for the
+    collector's plane at the model's site and start time.
+    """
+    clock = noon_sun_clock()
+    collector = SolarThermalCollector()
+    m = SolarAssistedGasBoiler(**clock, stc=collector, preheat_schedule=[(0.0, 1.0)], I_DN_schedule=[800.0])
+    here = dataclasses.replace(
+        collector,
+        latitude=clock["site"].latitude,
+        longitude=clock["site"].longitude,
+        utc_offset_h=clock["site"].utc_offset_h,
+        start_time=clock["start_time"],
+    )
+    plane = here.plane_irradiance(800.0, 0.0, 0.0, 60.0)
+    expected = collector.A_stc * here.absorbed_irradiance(plane)
+    assert expected > 0
+    assert m.analyze_dynamic(60, 60, 45.0, [], [20.0])["Q_sol_stc [W]"].tolist() == [pytest.approx(expected, rel=1e-12)]

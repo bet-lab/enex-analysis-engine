@@ -22,7 +22,7 @@ from fractions import Fraction
 import numpy as np
 import pandas as pd
 import pytest
-from test_tank_solar_pv import BASE, DAY_DRAWS, daylight
+from test_tank_solar_pv import BASE, DAY, DAY_DRAWS, daylight
 
 from enex_analysis import dynamic_context as dc
 from enex_analysis.eb_stc_tank import EB_STC_tank
@@ -203,7 +203,7 @@ def test_collector_loss_exergy_over_a_day(T0):
     """The collector loss exergy of a clear day, row by row, and the tank loss of the same run."""
     n = 144
     irr = daylight(n, 600)
-    model = EB_STC_tank(stc=SolarThermalCollector(), T_stc_w_max_C=150.0, **BASE)
+    model = EB_STC_tank(stc=SolarThermalCollector(), **DAY)
     df = model.analyze_dynamic(86400, 600, 45.0, DAY_DRAWS, np.full(n, T0), I_DN_schedule=irr, I_dH_schedule=0.2 * irr)
     on = df["dV_stc [m3/s]"] > 0
     assert on.any() and (df.loc[~on, "X_l_stc [W]"] == 0).all()

@@ -80,7 +80,7 @@ Available constants: `d2r`, `r2d`
 `ElectricBoiler`, `EB_STC_tank`, `EB_STC_preheat`, `EB_PV_ESS`, `GasBoilerTank` and `SolarAssistedGasBoiler` share one engine, `enex_analysis.dynamic_context.StorageTankModel`: a fully mixed one-node tank whose wall is at the water temperature, and a three-way mixing valve that blends tank water with mains water to the service set point. None of them has `system_update()`; results are the return values of two methods.
 
 - `analyze_steady(T_tank_w, T0, Q_heat_target, *, return_dict=True)` returns a rated-power snapshot at the given tank and dead-state temperatures [°C]: any `Q_heat_target > 0` switches the heat source fully on (no modulation). It returns a dictionary, or a one-row DataFrame with `return_dict=False`; both carry the exergy columns, with `Xst_tank = 0` because a snapshot has no start state. A model with any subsystem (a collector, a UV lamp, a device of your own) or with PV wiring has no exergy columns in the snapshot, because those states exist only in a dynamic run.
-- `analyze_dynamic(simulation_period_sec, dt_s, T_tank_w_init_C, dhw_usage_schedule, T0_schedule, ...)` returns one DataFrame row per step. `simulation_period_sec` must be a multiple of `dt_s`. `dhw_usage_schedule` is a list of `(start, end, fraction)` entries in daily clock time (`("07:00", "07:30", 1.0)`), where `fraction` multiplies `dV_mix_w_out_max`. `T0_schedule` holds one dead-state temperature [°C] per step; the optional `I_DN_schedule`, `I_dH_schedule` [W/m²] and `T_sup_w_schedule` [°C] do too. Every schedule value must be finite, irradiance at least 0 and temperatures above 0 K.
+- `analyze_dynamic(simulation_period_sec, dt_s, T_tank_w_init_C, dhw_usage_schedule, T0_schedule, ...)` returns one DataFrame row per step. `simulation_period_sec` must be a multiple of `dt_s`. `dhw_usage_schedule` is a list of `(start, end, fraction)` entries in daily clock time (`("07:00", "07:30", 1.0)`), where `fraction` multiplies `dV_mix_w_out_max`. `T0_schedule` holds one dead-state temperature [°C] per step; the optional `I_DN_schedule` (direct-normal irradiance), `I_dH_schedule` (diffuse-horizontal irradiance) [W/m²] and `T_sup_w_schedule` [°C] do too. Every schedule value must be finite, irradiance at least 0 and temperatures above 0 K.
 
 Each step is solved by backward Euler for the end temperature (mass and energy balance of the tank, Brent's method); a step is split where a schedule changes inside it, and the step row aggregates its pieces (`n_pieces [-]`). After the solve the unscaled residuals `r_energy_tank [J]` and `r_mass_tank [m3]` are checked and kept in the row. The configuration is checked at construction and again on every call, so attributes changed after construction are checked too; a value that is not a finite real number in range raises `ValueError` naming it.
 
@@ -106,7 +106,9 @@ Each step is solved by backward Euler for the end temperature (mass and energy b
 | `tank_level_lower_bound`, `tank_level_upper_bound`, `tank_level_min` | - | 0.2, 0.8, 0.05 | Refill band and the lowest level water is drawn to |
 | `subsystems` | - | `None` | `{name: device}`, e.g. a TMHP `UVLamp` |
 
-Hybrids keep these arguments and add one device: `EB_STC_tank(stc=SolarThermalCollector(), T_stc_w_max_C=100.0, ...)` circulates tank water through a collector, `EB_STC_preheat(stc=..., ...)` preheats the makeup water, and `EB_PV_ESS(pv=PhotovoltaicSystem(), ess=None, eta_inv=0.95, T_inv_K=313.15, ...)` supplies the electric load from PV, a battery and the grid.
+Hybrids keep these arguments and add one device: `EB_STC_tank(stc=SolarThermalCollector(), ...)` circulates tank water through a collector, `EB_STC_preheat(stc=..., ...)` preheats the makeup water (the collector carries the makeup flow, driven by the mains pressure, with no pump), and `EB_PV_ESS(pv=PhotovoltaicSystem(), ess=None, eta_inv=0.95, T_inv_K=313.15, ...)` supplies the electric load from PV, a battery and the grid. The collector, the PV array and the battery must be TMHP's own `SolarThermalCollector`, `PhotovoltaicSystem` and `EnergyStorageSystem`: an instance of a subclass is a `TypeError`. All three also take the required keywords `site` (an `enex_analysis.solar_site.Site(latitude, longitude, utc_offset_h)`) and `start_time` (the local standard time of second 0, which must be local standard midnight since every schedule counts the hour of day from second 0; another time of day raises `ValueError`. A string must be ISO 8601, such as `"2026-06-01"` or `"2026-06-01T00:00+09:00"`, and is read to the microsecond (finer digits are dropped before the midnight check; a pandas or NumPy time keeps its nanoseconds); a `datetime`, `date`, `numpy.datetime64` or `pandas.Timestamp` is read too. Leave the devices at TMHP's default clock), with no default: the collector and the PV array transpose the irradiance onto their own plane with the sun position of each step. Leaving one out is Python's own `TypeError` for a missing keyword argument; passing `None` raises `MissingSolarClockError` (a `TypeError`) at construction. A `site` or `start_time` that is given is checked before that: a `site` other than `None` that is not a `Site` is a `TypeError`, and a `start_time` that is not a calendar time at local standard midnight, or a timezone-aware one given without `site` (its local standard time needs the site's offset), is a `ValueError`.
+
+The collector is TMHP's ISO 9806 model (`eta0_stc`, `a1_stc`, `a2_stc`, `b0_stc`, `stc_tilt`, `stc_azimuth`) with its differential controller (`dT_stc_on`, `dT_stc_off`) and protections: storage limit `T_stc_tank_max` (85 °C), boiling `T_stc_boil` (100 °C), freezing `T_stc_freeze` (4 °C) and stagnation lockout `T_stc_lockout` (130 °C). The result columns `stc_active`, `stc_limit_hold`, `stc_boil_protected`, `stc_freeze_protected` and `stc_stagnation_lockout` show which one acted, and a beam that arrives while the sun is below the horizon is dropped and reported once with a `BeamBelowHorizonWarning`. The former lumped collector parameters (`A_stc_pipe`, `alpha_stc`, `h_o_stc`, `h_r_stc`, `k_ins_stc`, `x_air_stc`, `x_ins_stc`) are converted by TMHP at construction with a `DeprecationWarning`; set on a collector afterwards they are rejected at run time. The models' `T_stc_w_max_C` is not accepted.
 
 ```python
 import numpy as np
@@ -136,11 +138,11 @@ print(df[["T_tank_w [°C]", "E_heater [W]", "dV_mix_w_out [m3/s]", "Xc_tank [W]"
 
 #### GasBoilerTank
 
-`enex_analysis.gas_boiler_tank.GasBoilerTank`: a burner heats the tank. `burner_capacity` [W] (default 15,000) is the heat delivered to the water, `Q_comb_w = eta_comb * E_NG`; `eta_comb` (default 0.9) must lie in (0, 1]. The tank is sized from its geometry and insulation (`r0`, `H`, `x_shell`, `x_ins`, `k_shell`, `k_ins`, `h_o`); temperatures are in °C (`T_tank_w_lower_bound`, `T_tank_w_upper_bound`, `T_mix_w_out`, `T_sup_w`, `T_exh`), and `on_schedule` is a list of `(start_h, end_h)` windows. A collector (`stc=`, `stc_mode="tank_circuit"` or `"mains_preheat"`, `stc_schedule=`) and a UV lamp (`uv=`) can be attached. Its `analyze_dynamic` takes the irradiance and mains schedules as keyword arguments. The burner's exergy columns are `X_NG = 0.93 E_NG`, `X_exh`, `X_comb_w` and `Xc_comb`.
+`enex_analysis.gas_boiler_tank.GasBoilerTank`: a burner heats the tank. `burner_capacity` [W] (default 15,000) is the heat delivered to the water, `Q_comb_w = eta_comb * E_NG`; `eta_comb` (default 0.9) must lie in (0, 1]. The tank is sized from its geometry and insulation (`r0`, `H`, `x_shell`, `x_ins`, `k_shell`, `k_ins`, `h_o`); temperatures are in °C (`T_tank_w_lower_bound`, `T_tank_w_upper_bound`, `T_mix_w_out`, `T_sup_w`, `T_exh`), and `on_schedule` is a list of `(start_h, end_h)` windows. A collector (`stc=`, `stc_mode="tank_circuit"` or `"mains_preheat"`, `stc_schedule=`) and a UV lamp (`uv=`) can be attached; with a collector, `site` and `start_time` are required. Its `analyze_dynamic` takes the irradiance and mains schedules as keyword arguments. The burner's exergy columns are `X_NG = 0.93 E_NG`, `X_exh`, `X_comb_w` and `Xc_comb`.
 
 #### SolarAssistedGasBoiler
 
-`enex_analysis.solar_assisted_gas_boiler.SolarAssistedGasBoiler` is a thin subclass of `GasBoilerTank` (one physical implementation) that takes a TMHP `SolarThermalCollector` as `stc`, its pump windows as `preheat_schedule` (default `[(6, 18)]`) and default irradiance schedules `I_DN_schedule` and `I_dH_schedule`.
+`enex_analysis.solar_assisted_gas_boiler.SolarAssistedGasBoiler` is a thin subclass of `GasBoilerTank` (one physical implementation) that takes a TMHP `SolarThermalCollector` as `stc`, its operating windows as `preheat_schedule` (default `None`: the collector's `preheat_start_hour`–`preheat_end_hour` in the mains-preheat mode, read as TMHP's ordered half-open interval `start <= hour < end` that does not run over midnight, the controller alone in the tank loop; an explicit window whose start is after its end runs over midnight), default irradiance schedules `I_DN_schedule` and `I_dH_schedule`, and, with a collector, the required `site` and `start_time`.
 
 #### Main result columns
 
@@ -287,6 +289,7 @@ A combined cooling and heating ground-source heat pump. `enex_analysis.enex_engi
 - COP: the EnergyPlus WaterToAir EquationFit correlation.
 - Soil response: pygfunction g-functions with temporal superposition.
 - Inputs: the dataclass fields (borehole, pipe, grout and soil properties, `T_g` [°C], `dV_f` [L/min], rated capacities, `E_pmp`, `dt_hours`, `sim_hours`), plus `Q_r_iu` [W] (positive cooling, negative heating, 0 Off) and `T0` [°C] set before each `system_update()` call.
+- Construction: give the arguments after `sim_hours` (`gfunc_boundary_condition`, `Q_r_iu`, `T0`, `T_a_room`) by keyword, e.g. `GroundSourceHeatPumpEmpirical(sim_hours=24, Q_r_iu=-8000.0, T0=2.0)`. The pinned TMHP inserted the string field `gfunc_boundary_condition` before `Q_r_iu` and `T0`, so a load passed by position lands in that field and construction stops with `AttributeError`.
 - Outputs: see `tmhp/src/tmhp/gshp_empirical.py`.
 
 **Names:**
@@ -557,16 +560,16 @@ Calculate Darcy friction factor for pipe flow.
 Calculate g-function for finite line source model (ground heat exchanger).
 
 **Parameters:**
-- `t` (float): Time [s]
+- `t` (float or array): Positive time or times [s], in any order or shape
 - `ks` (float): Ground thermal conductivity [W/mK]
 - `as_` (float): Thermal diffusivity [m²/s]
 - `rb` (float): Borehole radius [m]
 - `H` (float): Borehole height [m]
 
 **Returns:**
-- `g` (float): g-function [mK/W]
+- `g`: g-function [mK/W] — a float for a scalar or zero-dimensional `t`; for an array `t`, a flat array with one value per time (also for an array of length one; an empty array returns an empty array)
 
-**Note:** Uses caching for performance optimization.
+**Note:** Scalar results are cached by their exact inputs (no rounding of any argument, types kept apart) in a bounded cache of 1,024 entries, so two nearly equal diffusivities are evaluated separately. Array inputs are evaluated together without the cache.
 
 ---
 

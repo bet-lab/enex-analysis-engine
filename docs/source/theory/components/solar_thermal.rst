@@ -1,77 +1,221 @@
 Solar Thermal Collector (STC)
 =============================
 
-Solar Thermal Collectors (STCs) directly capture solar irradiance to provide thermal energy. 
+Solar Thermal Collectors (STCs) capture solar irradiance as heat. The scenario
+models use TMHP's ``SolarThermalCollector``: a glazed collector described by the
+quasi-steady efficiency of ISO 9806 (EN 12975), placed on a site and a clock so
+that the sun position of every step is known.
 
-Irradiance Decomposition and Transposition
-------------------------------------------
+Weather Inputs and the Sun Position
+-----------------------------------
 
-Raw weather data typically provides Global Horizontal Irradiance (GHI). However, solar panels and collectors are usually tilted and oriented towards a specific azimuth. To compute the actual irradiance falling onto the Plane of Array (POA), a multi-step preprocessing logic is executed:
+The dynamic models take two irradiance schedules: the **direct-normal**
+irradiance :math:`I_\text{DN}` (``I_DN_schedule``) and the **diffuse-horizontal**
+irradiance :math:`I_\text{dH}` (``I_dH_schedule``). The collector transposes them
+onto its own plane itself, so the schedules are not plane-of-array values.
 
-1. **Solar Position Calculation**:
-   Using the site's latitude, longitude, altitude, and timezone, the sun's apparent zenith and azimuth are calculated at each time step via ``pvlib.location.Location.get_solarposition()``.
+The sun position needs the place and the time of every step. Both are required
+inputs of the models, with no default:
 
-2. **GHI Decomposition**:
-   The Erbs decomposition model (`pvlib.irradiance.erbs <https://pvlib-python.readthedocs.io/en/stable/reference/generated/pvlib.irradiance.erbs.html>`_) is applied to separate the GHI into Direct Normal Irradiance (DNI) and Diffuse Horizontal Irradiance (DHI).
+* ``site``: ``enex_analysis.solar_site.Site(latitude, longitude, utc_offset_h)``,
+* ``start_time``: the local standard time of simulation second 0. It must be
+  local standard midnight (00:00:00 at ``utc_offset_h``), because every
+  schedule and operating window counts the hour of day from second 0 as local
+  midnight (``t % 86400``, as in TMHP) while the sun is placed from
+  ``start_time``; any other time of day raises a ``ValueError``. A
+  timezone-aware value is converted to the site's standard time first, so
+  daylight saving time does not move it. A string must be ISO 8601
+  (``"2026-06-01"``, ``"2026-06-01T00:00+09:00"``) and is read to the
+  microsecond (finer digits are dropped before the midnight check); a
+  ``datetime``, ``date``, ``numpy.datetime64`` or ``pandas.Timestamp`` is read
+  too, the last two to the nanosecond. Leave the collector at TMHP's default
+  clock.
 
-3. **POA Transposition**:
-   Finally, the Perez transposition model (`pvlib.irradiance.get_total_irradiance <https://pvlib-python.readthedocs.io/en/stable/reference/generated/pvlib.irradiance.get_total_irradiance.html>`_) projects the direct, diffuse, and ground-reflected components onto the tilted surface defined by the user's ``tilt`` and ``azimuth`` parameters.
+At each step the collector places the sun at the midpoints of equal sub-samples
+across the step, :math:`n = \min(12, \lceil \Delta t / 600\,\text{s} \rceil)` of
+them (TMHP's cap): at most 10 minutes apart for steps up to 2 hours, and 12
+positions for longer steps (120 minutes apart for a 24-hour step). It transposes the beam, sky-diffuse and ground-reflected
+irradiance onto its tilt (``stc_tilt``) and azimuth (``stc_azimuth``, 180° =
+south) with the Perez sky model, and averages over the sunlit sub-samples. The
+irradiance of a step is a measured interval mean, so this is done once over the
+whole step: when a schedule splits the step into pieces, every piece uses the
+step's plane irradiance. A direct-normal irradiance above 1 W/m² while the sun
+is below the horizon for the whole step contradicts the site or the clock: the
+beam is dropped, and the run reports it once with a ``BeamBelowHorizonWarning``
+that counts those steps (each once, however many pieces it has) and gives the
+start of the first.
 
-.. tip::
-   
-   **Computational Efficiency**
-   
-   Executing the full ``pvlib`` position and transposition algorithms inside the 1-minute dynamic simulation loop would be computationally prohibitive. Therefore, this process is executed as a **preprocessing step** (e.g., via ``enex_analysis.tmhp.weather.decompose_ghi_to_poa``). The resulting POA components (:math:`I_\text{DN}` and :math:`I_\text{dH}`) are directly fed into the simulation's ``StepContext``, ensuring high-speed dynamic solving.
+If the weather gives only the global horizontal irradiance (GHI), split it
+first. ``enex_analysis.tmhp.weather.decompose_ghi_to_poa`` applies a
+decomposition model (Erbs by default) and returns the columns ``dni`` and
+``dhi``, which are the ``I_DN_schedule`` and ``I_dH_schedule`` inputs. Its time
+zone must match the ``site`` of the model.
 
-Mathematical Modeling
----------------------
+Collector Efficiency (ISO 9806)
+-------------------------------
 
-The STC energy generation model evaluates the solar irradiance converted into useful heat. 
-
-Energy Capture
-^^^^^^^^^^^^^^
-
-The usable thermal energy (:math:`Q_\text{STC}`) produced by the collector is determined by its efficiency (:math:`\eta_\text{STC}`), the incident solar irradiance (:math:`I_\text{solar}`), and the collector surface area (:math:`A_\text{STC}`):
+On the mean fluid temperature :math:`T_m = (T_\text{in} + T_\text{out})/2` the
+useful heat is
 
 .. math::
 
-   Q_\text{STC} = \eta_\text{STC} \cdot I_\text{solar} \cdot A_\text{STC}
+   Q_u = A \left[\eta_0 \left(K_b G_b + K_d G_d\right)
+         - a_1 (T_m - T_0) - a_2 (T_m - T_0)\,\lvert T_m - T_0 \rvert\right]
+       = \dot m c_w (T_\text{out} - T_\text{in})
 
-The efficiency (:math:`\eta_\text{STC}`) depends on optical properties, ambient temperature, and the collector operating temperature.
+where :math:`A` is the collector area ``A_stc``, :math:`\eta_0` the zero-loss
+efficiency ``eta0_stc``, :math:`a_1` and :math:`a_2` the heat-loss coefficients
+``a1_stc`` and ``a2_stc``, and :math:`T_0` the outdoor temperature.
+:math:`G_b` and :math:`G_d` are the beam and diffuse (sky plus ground)
+irradiance on the collector plane. :math:`K_b = 1 - b_0 (1/\cos\theta - 1)` is
+the ASHRAE incidence-angle modifier of the beam at incidence angle
+:math:`\theta` (``b0_stc``), and :math:`K_d` the diffuse one (from :math:`b_0`,
+or ``K_d_stc`` when given). The absolute value keeps the loss odd in
+:math:`T_m - T_0`. The equation is solved in closed form for
+:math:`T_\text{out}`.
 
-Thermodynamic Outlet Temperature Model
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The absorbed heat :math:`Q_\text{sol,stc} = A \eta_0 (K_b G_b + K_d G_d)` and
+the loss :math:`Q_\text{l,stc}` close the collector balance exactly:
+:math:`Q_\text{sol,stc} = \dot m c_w (T_\text{out} - T_\text{in}) + Q_\text{l,stc}`.
+With no flow, all absorbed heat is lost and the absorber settles at the
+**stagnation temperature** :math:`T_\text{stag}`, the root of the same loss
+law; the result column ``T_stc_stag [°C]`` reports it.
 
-To accurately evaluate the dynamic thermal performance of the collector across changing environmental conditions, an analytical exponential model is employed. This model prevents numerical instability and allows precise calculation of the outlet temperature (:math:`T_\text{out}`) based on the mass flow rate and heat loss coefficient.
+In the tank loop the pump circulates the loop flow ``dV_stc_w``, or the ISO
+test flow 0.02 kg/(s·m²) × :math:`A` when ``dV_stc_w`` is ``None``, and draws
+``E_stc_pump`` while it runs. Its power is added to the water leaving the
+collector. The mains-preheat collector has no pump (see below).
 
-Given the effective heat capacity rate :math:`G = \dot{m} c_w` and the overall heat transfer coefficient area product :math:`AU`, the thermal response factor :math:`\xi` is defined as:
+Exergy of the Absorbed Radiation
+--------------------------------
+
+The radiation entropy of the incident beam and diffuse parts is carried in
+proportion to the absorbed share,
+:math:`S_\text{sol,stc} = Q_\text{sol,stc}\, s_\text{in} / G_T` with
+:math:`s_\text{in} = k_D G_b^{0.9} + k_d G_d^{0.9}` and the total plane
+irradiance :math:`G_T`, and the exergy of the absorbed radiation is
+:math:`X_\text{sol,stc} = Q_\text{sol,stc} - T_0 S_\text{sol,stc}`.
+
+System Configurations and Protections
+-------------------------------------
+
+The heat goes either to the storage tank (``stc_mode="tank_circuit"``, the tank
+water circulates through the collector) or to the makeup water
+(``stc_mode="mains_preheat"``, the collector warms the mains before it enters
+the tank).
+
+The mains-preheat collector follows TMHP's ``STCPreheat``. It sits in the
+makeup line and carries the makeup flow itself: the implicit tank solve
+evaluates its outlet at the makeup flow of every tank temperature it tries.
+The mains pressure drives the water, so there is no pump power or pump heat
+(``E_stc_pump [W]`` is 0 and nothing enters ``E_tot`` or ``X_tot``), and
+``dV_stc_w`` and ``E_stc_pump`` must stay at their defaults. The collector is
+put in line for a piece when its window is open, the plane irradiance is
+positive, it is not freeze-protected, and at the makeup flow that the
+start-of-piece tank temperature implies its outlet is warmer than the mains
+and below ``T_stc_tank_max``. Without an explicit operating window the window
+follows TMHP's ``SolarThermalCollector.is_preheat_on``: the collector's own hours as
+the ordered half-open interval ``preheat_start_hour <= hour < preheat_end_hour``,
+which does not run over midnight (an 18–06 h pair is never open, as in TMHP's
+``STCPreheat``). An explicit window (``stc_schedule``, ``preheat_schedule`` or
+an adapter's ``schedule``) is a daily window like every enex schedule: one
+whose start is after its end runs over midnight. A window that covers part of
+a step splits it at its edges. Inside the piece the share in line is
 
 .. math::
 
-   \xi = \exp\left(-\frac{AU}{G}\right)
+   s = \min\bigl(r(T_\text{out}, T_\text{tank,max}),\; r(T_\text{out}, T_\text{boil})\bigr),
+   \qquad r(T, T_\text{lim}) = \operatorname{clip}\!\left(\frac{T_\text{lim} + 0.05\,\text{K} - T}{0.05\,\text{K}}, 0, 1\right)
 
-The outlet temperature is then solved analytically as:
+and the makeup enters the tank at
+:math:`T_\text{mains} + s \max(0, T_\text{out} - T_\text{mains})`; the column
+``stc_duty [-]`` reports :math:`s` (in the tank loop it is the share of the
+piece the pump runs). Mixing the bypassed mains with the collector outlet
+destroys exergy, which ``Xc_stc`` carries.
+
+The tank loop follows TMHP's ``_tank_loop_heat``. The pump draws tank water at
+the end-of-piece tank temperature :math:`T` and returns it after the collector
+and the pump, so with the loop gain :math:`g(T) = G\,(T_\text{out} - T)` on the
+collector outlet :math:`T_\text{out}` (before the pump) the heat into the tank is
 
 .. math::
 
-   T_\text{out} = \xi \cdot T_\text{in} + (1 - \xi) \cdot T_0 + (1 - \xi) \cdot \frac{Q_\text{sol}}{AU}
+   Q(T) = \begin{cases} 0, & g(T) \le 0,\\
+   f\,\bigl(g(T) + E_\text{pump}\bigr), & g(T) > 0,\end{cases}
+   \qquad f = \min\bigl(r(T, T_\text{tank,max}),\; r(T_\text{pump,out}, T_\text{boil})\bigr),
 
-where:
+where the boiling ramp, as in TMHP, applies to the warmer post-pump outlet
+:math:`T_\text{pump,out} = T_\text{out} + E_\text{pump} / G` (``T_stc_pump_w_out``)
+and :math:`G = \rho c\,\dot V_\text{loop}`,
 
-* :math:`T_\text{in}` is the collector inlet fluid temperature.
-* :math:`T_0` is the ambient outdoor temperature.
-* :math:`Q_\text{sol} = I_\text{solar} \cdot A_\text{STC} \cdot \alpha` is the total absorbed solar energy.
+and the pump electricity is :math:`f\,E_\text{pump}` (0 when the gain is not
+positive). The pump is still running at the end of the piece only when
+:math:`f = 1`.
 
-System Configurations
----------------------
+**The one departure from TMHP.** Both TMHP and enex solve the tank balance
+implicitly (backward Euler) for the end-of-piece temperature and evaluate
+:math:`Q` at every trial temperature (TMHP's ``STCTankLoop._build_residual_fn``).
+The storage-limit and boiling ramps are continuous in :math:`T`, so a step that
+ends on them has a root, which enex refines to the resolution of float64 when
+Brent's 1e-9 K stopping distance leaves more energy residual than the
+tolerance (a steep ramp on a small tank over a long step). The pump heat is
+not continuous: at the zero-gain temperature :math:`T^*` (where the collector
+outlet equals the tank) the heat drops from :math:`f\,E_\text{pump}` to zero,
+because the pump's heat stops together with the collector's. When the step
+would end on that drop the balance has no root: run throughout, the loop
+would carry the tank past :math:`T^*`, where it is stopped; stopped
+throughout, the tank would end below :math:`T^*`, where it runs. TMHP's
+``root_scalar`` (Brent) converges to :math:`T^*` and accepts it with the jump's
+residual left (for a 2 L tank with a 1 W pump over 2 hours, 40.5 °C with
+−1,538 J). enex closes it instead: only when the refined bracket has closed to
+two adjacent temperatures with the balance beyond the energy tolerance on both
+sides, the loop's own heat and pump power are exactly zero above and its heat
+positive below, and the jump goes away with the loop held off (so it is the
+loop's and not another device's), the piece is held at :math:`T^*` and runs
+the share
 
-The generated heat is supplied either directly to the main thermal storage tank (Tank-Circuit configuration) or to preheat the incoming mains water (Mains-Preheat configuration). The activation logic for the STC circulation pump depends heavily on the chosen integration topology and current thermal boundary conditions.
+.. math::
 
-Interactive Performance Widget
-------------------------------
+   d = \frac{R_\text{off}(T^*)}{\Delta t\,Q_\text{on}(T^*)} \in (0, 1)
 
-To build an intuition for how environmental parameters and system configurations impact the outlet temperature and overall useful heat, utilize the interactive simulator below.
+of its running side, where :math:`R_\text{off}` is the balance with the loop
+off and :math:`Q_\text{on} = f\,\bigl(g(T^*) + E_\text{pump}\bigr)` (with
+:math:`g(T^*) = 0` to float64 resolution) is the running heat there. This is
+the Filippov sliding solution: heat, pump electricity, ``stc_duty`` (:math:`d\,f`)
+and the loop's flow, heat and exergy columns all take the same share, so
+``Q_sub_stc`` equals ``Q_stc_pump_w_out − Q_stc_w_in`` as on every other piece;
+the balance closes within the same tolerance, and the next piece starts with
+the pump stopped (:math:`d < 1`). Away from the drop enex and TMHP give the
+same heat at the same tank temperature.
 
-.. raw:: html
+The energy tolerance of a step is :math:`10^{-9}\,C\,T_\text{start} + 10^{-6}` J.
+When a heat term jumps at a temperature without the sliding share applying
+(another device switching), or changes by more than the tolerance between two
+adjacent float64 temperatures (a collector far too large for its tank, such as
+128 m² on 2 L over one 24-hour step), the run stops with a ``RuntimeError``.
+A shorter step or a tank sized for the collector solves.
 
-   <iframe src="../../_static/widgets/stc_widget.html" width="100%" height="550px" style="border:none;"></iframe>
+The collector's control and protection fields act in both:
+
+* **Differential controller** (``dT_stc_on`` 6 K, ``dT_stc_off`` 2 K, tank loop
+  only): a stopped pump starts when the idle collector is ``dT_stc_on`` above
+  the tank and the outlet would stay ``dT_stc_off`` above it; a running pump
+  runs on while its outlet stays ``dT_stc_off`` above the tank.
+* **Storage limit** (``T_stc_tank_max`` 85 °C): the tank loop stops at the limit
+  within the step and restarts once the tank is 2 K below it; the preheat
+  collector is not put in line when its outlet would pass it and is bypassed
+  for the rest of the piece once it does (:math:`s < 1`).
+* **Boiling** (``T_stc_boil`` 100 °C): no start, and a running loop stops, when
+  the outlet would pass it.
+* **Freezing** (``T_stc_freeze`` 4 °C): no flow while the idle collector is
+  below it (drain-back).
+* **Stagnation lockout** (``T_stc_lockout`` 130 °C, tank loop only): a collector
+  held off while it stagnates at or above the lockout stays off until it has
+  cooled 10 K below it.
+
+Setting a protection to ``None`` (freezing, lockout) turns it off. The result
+columns ``stc_active``, ``stc_limit_hold``, ``stc_boil_protected``,
+``stc_freeze_protected`` and ``stc_stagnation_lockout`` report which one acted
+in each step. In both placements ``stc_limit_hold`` and ``stc_boil_protected``
+are true in a piece where that protection held the collector off from the
+start or stopped it within the piece (its share of the piece below 1).
