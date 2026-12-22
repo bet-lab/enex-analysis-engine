@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.solar_site - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/solar_site.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=6a604523" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    
+  <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/solar_site.html"/>
+  <meta property="og:title" content="enex_analysis.solar_site"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../../api/index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../api/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../api/core.html">Core &amp; Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.solar_site.html">enex_analysis.solar_site</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.epw.html">enex_analysis.epw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.exergy_efficiency.html">enex_analysis.exergy_efficiency</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">Module code</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.solar_site</strong>
+        <meta itemprop="position" content="3" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue" role="main">
+          <h1>Source code for enex_analysis.solar_site</h1><div class="highlight"><pre>
+<span></span><span data-line="1"><span class="sd">"""Site and clock of the models that evaluate a solar collector or a PV array.</span>
+</span><span data-line="2">
+</span><span data-line="3"><span class="sd">The TMHP ``SolarThermalCollector`` and ``PhotovoltaicSystem`` turn the</span>
+</span><span data-line="4"><span class="sd">direct-normal and diffuse-horizontal irradiance schedules (``I_DN_schedule``,</span>
+</span><span data-line="5"><span class="sd">``I_dH_schedule``) into the irradiance on their own plane from the position of</span>
+</span><span data-line="6"><span class="sd">the sun.  The sun position needs the site (latitude, longitude and the time</span>
+</span><span data-line="7"><span class="sd">zone of the run's clock) and the calendar time of simulation second 0.  Every</span>
+</span><span data-line="8"><span class="sd">model of this package that evaluates a collector or a PV array therefore takes</span>
+</span><span data-line="9"><span class="sd">two required inputs:</span>
+</span><span data-line="10">
+</span><span data-line="11"><span class="sd">``site``</span>
+</span><span data-line="12"><span class="sd">    a :class:`Site` (``latitude`` and ``longitude`` in degrees, north and east</span>
+</span><span data-line="13"><span class="sd">    positive, and ``utc_offset_h``, the local standard time offset from UTC in</span>
+</span><span data-line="14"><span class="sd">    hours);</span>
+</span><span data-line="15"><span class="sd">``start_time``</span>
+</span><span data-line="16"><span class="sd">    the local standard time of simulation second 0: an ISO 8601 string</span>
+</span><span data-line="17"><span class="sd">    (``"2026-06-01"``, ``"2026-06-01 00:00"``, ``"2026-06-01T00:00+09:00"``),</span>
+</span><span data-line="18"><span class="sd">    a :class:`datetime.datetime`, :class:`datetime.date`,</span>
+</span><span data-line="19"><span class="sd">    :class:`pandas.Timestamp` or :class:`numpy.datetime64`</span>
+</span><span data-line="20"><span class="sd">    (:func:`calendar_time`).  A string is read to the microsecond; give a</span>
+</span><span data-line="21"><span class="sd">    pandas or NumPy time for finer steps.  A timezone-aware value is converted to</span>
+</span><span data-line="22"><span class="sd">    ``utc_offset_h``, as TMHP reads it for the day of year.  It must be local</span>
+</span><span data-line="23"><span class="sd">    standard midnight: 00:00:00 at ``utc_offset_h`` (``ValueError``</span>
+</span><span data-line="24"><span class="sd">    otherwise).</span>
+</span><span data-line="25">
+</span><span data-line="26"><span class="sd">There is no default.  ``EB_STC_tank``, ``EB_STC_preheat`` and ``EB_PV_ESS``</span>
+</span><span data-line="27"><span class="sd">take both as required keywords, so leaving one out there is Python's own</span>
+</span><span data-line="28"><span class="sd">``TypeError`` for a missing argument.  Every model then checks the clock in</span>
+</span><span data-line="29"><span class="sd">this order, at construction and at every run: a ``site`` that is neither</span>
+</span><span data-line="30"><span class="sd">``None`` nor a :class:`Site` is a ``TypeError``; then a</span>
+</span><span data-line="31"><span class="sd">given ``start_time`` that is not a calendar time at local standard</span>
+</span><span data-line="32"><span class="sd">midnight, or a timezone-aware one without ``site`` (its local standard time</span>
+</span><span data-line="33"><span class="sd">needs the site's offset), is a ``ValueError``; only then does a model with a</span>
+</span><span data-line="34"><span class="sd">collector or PV array raise :class:`MissingSolarClockError` (a</span>
+</span><span data-line="35"><span class="sd">``TypeError``) for a ``site`` or ``start_time`` that is ``None`` or not</span>
+</span><span data-line="36"><span class="sd">given.  A model without a collector or PV array accepts ``site=None``.</span>
+</span><span data-line="37"><span class="sd">:func:`~enex_analysis.enex_functions.calc_stc_performance` checks its</span>
+</span><span data-line="38"><span class="sd">collector and numbers first, then reports a missing ``site`` or</span>
+</span><span data-line="39"><span class="sd">``start_time`` before checking either.  The step</span>
+</span><span data-line="40"><span class="sd">starting at simulation time ``t`` [s] sees the sun of ``start_time + t``; the</span>
+</span><span data-line="41"><span class="sd">devices average the plane irradiance over the step (TMHP</span>
+</span><span data-line="42"><span class="sd">``plane_irradiance`` with the step width).  The model's ``site`` and</span>
+</span><span data-line="43"><span class="sd">``start_time`` replace the device's own ``latitude``, ``longitude``,</span>
+</span><span data-line="44"><span class="sd">``utc_offset_h`` and ``start_time``; a device whose own values were changed</span>
+</span><span data-line="45"><span class="sd">from TMHP's defaults must agree with them (``ValueError`` otherwise), so a</span>
+</span><span data-line="46"><span class="sd">site is never given twice with two values.</span>
+</span><span data-line="47">
+</span><span data-line="48"><span class="sd">Schedules that count the hour of day (service-water draws, heat-source and</span>
+</span><span data-line="49"><span class="sd">collector operating windows) count it from simulation second 0, as TMHP does</span>
+</span><span data-line="50"><span class="sd">(``t % 86400``), while the sun is placed from ``start_time``.  Second 0 is</span>
+</span><span data-line="51"><span class="sd">therefore local midnight: a ``start_time`` at another time of day would put</span>
+</span><span data-line="52"><span class="sd">every schedule out of step with the sun, so it is rejected</span>
+</span><span data-line="53"><span class="sd">(:func:`local_midnight`).  A run meant to begin at another hour starts at</span>
+</span><span data-line="54"><span class="sd">midnight and shifts its schedules.  The same rule holds wherever enex takes</span>
+</span><span data-line="55"><span class="sd">a ``start_time`` (the models and</span>
+</span><span data-line="56"><span class="sd">:func:`~enex_analysis.enex_functions.calc_stc_performance`).</span>
+</span><span data-line="57">
+</span><span data-line="58"><span class="sd">A direct-normal irradiance above 1 W/m² in a step in which the sun is below</span>
+</span><span data-line="59"><span class="sd">the horizon at the site contradicts the site or the clock.  TMHP drops that</span>
+</span><span data-line="60"><span class="sd">beam; the model keeps this behaviour and, after a run in which it happened,</span>
+</span><span data-line="61"><span class="sd">warns once per device with the number of steps and the first one</span>
+</span><span data-line="62"><span class="sd">(:class:`BeamBelowHorizonWarning`).</span>
+</span><span data-line="63"><span class="sd">"""</span>
+</span><span data-line="64">
+</span><span data-line="65"><span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
+</span><span data-line="66">
+</span><span data-line="67"><span class="kn">import</span><span class="w"> </span><span class="nn">copy</span>
+</span><span data-line="68"><span class="kn">import</span><span class="w"> </span><span class="nn">dataclasses</span>
+</span><span data-line="69"><span class="kn">import</span><span class="w"> </span><span class="nn">datetime</span>
+</span><span data-line="70"><span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+</span><span data-line="71"><span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
+</span><span data-line="72"><span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span>
+</span><span data-line="73"><span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span>
+</span><span data-line="74">
+</span><span data-line="75"><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+</span><span data-line="76"><span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+</span><span data-line="77">
+</span><span data-line="78"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.weather</span><span class="w"> </span><span class="kn">import</span> <span class="n">start_day_of_year</span>
+</span><span data-line="79">
+</span><span data-line="80"><span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span>
+</span><span data-line="81">    <span class="s2">"BeamBelowHorizonWarning"</span><span class="p">,</span>
+</span><span data-line="82">    <span class="s2">"MissingSolarClockError"</span><span class="p">,</span>
+</span><span data-line="83">    <span class="s2">"Site"</span><span class="p">,</span>
+</span><span data-line="84">    <span class="s2">"SolarClock"</span><span class="p">,</span>
+</span><span data-line="85">    <span class="s2">"local_midnight"</span><span class="p">,</span>
+</span><span data-line="86"><span class="p">]</span>
+</span><span data-line="87">
+</span><span data-line="88"><span class="c1">#: Device fields the model's site and clock replace.</span>
+</span><span data-line="89"><span class="n">SITE_FIELDS</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"latitude"</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">,</span> <span class="s2">"utc_offset_h"</span><span class="p">)</span>
+</span><span data-line="90">
+</span><span data-line="91"><span class="c1">#: TMHP's message for a beam dropped below the horizon (replaced by the run's summary warning).</span>
+</span><span data-line="92"><span class="n">_TMHP_BEAM_MESSAGE</span> <span class="o">=</span> <span class="s2">"direct-normal irradiance given while the sun is below the horizon"</span>
+</span><span data-line="93">
+</span><span data-line="94"><span class="c1">#: Direct-normal irradiance above which a dark step is reported [W/m²] (TMHP's threshold).</span>
+</span><span data-line="95"><span class="n">BEAM_BELOW_HORIZON_W_M2</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">1.0</span>
+</span><span data-line="96">
+</span><span data-line="97">
+<div class="viewcode-block" id="MissingSolarClockError">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.solar_site.html#enex_analysis.solar_site.MissingSolarClockError">[docs]</a>
+</span><span data-line="98"><span class="k">class</span><span class="w"> </span><span class="nc">MissingSolarClockError</span><span class="p">(</span><span class="ne">TypeError</span><span class="p">):</span>
+</span><span data-line="99"><span class="w">    </span><span class="sd">"""A model that evaluates a solar collector or PV array was given no ``site`` or no ``start_time``."""</span></div>
+
+</span><span data-line="100">
+</span><span data-line="101">
+<div class="viewcode-block" id="BeamBelowHorizonWarning">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.solar_site.html#enex_analysis.solar_site.BeamBelowHorizonWarning">[docs]</a>
+</span><span data-line="102"><span class="k">class</span><span class="w"> </span><span class="nc">BeamBelowHorizonWarning</span><span class="p">(</span><span class="ne">UserWarning</span><span class="p">):</span>
+</span><span data-line="103"><span class="w">    </span><span class="sd">"""Direct-normal irradiance arrived while the sun was below the horizon at the site; the beam was dropped."""</span></div>
+
+</span><span data-line="104">
+</span><span data-line="105">
+</span><span data-line="106"><span class="k">def</span><span class="w"> </span><span class="nf">_site_number</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">value</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">low</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">high</span><span class="p">:</span> <span class="nb">float</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+</span><span data-line="107"><span class="w">    </span><span class="sd">"""``value`` as a float in ``[low, high]``, checked as the models check their numbers.</span>
+</span><span data-line="108">
+</span><span data-line="109"><span class="sd">    The type is checked before any conversion</span>
+</span><span data-line="110"><span class="sd">    (:func:`~enex_analysis.dynamic_context.real_number`): ``bool``, strings,</span>
+</span><span data-line="111"><span class="sd">    complex numbers and temporal values (``np.timedelta64``, which NumPy</span>
+</span><span data-line="112"><span class="sd">    registers as an integer, ``np.datetime64``, ``datetime.timedelta``) are</span>
+</span><span data-line="113"><span class="sd">    rejected, and an integer beyond the float range is a ``ValueError``</span>
+</span><span data-line="114"><span class="sd">    naming the field rather than an ``OverflowError``.</span>
+</span><span data-line="115"><span class="sd">    """</span>
+</span><span data-line="116">    <span class="kn">from</span><span class="w"> </span><span class="nn">.dynamic_context</span><span class="w"> </span><span class="kn">import</span> <span class="n">real_number</span>  <span class="c1"># imported here: dynamic_context imports this module</span>
+</span><span data-line="117">
+</span><span data-line="118">    <span class="n">number</span> <span class="o">=</span> <span class="n">real_number</span><span class="p">(</span><span class="sa">f</span><span class="s2">"site </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
+</span><span data-line="119">    <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">number</span><span class="p">)</span> <span class="ow">and</span> <span class="n">low</span> <span class="o">&lt;=</span> <span class="n">number</span> <span class="o">&lt;=</span> <span class="n">high</span><span class="p">):</span>
+</span><span data-line="120">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"site </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be finite and in [</span><span class="si">{</span><span class="n">low</span><span class="si">:</span><span class="s2">g</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">high</span><span class="si">:</span><span class="s2">g</span><span class="si">}</span><span class="s2">], got </span><span class="si">{</span><span class="n">value</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="121">    <span class="k">return</span> <span class="n">number</span>
+</span><span data-line="122">
+</span><span data-line="123">
+<div class="viewcode-block" id="Site">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.solar_site.html#enex_analysis.solar_site.Site">[docs]</a>
+</span><span data-line="124"><span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</span><span data-line="125"><span class="k">class</span><span class="w"> </span><span class="nc">Site</span><span class="p">:</span>
+</span><span data-line="126"><span class="w">    </span><span class="sd">"""Location and time zone of a run.</span>
+</span><span data-line="127">
+</span><span data-line="128"><span class="sd">    Parameters</span>
+</span><span data-line="129"><span class="sd">    ----------</span>
+</span><span data-line="130"><span class="sd">    latitude : float</span>
+</span><span data-line="131"><span class="sd">        Latitude [°], north positive, in [-90, 90].</span>
+</span><span data-line="132"><span class="sd">    longitude : float</span>
+</span><span data-line="133"><span class="sd">        Longitude [°], east positive, in [-180, 180].</span>
+</span><span data-line="134"><span class="sd">    utc_offset_h : float</span>
+</span><span data-line="135"><span class="sd">        Local standard time offset from UTC [h] of the run's clock, in</span>
+</span><span data-line="136"><span class="sd">        [-14, 14] (Korea Standard Time: 9).</span>
+</span><span data-line="137">
+</span><span data-line="138"><span class="sd">    Raises</span>
+</span><span data-line="139"><span class="sd">    ------</span>
+</span><span data-line="140"><span class="sd">    ValueError</span>
+</span><span data-line="141"><span class="sd">        For a value that is not a finite real number in its range (the</span>
+</span><span data-line="142"><span class="sd">        message names it); a duration or date (``np.timedelta64``,</span>
+</span><span data-line="143"><span class="sd">        ``np.datetime64``, ``datetime.timedelta``, ``datetime.datetime``) is</span>
+</span><span data-line="144"><span class="sd">        not a number, and an integer beyond the float range is rejected</span>
+</span><span data-line="145"><span class="sd">        with the same named error.</span>
+</span><span data-line="146"><span class="sd">    """</span>
+</span><span data-line="147">
+</span><span data-line="148">    <span class="n">latitude</span><span class="p">:</span> <span class="nb">float</span>
+</span><span data-line="149">    <span class="n">longitude</span><span class="p">:</span> <span class="nb">float</span>
+</span><span data-line="150">    <span class="n">utc_offset_h</span><span class="p">:</span> <span class="nb">float</span>
+</span><span data-line="151">
+<div class="viewcode-block" id="Site.__post_init__">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.solar_site.html#enex_analysis.solar_site.Site.__post_init__">[docs]</a>
+</span><span data-line="152">    <span class="k">def</span><span class="w"> </span><span class="nf">__post_init__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="153"><span class="w">        </span><span class="sd">"""Check the three values and store them as Python floats."""</span>
+</span><span data-line="154">        <span class="nb">object</span><span class="o">.</span><span class="fm">__setattr__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"latitude"</span><span class="p">,</span> <span class="n">_site_number</span><span class="p">(</span><span class="s2">"latitude"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">latitude</span><span class="p">,</span> <span class="o">-</span><span class="mf">90.0</span><span class="p">,</span> <span class="mf">90.0</span><span class="p">))</span>
+</span><span data-line="155">        <span class="nb">object</span><span class="o">.</span><span class="fm">__setattr__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">,</span> <span class="n">_site_number</span><span class="p">(</span><span class="s2">"longitude"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">longitude</span><span class="p">,</span> <span class="o">-</span><span class="mf">180.0</span><span class="p">,</span> <span class="mf">180.0</span><span class="p">))</span>
+</span><span data-line="156">        <span class="nb">object</span><span class="o">.</span><span class="fm">__setattr__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"utc_offset_h"</span><span class="p">,</span> <span class="n">_site_number</span><span class="p">(</span><span class="s2">"utc_offset_h"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">utc_offset_h</span><span class="p">,</span> <span class="o">-</span><span class="mf">14.0</span><span class="p">,</span> <span class="mf">14.0</span><span class="p">))</span></div>
+</div>
+
+</span><span data-line="157">
+</span><span data-line="158">
+</span><span data-line="159"><span class="k">def</span><span class="w"> </span><span class="nf">_check_site</span><span class="p">(</span><span class="n">site</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="160"><span class="w">    </span><span class="sd">"""Raise ``TypeError`` unless ``site`` is a :class:`Site` (callers report a missing one, ``None``, first)."""</span>
+</span><span data-line="161">    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">site</span><span class="p">,</span> <span class="n">Site</span><span class="p">):</span>
+</span><span data-line="162">        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"site must be an enex_analysis.solar_site.Site, got </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">site</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="163">
+</span><span data-line="164">
+</span><span data-line="165"><span class="k">def</span><span class="w"> </span><span class="nf">calendar_time</span><span class="p">(</span><span class="n">start_time</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"start_time"</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">:</span>
+</span><span data-line="166"><span class="w">    </span><span class="sd">"""``start_time`` as a :class:`pandas.Timestamp`: the one place a ``start_time`` is read.</span>
+</span><span data-line="167">
+</span><span data-line="168"><span class="sd">    A string is read as ISO 8601 (:meth:`datetime.datetime.fromisoformat`),</span>
+</span><span data-line="169"><span class="sd">    so no month and day are guessed from their order, and to the microsecond:</span>
+</span><span data-line="170"><span class="sd">    finer digits are dropped before the time of day is checked.  A</span>
+</span><span data-line="171"><span class="sd">    :class:`datetime.date`, :class:`datetime.datetime`,</span>
+</span><span data-line="172"><span class="sd">    :class:`pandas.Timestamp` or :class:`numpy.datetime64` is read by pandas.</span>
+</span><span data-line="173"><span class="sd">    Whether it is local standard midnight is checked by</span>
+</span><span data-line="174"><span class="sd">    :func:`local_midnight`.</span>
+</span><span data-line="175">
+</span><span data-line="176"><span class="sd">    Raises</span>
+</span><span data-line="177"><span class="sd">    ------</span>
+</span><span data-line="178"><span class="sd">    ValueError</span>
+</span><span data-line="179"><span class="sd">        For any other string or type (a number too: a count is no calendar</span>
+</span><span data-line="180"><span class="sd">        time), NaT, or a time pandas cannot hold; the message names ``name``.</span>
+</span><span data-line="181"><span class="sd">    """</span>
+</span><span data-line="182">    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">start_time</span><span class="p">,</span> <span class="p">(</span><span class="nb">str</span><span class="p">,</span> <span class="n">datetime</span><span class="o">.</span><span class="n">date</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">datetime64</span><span class="p">)):</span>
+</span><span data-line="183">        <span class="k">try</span><span class="p">:</span>
+</span><span data-line="184">            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">start_time</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+</span><span data-line="185">                <span class="n">ts</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">(</span><span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="o">.</span><span class="n">fromisoformat</span><span class="p">(</span><span class="n">start_time</span><span class="o">.</span><span class="n">strip</span><span class="p">()))</span>
+</span><span data-line="186">            <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">start_time</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">datetime64</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isnat</span><span class="p">(</span><span class="n">start_time</span><span class="p">):</span>
+</span><span data-line="187">                <span class="c1"># pandas takes no multiple of a unit (15 minutes); the unit itself holds the same instant</span>
+</span><span data-line="188">                <span class="n">ts</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">(</span><span class="n">start_time</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="sa">f</span><span class="s2">"datetime64[</span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">datetime_data</span><span class="p">(</span><span class="n">start_time</span><span class="o">.</span><span class="n">dtype</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span><span class="si">}</span><span class="s2">]"</span><span class="p">))</span>
+</span><span data-line="189">            <span class="k">else</span><span class="p">:</span>
+</span><span data-line="190">                <span class="n">ts</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">(</span><span class="n">start_time</span><span class="p">)</span>
+</span><span data-line="191">        <span class="k">except</span> <span class="p">(</span><span class="ne">ValueError</span><span class="p">,</span> <span class="ne">OverflowError</span><span class="p">)</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+</span><span data-line="192">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be a calendar time </span><span class="si">{</span><span class="n">_CALENDAR_FORMS</span><span class="si">}</span><span class="s2">, got </span><span class="si">{</span><span class="n">start_time</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">err</span>
+</span><span data-line="193">        <span class="k">if</span> <span class="n">ts</span> <span class="ow">is</span> <span class="ow">not</span> <span class="n">pd</span><span class="o">.</span><span class="n">NaT</span><span class="p">:</span>
+</span><span data-line="194">            <span class="k">return</span> <span class="n">ts</span>
+</span><span data-line="195">    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be a calendar time </span><span class="si">{</span><span class="n">_CALENDAR_FORMS</span><span class="si">}</span><span class="s2">, got </span><span class="si">{</span><span class="n">start_time</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="196">
+</span><span data-line="197">
+</span><span data-line="198"><span class="n">_CALENDAR_FORMS</span> <span class="o">=</span> <span class="p">(</span>
+</span><span data-line="199">    <span class="s2">"(an ISO 8601 string such as '2026-06-21' or '2026-06-21 00:00', a datetime, a date, a pandas.Timestamp or a "</span>
+</span><span data-line="200">    <span class="s2">"numpy.datetime64)"</span>
+</span><span data-line="201"><span class="p">)</span>
+</span><span data-line="202">
+</span><span data-line="203">
+<div class="viewcode-block" id="local_midnight">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.solar_site.html#enex_analysis.solar_site.local_midnight">[docs]</a>
+</span><span data-line="204"><span class="k">def</span><span class="w"> </span><span class="nf">local_midnight</span><span class="p">(</span><span class="n">start_time</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">utc_offset_h</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"start_time"</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">:</span>
+</span><span data-line="205"><span class="w">    </span><span class="sd">"""``start_time`` as a naive local standard time at ``utc_offset_h``, checked to be midnight.</span>
+</span><span data-line="206">
+</span><span data-line="207"><span class="sd">    A naive ``start_time`` is local standard time already; a timezone-aware</span>
+</span><span data-line="208"><span class="sd">    one is converted to UTC and shifted by ``utc_offset_h``, as TMHP reads it</span>
+</span><span data-line="209"><span class="sd">    for the day of year (``tmhp.weather.start_day_of_year``), so the time</span>
+</span><span data-line="210"><span class="sd">    zone's daylight saving does not move it: 00:00 CEST is 23:00 local</span>
+</span><span data-line="211"><span class="sd">    standard time at ``utc_offset_h = 1``.  ``utc_offset_h = None`` (a model</span>
+</span><span data-line="212"><span class="sd">    given ``start_time`` without ``site``) checks a naive value and rejects an</span>
+</span><span data-line="213"><span class="sd">    aware one, whose local standard time needs the site's offset.</span>
+</span><span data-line="214">
+</span><span data-line="215"><span class="sd">    Why midnight: every schedule of a model counts the hour of day from</span>
+</span><span data-line="216"><span class="sd">    simulation second 0 (``t % 86400``) while the sun is placed from</span>
+</span><span data-line="217"><span class="sd">    ``start_time``; the two agree only when second 0 is local midnight.</span>
+</span><span data-line="218">
+</span><span data-line="219"><span class="sd">    Raises</span>
+</span><span data-line="220"><span class="sd">    ------</span>
+</span><span data-line="221"><span class="sd">    ValueError</span>
+</span><span data-line="222"><span class="sd">        If :func:`calendar_time` rejects ``start_time``, if it is</span>
+</span><span data-line="223"><span class="sd">        timezone-aware while ``utc_offset_h`` is ``None``, or if its local</span>
+</span><span data-line="224"><span class="sd">        standard time of day is not 00:00:00 (the message names ``name`` and</span>
+</span><span data-line="225"><span class="sd">        shows the value and its local time).</span>
+</span><span data-line="226"><span class="sd">    """</span>
+</span><span data-line="227">    <span class="n">local</span> <span class="o">=</span> <span class="n">calendar_time</span><span class="p">(</span><span class="n">start_time</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
+</span><span data-line="228">    <span class="k">if</span> <span class="n">local</span><span class="o">.</span><span class="n">tzinfo</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="229">        <span class="k">if</span> <span class="n">utc_offset_h</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="230">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="231">                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> = </span><span class="si">{</span><span class="n">start_time</span><span class="si">!r}</span><span class="s2"> carries a time zone, and its local standard time is read at the site's "</span>
+</span><span data-line="232">                <span class="s2">"utc_offset_h: give the model site=, or a naive local standard time"</span>
+</span><span data-line="233">            <span class="p">)</span>
+</span><span data-line="234">        <span class="n">local</span> <span class="o">=</span> <span class="n">local</span><span class="o">.</span><span class="n">tz_convert</span><span class="p">(</span><span class="s2">"UTC"</span><span class="p">)</span><span class="o">.</span><span class="n">tz_localize</span><span class="p">(</span><span class="kc">None</span><span class="p">)</span> <span class="o">+</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="n">hours</span><span class="o">=</span><span class="n">utc_offset_h</span><span class="p">)</span>
+</span><span data-line="235">    <span class="k">if</span> <span class="n">local</span> <span class="o">!=</span> <span class="n">local</span><span class="o">.</span><span class="n">normalize</span><span class="p">():</span>
+</span><span data-line="236">        <span class="n">at</span> <span class="o">=</span> <span class="s2">"local standard time"</span> <span class="k">if</span> <span class="n">utc_offset_h</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="sa">f</span><span class="s2">"at utc_offset_h = </span><span class="si">{</span><span class="n">utc_offset_h</span><span class="si">:</span><span class="s2">g</span><span class="si">}</span><span class="s2"> h"</span>
+</span><span data-line="237">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="238">            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be local standard midnight (00:00:00 </span><span class="si">{</span><span class="n">at</span><span class="si">}</span><span class="s2">), got </span><span class="si">{</span><span class="n">start_time</span><span class="si">!r}</span><span class="s2">, which is "</span>
+</span><span data-line="239">            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">str</span><span class="p">(</span><span class="n">local</span><span class="p">)</span><span class="o">.</span><span class="n">split</span><span class="p">()[</span><span class="mi">1</span><span class="p">]</span><span class="si">}</span><span class="s2"> local standard time: every schedule (service-water draws, heat-source "</span>
+</span><span data-line="240">            <span class="s2">"and collector operating windows) counts the hour of day from simulation second 0 as local midnight, "</span>
+</span><span data-line="241">            <span class="s2">"while the sun is placed from start_time; start the run at midnight and shift the schedules instead"</span>
+</span><span data-line="242">        <span class="p">)</span>
+</span><span data-line="243">    <span class="k">return</span> <span class="n">local</span></div>
+
+</span><span data-line="244">
+</span><span data-line="245">
+</span><span data-line="246"><span class="k">def</span><span class="w"> </span><span class="nf">check_device_type</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">device</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">kind</span><span class="p">:</span> <span class="nb">type</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="247"><span class="w">    </span><span class="sd">"""Reject ``device`` unless it is an object of the TMHP class ``kind`` itself, with no method of its own.</span>
+</span><span data-line="248">
+</span><span data-line="249"><span class="sd">    The models check a solar device's values and compute with copies of it</span>
+</span><span data-line="250"><span class="sd">    placed at the model's site and clock (:meth:`SolarClock.place`), as</span>
+</span><span data-line="251"><span class="sd">    TMHP's own class builds it; what a subclass adds (its own</span>
+</span><span data-line="252"><span class="sd">    initialization, attributes or methods) is outside those checks, so a</span>
+</span><span data-line="253"><span class="sd">    subclass is rejected too.  So is a device holding a value of its own</span>
+</span><span data-line="254"><span class="sd">    under a name its class defines other than a field, such as a saved bound</span>
+</span><span data-line="255"><span class="sd">    method set back (``ess.discharge = saved``): the copy would hold it too</span>
+</span><span data-line="256"><span class="sd">    and call it on the device given, with that device's clock, ratings and</span>
+</span><span data-line="257"><span class="sd">    state.  A value under a name the class does not define is left alone.</span>
+</span><span data-line="258">
+</span><span data-line="259"><span class="sd">    Raises</span>
+</span><span data-line="260"><span class="sd">    ------</span>
+</span><span data-line="261"><span class="sd">    TypeError</span>
+</span><span data-line="262"><span class="sd">        If ``type(device)`` is not ``kind`` (the message says when it is a</span>
+</span><span data-line="263"><span class="sd">        subclass), or the device holds such a value (the message names it);</span>
+</span><span data-line="264"><span class="sd">        the message names ``name``.</span>
+</span><span data-line="265"><span class="sd">    """</span>
+</span><span data-line="266">    <span class="n">own</span> <span class="o">=</span> <span class="nb">type</span><span class="p">(</span><span class="n">device</span><span class="p">)</span>
+</span><span data-line="267">    <span class="k">if</span> <span class="n">own</span> <span class="ow">is</span> <span class="ow">not</span> <span class="n">kind</span><span class="p">:</span>
+</span><span data-line="268">        <span class="k">if</span> <span class="nb">issubclass</span><span class="p">(</span><span class="n">own</span><span class="p">,</span> <span class="n">kind</span><span class="p">):</span>
+</span><span data-line="269">            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+</span><span data-line="270">                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be TMHP's </span><span class="si">{</span><span class="n">kind</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2"> itself, got an instance of its subclass </span><span class="si">{</span><span class="n">own</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">; the "</span>
+</span><span data-line="271">                <span class="sa">f</span><span class="s2">"models check and place the device as TMHP's own class, so give its values to </span><span class="si">{</span><span class="n">kind</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">"</span>
+</span><span data-line="272">            <span class="p">)</span>
+</span><span data-line="273">        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be a </span><span class="si">{</span><span class="n">kind</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">, got </span><span class="si">{</span><span class="n">own</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="274">    <span class="n">fields</span> <span class="o">=</span> <span class="p">{</span><span class="n">item</span><span class="o">.</span><span class="n">name</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">dataclasses</span><span class="o">.</span><span class="n">fields</span><span class="p">(</span><span class="n">kind</span><span class="p">)}</span>
+</span><span data-line="275">    <span class="n">over</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">attr</span> <span class="k">for</span> <span class="n">attr</span> <span class="ow">in</span> <span class="nb">vars</span><span class="p">(</span><span class="n">device</span><span class="p">)</span> <span class="k">if</span> <span class="n">attr</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">fields</span> <span class="ow">and</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">kind</span><span class="p">,</span> <span class="n">attr</span><span class="p">))</span>
+</span><span data-line="276">    <span class="k">if</span> <span class="n">over</span><span class="p">:</span>
+</span><span data-line="277">        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+</span><span data-line="278">            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> holds </span><span class="si">{</span><span class="s1">', '</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">over</span><span class="p">)</span><span class="si">}</span><span class="s2"> itself over what its class </span><span class="si">{</span><span class="n">kind</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2"> defines under that name (the "</span>
+</span><span data-line="279">            <span class="sa">f</span><span class="s2">"models compute with a copy, which would use the </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">'s own value): delete it from the </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">'s own "</span>
+</span><span data-line="280">            <span class="sa">f</span><span class="s2">"attributes, or give a new </span><span class="si">{</span><span class="n">kind</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2"> built without it"</span>
+</span><span data-line="281">        <span class="p">)</span>
+</span><span data-line="282">
+</span><span data-line="283">
+<div class="viewcode-block" id="SolarClock">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.solar_site.html#enex_analysis.solar_site.SolarClock">[docs]</a>
+</span><span data-line="284"><span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</span><span data-line="285"><span class="k">class</span><span class="w"> </span><span class="nc">SolarClock</span><span class="p">:</span>
+</span><span data-line="286"><span class="w">    </span><span class="sd">"""A checked ``(site, start_time)`` pair; it places the devices of one model.</span>
+</span><span data-line="287">
+</span><span data-line="288"><span class="sd">    Build it with :meth:`require`.  ``start_time`` is the value as given</span>
+</span><span data-line="289"><span class="sd">    (shown in messages), ``midnight`` its local standard time at the site's</span>
+</span><span data-line="290"><span class="sd">    ``utc_offset_h`` (:func:`local_midnight`, a naive</span>
+</span><span data-line="291"><span class="sd">    :class:`pandas.Timestamp`), which every comparison and every placed</span>
+</span><span data-line="292"><span class="sd">    device uses, and ``day_of_year`` TMHP's fractional day of year of</span>
+</span><span data-line="293"><span class="sd">    simulation second 0, read from ``midnight``.</span>
+</span><span data-line="294"><span class="sd">    """</span>
+</span><span data-line="295">
+</span><span data-line="296">    <span class="n">site</span><span class="p">:</span> <span class="n">Site</span>
+</span><span data-line="297">    <span class="n">start_time</span><span class="p">:</span> <span class="n">Any</span>
+</span><span data-line="298">    <span class="n">midnight</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span>
+</span><span data-line="299">    <span class="n">day_of_year</span><span class="p">:</span> <span class="nb">float</span>
+</span><span data-line="300">
+<div class="viewcode-block" id="SolarClock.require">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.solar_site.html#enex_analysis.solar_site.SolarClock.require">[docs]</a>
+</span><span data-line="301">    <span class="nd">@classmethod</span>
+</span><span data-line="302">    <span class="k">def</span><span class="w"> </span><span class="nf">require</span><span class="p">(</span><span class="bp">cls</span><span class="p">,</span> <span class="n">site</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">start_time</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">what</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">SolarClock</span><span class="p">:</span>
+</span><span data-line="303"><span class="w">        </span><span class="sd">"""Check the model's ``site`` and ``start_time`` for ``what`` (the device the model evaluates).</span>
+</span><span data-line="304">
+</span><span data-line="305"><span class="sd">        Raises</span>
+</span><span data-line="306"><span class="sd">        ------</span>
+</span><span data-line="307"><span class="sd">        MissingSolarClockError</span>
+</span><span data-line="308"><span class="sd">            If ``site`` or ``start_time`` is ``None`` (the message names the</span>
+</span><span data-line="309"><span class="sd">            missing input and ``what``), checked first.</span>
+</span><span data-line="310"><span class="sd">        TypeError</span>
+</span><span data-line="311"><span class="sd">            If ``site`` is not a :class:`Site`.</span>
+</span><span data-line="312"><span class="sd">        ValueError</span>
+</span><span data-line="313"><span class="sd">            If ``start_time`` is not a calendar time or not local standard</span>
+</span><span data-line="314"><span class="sd">            midnight at the site's ``utc_offset_h`` (:func:`local_midnight`).</span>
+</span><span data-line="315"><span class="sd">        """</span>
+</span><span data-line="316">        <span class="n">missing</span> <span class="o">=</span> <span class="p">[</span><span class="n">name</span> <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="p">((</span><span class="s2">"site"</span><span class="p">,</span> <span class="n">site</span><span class="p">),</span> <span class="p">(</span><span class="s2">"start_time"</span><span class="p">,</span> <span class="n">start_time</span><span class="p">))</span> <span class="k">if</span> <span class="n">value</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">]</span>
+</span><span data-line="317">        <span class="k">if</span> <span class="n">missing</span><span class="p">:</span>
+</span><span data-line="318">            <span class="k">raise</span> <span class="n">MissingSolarClockError</span><span class="p">(</span>
+</span><span data-line="319">                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">what</span><span class="si">}</span><span class="s2"> needs the model's </span><span class="si">{</span><span class="s1">' and '</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">missing</span><span class="p">)</span><span class="si">}</span><span class="s2">: the sun position is computed from the site "</span>
+</span><span data-line="320">                <span class="s2">"and the calendar time of simulation second 0. Pass site=Site(latitude, longitude, utc_offset_h) "</span>
+</span><span data-line="321">                <span class="s2">"and start_time (e.g. '2026-06-01 00:00') to the model; there is no default."</span>
+</span><span data-line="322">            <span class="p">)</span>
+</span><span data-line="323">        <span class="n">_check_site</span><span class="p">(</span><span class="n">site</span><span class="p">)</span>
+</span><span data-line="324">        <span class="n">midnight</span> <span class="o">=</span> <span class="n">local_midnight</span><span class="p">(</span><span class="n">start_time</span><span class="p">,</span> <span class="n">site</span><span class="o">.</span><span class="n">utc_offset_h</span><span class="p">)</span>
+</span><span data-line="325">        <span class="k">return</span> <span class="bp">cls</span><span class="p">(</span><span class="n">site</span><span class="p">,</span> <span class="n">start_time</span><span class="p">,</span> <span class="n">midnight</span><span class="p">,</span> <span class="n">start_day_of_year</span><span class="p">(</span><span class="n">midnight</span><span class="p">,</span> <span class="n">site</span><span class="o">.</span><span class="n">utc_offset_h</span><span class="p">))</span></div>
+
+</span><span data-line="326">
+<div class="viewcode-block" id="SolarClock.place">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.solar_site.html#enex_analysis.solar_site.SolarClock.place">[docs]</a>
+</span><span data-line="327">    <span class="k">def</span><span class="w"> </span><span class="nf">place</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">device</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
+</span><span data-line="328"><span class="w">        </span><span class="sd">"""A copy of the TMHP collector or PV array ``device`` at this site and clock.</span>
+</span><span data-line="329">
+</span><span data-line="330"><span class="sd">        ``device`` is TMHP's own class (:func:`check_device_type`, which the</span>
+</span><span data-line="331"><span class="sd">        models run first) and is not changed.  The copy has its site set, its</span>
+</span><span data-line="332"><span class="sd">        ``start_time`` is the model's local standard :attr:`midnight` (naive,</span>
+</span><span data-line="333"><span class="sd">        so TMHP reads it at the placed site's ``utc_offset_h`` without</span>
+</span><span data-line="334"><span class="sd">        shifting it), and TMHP's checks are run on it again.</span>
+</span><span data-line="335">
+</span><span data-line="336"><span class="sd">        Raises</span>
+</span><span data-line="337"><span class="sd">        ------</span>
+</span><span data-line="338"><span class="sd">        ValueError</span>
+</span><span data-line="339"><span class="sd">            If the device's own ``latitude``, ``longitude`` or ``utc_offset_h``</span>
+</span><span data-line="340"><span class="sd">            is not a real number or differs from TMHP's default and from the</span>
+</span><span data-line="341"><span class="sd">            site; if its own ``start_time`` is set to another instant (both</span>
+</span><span data-line="342"><span class="sd">            read in the site's local standard time, so</span>
+</span><span data-line="343"><span class="sd">            ``'2026-06-20 15:00+00:00'`` and ``'2026-06-21 00:00'`` agree at</span>
+</span><span data-line="344"><span class="sd">            UTC+9); or for a value TMHP rejects.  The message names the field</span>
+</span><span data-line="345"><span class="sd">            and ``name``.</span>
+</span><span data-line="346"><span class="sd">        """</span>
+</span><span data-line="347">        <span class="kn">from</span><span class="w"> </span><span class="nn">.dynamic_context</span><span class="w"> </span><span class="kn">import</span> <span class="n">real_number</span>  <span class="c1"># imported here: dynamic_context imports this module</span>
+</span><span data-line="348">
+</span><span data-line="349">        <span class="n">defaults</span> <span class="o">=</span> <span class="p">{</span><span class="n">f</span><span class="o">.</span><span class="n">name</span><span class="p">:</span> <span class="n">f</span><span class="o">.</span><span class="n">default</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">dataclasses</span><span class="o">.</span><span class="n">fields</span><span class="p">(</span><span class="n">device</span><span class="p">)}</span>
+</span><span data-line="350">        <span class="k">for</span> <span class="n">field</span> <span class="ow">in</span> <span class="n">SITE_FIELDS</span><span class="p">:</span>
+</span><span data-line="351">            <span class="n">own</span><span class="p">,</span> <span class="n">wanted</span> <span class="o">=</span> <span class="n">real_number</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">field</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">device</span><span class="p">,</span> <span class="n">field</span><span class="p">)),</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">site</span><span class="p">,</span> <span class="n">field</span><span class="p">)</span>
+</span><span data-line="352">            <span class="k">if</span> <span class="n">own</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="n">defaults</span><span class="p">[</span><span class="n">field</span><span class="p">],</span> <span class="n">wanted</span><span class="p">):</span>
+</span><span data-line="353">                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="354">                    <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">field</span><span class="si">}</span><span class="s2"> = </span><span class="si">{</span><span class="n">own</span><span class="si">!r}</span><span class="s2"> differs from the model's site.</span><span class="si">{</span><span class="n">field</span><span class="si">}</span><span class="s2"> = </span><span class="si">{</span><span class="n">wanted</span><span class="si">!r}</span><span class="s2">; "</span>
+</span><span data-line="355">                    <span class="s2">"give the site once, as the model's site"</span>
+</span><span data-line="356">                <span class="p">)</span>
+</span><span data-line="357">        <span class="k">if</span> <span class="n">device</span><span class="o">.</span><span class="n">start_time</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="358">            <span class="n">own_start</span> <span class="o">=</span> <span class="n">local_midnight</span><span class="p">(</span><span class="n">device</span><span class="o">.</span><span class="n">start_time</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">site</span><span class="o">.</span><span class="n">utc_offset_h</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> start_time"</span><span class="p">)</span>
+</span><span data-line="359">            <span class="k">if</span> <span class="n">own_start</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">midnight</span><span class="p">:</span>
+</span><span data-line="360">                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="361">                    <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> start_time = </span><span class="si">{</span><span class="n">device</span><span class="o">.</span><span class="n">start_time</span><span class="si">!r}</span><span class="s2"> differs from the model's start_time = "</span>
+</span><span data-line="362">                    <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">start_time</span><span class="si">!r}</span><span class="s2">; give the clock once, as the model's start_time"</span>
+</span><span data-line="363">                <span class="p">)</span>
+</span><span data-line="364">        <span class="n">placed</span> <span class="o">=</span> <span class="n">copy</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">device</span><span class="p">)</span>
+</span><span data-line="365">        <span class="k">for</span> <span class="n">field</span> <span class="ow">in</span> <span class="n">SITE_FIELDS</span><span class="p">:</span>
+</span><span data-line="366">            <span class="nb">setattr</span><span class="p">(</span><span class="n">placed</span><span class="p">,</span> <span class="n">field</span><span class="p">,</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">site</span><span class="p">,</span> <span class="n">field</span><span class="p">))</span>
+</span><span data-line="367">        <span class="n">placed</span><span class="o">.</span><span class="n">start_time</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">midnight</span>
+</span><span data-line="368">        <span class="n">placed</span><span class="o">.</span><span class="n">__post_init__</span><span class="p">()</span>
+</span><span data-line="369">        <span class="k">return</span> <span class="n">placed</span></div>
+</div>
+
+</span><span data-line="370">
+</span><span data-line="371">
+</span><span data-line="372"><span class="k">class</span><span class="w"> </span><span class="nc">BeamLog</span><span class="p">:</span>
+</span><span data-line="373"><span class="w">    </span><span class="sd">"""The steps of a run in which a device's beam was dropped below the horizon."""</span>
+</span><span data-line="374">
+</span><span data-line="375">    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">device</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="376"><span class="w">        </span><span class="sd">"""Start an empty log for ``device`` (its name in the warning)."""</span>
+</span><span data-line="377">        <span class="bp">self</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">device</span>
+</span><span data-line="378">        <span class="bp">self</span><span class="o">.</span><span class="n">times</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+</span><span data-line="379">        <span class="bp">self</span><span class="o">.</span><span class="n">_last</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">tuple</span><span class="p">,</span> <span class="nb">dict</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span data-line="380">
+</span><span data-line="381">    <span class="k">def</span><span class="w"> </span><span class="nf">reset</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="382"><span class="w">        </span><span class="sd">"""Forget the previous run."""</span>
+</span><span data-line="383">        <span class="bp">self</span><span class="o">.</span><span class="n">times</span> <span class="o">=</span> <span class="p">[]</span>
+</span><span data-line="384">        <span class="bp">self</span><span class="o">.</span><span class="n">_last</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span data-line="385">
+</span><span data-line="386">    <span class="k">def</span><span class="w"> </span><span class="nf">plane</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">placed</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">I_DN</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">I_dH</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">time_s</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">dt_s</span><span class="p">:</span> <span class="nb">float</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+</span><span data-line="387"><span class="w">        </span><span class="sd">"""TMHP ``plane_irradiance`` of the step ``[time_s, time_s + dt_s)``, logging a dropped beam once per step.</span>
+</span><span data-line="388">
+</span><span data-line="389"><span class="sd">        The pieces of a split step ask for the same step: the plane is</span>
+</span><span data-line="390"><span class="sd">        evaluated once and reused (the same ``dict``), so the step is logged</span>
+</span><span data-line="391"><span class="sd">        once, at its start time, when the sun is below the horizon for the</span>
+</span><span data-line="392"><span class="sd">        whole step (TMHP's condition).  TMHP's own per-step warning is</span>
+</span><span data-line="393"><span class="sd">        replaced by the run's summary (:meth:`warn`): it would be shown once</span>
+</span><span data-line="394"><span class="sd">        per process at most, whatever the number of steps and runs.</span>
+</span><span data-line="395"><span class="sd">        """</span>
+</span><span data-line="396">        <span class="n">key</span> <span class="o">=</span> <span class="p">(</span><span class="nb">id</span><span class="p">(</span><span class="n">placed</span><span class="p">),</span> <span class="n">I_DN</span><span class="p">,</span> <span class="n">I_dH</span><span class="p">,</span> <span class="n">time_s</span><span class="p">,</span> <span class="n">dt_s</span><span class="p">)</span>
+</span><span data-line="397">        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_last</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_last</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="n">key</span><span class="p">:</span>
+</span><span data-line="398">            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_last</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+</span><span data-line="399">        <span class="k">with</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">():</span>
+</span><span data-line="400">            <span class="n">warnings</span><span class="o">.</span><span class="n">filterwarnings</span><span class="p">(</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">message</span><span class="o">=</span><span class="n">_TMHP_BEAM_MESSAGE</span><span class="p">,</span> <span class="n">category</span><span class="o">=</span><span class="ne">UserWarning</span><span class="p">)</span>
+</span><span data-line="401">            <span class="n">plane</span><span class="p">:</span> <span class="nb">dict</span> <span class="o">=</span> <span class="n">placed</span><span class="o">.</span><span class="n">plane_irradiance</span><span class="p">(</span><span class="n">I_DN</span><span class="p">,</span> <span class="n">I_dH</span><span class="p">,</span> <span class="n">time_s</span><span class="p">,</span> <span class="n">dt_s</span><span class="p">)</span>
+</span><span data-line="402">        <span class="k">if</span> <span class="n">I_DN</span> <span class="o">&gt;</span> <span class="n">BEAM_BELOW_HORIZON_W_M2</span> <span class="ow">and</span> <span class="n">plane</span><span class="p">[</span><span class="s2">"zenith"</span><span class="p">]</span> <span class="o">&gt;=</span> <span class="mf">90.0</span><span class="p">:</span>
+</span><span data-line="403">            <span class="bp">self</span><span class="o">.</span><span class="n">times</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">time_s</span><span class="p">))</span>
+</span><span data-line="404">        <span class="bp">self</span><span class="o">.</span><span class="n">_last</span> <span class="o">=</span> <span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">plane</span><span class="p">)</span>
+</span><span data-line="405">        <span class="k">return</span> <span class="n">plane</span>
+</span><span data-line="406">
+</span><span data-line="407">    <span class="k">def</span><span class="w"> </span><span class="nf">warn</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">stacklevel</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">2</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="408"><span class="w">        </span><span class="sd">"""Warn once if the run dropped a beam (:class:`BeamBelowHorizonWarning`)."""</span>
+</span><span data-line="409">        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">times</span><span class="p">:</span>
+</span><span data-line="410">            <span class="k">return</span>
+</span><span data-line="411">        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+</span><span data-line="412">            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">device</span><span class="si">}</span><span class="s2">: direct-normal irradiance above </span><span class="si">{</span><span class="n">BEAM_BELOW_HORIZON_W_M2</span><span class="si">:</span><span class="s2">g</span><span class="si">}</span><span class="s2"> W/m2 arrived while the sun "</span>
+</span><span data-line="413">            <span class="sa">f</span><span class="s2">"was below the horizon in </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">times</span><span class="p">)</span><span class="si">}</span><span class="s2"> step(s), the first starting at </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">times</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">:</span><span class="s2">g</span><span class="si">}</span><span class="s2"> s; "</span>
+</span><span data-line="414">            <span class="s2">"the beam was dropped there. Check the model's site and start_time against the irradiance schedule."</span><span class="p">,</span>
+</span><span data-line="415">            <span class="n">BeamBelowHorizonWarning</span><span class="p">,</span>
+</span><span data-line="416">            <span class="n">stacklevel</span><span class="o">=</span><span class="n">stacklevel</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span>
+</span><span data-line="417">        <span class="p">)</span>
+</span></pre></div>
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../../_static/design-tabs.js?v=fcb327ea"></script>
+      <script src="../../_static/shibuya.js?v=50760d75"></script></body>
+</html>

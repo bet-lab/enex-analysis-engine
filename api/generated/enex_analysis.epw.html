@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.epw - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" /><link rel="next" title="enex_analysis.enex_functions" href="enex_analysis.enex_functions.html" /><link rel="prev" title="enex_analysis.solar_site" href="enex_analysis.solar_site.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.epw.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=6a604523" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    
+  <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.epw.html"/>
+  <meta property="og:title" content="enex_analysis.epw"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1 current"><a class="reference internal" href="../index.html">API Reference</a><ul class="current">
+<li class="toctree-l2 current"><a class="reference internal" href="../core.html">Core &amp; Utilities</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.solar_site.html">enex_analysis.solar_site</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">enex_analysis.epw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.exergy_efficiency.html">enex_analysis.exergy_efficiency</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div class="localtoc"><h3>On this page</h3><ul>
+<li><a class="reference internal" href="#time-convention">Time convention</a></li>
+<li><a class="reference internal" href="#year-rule-typical-years">Year rule (typical years)</a></li>
+<li><a class="reference internal" href="#missing-values">Missing values</a></li>
+<li><a class="reference internal" href="#enex_analysis.epw.EPWCalendarError"><code class="docutils literal notranslate"><span class="pre">EPWCalendarError</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.epw.EPWFormatError"><code class="docutils literal notranslate"><span class="pre">EPWFormatError</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.epw.EPWMissingValueError"><code class="docutils literal notranslate"><span class="pre">EPWMissingValueError</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.epw.EPWWeather"><code class="docutils literal notranslate"><span class="pre">EPWWeather</span></code></a><ul>
+<li><a class="reference internal" href="#enex_analysis.epw.EPWWeather.site"><code class="docutils literal notranslate"><span class="pre">EPWWeather.site</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.epw.EPWWeather.start_time"><code class="docutils literal notranslate"><span class="pre">EPWWeather.start_time</span></code></a></li>
+<li><a class="reference internal" href="#id0"><code class="docutils literal notranslate"><span class="pre">EPWWeather.site</span></code></a></li>
+<li><a class="reference internal" href="#id1"><code class="docutils literal notranslate"><span class="pre">EPWWeather.start_time</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.epw.EPWWeather.__repr__"><code class="docutils literal notranslate"><span class="pre">EPWWeather.__repr__()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.epw.EPWWeather.hours"><code class="docutils literal notranslate"><span class="pre">EPWWeather.hours</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.epw.EPWWeather.data"><code class="docutils literal notranslate"><span class="pre">EPWWeather.data</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.epw.EPWWeather.starting_at"><code class="docutils literal notranslate"><span class="pre">EPWWeather.starting_at()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.epw.EPWWeather.schedules"><code class="docutils literal notranslate"><span class="pre">EPWWeather.schedules()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.epw.EPWWeather.__init__"><code class="docutils literal notranslate"><span class="pre">EPWWeather.__init__()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#enex_analysis.epw.read_epw"><code class="docutils literal notranslate"><span class="pre">read_epw()</span></code></a></li>
+</ul>
+</div><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">API Reference</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../core.html"><span itemprop="name">Core &amp; Utilities</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="3" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.epw</strong>
+        <meta itemprop="position" content="4" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <div class="copy-page-wrapper relative pb-4 lg:absolute lg:top-8 lg:right-6 xl:right-12">
+  <div id="copy-page-trigger">
+    <button
+      type="button"
+      class="js-copy px-3 py-1 inline-flex items-center gap-1"
+      data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.epw.rst.txt"
+    >
+      <i class="i-lucide" data-icon="copy"></i>
+      <span>Copy page</span>
+    </button>
+    <button class="js-menu px-2 py-1" type="button" aria-label="More actions"
+      aria-haspopup="menu" aria-expanded="false" aria-controls="copy-page-content">
+      <i class="i-lucide chevron-down"></i>
+    </button>
+  </div>
+  <div id="copy-page-content" role="menu" aria-orientation="vertical" aria-hidden="true">
+    <div role="presentation">
+      <div class="flex flex-col" role="group">
+        <button class="js-copy" type="button" role="menuitem"
+          data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.epw.rst.txt">
+          <span class="iconify-icon">
+            <i class="i-lucide" data-icon="copy"></i>
+          </span>
+          <span>Copy page</span>
+        </button>
+        <a role="menuitem" href="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.epw.rst.txt" target="_blank" rel="nofollow"><iconify-icon icon="bi:code-slash"></iconify-icon>
+            <span>View Source</span></a><a role="menuitem" href="https://chatgpt.com/?hints=search&q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.epw.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:openai"></iconify-icon>
+          <span>Open in ChatGPT</span>
+        </a><a role="menuitem" href="https://claude.ai/new?q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.epw.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:claude"></iconify-icon>
+          <span>Open in Claude</span>
+        </a></div>
+    </div>
+  </div>
+</div><article class="yue" role="main">
+          <section id="module-enex_analysis.epw">
+<span id="enex-analysis-epw"></span><h1>enex_analysis.epw<a class="headerlink" href="#module-enex_analysis.epw" title="Link to this heading">#</a></h1>
+<p>EnergyPlus weather (EPW) files as the site, clock and weather schedules of the solar models.</p>
+<p><a class="reference internal" href="#enex_analysis.epw.read_epw" title="enex_analysis.epw.read_epw"><code class="xref py py-func docutils literal notranslate"><span class="pre">read_epw()</span></code></a> reads an EPW file into an <a class="reference internal" href="#enex_analysis.epw.EPWWeather" title="enex_analysis.epw.EPWWeather"><code class="xref py py-class docutils literal notranslate"><span class="pre">EPWWeather</span></code></a>, which carries
+what a model with a solar collector or PV array already takes; it adds no
+model parameter:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span data-line="1"><span class="kn">from</span><span class="w"> </span><span class="nn">enex_analysis.epw</span><span class="w"> </span><span class="kn">import</span> <span class="n">read_epw</span>
+</span><span data-line="2">
+</span><span data-line="3"><span class="n">weather</span> <span class="o">=</span> <span class="n">read_epw</span><span class="p">(</span><span class="s2">"seoul.epw"</span><span class="p">,</span> <span class="n">year</span><span class="o">=</span><span class="mi">2026</span><span class="p">)</span><span class="o">.</span><span class="n">starting_at</span><span class="p">(</span><span class="s2">"2026-06-01"</span><span class="p">)</span>
+</span><span data-line="4"><span class="n">model</span> <span class="o">=</span> <span class="n">EB_PV_ESS</span><span class="p">(</span><span class="n">pv</span><span class="o">=</span><span class="n">PhotovoltaicSystem</span><span class="p">(),</span> <span class="n">site</span><span class="o">=</span><span class="n">weather</span><span class="o">.</span><span class="n">site</span><span class="p">,</span> <span class="n">start_time</span><span class="o">=</span><span class="n">weather</span><span class="o">.</span><span class="n">start_time</span><span class="p">,</span> <span class="o">**</span><span class="n">tank</span><span class="p">)</span>
+</span><span data-line="5"><span class="n">df</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">analyze_dynamic</span><span class="p">(</span>
+</span><span data-line="6">    <span class="mi">7</span> <span class="o">*</span> <span class="mi">86400</span><span class="p">,</span> <span class="mi">3600</span><span class="p">,</span> <span class="mf">45.0</span><span class="p">,</span> <span class="n">draws</span><span class="p">,</span> <span class="o">**</span><span class="n">weather</span><span class="o">.</span><span class="n">schedules</span><span class="p">(</span><span class="n">dt_s</span><span class="o">=</span><span class="mi">3600</span><span class="p">,</span> <span class="n">simulation_period_sec</span><span class="o">=</span><span class="mi">7</span> <span class="o">*</span> <span class="mi">86400</span><span class="p">)</span>
+</span><span data-line="7"><span class="p">)</span>
+</span></pre></div>
+</div>
+<p>(<code class="docutils literal notranslate"><span class="pre">tank</span></code> holds the electric-boiler parameters and <code class="docutils literal notranslate"><span class="pre">draws</span></code> the service-water
+schedule; <code class="docutils literal notranslate"><span class="pre">year=2026</span></code> places a typical year, whose first record may come from
+another year, on the calendar of 2026.)</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">site</span></code></dt><dd><p>a <a class="reference internal" href="enex_analysis.solar_site.html#enex_analysis.solar_site.Site" title="enex_analysis.solar_site.Site"><code class="xref py py-class docutils literal notranslate"><span class="pre">Site</span></code></a> from the <code class="docutils literal notranslate"><span class="pre">LOCATION</span></code> line:
+latitude (north positive), longitude (east positive, as EPW writes it)
+and the time zone (hours ahead of UTC, the file’s local standard time).</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">start_time</span></code></dt><dd><p>local standard midnight of the first record’s day, in the calendar of
+the year rule below.</p>
+</dd>
+<dt><a class="reference internal" href="#enex_analysis.epw.EPWWeather.schedules" title="enex_analysis.epw.EPWWeather.schedules"><code class="xref py py-meth docutils literal notranslate"><span class="pre">EPWWeather.schedules()</span></code></a></dt><dd><p><code class="docutils literal notranslate"><span class="pre">T0_schedule</span></code> [°C], <code class="docutils literal notranslate"><span class="pre">I_DN_schedule</span></code> and <code class="docutils literal notranslate"><span class="pre">I_dH_schedule</span></code> [W/m²]
+with one value per step of <code class="docutils literal notranslate"><span class="pre">dt_s</span></code>, the keyword arguments of
+<code class="docutils literal notranslate"><span class="pre">analyze_dynamic</span></code>.</p>
+</dd>
+</dl>
+<section id="time-convention">
+<h2>Time convention<a class="headerlink" href="#time-convention" title="Link to this heading">#</a></h2>
+<p>EPW records are in local standard time (never daylight saving time).  The
+record of hour <code class="docutils literal notranslate"><span class="pre">N</span></code> of a day covers the interval <code class="docutils literal notranslate"><span class="pre">(N-1,</span> <span class="pre">N]</span></code>: its direct
+normal (DNI, field 15) and diffuse horizontal (DHI, field 16) radiation are
+the energy received over that hour [Wh/m²], which is the hour’s average
+irradiance [W/m²], and its dry-bulb temperature (field 7) is the value at
+the instant <code class="docutils literal notranslate"><span class="pre">N:00</span></code>.  Simulation second 0 is <code class="docutils literal notranslate"><span class="pre">start_time</span></code>, so record
+<code class="docutils literal notranslate"><span class="pre">i</span></code> (counted from 0) covers seconds <code class="docutils literal notranslate"><span class="pre">[3600</span> <span class="pre">i,</span> <span class="pre">3600</span> <span class="pre">(i+1))</span></code>.  The
+schedules give each step the average over the step, which is what the
+models take:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">dt_s</span></code> (a whole number of seconds) dividing 3600 s: each step holds the irradiance of the hour it
+lies in; <code class="docutils literal notranslate"><span class="pre">dt_s</span></code> a whole multiple of 3600 s: each step averages the
+irradiance of its hours.</p></li>
+<li><p>The dry-bulb temperature is interpolated linearly between the instants of
+the records, and each step takes the average of that line over the step:
+the value at the step midpoint when <code class="docutils literal notranslate"><span class="pre">dt_s</span></code> divides 3600 s, the mean of
+the hours’ trapezoids when it is a multiple.  Before the first record’s
+instant (the first hour) the line starts from the record before
+<code class="docutils literal notranslate"><span class="pre">start_time</span></code> when the file has one (<a class="reference internal" href="#enex_analysis.epw.EPWWeather.starting_at" title="enex_analysis.epw.EPWWeather.starting_at"><code class="xref py py-meth docutils literal notranslate"><span class="pre">EPWWeather.starting_at()</span></code></a>), and
+otherwise holds the first record’s value.</p></li>
+</ul>
+<p>Any other <code class="docutils literal notranslate"><span class="pre">dt_s</span></code> is rejected (<code class="docutils literal notranslate"><span class="pre">ValueError</span></code>).  Only hourly files are read:
+a file with more than one record per hour (<code class="docutils literal notranslate"><span class="pre">DATA</span> <span class="pre">PERIODS</span></code>) raises
+<a class="reference internal" href="#enex_analysis.epw.EPWFormatError" title="enex_analysis.epw.EPWFormatError"><code class="xref py py-class docutils literal notranslate"><span class="pre">EPWFormatError</span></code></a>.  The <code class="docutils literal notranslate"><span class="pre">minute</span></code> field of an hourly file is not
+read.</p>
+</section>
+<section id="year-rule-typical-years">
+<h2>Year rule (typical years)<a class="headerlink" href="#year-rule-typical-years" title="Link to this heading">#</a></h2>
+<p>A typical meteorological year (TMY) takes each month from a different year
+and usually leaves out 29 February, while the models place the sun on a
+continuous calendar from <code class="docutils literal notranslate"><span class="pre">start_time</span></code>.  The records are placed on the
+calendar of one year: the first record’s year, or <code class="docutils literal notranslate"><span class="pre">year</span></code> when the caller
+gives it.  Every record must then be the hour that follows its predecessor
+in that calendar (month, day and hour; the year fields after the first are
+not read).  A record that is not raises <a class="reference internal" href="#enex_analysis.epw.EPWCalendarError" title="enex_analysis.epw.EPWCalendarError"><code class="xref py py-class docutils literal notranslate"><span class="pre">EPWCalendarError</span></code></a>, naming
+the record and, for a leap-year mismatch (a file without 29 February whose
+first year is a leap year, or the reverse), the <code class="docutils literal notranslate"><span class="pre">year</span></code> to give.</p>
+</section>
+<section id="missing-values">
+<h2>Missing values<a class="headerlink" href="#missing-values" title="Link to this heading">#</a></h2>
+<p>EPW marks a missing dry-bulb temperature with 99.9 and a missing DNI or
+DHI with 9999, and EnergyPlus reads a value outside the field’s range as
+missing.  Such a value, a blank field or a field that is not a finite
+number raises <a class="reference internal" href="#enex_analysis.epw.EPWMissingValueError" title="enex_analysis.epw.EPWMissingValueError"><code class="xref py py-class docutils literal notranslate"><span class="pre">EPWMissingValueError</span></code></a> for the first record that has
+one: the reader does not fill gaps.  The ranges are the EPW data
+dictionary’s: dry-bulb above -70 °C and below 70 °C, DNI and DHI at least
+0 W/m² and below 9999 W/m².</p>
+<p>pvlib’s <code class="docutils literal notranslate"><span class="pre">pvlib.iotools.read_epw</span></code> is not used: it does not read the records
+per hour, turns missing codes into numbers, labels each record with the start
+of its hour (an hour early for the temperature), and only overwrites the year
+(<code class="docutils literal notranslate"><span class="pre">coerce_year</span></code>) without checking that the records follow each other.</p>
+<p class="rubric">Functions</p>
+<div class="table-wrapper autosummary longtable docutils container">
+<table class="autosummary longtable docutils align-default">
+<tbody>
+<tr class="row-odd"><td><p><a class="reference internal" href="#enex_analysis.epw.read_epw" title="enex_analysis.epw.read_epw"><code class="xref py py-obj docutils literal notranslate"><span class="pre">read_epw</span></code></a>(path, *[, year])</p></td>
+<td><p>Read an hourly EnergyPlus weather (EPW) file into an <a class="reference internal" href="#enex_analysis.epw.EPWWeather" title="enex_analysis.epw.EPWWeather"><code class="xref py py-class docutils literal notranslate"><span class="pre">EPWWeather</span></code></a>.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p class="rubric">Classes</p>
+<div class="table-wrapper autosummary longtable docutils container">
+<table class="autosummary longtable docutils align-default">
+<tbody>
+<tr class="row-odd"><td><p><a class="reference internal" href="#enex_analysis.epw.EPWWeather" title="enex_analysis.epw.EPWWeather"><code class="xref py py-obj docutils literal notranslate"><span class="pre">EPWWeather</span></code></a>(site, start_time, _T0, _I_DN, _I_dH)</p></td>
+<td><p>The hourly weather of an EPW file, with its site and the clock of its first record.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p class="rubric">Exceptions</p>
+<div class="table-wrapper autosummary longtable docutils container">
+<table class="autosummary longtable docutils align-default">
+<tbody>
+<tr class="row-odd"><td><p><a class="reference internal" href="#enex_analysis.epw.EPWCalendarError" title="enex_analysis.epw.EPWCalendarError"><code class="xref py py-obj docutils literal notranslate"><span class="pre">EPWCalendarError</span></code></a></p></td>
+<td><p>An EPW record that is not the hour following its predecessor in the calendar of the run's year.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#enex_analysis.epw.EPWFormatError" title="enex_analysis.epw.EPWFormatError"><code class="xref py py-obj docutils literal notranslate"><span class="pre">EPWFormatError</span></code></a></p></td>
+<td><p>An EPW file that cannot be read: a malformed header or record, or more than one record per hour.</p></td>
+</tr>
+<tr class="row-odd"><td><p><a class="reference internal" href="#enex_analysis.epw.EPWMissingValueError" title="enex_analysis.epw.EPWMissingValueError"><code class="xref py py-obj docutils literal notranslate"><span class="pre">EPWMissingValueError</span></code></a></p></td>
+<td><p>An EPW record whose dry-bulb temperature, DNI or DHI is missing (a missing code, blank or out of range).</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<dl class="py exception">
+<dt class="sig sig-object py" id="enex_analysis.epw.EPWCalendarError">
+<span class="property"><span class="k"><span class="pre">exception</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.epw.</span></span><span class="sig-name descname"><span class="pre">EPWCalendarError</span></span><a class="reference internal" href="../../_modules/enex_analysis/epw.html#EPWCalendarError"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.epw.EPWCalendarError" title="Link to this definition">#</a></dt>
+<dd><p>An EPW record that is not the hour following its predecessor in the calendar of the run’s year.</p>
+</dd></dl>
+
+<dl class="py exception">
+<dt class="sig sig-object py" id="enex_analysis.epw.EPWFormatError">
+<span class="property"><span class="k"><span class="pre">exception</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.epw.</span></span><span class="sig-name descname"><span class="pre">EPWFormatError</span></span><a class="reference internal" href="../../_modules/enex_analysis/epw.html#EPWFormatError"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.epw.EPWFormatError" title="Link to this definition">#</a></dt>
+<dd><p>An EPW file that cannot be read: a malformed header or record, or more than one record per hour.</p>
+</dd></dl>
+
+<dl class="py exception">
+<dt class="sig sig-object py" id="enex_analysis.epw.EPWMissingValueError">
+<span class="property"><span class="k"><span class="pre">exception</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.epw.</span></span><span class="sig-name descname"><span class="pre">EPWMissingValueError</span></span><a class="reference internal" href="../../_modules/enex_analysis/epw.html#EPWMissingValueError"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.epw.EPWMissingValueError" title="Link to this definition">#</a></dt>
+<dd><p>An EPW record whose dry-bulb temperature, DNI or DHI is missing (a missing code, blank or out of range).</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="enex_analysis.epw.EPWWeather">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.epw.</span></span><span class="sig-name descname"><span class="pre">EPWWeather</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">site</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">start_time</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">_T0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">_I_DN</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">_I_dH</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">_first</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/epw.html#EPWWeather"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.epw.EPWWeather" title="Link to this definition">#</a></dt>
+<dd><p>The hourly weather of an EPW file, with its site and the clock of its first record.</p>
+<p>Build it with <a class="reference internal" href="#enex_analysis.epw.read_epw" title="enex_analysis.epw.read_epw"><code class="xref py py-func docutils literal notranslate"><span class="pre">read_epw()</span></code></a>.  The arrays are read-only; every method
+returns new objects.</p>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.epw.EPWWeather.site">
+<span class="sig-name descname"><span class="pre">site</span></span><a class="headerlink" href="#enex_analysis.epw.EPWWeather.site" title="Link to this definition">#</a></dt>
+<dd><p>Latitude, longitude (east positive) and time zone of the file.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference internal" href="enex_analysis.solar_site.html#enex_analysis.solar_site.Site" title="enex_analysis.solar_site.Site">Site</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.epw.EPWWeather.start_time">
+<span class="sig-name descname"><span class="pre">start_time</span></span><a class="headerlink" href="#enex_analysis.epw.EPWWeather.start_time" title="Link to this definition">#</a></dt>
+<dd><p>Local standard midnight (naive) of the first record’s day; simulation
+second 0 of a run on these schedules.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>pandas.Timestamp</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>site</strong> (<span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="enex_analysis.solar_site.html#enex_analysis.solar_site.Site" title="enex_analysis.solar_site.Site"><code class="xref py py-class docutils literal notranslate"><span class="pre">Site</span></code></a></span>)</p></li>
+<li><p><strong>start_time</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Timestamp</span></code></span>)</p></li>
+<li><p><strong>_T0</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span>)</p></li>
+<li><p><strong>_I_DN</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span>)</p></li>
+<li><p><strong>_I_dH</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span>)</p></li>
+<li><p><strong>_first</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>)</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id0">
+<span class="sig-name descname"><span class="pre">site</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference internal" href="enex_analysis.solar_site.html#enex_analysis.solar_site.Site" title="enex_analysis.solar_site.Site"><span class="pre">Site</span></a></span><a class="headerlink" href="#id0" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id1">
+<span class="sig-name descname"><span class="pre">start_time</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">Timestamp</span></span><a class="headerlink" href="#id1" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="enex_analysis.epw.EPWWeather.__repr__">
+<span class="sig-name descname"><span class="pre">__repr__</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/epw.html#EPWWeather.__repr__"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.epw.EPWWeather.__repr__" title="Link to this definition">#</a></dt>
+<dd><p>Site, first and last record of this view.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="enex_analysis.epw.EPWWeather.hours">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">hours</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">int</span></span><a class="headerlink" href="#enex_analysis.epw.EPWWeather.hours" title="Link to this definition">#</a></dt>
+<dd><p>Number of hourly records from <code class="docutils literal notranslate"><span class="pre">start_time</span></code> to the end of the file.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="enex_analysis.epw.EPWWeather.data">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">data</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">DataFrame</span></span><a class="headerlink" href="#enex_analysis.epw.EPWWeather.data" title="Link to this definition">#</a></dt>
+<dd><p>The records from <code class="docutils literal notranslate"><span class="pre">start_time</span></code> on, one row per hour, as a new DataFrame.</p>
+<p>The index is the end of each record’s hour in local standard time
+(naive; the EPW hour <code class="docutils literal notranslate"><span class="pre">N</span></code> of a day is <code class="docutils literal notranslate"><span class="pre">N:00</span></code>, hour 24 midnight of
+the next day).  Columns: <code class="docutils literal notranslate"><span class="pre">T0</span> <span class="pre">[°C]</span></code> (dry-bulb temperature at the
+index instant), <code class="docutils literal notranslate"><span class="pre">I_DN</span> <span class="pre">[W/m2]</span></code> and <code class="docutils literal notranslate"><span class="pre">I_dH</span> <span class="pre">[W/m2]</span></code> (DNI and DHI,
+averages over the hour ending at the index).</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="enex_analysis.epw.EPWWeather.starting_at">
+<span class="sig-name descname"><span class="pre">starting_at</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">day</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/epw.html#EPWWeather.starting_at"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.epw.EPWWeather.starting_at" title="Link to this definition">#</a></dt>
+<dd><p>The weather from local standard midnight <code class="docutils literal notranslate"><span class="pre">day</span></code> on, with <code class="docutils literal notranslate"><span class="pre">start_time</span> <span class="pre">=</span> <span class="pre">day</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">day</span></code> is read as a model reads <code class="docutils literal notranslate"><span class="pre">start_time</span></code>
+(<a class="reference internal" href="enex_analysis.solar_site.html#enex_analysis.solar_site.local_midnight" title="enex_analysis.solar_site.local_midnight"><code class="xref py py-func docutils literal notranslate"><span class="pre">local_midnight()</span></code></a> at the site’s
+<code class="docutils literal notranslate"><span class="pre">utc_offset_h</span></code>): an ISO 8601 string such as <code class="docutils literal notranslate"><span class="pre">&quot;2026-06-21&quot;</span></code>, a
+<code class="docutils literal notranslate"><span class="pre">datetime</span></code>, <code class="docutils literal notranslate"><span class="pre">date</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">pandas.Timestamp</span></code> or
+<code class="xref py py-class docutils literal notranslate"><span class="pre">numpy.datetime64</span></code>, which must be local standard midnight.  The record before <code class="docutils literal notranslate"><span class="pre">day</span></code>, when there is
+one, starts the temperature line of the first hour.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>ValueError</strong> – If <code class="docutils literal notranslate"><span class="pre">day</span></code> is not local standard midnight or lies outside the
+    records (before <code class="docutils literal notranslate"><span class="pre">start_time</span></code> of the whole file, or at or after
+    its last hour).</p>
+</dd>
+<dt class="field-even">Parameters<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>day</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-data docutils literal notranslate"><span class="pre">Any</span></code></span>)</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#enex_analysis.epw.EPWWeather" title="enex_analysis.epw.EPWWeather"><code class="xref py py-class docutils literal notranslate"><span class="pre">EPWWeather</span></code></a></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="enex_analysis.epw.EPWWeather.schedules">
+<span class="sig-name descname"><span class="pre">schedules</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dt_s</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">simulation_period_sec</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/epw.html#EPWWeather.schedules"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.epw.EPWWeather.schedules" title="Link to this definition">#</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">T0_schedule</span></code> [°C], <code class="docutils literal notranslate"><span class="pre">I_DN_schedule</span></code> and <code class="docutils literal notranslate"><span class="pre">I_dH_schedule</span></code> [W/m²] with one value per step.</p>
+<p>The keys are the keyword arguments of <code class="docutils literal notranslate"><span class="pre">analyze_dynamic</span></code>; each array
+holds <code class="docutils literal notranslate"><span class="pre">len(np.arange(0,</span> <span class="pre">simulation_period_sec,</span> <span class="pre">dt_s))</span></code> step averages
+from <code class="docutils literal notranslate"><span class="pre">start_time</span></code> on (module docstring: time convention).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>dt_s</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-data docutils literal notranslate"><span class="pre">Any</span></code></span>) – Step width [s]: a whole number of seconds that divides 3600 s or
+is a whole multiple of it.</p></li>
+<li><p><strong>simulation_period_sec</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-data docutils literal notranslate"><span class="pre">Any</span></code></span>) – Length of the run [s], divisible by <code class="docutils literal notranslate"><span class="pre">dt_s</span></code>; by default every
+record from <code class="docutils literal notranslate"><span class="pre">start_time</span></code> on.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>ValueError</strong> – If <code class="docutils literal notranslate"><span class="pre">dt_s</span></code> is not a real number, not positive, or not a whole
+    number of seconds that divides 3600 s or is a whole multiple of it; if <code class="docutils literal notranslate"><span class="pre">simulation_period_sec</span></code>
+    is not divisible by <code class="docutils literal notranslate"><span class="pre">dt_s</span></code> or runs past the last record.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">dict</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code>]</span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="enex_analysis.epw.EPWWeather.__init__">
+<span class="sig-name descname"><span class="pre">__init__</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">site</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">start_time</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">_T0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">_I_DN</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">_I_dH</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">_first</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#enex_analysis.epw.EPWWeather.__init__" title="Link to this definition">#</a></dt>
+<dd><dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>site</strong> (<span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="enex_analysis.solar_site.html#enex_analysis.solar_site.Site" title="enex_analysis.solar_site.Site"><code class="xref py py-class docutils literal notranslate"><span class="pre">Site</span></code></a></span>)</p></li>
+<li><p><strong>start_time</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Timestamp</span></code></span>)</p></li>
+<li><p><strong>_T0</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span>)</p></li>
+<li><p><strong>_I_DN</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span>)</p></li>
+<li><p><strong>_I_dH</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span>)</p></li>
+<li><p><strong>_first</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>)</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.epw.read_epw">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.epw.</span></span><span class="sig-name descname"><span class="pre">read_epw</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">path</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">year</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/epw.html#read_epw"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.epw.read_epw" title="Link to this definition">#</a></dt>
+<dd><p>Read an hourly EnergyPlus weather (EPW) file into an <a class="reference internal" href="#enex_analysis.epw.EPWWeather" title="enex_analysis.epw.EPWWeather"><code class="xref py py-class docutils literal notranslate"><span class="pre">EPWWeather</span></code></a>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>path</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code> | <code class="xref py py-class docutils literal notranslate"><span class="pre">PathLike</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>]</span>) – The EPW file (text; only numeric and ASCII fields are read).</p></li>
+<li><p><strong>year</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>) – Year of the calendar the records are placed on; by default the first
+record’s year (module docstring: year rule).</p></li>
+</ul>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><a class="reference internal" href="#enex_analysis.epw.EPWFormatError" title="enex_analysis.epw.EPWFormatError"><strong>EPWFormatError</strong></a> – For a malformed header or record, a LOCATION site out of range
+    (as <a class="reference internal" href="enex_analysis.solar_site.html#enex_analysis.solar_site.Site" title="enex_analysis.solar_site.Site"><code class="xref py py-class docutils literal notranslate"><span class="pre">Site</span></code></a> checks it), more than one
+    record per hour or a file without records.</p></li>
+<li><p><a class="reference internal" href="#enex_analysis.epw.EPWCalendarError" title="enex_analysis.epw.EPWCalendarError"><strong>EPWCalendarError</strong></a> – If the first record is not hour 1, or a record is not the hour that
+    follows its predecessor in the calendar of the year.</p></li>
+<li><p><a class="reference internal" href="#enex_analysis.epw.EPWMissingValueError" title="enex_analysis.epw.EPWMissingValueError"><strong>EPWMissingValueError</strong></a> – For the first record whose dry-bulb temperature, DNI or DHI is a
+    missing code, blank, not a finite number or outside its range.</p></li>
+<li><p><strong>ValueError</strong> – If <code class="docutils literal notranslate"><span class="pre">year</span></code> is not an integer from 1 to 9999.</p></li>
+<li><p><strong>OSError</strong> – If the file cannot be opened or read.</p></li>
+</ul>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#enex_analysis.epw.EPWWeather" title="enex_analysis.epw.EPWWeather"><code class="xref py py-class docutils literal notranslate"><span class="pre">EPWWeather</span></code></a></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"><div class="navigation-prev">
+    <a href="enex_analysis.solar_site.html">
+      <i class="i-lucide chevron-left"></i>
+      <div class="page-info">
+        <span>Previous</span><div class="title">enex_analysis.solar_site</div></div>
+    </a>
+  </div><div class="navigation-next">
+    <a href="enex_analysis.enex_functions.html">
+      <div class="page-info">
+        <span>Next</span>
+        <div class="title">enex_analysis.enex_functions</div>
+      </div>
+      <i class="i-lucide chevron-right"></i>
+    </a>
+  </div></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../../_static/design-tabs.js?v=fcb327ea"></script>
+      <script src="../../_static/shibuya.js?v=50760d75"></script></body>
+</html>

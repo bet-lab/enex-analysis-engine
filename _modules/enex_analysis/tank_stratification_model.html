@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.tank_stratification_model - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/tank_stratification_model.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=6a604523" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    
+  <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/tank_stratification_model.html"/>
+  <meta property="og:title" content="enex_analysis.tank_stratification_model"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../../api/index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../api/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../api/core.html">Core &amp; Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.solar_site.html">enex_analysis.solar_site</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.epw.html">enex_analysis.epw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.exergy_efficiency.html">enex_analysis.exergy_efficiency</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">Module code</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.tank_stratification_model</strong>
+        <meta itemprop="position" content="3" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue" role="main">
+          <h1>Source code for enex_analysis.tank_stratification_model</h1><div class="highlight"><pre>
+<span></span><span data-line="1"><span class="sd">"""</span>
+</span><span data-line="2"><span class="sd">Stratified tank model using TDMA (Tri-Diagonal Matrix Algorithm).</span>
+</span><span data-line="3">
+</span><span data-line="4"><span class="sd">This module provides a 1D stratified hot-water tank model with vertical discretization.</span>
+</span><span data-line="5"><span class="sd">The model uses effective thermal conductivity to account for both molecular conduction</span>
+</span><span data-line="6"><span class="sd">and natural convection driven by buoyancy forces.</span>
+</span><span data-line="7"><span class="sd">"""</span>
+</span><span data-line="8">
+</span><span data-line="9"><span class="kn">import</span><span class="w"> </span><span class="nn">itertools</span>
+</span><span data-line="10"><span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+</span><span data-line="11">
+</span><span data-line="12"><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+</span><span data-line="13">
+</span><span data-line="14"><span class="kn">from</span><span class="w"> </span><span class="nn">._inputs</span><span class="w"> </span><span class="kn">import</span> <span class="n">as_float64</span><span class="p">,</span> <span class="n">as_python_float</span>
+</span><span data-line="15"><span class="kn">from</span><span class="w"> </span><span class="nn">.tdma</span><span class="w"> </span><span class="kn">import</span> <span class="n">solve_tridiagonal_with_entry</span>
+</span><span data-line="16"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.constants</span><span class="w"> </span><span class="kn">import</span> <span class="n">beta</span><span class="p">,</span> <span class="n">c_w</span><span class="p">,</span> <span class="n">g</span><span class="p">,</span> <span class="n">k_w</span><span class="p">,</span> <span class="n">mu_w</span><span class="p">,</span> <span class="n">rho_w</span>
+</span><span data-line="17">
+</span><span data-line="18">
+<div class="viewcode-block" id="calc_node_UA_arr">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.tank_stratification_model.html#enex_analysis.tank_stratification_model.calc_node_UA_arr">[docs]</a>
+</span><span data-line="19"><span class="k">def</span><span class="w"> </span><span class="nf">calc_node_UA_arr</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="n">N</span><span class="p">,</span> <span class="n">r0</span><span class="p">,</span> <span class="n">x_shell</span><span class="p">,</span> <span class="n">x_ins</span><span class="p">,</span> <span class="n">k_shell</span><span class="p">,</span> <span class="n">k_ins</span><span class="p">,</span> <span class="n">h_w</span><span class="p">,</span> <span class="n">h_o</span><span class="p">):</span>
+</span><span data-line="20"><span class="w">    </span><span class="sd">"""Node-to-ambient conductance of a vertically layered cylindrical tank.</span>
+</span><span data-line="21">
+</span><span data-line="22"><span class="sd">    With ``r1 = r0 + x_shell``, ``r2 = r1 + x_ins`` and ``dz = H / N`` every</span>
+</span><span data-line="23"><span class="sd">    node receives the radial conductance of its own side-wall segment, inner</span>
+</span><span data-line="24"><span class="sd">    film, steel shell, insulation and outer film in series::</span>
+</span><span data-line="25">
+</span><span data-line="26"><span class="sd">        side = 2π dz / (1/(h_w r0) + ln(r1/r0)/k_shell + ln(r2/r1)/k_ins + 1/(h_o r2))</span>
+</span><span data-line="27">
+</span><span data-line="28"><span class="sd">    The top node (index 0) and the bottom node (index N-1) each add one flat</span>
+</span><span data-line="29"><span class="sd">    end disc in parallel; with ``N == 1`` the single node receives both.  An</span>
+</span><span data-line="30"><span class="sd">    end disc is a plane wall in series: inner film and shell over the inner</span>
+</span><span data-line="31"><span class="sd">    disc area ``π r0²``, insulation and outer film over ``π r2²``::</span>
+</span><span data-line="32">
+</span><span data-line="33"><span class="sd">        cap = π / ((1/h_w + x_shell/k_shell)/r0² + (x_ins/k_ins + 1/h_o)/r2²)</span>
+</span><span data-line="34">
+</span><span data-line="35"><span class="sd">    Parameters</span>
+</span><span data-line="36"><span class="sd">    ----------</span>
+</span><span data-line="37"><span class="sd">    H : float</span>
+</span><span data-line="38"><span class="sd">        Tank inner height [m], &gt; 0.</span>
+</span><span data-line="39"><span class="sd">    N : int</span>
+</span><span data-line="40"><span class="sd">        Number of layers, ≥ 1.</span>
+</span><span data-line="41"><span class="sd">    r0 : float</span>
+</span><span data-line="42"><span class="sd">        Inner radius [m], &gt; 0.</span>
+</span><span data-line="43"><span class="sd">    x_shell, x_ins : float</span>
+</span><span data-line="44"><span class="sd">        Shell and insulation thickness [m], ≥ 0.</span>
+</span><span data-line="45"><span class="sd">    k_shell, k_ins : float</span>
+</span><span data-line="46"><span class="sd">        Shell and insulation conductivity [W/(m·K)], &gt; 0.</span>
+</span><span data-line="47"><span class="sd">    h_w, h_o : float</span>
+</span><span data-line="48"><span class="sd">        Water-side and ambient-side film coefficients [W/(m²·K)], &gt; 0.</span>
+</span><span data-line="49">
+</span><span data-line="50"><span class="sd">    Returns</span>
+</span><span data-line="51"><span class="sd">    -------</span>
+</span><span data-line="52"><span class="sd">    np.ndarray</span>
+</span><span data-line="53"><span class="sd">        Per-node UA [W/K], shape (N,). Its sum is the whole-tank UA (side over</span>
+</span><span data-line="54"><span class="sd">        the full height plus both end discs).</span>
+</span><span data-line="55">
+</span><span data-line="56"><span class="sd">    Raises</span>
+</span><span data-line="57"><span class="sd">    ------</span>
+</span><span data-line="58"><span class="sd">    TypeError</span>
+</span><span data-line="59"><span class="sd">        If an input is not a real number.</span>
+</span><span data-line="60"><span class="sd">    ValueError</span>
+</span><span data-line="61"><span class="sd">        If ``N`` is not a positive integer or an input is out of range, NaN</span>
+</span><span data-line="62"><span class="sd">        or infinite.</span>
+</span><span data-line="63"><span class="sd">    """</span>
+</span><span data-line="64">    <span class="n">N</span><span class="p">,</span> <span class="n">H</span><span class="p">,</span> <span class="n">r0</span><span class="p">,</span> <span class="n">x_shell</span><span class="p">,</span> <span class="n">x_ins</span><span class="p">,</span> <span class="n">k_shell</span><span class="p">,</span> <span class="n">k_ins</span><span class="p">,</span> <span class="n">h_w</span><span class="p">,</span> <span class="n">h_o</span> <span class="o">=</span> <span class="n">_tank_inputs</span><span class="p">(</span>
+</span><span data-line="65">        <span class="n">H</span><span class="p">,</span> <span class="n">N</span><span class="p">,</span> <span class="n">r0</span><span class="p">,</span> <span class="n">x_shell</span><span class="p">,</span> <span class="n">x_ins</span><span class="p">,</span> <span class="n">k_shell</span><span class="p">,</span> <span class="n">k_ins</span><span class="p">,</span> <span class="n">h_w</span><span class="p">,</span> <span class="n">h_o</span>
+</span><span data-line="66">    <span class="p">)</span>
+</span><span data-line="67">    <span class="n">r1</span> <span class="o">=</span> <span class="n">r0</span> <span class="o">+</span> <span class="n">x_shell</span>
+</span><span data-line="68">    <span class="n">r2</span> <span class="o">=</span> <span class="n">r1</span> <span class="o">+</span> <span class="n">x_ins</span>
+</span><span data-line="69">    <span class="n">side</span> <span class="o">=</span> <span class="p">(</span>
+</span><span data-line="70">        <span class="mi">2</span>
+</span><span data-line="71">        <span class="o">*</span> <span class="n">math</span><span class="o">.</span><span class="n">pi</span>
+</span><span data-line="72">        <span class="o">*</span> <span class="p">(</span><span class="n">H</span> <span class="o">/</span> <span class="n">N</span><span class="p">)</span>
+</span><span data-line="73">        <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">/</span> <span class="p">(</span><span class="n">h_w</span> <span class="o">*</span> <span class="n">r0</span><span class="p">)</span> <span class="o">+</span> <span class="n">math</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">x_shell</span> <span class="o">/</span> <span class="n">r0</span><span class="p">)</span> <span class="o">/</span> <span class="n">k_shell</span> <span class="o">+</span> <span class="n">math</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">x_ins</span> <span class="o">/</span> <span class="n">r1</span><span class="p">)</span> <span class="o">/</span> <span class="n">k_ins</span> <span class="o">+</span> <span class="mi">1</span> <span class="o">/</span> <span class="p">(</span><span class="n">h_o</span> <span class="o">*</span> <span class="n">r2</span><span class="p">))</span>
+</span><span data-line="74">    <span class="p">)</span>
+</span><span data-line="75">    <span class="n">cap</span> <span class="o">=</span> <span class="n">math</span><span class="o">.</span><span class="n">pi</span> <span class="o">/</span> <span class="p">((</span><span class="mi">1</span> <span class="o">/</span> <span class="n">h_w</span> <span class="o">+</span> <span class="n">x_shell</span> <span class="o">/</span> <span class="n">k_shell</span><span class="p">)</span> <span class="o">/</span> <span class="n">r0</span><span class="o">**</span><span class="mi">2</span> <span class="o">+</span> <span class="p">(</span><span class="n">x_ins</span> <span class="o">/</span> <span class="n">k_ins</span> <span class="o">+</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">h_o</span><span class="p">)</span> <span class="o">/</span> <span class="n">r2</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span>
+</span><span data-line="76">    <span class="n">ua</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">N</span><span class="p">,</span> <span class="n">side</span><span class="p">)</span>
+</span><span data-line="77">    <span class="n">ua</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">+=</span> <span class="n">cap</span>
+</span><span data-line="78">    <span class="n">ua</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">+=</span> <span class="n">cap</span>
+</span><span data-line="79">    <span class="k">return</span> <span class="n">ua</span></div>
+
+</span><span data-line="80">
+</span><span data-line="81">
+</span><span data-line="82"><span class="k">def</span><span class="w"> </span><span class="nf">_finite</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">):</span>
+</span><span data-line="83"><span class="w">    </span><span class="sd">"""``value`` as a Python float; a NaN or infinity is a ``ValueError``, a non-number a ``TypeError``."""</span>
+</span><span data-line="84">    <span class="n">number</span> <span class="o">=</span> <span class="n">as_python_float</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
+</span><span data-line="85">    <span class="k">if</span> <span class="ow">not</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">number</span><span class="p">):</span>
+</span><span data-line="86">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be finite, got </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="87">    <span class="k">return</span> <span class="n">number</span>
+</span><span data-line="88">
+</span><span data-line="89">
+</span><span data-line="90"><span class="k">def</span><span class="w"> </span><span class="nf">_finite_profile</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">,</span> <span class="n">n</span><span class="p">):</span>
+</span><span data-line="91"><span class="w">    </span><span class="sd">"""``value`` as a float array of shape (n,) holding finite numbers."""</span>
+</span><span data-line="92">    <span class="n">arr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">as_float64</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">))</span>
+</span><span data-line="93">    <span class="k">if</span> <span class="n">arr</span><span class="o">.</span><span class="n">shape</span> <span class="o">!=</span> <span class="p">(</span><span class="n">n</span><span class="p">,):</span>
+</span><span data-line="94">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must have shape (</span><span class="si">{</span><span class="n">n</span><span class="si">}</span><span class="s2">,), got </span><span class="si">{</span><span class="n">arr</span><span class="o">.</span><span class="n">shape</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="95">    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">arr</span><span class="p">)):</span>
+</span><span data-line="96">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must contain only finite values"</span><span class="p">)</span>
+</span><span data-line="97">    <span class="k">return</span> <span class="n">arr</span>
+</span><span data-line="98">
+</span><span data-line="99">
+</span><span data-line="100"><span class="k">def</span><span class="w"> </span><span class="nf">_node_index</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">N</span><span class="p">):</span>
+</span><span data-line="101"><span class="w">    </span><span class="sd">"""0-based index of the 1-based node number ``value``; ``None`` stays ``None``.</span>
+</span><span data-line="102">
+</span><span data-line="103"><span class="sd">    Integer-valued floats are accepted; a fractional value, which ``int()``</span>
+</span><span data-line="104"><span class="sd">    would truncate to another node, is refused.</span>
+</span><span data-line="105"><span class="sd">    """</span>
+</span><span data-line="106">    <span class="k">if</span> <span class="n">value</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="107">        <span class="k">return</span> <span class="kc">None</span>
+</span><span data-line="108">    <span class="n">number</span> <span class="o">=</span> <span class="n">as_python_float</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
+</span><span data-line="109">    <span class="k">if</span> <span class="n">number</span> <span class="ow">not</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">N</span> <span class="o">+</span> <span class="mi">1</span><span class="p">):</span>
+</span><span data-line="110">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be an integer node number in 1..</span><span class="si">{</span><span class="n">N</span><span class="si">}</span><span class="s2">, got </span><span class="si">{</span><span class="n">value</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="111">    <span class="k">return</span> <span class="nb">int</span><span class="p">(</span><span class="n">number</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span>
+</span><span data-line="112">
+</span><span data-line="113">
+</span><span data-line="114"><span class="k">def</span><span class="w"> </span><span class="nf">_tank_inputs</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="n">N</span><span class="p">,</span> <span class="n">r0</span><span class="p">,</span> <span class="n">x_shell</span><span class="p">,</span> <span class="n">x_ins</span><span class="p">,</span> <span class="n">k_shell</span><span class="p">,</span> <span class="n">k_ins</span><span class="p">,</span> <span class="n">h_w</span><span class="p">,</span> <span class="n">h_o</span><span class="p">):</span>
+</span><span data-line="115"><span class="w">    </span><span class="sd">"""``N`` as an int and the other tank inputs as Python floats, or an error naming the input."""</span>
+</span><span data-line="116">    <span class="n">N</span> <span class="o">=</span> <span class="n">as_python_float</span><span class="p">(</span><span class="s2">"N"</span><span class="p">,</span> <span class="n">N</span><span class="p">)</span>
+</span><span data-line="117">    <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">N</span> <span class="o">&gt;=</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">N</span><span class="o">.</span><span class="n">is_integer</span><span class="p">()):</span>
+</span><span data-line="118">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"N must be an integer number of layers &gt;= 1, got </span><span class="si">{</span><span class="n">N</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="119">    <span class="n">values</span> <span class="o">=</span> <span class="p">[</span><span class="nb">int</span><span class="p">(</span><span class="n">N</span><span class="p">)]</span>
+</span><span data-line="120">    <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="nb">dict</span><span class="p">(</span>
+</span><span data-line="121">        <span class="n">H</span><span class="o">=</span><span class="n">H</span><span class="p">,</span> <span class="n">r0</span><span class="o">=</span><span class="n">r0</span><span class="p">,</span> <span class="n">x_shell</span><span class="o">=</span><span class="n">x_shell</span><span class="p">,</span> <span class="n">x_ins</span><span class="o">=</span><span class="n">x_ins</span><span class="p">,</span> <span class="n">k_shell</span><span class="o">=</span><span class="n">k_shell</span><span class="p">,</span> <span class="n">k_ins</span><span class="o">=</span><span class="n">k_ins</span><span class="p">,</span> <span class="n">h_w</span><span class="o">=</span><span class="n">h_w</span><span class="p">,</span> <span class="n">h_o</span><span class="o">=</span><span class="n">h_o</span>
+</span><span data-line="122">    <span class="p">)</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+</span><span data-line="123">        <span class="n">number</span> <span class="o">=</span> <span class="n">_finite</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
+</span><span data-line="124">        <span class="k">if</span> <span class="n">number</span> <span class="o">&lt;</span> <span class="mf">0.0</span> <span class="ow">or</span> <span class="p">(</span><span class="n">number</span> <span class="o">==</span> <span class="mf">0.0</span> <span class="ow">and</span> <span class="n">name</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"x_shell"</span><span class="p">,</span> <span class="s2">"x_ins"</span><span class="p">)):</span>
+</span><span data-line="125">            <span class="n">sign</span> <span class="o">=</span> <span class="s2">"non-negative"</span> <span class="k">if</span> <span class="n">name</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"x_shell"</span><span class="p">,</span> <span class="s2">"x_ins"</span><span class="p">)</span> <span class="k">else</span> <span class="s2">"positive"</span>
+</span><span data-line="126">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be </span><span class="si">{</span><span class="n">sign</span><span class="si">}</span><span class="s2">, got </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="127">        <span class="n">values</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">number</span><span class="p">)</span>
+</span><span data-line="128">    <span class="k">return</span> <span class="n">values</span>
+</span><span data-line="129">
+</span><span data-line="130">
+<div class="viewcode-block" id="StratifiedTankTDMA">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.tank_stratification_model.html#enex_analysis.tank_stratification_model.StratifiedTankTDMA">[docs]</a>
+</span><span data-line="131"><span class="k">class</span><span class="w"> </span><span class="nc">StratifiedTankTDMA</span><span class="p">:</span>
+</span><span data-line="132"><span class="w">    </span><span class="sd">"""</span>
+</span><span data-line="133"><span class="sd">    TDMA-based 1D stratified hot-water tank model (vertical discretization).</span>
+</span><span data-line="134">
+</span><span data-line="135"><span class="sd">    This class models a cylindrical storage tank split into N vertical layers (nodes).</span>
+</span><span data-line="136"><span class="sd">    Each node enforces an energy balance that includes:</span>
+</span><span data-line="137">
+</span><span data-line="138"><span class="sd">    - Storage term ``C·V·dT/dt`` with volumetric heat capacity C = ρ c</span>
+</span><span data-line="139"><span class="sd">      [J/(m³·K)] and node volume V; ``C·V`` is the node heat capacity [J/K].</span>
+</span><span data-line="140"><span class="sd">    - Effective thermal conduction between adjacent nodes using effective</span>
+</span><span data-line="141"><span class="sd">      conductivity (k_eff) that accounts for both molecular conduction and</span>
+</span><span data-line="142"><span class="sd">      natural convection driven by buoyancy forces.</span>
+</span><span data-line="143"><span class="sd">    - Advection due to draw/inlet flow (G = rho_w * c_w * dV).</span>
+</span><span data-line="144"><span class="sd">    - Heat loss to ambient through a per-node UA array (side wall segment for</span>
+</span><span data-line="145"><span class="sd">      every node; one top and one bottom disc added once to the end nodes,</span>
+</span><span data-line="146"><span class="sd">      see ``calc_node_UA_arr``).</span>
+</span><span data-line="147"><span class="sd">    - Optional point heater applied at a single node.</span>
+</span><span data-line="148"><span class="sd">    - Optional external loop advection across a node range in either direction,</span>
+</span><span data-line="149"><span class="sd">      with loop heat input Q_loop.</span>
+</span><span data-line="150">
+</span><span data-line="151"><span class="sd">    Effective Thermal Conductivity Approach:</span>
+</span><span data-line="152"><span class="sd">    ----------------------------------------</span>
+</span><span data-line="153"><span class="sd">    The model uses an effective thermal conductivity (k_eff) approach to</span>
+</span><span data-line="154"><span class="sd">    integrate molecular conduction and natural convection effects. For each</span>
+</span><span data-line="155"><span class="sd">    node pair (i, i+1), the effective conductivity is calculated based on:</span>
+</span><span data-line="156">
+</span><span data-line="157"><span class="sd">    - Temperature difference (dT = T[i+1] - T[i])</span>
+</span><span data-line="158"><span class="sd">    - Rayleigh number (Ra), which characterizes the buoyancy-driven flow</span>
+</span><span data-line="159"><span class="sd">    - Nusselt number (Nu), which relates effective to molecular conductivity</span>
+</span><span data-line="160">
+</span><span data-line="161"><span class="sd">    Stable stratification (dT &lt; 0, upper warmer than lower):</span>
+</span><span data-line="162">
+</span><span data-line="163"><span class="sd">    - Convection is suppressed, primarily molecular conduction</span>
+</span><span data-line="164"><span class="sd">    - Nu = 1 + 0.1 · (Ra / 1708)^0.25</span>
+</span><span data-line="165">
+</span><span data-line="166"><span class="sd">    Unstable stratification (dT &gt; 0, lower warmer than upper) and dT = 0:</span>
+</span><span data-line="167">
+</span><span data-line="168"><span class="sd">    - Conduction (Ra &lt; 1e3): Nu = 1</span>
+</span><span data-line="169"><span class="sd">    - Laminar convection (1e3 ≤ Ra &lt; 1e7): Nu = 0.2 · Ra^0.25</span>
+</span><span data-line="170"><span class="sd">    - Turbulent convection (Ra ≥ 1e7): Nu = 0.1 · Ra^0.33</span>
+</span><span data-line="171">
+</span><span data-line="172"><span class="sd">    The effective conduction coefficient between nodes is:</span>
+</span><span data-line="173"><span class="sd">    K_eff = k_eff * A / dh, where k_eff = k_molecular * Nu</span>
+</span><span data-line="174">
+</span><span data-line="175"><span class="sd">    Each step is backward Euler: storage, conduction, wall loss, draw and</span>
+</span><span data-line="176"><span class="sd">    loop advection all use the new temperatures, while k_eff is evaluated</span>
+</span><span data-line="177"><span class="sd">    from the old profile. The tri-diagonal system (plus one off-band entry</span>
+</span><span data-line="178"><span class="sd">    when a closed loop connects non-adjacent nodes) is solved directly, so</span>
+</span><span data-line="179"><span class="sd">    the discrete whole-tank energy balance closes to rounding error.</span>
+</span><span data-line="180">
+</span><span data-line="181"><span class="sd">    Units</span>
+</span><span data-line="182">
+</span><span data-line="183"><span class="sd">    - Temperatures: K</span>
+</span><span data-line="184"><span class="sd">    - Geometry: m</span>
+</span><span data-line="185"><span class="sd">    - Volumetric flow: m³/s</span>
+</span><span data-line="186"><span class="sd">    - UA, K: W/K</span>
+</span><span data-line="187"><span class="sd">    - Heater power, heat flows: W</span>
+</span><span data-line="188">
+</span><span data-line="189"><span class="sd">    Parameters</span>
+</span><span data-line="190"><span class="sd">    ----------</span>
+</span><span data-line="191"><span class="sd">    H : float</span>
+</span><span data-line="192"><span class="sd">        Tank height [m].</span>
+</span><span data-line="193"><span class="sd">    N : int</span>
+</span><span data-line="194"><span class="sd">        Number of vertical layers (nodes), ≥ 1. Node 1 (index 0) is the top.</span>
+</span><span data-line="195"><span class="sd">    r0 : float</span>
+</span><span data-line="196"><span class="sd">        Inner radius of tank [m] (D = 2*r0).</span>
+</span><span data-line="197"><span class="sd">    x_shell : float</span>
+</span><span data-line="198"><span class="sd">        Shell thickness [m].</span>
+</span><span data-line="199"><span class="sd">    x_ins : float</span>
+</span><span data-line="200"><span class="sd">        Insulation thickness [m].</span>
+</span><span data-line="201"><span class="sd">    k_shell : float</span>
+</span><span data-line="202"><span class="sd">        Shell thermal conductivity [W/mK].</span>
+</span><span data-line="203"><span class="sd">    k_ins : float</span>
+</span><span data-line="204"><span class="sd">        Insulation thermal conductivity [W/mK].</span>
+</span><span data-line="205"><span class="sd">    h_w : float</span>
+</span><span data-line="206"><span class="sd">        Internal convective heat transfer coefficient (water side) [W/m²K].</span>
+</span><span data-line="207"><span class="sd">    h_o : float</span>
+</span><span data-line="208"><span class="sd">        External convective heat transfer coefficient (ambient side) [W/m²K].</span>
+</span><span data-line="209"><span class="sd">    C_d_mix : float</span>
+</span><span data-line="210"><span class="sd">        Empirical discharge coefficient for buoyancy-driven mixing [-].</span>
+</span><span data-line="211"><span class="sd">        (Note: This parameter is retained for compatibility but is not used</span>
+</span><span data-line="212"><span class="sd">        in the effective conductivity approach.)</span>
+</span><span data-line="213">
+</span><span data-line="214"><span class="sd">    Attributes</span>
+</span><span data-line="215"><span class="sd">    ----------</span>
+</span><span data-line="216"><span class="sd">    H, D, N : float, float, int</span>
+</span><span data-line="217"><span class="sd">        Geometry and discretization (D = 2*r0).</span>
+</span><span data-line="218"><span class="sd">    A : float</span>
+</span><span data-line="219"><span class="sd">        Cross-sectional area [m²].</span>
+</span><span data-line="220"><span class="sd">    dh : float</span>
+</span><span data-line="221"><span class="sd">        Layer height [m].</span>
+</span><span data-line="222"><span class="sd">    V : float</span>
+</span><span data-line="223"><span class="sd">        Per-node volume [m³].</span>
+</span><span data-line="224"><span class="sd">    UA : np.ndarray</span>
+</span><span data-line="225"><span class="sd">        Node-to-ambient UA per node [W/K], shape (N,).</span>
+</span><span data-line="226"><span class="sd">    K : float</span>
+</span><span data-line="227"><span class="sd">        Reference axial conduction equivalent between nodes [W/K]</span>
+</span><span data-line="228"><span class="sd">        (based on molecular conductivity only, for reference).</span>
+</span><span data-line="229"><span class="sd">    C : float</span>
+</span><span data-line="230"><span class="sd">        Volumetric heat capacity of water ρ c [J/(m³·K)] (not a node</span>
+</span><span data-line="231"><span class="sd">        capacitance; the node heat capacity is ``C * V`` [J/K]).</span>
+</span><span data-line="232"><span class="sd">    C_d_mix : float</span>
+</span><span data-line="233"><span class="sd">        Mixing discharge coefficient [-] (retained for compatibility).</span>
+</span><span data-line="234"><span class="sd">    g : float</span>
+</span><span data-line="235"><span class="sd">        Gravitational acceleration [m/s²].</span>
+</span><span data-line="236"><span class="sd">    beta : float</span>
+</span><span data-line="237"><span class="sd">        Volumetric expansion coefficient of water [1/K].</span>
+</span><span data-line="238"><span class="sd">    nu : float</span>
+</span><span data-line="239"><span class="sd">        Kinematic viscosity of water [m²/s].</span>
+</span><span data-line="240"><span class="sd">    alpha : float</span>
+</span><span data-line="241"><span class="sd">        Thermal diffusivity of water [m²/s].</span>
+</span><span data-line="242"><span class="sd">    Pr : float</span>
+</span><span data-line="243"><span class="sd">        Prandtl number [-].</span>
+</span><span data-line="244"><span class="sd">    k_molecular : float</span>
+</span><span data-line="245"><span class="sd">        Molecular thermal conductivity of water [W/m·K].</span>
+</span><span data-line="246"><span class="sd">    Ra_critical : float</span>
+</span><span data-line="247"><span class="sd">        Critical Rayleigh number for stable stratification (≈1708).</span>
+</span><span data-line="248"><span class="sd">    k_eff : np.ndarray</span>
+</span><span data-line="249"><span class="sd">        Effective thermal conductivity between node pairs [W/m·K],</span>
+</span><span data-line="250"><span class="sd">        shape (N-1,), updated during each time step.</span>
+</span><span data-line="251"><span class="sd">    K_eff : np.ndarray</span>
+</span><span data-line="252"><span class="sd">        Effective conduction coefficient between node pairs [W/K],</span>
+</span><span data-line="253"><span class="sd">        shape (N-1,), updated during each time step.</span>
+</span><span data-line="254"><span class="sd">    G_use, G_loop : float</span>
+</span><span data-line="255"><span class="sd">        Flow-related terms cached from the last update step.</span>
+</span><span data-line="256">
+</span><span data-line="257"><span class="sd">    Methods</span>
+</span><span data-line="258"><span class="sd">    -------</span>
+</span><span data-line="259"><span class="sd">    effective_conductivity(T_upper, T_lower)</span>
+</span><span data-line="260"><span class="sd">        Calculate effective thermal conductivity between two nodes based on</span>
+</span><span data-line="261"><span class="sd">        temperature difference and Rayleigh number.</span>
+</span><span data-line="262"><span class="sd">    update_tank_temp(...)</span>
+</span><span data-line="263"><span class="sd">        Advance temperatures by one time step using the TDMA scheme.</span>
+</span><span data-line="264"><span class="sd">        Heater and optional external loop can be applied. Heater and loop</span>
+</span><span data-line="265"><span class="sd">        node indices are 1-based in the public API.</span>
+</span><span data-line="266"><span class="sd">    info(as_dict=False, precision=3)</span>
+</span><span data-line="267"><span class="sd">        Print or return a concise summary of model geometry and thermal properties.</span>
+</span><span data-line="268">
+</span><span data-line="269"><span class="sd">    Notes</span>
+</span><span data-line="270"><span class="sd">    -----</span>
+</span><span data-line="271"><span class="sd">    - Heater/loop node indices are 1-based (converted to 0-based internally).</span>
+</span><span data-line="272"><span class="sd">    - External loop terms represent directed advection across a node range;</span>
+</span><span data-line="273"><span class="sd">      the loop return temperature is ``T_out + Q_loop / G_loop`` with</span>
+</span><span data-line="274"><span class="sd">      ``T_out`` at the new time level, so the loop delivers exactly Q_loop.</span>
+</span><span data-line="275"><span class="sd">      The loop carries no water inventory (no transport delay).</span>
+</span><span data-line="276"><span class="sd">    - The effective conductivity approach replaces the previous Boussinesq</span>
+</span><span data-line="277"><span class="sd">      mixing flow model, providing a more physically consistent representation</span>
+</span><span data-line="278"><span class="sd">      of heat transfer in stratified tanks.</span>
+</span><span data-line="279"><span class="sd">    """</span>
+</span><span data-line="280">
+<div class="viewcode-block" id="StratifiedTankTDMA.__init__">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.tank_stratification_model.html#enex_analysis.tank_stratification_model.StratifiedTankTDMA.__init__">[docs]</a>
+</span><span data-line="281">    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">H</span><span class="p">,</span> <span class="n">N</span><span class="p">,</span> <span class="n">r0</span><span class="p">,</span> <span class="n">x_shell</span><span class="p">,</span> <span class="n">x_ins</span><span class="p">,</span> <span class="n">k_shell</span><span class="p">,</span> <span class="n">k_ins</span><span class="p">,</span> <span class="n">h_w</span><span class="p">,</span> <span class="n">h_o</span><span class="p">,</span> <span class="n">C_d_mix</span><span class="p">):</span>
+</span><span data-line="282"><span class="w">        </span><span class="sd">"""Build the tank geometry and per-node wall conductance.</span>
+</span><span data-line="283">
+</span><span data-line="284"><span class="sd">        Parameters are described in the class docstring. ``self.UA`` comes</span>
+</span><span data-line="285"><span class="sd">        from ``calc_node_UA_arr``; it may be replaced afterwards by any</span>
+</span><span data-line="286"><span class="sd">        non-negative array of shape (N,) (e.g. zeros for an adiabatic tank).</span>
+</span><span data-line="287">
+</span><span data-line="288"><span class="sd">        Raises</span>
+</span><span data-line="289"><span class="sd">        ------</span>
+</span><span data-line="290"><span class="sd">        TypeError, ValueError</span>
+</span><span data-line="291"><span class="sd">            As ``calc_node_UA_arr``.</span>
+</span><span data-line="292"><span class="sd">        """</span>
+</span><span data-line="293">        <span class="n">N</span><span class="p">,</span> <span class="n">H</span><span class="p">,</span> <span class="n">r0</span><span class="p">,</span> <span class="n">x_shell</span><span class="p">,</span> <span class="n">x_ins</span><span class="p">,</span> <span class="n">k_shell</span><span class="p">,</span> <span class="n">k_ins</span><span class="p">,</span> <span class="n">h_w</span><span class="p">,</span> <span class="n">h_o</span> <span class="o">=</span> <span class="n">_tank_inputs</span><span class="p">(</span>
+</span><span data-line="294">            <span class="n">H</span><span class="p">,</span> <span class="n">N</span><span class="p">,</span> <span class="n">r0</span><span class="p">,</span> <span class="n">x_shell</span><span class="p">,</span> <span class="n">x_ins</span><span class="p">,</span> <span class="n">k_shell</span><span class="p">,</span> <span class="n">k_ins</span><span class="p">,</span> <span class="n">h_w</span><span class="p">,</span> <span class="n">h_o</span>
+</span><span data-line="295">        <span class="p">)</span>
+</span><span data-line="296">        <span class="bp">self</span><span class="o">.</span><span class="n">UA</span> <span class="o">=</span> <span class="n">calc_node_UA_arr</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="n">N</span><span class="p">,</span> <span class="n">r0</span><span class="p">,</span> <span class="n">x_shell</span><span class="p">,</span> <span class="n">x_ins</span><span class="p">,</span> <span class="n">k_shell</span><span class="p">,</span> <span class="n">k_ins</span><span class="p">,</span> <span class="n">h_w</span><span class="p">,</span> <span class="n">h_o</span><span class="p">)</span>
+</span><span data-line="297">        <span class="bp">self</span><span class="o">.</span><span class="n">H</span> <span class="o">=</span> <span class="n">H</span>
+</span><span data-line="298">        <span class="bp">self</span><span class="o">.</span><span class="n">D</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">r0</span>
+</span><span data-line="299">        <span class="bp">self</span><span class="o">.</span><span class="n">N</span> <span class="o">=</span> <span class="n">N</span>
+</span><span data-line="300">        <span class="bp">self</span><span class="o">.</span><span class="n">A</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">D</span><span class="o">**</span><span class="mi">2</span> <span class="o">/</span> <span class="mf">4.0</span>
+</span><span data-line="301">        <span class="bp">self</span><span class="o">.</span><span class="n">dh</span> <span class="o">=</span> <span class="n">H</span> <span class="o">/</span> <span class="n">N</span>
+</span><span data-line="302">        <span class="bp">self</span><span class="o">.</span><span class="n">V</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">A</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">dh</span>
+</span><span data-line="303">        <span class="bp">self</span><span class="o">.</span><span class="n">K</span> <span class="o">=</span> <span class="n">k_w</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">A</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">dh</span>
+</span><span data-line="304">        <span class="bp">self</span><span class="o">.</span><span class="n">C</span> <span class="o">=</span> <span class="n">c_w</span> <span class="o">*</span> <span class="n">rho_w</span>
+</span><span data-line="305">        <span class="bp">self</span><span class="o">.</span><span class="n">C_d_mix</span> <span class="o">=</span> <span class="n">C_d_mix</span>
+</span><span data-line="306">
+</span><span data-line="307">        <span class="c1"># Water transport properties (for effective conductivity calculation)</span>
+</span><span data-line="308">        <span class="bp">self</span><span class="o">.</span><span class="n">g</span> <span class="o">=</span> <span class="n">g</span>  <span class="c1"># Gravitational acceleration [m/s²]</span>
+</span><span data-line="309">        <span class="bp">self</span><span class="o">.</span><span class="n">beta</span> <span class="o">=</span> <span class="n">beta</span>  <span class="c1"># Volumetric expansion coefficient [1/K]</span>
+</span><span data-line="310">        <span class="bp">self</span><span class="o">.</span><span class="n">nu</span> <span class="o">=</span> <span class="n">mu_w</span> <span class="o">/</span> <span class="n">rho_w</span>  <span class="c1"># Kinematic viscosity [m²/s]</span>
+</span><span data-line="311">        <span class="bp">self</span><span class="o">.</span><span class="n">alpha</span> <span class="o">=</span> <span class="n">k_w</span> <span class="o">/</span> <span class="p">(</span><span class="n">rho_w</span> <span class="o">*</span> <span class="n">c_w</span><span class="p">)</span>  <span class="c1"># Thermal diffusivity [m²/s]</span>
+</span><span data-line="312">        <span class="bp">self</span><span class="o">.</span><span class="n">Pr</span> <span class="o">=</span> <span class="p">(</span><span class="n">mu_w</span> <span class="o">/</span> <span class="n">rho_w</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">k_w</span> <span class="o">/</span> <span class="p">(</span><span class="n">rho_w</span> <span class="o">*</span> <span class="n">c_w</span><span class="p">))</span>  <span class="c1"># Prandtl number [-]</span>
+</span><span data-line="313">        <span class="bp">self</span><span class="o">.</span><span class="n">k_molecular</span> <span class="o">=</span> <span class="n">k_w</span>  <span class="c1"># Molecular thermal conductivity [W/m·K]</span>
+</span><span data-line="314">        <span class="bp">self</span><span class="o">.</span><span class="n">Ra_critical</span> <span class="o">=</span> <span class="mi">1708</span>  <span class="c1"># Critical Rayleigh number (horizontal layer)</span></div>
+
+</span><span data-line="315">
+<div class="viewcode-block" id="StratifiedTankTDMA.effective_conductivity">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.tank_stratification_model.html#enex_analysis.tank_stratification_model.StratifiedTankTDMA.effective_conductivity">[docs]</a>
+</span><span data-line="316">    <span class="k">def</span><span class="w"> </span><span class="nf">effective_conductivity</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">T_upper</span><span class="p">,</span> <span class="n">T_lower</span><span class="p">):</span>
+</span><span data-line="317"><span class="w">        </span><span class="sd">"""Calculate effective thermal conductivity between two adjacent nodes.</span>
+</span><span data-line="318">
+</span><span data-line="319"><span class="sd">        Integrates molecular conduction and buoyancy-driven natural convection</span>
+</span><span data-line="320"><span class="sd">        into a single effective conductivity using the Rayleigh–Nusselt approach.</span>
+</span><span data-line="321">
+</span><span data-line="322"><span class="sd">        With ``dT = T_lower - T_upper`` and the node height ``dh`` as length</span>
+</span><span data-line="323"><span class="sd">        scale, ``Ra = g β |dT| dh³ / (ν α)`` where ``ν = μ_w / ρ_w`` and</span>
+</span><span data-line="324"><span class="sd">        ``α = k_w / (ρ_w c_w)``; ``k_eff = k_w · Nu``.</span>
+</span><span data-line="325">
+</span><span data-line="326"><span class="sd">        Stable stratification (dT &lt; 0, upper warmer):</span>
+</span><span data-line="327"><span class="sd">            Convection is suppressed; heat transfer is primarily by conduction.</span>
+</span><span data-line="328"><span class="sd">            Nu = 1 + 0.1 · (Ra / Ra_c)^0.25 with Ra_c = 1708.</span>
+</span><span data-line="329">
+</span><span data-line="330"><span class="sd">        Unstable stratification (dT &gt; 0, lower warmer) and dT = 0:</span>
+</span><span data-line="331"><span class="sd">            Buoyancy drives natural convection, enhancing heat transfer.</span>
+</span><span data-line="332"><span class="sd">            - Ra &lt; 1e3:  Nu = 1.0 (conduction-dominated)</span>
+</span><span data-line="333"><span class="sd">            - Ra &lt; 1e7:  Nu = 0.2 · Ra^0.25 (laminar convection)</span>
+</span><span data-line="334"><span class="sd">            - Ra ≥ 1e7:  Nu = 0.1 · Ra^0.33 (turbulent convection)</span>
+</span><span data-line="335">
+</span><span data-line="336"><span class="sd">        The coefficients above are this model's; the references below are</span>
+</span><span data-line="337"><span class="sd">        background for the Rayleigh–Nusselt approach, not the source of a</span>
+</span><span data-line="338"><span class="sd">        specific equation. ``tests/test_stratified_tank.py`` pins hand-computed</span>
+</span><span data-line="339"><span class="sd">        values of every branch.</span>
+</span><span data-line="340">
+</span><span data-line="341"><span class="sd">        Parameters</span>
+</span><span data-line="342"><span class="sd">        ----------</span>
+</span><span data-line="343"><span class="sd">        T_upper : float</span>
+</span><span data-line="344"><span class="sd">            Temperature of the upper node [K].</span>
+</span><span data-line="345"><span class="sd">        T_lower : float</span>
+</span><span data-line="346"><span class="sd">            Temperature of the lower node [K].</span>
+</span><span data-line="347">
+</span><span data-line="348"><span class="sd">        Returns</span>
+</span><span data-line="349"><span class="sd">        -------</span>
+</span><span data-line="350"><span class="sd">        k_eff : float</span>
+</span><span data-line="351"><span class="sd">            Effective thermal conductivity [W/m·K].</span>
+</span><span data-line="352">
+</span><span data-line="353"><span class="sd">        References</span>
+</span><span data-line="354"><span class="sd">        ----------</span>
+</span><span data-line="355"><span class="sd">        Incropera &amp; DeWitt, *Fundamentals of Heat and Mass Transfer*, 7th ed.</span>
+</span><span data-line="356"><span class="sd">        Bejan, *Convection Heat Transfer*, 4th ed.</span>
+</span><span data-line="357"><span class="sd">        """</span>
+</span><span data-line="358">        <span class="n">dT</span> <span class="o">=</span> <span class="n">_finite</span><span class="p">(</span><span class="s2">"T_lower"</span><span class="p">,</span> <span class="n">T_lower</span><span class="p">)</span> <span class="o">-</span> <span class="n">_finite</span><span class="p">(</span><span class="s2">"T_upper"</span><span class="p">,</span> <span class="n">T_upper</span><span class="p">)</span>
+</span><span data-line="359">        <span class="n">Ra</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">g</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">beta</span> <span class="o">*</span> <span class="nb">abs</span><span class="p">(</span><span class="n">dT</span><span class="p">)</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">dh</span><span class="o">**</span><span class="mi">3</span> <span class="o">/</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">nu</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">alpha</span><span class="p">)</span>
+</span><span data-line="360">        <span class="k">if</span> <span class="n">dT</span> <span class="o">&lt;</span> <span class="mf">0.0</span><span class="p">:</span>  <span class="c1"># stable: convection suppressed</span>
+</span><span data-line="361">            <span class="n">Nu</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">+</span> <span class="mf">0.1</span> <span class="o">*</span> <span class="p">(</span><span class="n">Ra</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">Ra_critical</span><span class="p">)</span> <span class="o">**</span> <span class="mf">0.25</span>
+</span><span data-line="362">        <span class="k">elif</span> <span class="n">Ra</span> <span class="o">&lt;</span> <span class="mf">1e3</span><span class="p">:</span>
+</span><span data-line="363">            <span class="n">Nu</span> <span class="o">=</span> <span class="mf">1.0</span>
+</span><span data-line="364">        <span class="k">elif</span> <span class="n">Ra</span> <span class="o">&lt;</span> <span class="mf">1e7</span><span class="p">:</span>
+</span><span data-line="365">            <span class="n">Nu</span> <span class="o">=</span> <span class="mf">0.2</span> <span class="o">*</span> <span class="n">Ra</span><span class="o">**</span><span class="mf">0.25</span>
+</span><span data-line="366">        <span class="k">else</span><span class="p">:</span>
+</span><span data-line="367">            <span class="n">Nu</span> <span class="o">=</span> <span class="mf">0.1</span> <span class="o">*</span> <span class="n">Ra</span><span class="o">**</span><span class="mf">0.33</span>
+</span><span data-line="368">        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_molecular</span> <span class="o">*</span> <span class="n">Nu</span></div>
+
+</span><span data-line="369">
+</span><span data-line="370">    <span class="c1"># ═══ Time-stepping ═════════════════════════════════════════════════════</span>
+</span><span data-line="371">
+<div class="viewcode-block" id="StratifiedTankTDMA.update_tank_temp">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.tank_stratification_model.html#enex_analysis.tank_stratification_model.StratifiedTankTDMA.update_tank_temp">[docs]</a>
+</span><span data-line="372">    <span class="k">def</span><span class="w"> </span><span class="nf">update_tank_temp</span><span class="p">(</span>
+</span><span data-line="373">        <span class="bp">self</span><span class="p">,</span>
+</span><span data-line="374">        <span class="n">T</span><span class="p">,</span>
+</span><span data-line="375">        <span class="n">dt</span><span class="p">,</span>
+</span><span data-line="376">        <span class="n">T_in</span><span class="p">,</span>
+</span><span data-line="377">        <span class="n">dV_use</span><span class="p">,</span>
+</span><span data-line="378">        <span class="n">T_amb</span><span class="p">,</span>
+</span><span data-line="379">        <span class="n">T0</span><span class="p">,</span>
+</span><span data-line="380">        <span class="n">heater_node</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="381">        <span class="n">heater_capacity</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="382">        <span class="n">loop_outlet_node</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="383">        <span class="n">loop_inlet_node</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="384">        <span class="n">dV_loop</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span>
+</span><span data-line="385">        <span class="n">Q_loop</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span>
+</span><span data-line="386">    <span class="p">):</span>
+</span><span data-line="387"><span class="w">        </span><span class="sd">"""Advance node temperatures by one backward-Euler time step.</span>
+</span><span data-line="388">
+</span><span data-line="389"><span class="sd">        Energy balance of node i (index 0 = top)::</span>
+</span><span data-line="390">
+</span><span data-line="391"><span class="sd">            C·V·(T'_i - T_i)/dt = conduction to neighbours + UA_i (T_amb - T'_i)</span>
+</span><span data-line="392"><span class="sd">                                  + heater + draw advection + loop advection</span>
+</span><span data-line="393">
+</span><span data-line="394"><span class="sd">        where primed temperatures are unknown and k_eff is evaluated from</span>
+</span><span data-line="395"><span class="sd">        ``T``. Draw water leaves the top node and mains water enters the</span>
+</span><span data-line="396"><span class="sd">        bottom node. The loop leaves at ``loop_outlet_node`` and returns at</span>
+</span><span data-line="397"><span class="sd">        ``loop_inlet_node`` at ``T'_out + Q_loop / G_loop``. Between two nodes</span>
+</span><span data-line="398"><span class="sd">        the water moves with the net flow of draw and loop, at the</span>
+</span><span data-line="399"><span class="sd">        temperature of the node it leaves: a loop returning at the top against</span>
+</span><span data-line="400"><span class="sd">        an equal draw moves nothing between the nodes. Summed over all</span>
+</span><span data-line="401"><span class="sd">        nodes, the step satisfies exactly (to rounding)::</span>
+</span><span data-line="402">
+</span><span data-line="403"><span class="sd">            Σ C·V·(T'_i - T_i)/dt = heater + Q_loop</span>
+</span><span data-line="404"><span class="sd">                                    + G_use (T_in - T'_top) - Σ UA_i (T'_i - T_amb)</span>
+</span><span data-line="405">
+</span><span data-line="406"><span class="sd">        Parameters</span>
+</span><span data-line="407"><span class="sd">        ----------</span>
+</span><span data-line="408"><span class="sd">        T : array_like</span>
+</span><span data-line="409"><span class="sd">            Current node temperatures [K], shape (N,).</span>
+</span><span data-line="410"><span class="sd">        dt : float</span>
+</span><span data-line="411"><span class="sd">            Time step size [s], &gt; 0.</span>
+</span><span data-line="412"><span class="sd">        T_in : float</span>
+</span><span data-line="413"><span class="sd">            Inlet (mains) water temperature [K].</span>
+</span><span data-line="414"><span class="sd">        dV_use : float</span>
+</span><span data-line="415"><span class="sd">            Draw-off volumetric flow rate [m³/s], ≥ 0.</span>
+</span><span data-line="416"><span class="sd">        T_amb : float</span>
+</span><span data-line="417"><span class="sd">            Ambient temperature [K].</span>
+</span><span data-line="418"><span class="sd">        T0 : float</span>
+</span><span data-line="419"><span class="sd">            Dead-state (reference) temperature for exergy [K]; stored as</span>
+</span><span data-line="420"><span class="sd">            ``self.T0`` and not used in the balance.</span>
+</span><span data-line="421"><span class="sd">        heater_node : int, optional</span>
+</span><span data-line="422"><span class="sd">            1-based node index of the heater, in ``1..N``. Node numbers</span>
+</span><span data-line="423"><span class="sd">            (here and for the loop) must be integers; integer-valued floats</span>
+</span><span data-line="424"><span class="sd">            such as ``5.0`` are accepted, fractional values are rejected.</span>
+</span><span data-line="425"><span class="sd">        heater_capacity : float, optional</span>
+</span><span data-line="426"><span class="sd">            Heater thermal output [W]. ``None`` means 0 W. A non-zero value</span>
+</span><span data-line="427"><span class="sd">            requires ``heater_node``; 0 W needs no node.</span>
+</span><span data-line="428"><span class="sd">        loop_outlet_node : int, optional</span>
+</span><span data-line="429"><span class="sd">            1-based node index where the external loop leaves the tank.</span>
+</span><span data-line="430"><span class="sd">        loop_inlet_node : int, optional</span>
+</span><span data-line="431"><span class="sd">            1-based node index where the external loop returns. With</span>
+</span><span data-line="432"><span class="sd">            ``dV_loop &gt; 0`` it must differ from ``loop_outlet_node``; with zero</span>
+</span><span data-line="433"><span class="sd">            flow the two node numbers are only range-checked and may be equal.</span>
+</span><span data-line="434"><span class="sd">        dV_loop : float, optional</span>
+</span><span data-line="435"><span class="sd">            External loop volumetric flow rate [m³/s], ≥ 0. A positive value</span>
+</span><span data-line="436"><span class="sd">            requires both loop nodes.</span>
+</span><span data-line="437"><span class="sd">        Q_loop : float, optional</span>
+</span><span data-line="438"><span class="sd">            Heat added to the loop stream outside the tank [W]. Non-zero only</span>
+</span><span data-line="439"><span class="sd">            with ``dV_loop &gt; 0``.</span>
+</span><span data-line="440">
+</span><span data-line="441"><span class="sd">        Returns</span>
+</span><span data-line="442"><span class="sd">        -------</span>
+</span><span data-line="443"><span class="sd">        np.ndarray</span>
+</span><span data-line="444"><span class="sd">            Node temperatures at the end of the step [K], shape (N,).</span>
+</span><span data-line="445">
+</span><span data-line="446"><span class="sd">        Raises</span>
+</span><span data-line="447"><span class="sd">        ------</span>
+</span><span data-line="448"><span class="sd">        TypeError</span>
+</span><span data-line="449"><span class="sd">            If an input is not a real number.</span>
+</span><span data-line="450"><span class="sd">        ValueError</span>
+</span><span data-line="451"><span class="sd">            If ``T`` or ``self.UA`` does not have shape (N,); an input is NaN</span>
+</span><span data-line="452"><span class="sd">            or infinite; ``dt`` is not positive; a flow rate or an element of</span>
+</span><span data-line="453"><span class="sd">            ``self.UA`` is negative; a node number is not an integer in</span>
+</span><span data-line="454"><span class="sd">            ``1..N`` (also when its flow is zero); ``heater_capacity`` is</span>
+</span><span data-line="455"><span class="sd">            non-zero without ``heater_node``; loop nodes are missing or equal</span>
+</span><span data-line="456"><span class="sd">            while ``dV_loop &gt; 0``; or ``Q_loop`` is non-zero without loop flow.</span>
+</span><span data-line="457"><span class="sd">            These inputs would otherwise drop or move a source silently.</span>
+</span><span data-line="458">
+</span><span data-line="459"><span class="sd">        Notes</span>
+</span><span data-line="460"><span class="sd">        -----</span>
+</span><span data-line="461"><span class="sd">        Side effects: on success sets ``self.T0``, ``self.G_use``,</span>
+</span><span data-line="462"><span class="sd">        ``self.G_loop``, ``self.k_eff`` and ``self.K_eff``. A call that raises</span>
+</span><span data-line="463"><span class="sd">        leaves them unchanged. ``T`` is not modified.</span>
+</span><span data-line="464"><span class="sd">        """</span>
+</span><span data-line="465">        <span class="n">N</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">N</span>
+</span><span data-line="466">        <span class="n">T</span> <span class="o">=</span> <span class="n">_finite_profile</span><span class="p">(</span><span class="s2">"T"</span><span class="p">,</span> <span class="n">T</span><span class="p">,</span> <span class="n">N</span><span class="p">)</span>
+</span><span data-line="467">        <span class="n">UA</span> <span class="o">=</span> <span class="n">_finite_profile</span><span class="p">(</span><span class="s2">"UA"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">UA</span><span class="p">,</span> <span class="n">N</span><span class="p">)</span>
+</span><span data-line="468">        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">UA</span> <span class="o">&lt;</span> <span class="mf">0.0</span><span class="p">):</span>
+</span><span data-line="469">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"UA must be non-negative"</span><span class="p">)</span>
+</span><span data-line="470">        <span class="n">dt</span><span class="p">,</span> <span class="n">T_in</span><span class="p">,</span> <span class="n">T_amb</span><span class="p">,</span> <span class="n">T0</span><span class="p">,</span> <span class="n">dV_use</span><span class="p">,</span> <span class="n">dV_loop</span><span class="p">,</span> <span class="n">Q_loop</span><span class="p">,</span> <span class="n">heater</span> <span class="o">=</span> <span class="p">(</span>
+</span><span data-line="471">            <span class="n">_finite</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
+</span><span data-line="472">            <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="nb">dict</span><span class="p">(</span>
+</span><span data-line="473">                <span class="n">dt</span><span class="o">=</span><span class="n">dt</span><span class="p">,</span>
+</span><span data-line="474">                <span class="n">T_in</span><span class="o">=</span><span class="n">T_in</span><span class="p">,</span>
+</span><span data-line="475">                <span class="n">T_amb</span><span class="o">=</span><span class="n">T_amb</span><span class="p">,</span>
+</span><span data-line="476">                <span class="n">T0</span><span class="o">=</span><span class="n">T0</span><span class="p">,</span>
+</span><span data-line="477">                <span class="n">dV_use</span><span class="o">=</span><span class="n">dV_use</span><span class="p">,</span>
+</span><span data-line="478">                <span class="n">dV_loop</span><span class="o">=</span><span class="n">dV_loop</span><span class="p">,</span>
+</span><span data-line="479">                <span class="n">Q_loop</span><span class="o">=</span><span class="n">Q_loop</span><span class="p">,</span>
+</span><span data-line="480">                <span class="n">heater_capacity</span><span class="o">=</span><span class="mf">0.0</span> <span class="k">if</span> <span class="n">heater_capacity</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">heater_capacity</span><span class="p">,</span>
+</span><span data-line="481">            <span class="p">)</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+</span><span data-line="482">        <span class="p">)</span>
+</span><span data-line="483">        <span class="k">if</span> <span class="ow">not</span> <span class="n">dt</span> <span class="o">&gt;</span> <span class="mf">0.0</span><span class="p">:</span>
+</span><span data-line="484">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"dt must be positive, got </span><span class="si">{</span><span class="n">dt</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="485">        <span class="k">if</span> <span class="n">dV_use</span> <span class="o">&lt;</span> <span class="mf">0.0</span> <span class="ow">or</span> <span class="n">dV_loop</span> <span class="o">&lt;</span> <span class="mf">0.0</span><span class="p">:</span>
+</span><span data-line="486">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"dV_use and dV_loop must be non-negative, got </span><span class="si">{</span><span class="n">dV_use</span><span class="si">}</span><span class="s2"> and </span><span class="si">{</span><span class="n">dV_loop</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="487">
+</span><span data-line="488">        <span class="c1"># ---- Node numbers: validated whenever given, even with zero flow -----------</span>
+</span><span data-line="489">        <span class="n">heater_idx</span> <span class="o">=</span> <span class="n">_node_index</span><span class="p">(</span><span class="n">heater_node</span><span class="p">,</span> <span class="s2">"heater_node"</span><span class="p">,</span> <span class="n">N</span><span class="p">)</span>
+</span><span data-line="490">        <span class="n">out_idx</span> <span class="o">=</span> <span class="n">_node_index</span><span class="p">(</span><span class="n">loop_outlet_node</span><span class="p">,</span> <span class="s2">"loop_outlet_node"</span><span class="p">,</span> <span class="n">N</span><span class="p">)</span>
+</span><span data-line="491">        <span class="n">in_idx</span> <span class="o">=</span> <span class="n">_node_index</span><span class="p">(</span><span class="n">loop_inlet_node</span><span class="p">,</span> <span class="s2">"loop_inlet_node"</span><span class="p">,</span> <span class="n">N</span><span class="p">)</span>
+</span><span data-line="492">        <span class="k">if</span> <span class="n">heater_idx</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">heater</span> <span class="o">!=</span> <span class="mf">0.0</span><span class="p">:</span>
+</span><span data-line="493">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"heater_capacity = </span><span class="si">{</span><span class="n">heater</span><span class="si">}</span><span class="s2"> W needs a heater_node to reach the tank"</span><span class="p">)</span>
+</span><span data-line="494">        <span class="n">G_use</span> <span class="o">=</span> <span class="n">c_w</span> <span class="o">*</span> <span class="n">rho_w</span> <span class="o">*</span> <span class="n">dV_use</span>
+</span><span data-line="495">        <span class="n">G_loop</span> <span class="o">=</span> <span class="n">c_w</span> <span class="o">*</span> <span class="n">rho_w</span> <span class="o">*</span> <span class="n">dV_loop</span>
+</span><span data-line="496">        <span class="k">if</span> <span class="n">G_loop</span> <span class="o">&gt;</span> <span class="mf">0.0</span><span class="p">:</span>
+</span><span data-line="497">            <span class="k">if</span> <span class="n">out_idx</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">in_idx</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="498">                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"dV_loop &gt; 0 requires both loop_outlet_node and loop_inlet_node"</span><span class="p">)</span>
+</span><span data-line="499">            <span class="k">if</span> <span class="n">out_idx</span> <span class="o">==</span> <span class="n">in_idx</span><span class="p">:</span>
+</span><span data-line="500">                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"loop nodes must be distinct; got outlet=</span><span class="si">{</span><span class="n">out_idx</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="si">}</span><span class="s2">, inlet=</span><span class="si">{</span><span class="n">in_idx</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="501">        <span class="k">elif</span> <span class="n">Q_loop</span> <span class="o">!=</span> <span class="mf">0.0</span><span class="p">:</span>
+</span><span data-line="502">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Q_loop = </span><span class="si">{</span><span class="n">Q_loop</span><span class="si">}</span><span class="s2"> W needs a positive dV_loop to reach the tank"</span><span class="p">)</span>
+</span><span data-line="503">
+</span><span data-line="504">        <span class="c1"># ---- Effective conduction coefficient between adjacent nodes [W/K] ---------</span>
+</span><span data-line="505">        <span class="n">k_eff</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="bp">self</span><span class="o">.</span><span class="n">effective_conductivity</span><span class="p">(</span><span class="n">upper</span><span class="p">,</span> <span class="n">lower</span><span class="p">)</span> <span class="k">for</span> <span class="n">upper</span><span class="p">,</span> <span class="n">lower</span> <span class="ow">in</span> <span class="n">itertools</span><span class="o">.</span><span class="n">pairwise</span><span class="p">(</span><span class="n">T</span><span class="p">)])</span>
+</span><span data-line="506">        <span class="n">K_eff</span> <span class="o">=</span> <span class="n">k_eff</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">A</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">dh</span>
+</span><span data-line="507">
+</span><span data-line="508">        <span class="c1"># ---- Heater source ---------------------------------------------------------</span>
+</span><span data-line="509">        <span class="n">S</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">N</span><span class="p">)</span>
+</span><span data-line="510">        <span class="k">if</span> <span class="n">heater_idx</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="511">            <span class="n">S</span><span class="p">[</span><span class="n">heater_idx</span><span class="p">]</span> <span class="o">=</span> <span class="n">heater</span>
+</span><span data-line="512">
+</span><span data-line="513">        <span class="c1"># ---- Net upward flow through the face below each node but the last [W/K] ---</span>
+</span><span data-line="514">        <span class="n">flow</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">N</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">G_use</span><span class="p">)</span>  <span class="c1"># draw: mains enters at the bottom, hot water leaves at the top</span>
+</span><span data-line="515">        <span class="k">if</span> <span class="n">G_loop</span> <span class="o">&gt;</span> <span class="mf">0.0</span> <span class="ow">and</span> <span class="n">in_idx</span> <span class="o">&gt;</span> <span class="n">out_idx</span><span class="p">:</span>
+</span><span data-line="516">            <span class="n">flow</span><span class="p">[</span><span class="n">out_idx</span><span class="p">:</span><span class="n">in_idx</span><span class="p">]</span> <span class="o">+=</span> <span class="n">G_loop</span>
+</span><span data-line="517">        <span class="k">elif</span> <span class="n">G_loop</span> <span class="o">&gt;</span> <span class="mf">0.0</span><span class="p">:</span>
+</span><span data-line="518">            <span class="n">flow</span><span class="p">[</span><span class="n">in_idx</span><span class="p">:</span><span class="n">out_idx</span><span class="p">]</span> <span class="o">-=</span> <span class="n">G_loop</span>
+</span><span data-line="519">        <span class="n">up</span><span class="p">,</span> <span class="n">down</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="n">flow</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="o">-</span><span class="n">flow</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)</span>
+</span><span data-line="520">
+</span><span data-line="521">        <span class="c1"># ---- Padded-N coefficients: a[i]·T'[i-1] + b[i]·T'[i] + c[i]·T'[i+1] = d[i] ----</span>
+</span><span data-line="522">        <span class="n">cap</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">C</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">V</span> <span class="o">/</span> <span class="n">dt</span>  <span class="c1"># storage coefficient of one node [W/K]</span>
+</span><span data-line="523">        <span class="n">K_up</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">K_eff</span><span class="p">]</span>  <span class="c1"># conduction to the node above (none for the top)</span>
+</span><span data-line="524">        <span class="n">K_dn</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="n">K_eff</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">]</span>  <span class="c1"># conduction to the node below (none for the bottom)</span>
+</span><span data-line="525">        <span class="n">a</span> <span class="o">=</span> <span class="o">-</span><span class="p">(</span><span class="n">K_up</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">down</span><span class="p">])</span>
+</span><span data-line="526">        <span class="n">b</span> <span class="o">=</span> <span class="n">cap</span> <span class="o">+</span> <span class="n">UA</span> <span class="o">+</span> <span class="n">K_up</span> <span class="o">+</span> <span class="n">K_dn</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="n">G_use</span><span class="p">,</span> <span class="n">up</span><span class="p">]</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="n">down</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">]</span>
+</span><span data-line="527">        <span class="n">c</span> <span class="o">=</span> <span class="o">-</span><span class="p">(</span><span class="n">K_dn</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="n">up</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">])</span>
+</span><span data-line="528">        <span class="n">d</span> <span class="o">=</span> <span class="n">cap</span> <span class="o">*</span> <span class="n">T</span> <span class="o">+</span> <span class="n">UA</span> <span class="o">*</span> <span class="n">T_amb</span> <span class="o">+</span> <span class="n">S</span>
+</span><span data-line="529">        <span class="n">d</span><span class="p">[</span><span class="n">N</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">+=</span> <span class="n">G_use</span> <span class="o">*</span> <span class="n">T_in</span>  <span class="c1"># mains water enters the bottom node</span>
+</span><span data-line="530">
+</span><span data-line="531">        <span class="c1"># ---- External loop: leaves at T'_out, returns at T'_out + Q_loop / G_loop -----</span>
+</span><span data-line="532">        <span class="n">row</span> <span class="o">=</span> <span class="n">col</span> <span class="o">=</span> <span class="mi">0</span>
+</span><span data-line="533">        <span class="k">if</span> <span class="n">G_loop</span> <span class="o">&gt;</span> <span class="mf">0.0</span><span class="p">:</span>
+</span><span data-line="534">            <span class="n">row</span><span class="p">,</span> <span class="n">col</span> <span class="o">=</span> <span class="n">in_idx</span><span class="p">,</span> <span class="n">out_idx</span>
+</span><span data-line="535">            <span class="n">b</span><span class="p">[</span><span class="n">col</span><span class="p">]</span> <span class="o">+=</span> <span class="n">G_loop</span>
+</span><span data-line="536">            <span class="n">d</span><span class="p">[</span><span class="n">row</span><span class="p">]</span> <span class="o">+=</span> <span class="n">Q_loop</span>
+</span><span data-line="537">
+</span><span data-line="538">        <span class="c1"># ---- Solve (tri-diagonal plus the return's coupling to the outlet node) -------</span>
+</span><span data-line="539">        <span class="n">T_next</span> <span class="o">=</span> <span class="n">solve_tridiagonal_with_entry</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="p">,</span> <span class="n">row</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="o">-</span><span class="n">G_loop</span><span class="p">)</span>
+</span><span data-line="540">
+</span><span data-line="541">        <span class="c1"># ---- Cache on the instance only after the step succeeded -------------------</span>
+</span><span data-line="542">        <span class="bp">self</span><span class="o">.</span><span class="n">T0</span> <span class="o">=</span> <span class="n">T0</span>  <span class="c1"># Dead-state temperature</span>
+</span><span data-line="543">        <span class="bp">self</span><span class="o">.</span><span class="n">G_use</span> <span class="o">=</span> <span class="n">G_use</span>
+</span><span data-line="544">        <span class="bp">self</span><span class="o">.</span><span class="n">G_loop</span> <span class="o">=</span> <span class="n">G_loop</span>
+</span><span data-line="545">        <span class="bp">self</span><span class="o">.</span><span class="n">k_eff</span> <span class="o">=</span> <span class="n">k_eff</span>  <span class="c1"># Effective conductivity array [W/m·K]</span>
+</span><span data-line="546">        <span class="bp">self</span><span class="o">.</span><span class="n">K_eff</span> <span class="o">=</span> <span class="n">K_eff</span>  <span class="c1"># Effective conduction coefficient array [W/K]</span>
+</span><span data-line="547">        <span class="k">return</span> <span class="n">T_next</span></div>
+
+</span><span data-line="548">
+<div class="viewcode-block" id="StratifiedTankTDMA.info">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.tank_stratification_model.html#enex_analysis.tank_stratification_model.StratifiedTankTDMA.info">[docs]</a>
+</span><span data-line="549">    <span class="k">def</span><span class="w"> </span><span class="nf">info</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">as_dict</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">precision</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">3</span><span class="p">):</span>
+</span><span data-line="550"><span class="w">        </span><span class="sd">"""Print or return a summary of tank geometry and thermal properties.</span>
+</span><span data-line="551">
+</span><span data-line="552"><span class="sd">        Parameters</span>
+</span><span data-line="553"><span class="sd">        ----------</span>
+</span><span data-line="554"><span class="sd">        as_dict : bool</span>
+</span><span data-line="555"><span class="sd">            If True, return as dict; otherwise print a formatted summary.</span>
+</span><span data-line="556"><span class="sd">        precision : int</span>
+</span><span data-line="557"><span class="sd">            Number of significant digits for display.</span>
+</span><span data-line="558"><span class="sd">        """</span>
+</span><span data-line="559">
+</span><span data-line="560">        <span class="n">H</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">H</span><span class="p">)</span>
+</span><span data-line="561">        <span class="n">D</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">D</span><span class="p">)</span>
+</span><span data-line="562">        <span class="n">N</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">N</span><span class="p">)</span>
+</span><span data-line="563">        <span class="n">dz</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">dh</span><span class="p">)</span>
+</span><span data-line="564">        <span class="n">A</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">A</span><span class="p">)</span>
+</span><span data-line="565">        <span class="n">V_node</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">V</span><span class="p">)</span>
+</span><span data-line="566">        <span class="n">V_tot</span> <span class="o">=</span> <span class="n">V_node</span> <span class="o">*</span> <span class="n">N</span>
+</span><span data-line="567">        <span class="n">C_node</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">C</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">V</span><span class="p">)</span>
+</span><span data-line="568">        <span class="n">C_tot</span> <span class="o">=</span> <span class="n">C_node</span> <span class="o">*</span> <span class="n">N</span>
+</span><span data-line="569">        <span class="n">K_ax</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">K</span><span class="p">)</span>  <span class="c1"># Axial conduction coefficient [W/K]</span>
+</span><span data-line="570">        <span class="n">UA_arr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">UA</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+</span><span data-line="571">        <span class="n">UA_sum</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">UA_arr</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span>
+</span><span data-line="572">        <span class="n">UA_min</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">UA_arr</span><span class="o">.</span><span class="n">min</span><span class="p">())</span> <span class="k">if</span> <span class="n">UA_arr</span><span class="o">.</span><span class="n">size</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+</span><span data-line="573">        <span class="n">UA_max</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">UA_arr</span><span class="o">.</span><span class="n">max</span><span class="p">())</span> <span class="k">if</span> <span class="n">UA_arr</span><span class="o">.</span><span class="n">size</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+</span><span data-line="574">
+</span><span data-line="575">        <span class="n">out</span> <span class="o">=</span> <span class="p">{</span>
+</span><span data-line="576">            <span class="s2">"geometry"</span><span class="p">:</span> <span class="p">{</span>
+</span><span data-line="577">                <span class="s2">"H_m"</span><span class="p">:</span> <span class="n">H</span><span class="p">,</span>
+</span><span data-line="578">                <span class="s2">"D_m"</span><span class="p">:</span> <span class="n">D</span><span class="p">,</span>
+</span><span data-line="579">                <span class="s2">"area_m2"</span><span class="p">:</span> <span class="n">A</span><span class="p">,</span>
+</span><span data-line="580">                <span class="s2">"layers_N"</span><span class="p">:</span> <span class="n">N</span><span class="p">,</span>
+</span><span data-line="581">                <span class="s2">"dz_m"</span><span class="p">:</span> <span class="n">dz</span><span class="p">,</span>
+</span><span data-line="582">                <span class="s2">"volume_node_m3"</span><span class="p">:</span> <span class="n">V_node</span><span class="p">,</span>
+</span><span data-line="583">                <span class="s2">"volume_total_m3"</span><span class="p">:</span> <span class="n">V_tot</span><span class="p">,</span>
+</span><span data-line="584">            <span class="p">},</span>
+</span><span data-line="585">            <span class="s2">"thermal"</span><span class="p">:</span> <span class="p">{</span>
+</span><span data-line="586">                <span class="s2">"C_node_J_per_K"</span><span class="p">:</span> <span class="n">C_node</span><span class="p">,</span>
+</span><span data-line="587">                <span class="s2">"C_total_J_per_K"</span><span class="p">:</span> <span class="n">C_tot</span><span class="p">,</span>
+</span><span data-line="588">                <span class="s2">"K_axial_W_per_K"</span><span class="p">:</span> <span class="n">K_ax</span><span class="p">,</span>
+</span><span data-line="589">                <span class="s2">"UA_sum_W_per_K"</span><span class="p">:</span> <span class="n">UA_sum</span><span class="p">,</span>
+</span><span data-line="590">                <span class="s2">"UA_min_W_per_K"</span><span class="p">:</span> <span class="n">UA_min</span><span class="p">,</span>
+</span><span data-line="591">                <span class="s2">"UA_max_W_per_K"</span><span class="p">:</span> <span class="n">UA_max</span><span class="p">,</span>
+</span><span data-line="592">            <span class="p">},</span>
+</span><span data-line="593">        <span class="p">}</span>
+</span><span data-line="594">
+</span><span data-line="595">        <span class="k">if</span> <span class="n">as_dict</span><span class="p">:</span>
+</span><span data-line="596">            <span class="k">return</span> <span class="n">out</span>
+</span><span data-line="597">
+</span><span data-line="598">        <span class="c1"># pretty print</span>
+</span><span data-line="599">        <span class="n">p</span> <span class="o">=</span> <span class="n">precision</span>
+</span><span data-line="600">
+</span><span data-line="601">        <span class="k">def</span><span class="w"> </span><span class="nf">fmt</span><span class="p">(</span><span class="n">x</span><span class="p">):</span>
+</span><span data-line="602">            <span class="k">try</span><span class="p">:</span>
+</span><span data-line="603">                <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">x</span><span class="si">:</span><span class="s2">.</span><span class="si">{</span><span class="n">p</span><span class="si">}</span><span class="s2">g</span><span class="si">}</span><span class="s2">"</span> <span class="k">if</span> <span class="nb">abs</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="mi">1</span> <span class="k">else</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">x</span><span class="si">:</span><span class="s2">.</span><span class="si">{</span><span class="n">p</span><span class="si">}</span><span class="s2">f</span><span class="si">}</span><span class="s2">"</span>
+</span><span data-line="604">            <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+</span><span data-line="605">                <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+</span><span data-line="606">
+</span><span data-line="607">        <span class="n">lines</span> <span class="o">=</span> <span class="p">[]</span>
+</span><span data-line="608">        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="s2">"=== StratifiedTankTDMA :: Model Info ==="</span><span class="p">)</span>
+</span><span data-line="609">        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="s2">"[Geometry]"</span><span class="p">)</span>
+</span><span data-line="610">        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="sa">f</span><span class="s2">"  H = </span><span class="si">{</span><span class="n">fmt</span><span class="p">(</span><span class="n">H</span><span class="p">)</span><span class="si">}</span><span class="s2"> m,  D = </span><span class="si">{</span><span class="n">fmt</span><span class="p">(</span><span class="n">D</span><span class="p">)</span><span class="si">}</span><span class="s2"> m,  A = </span><span class="si">{</span><span class="n">fmt</span><span class="p">(</span><span class="n">A</span><span class="p">)</span><span class="si">}</span><span class="s2"> m²"</span><span class="p">)</span>
+</span><span data-line="611">        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="sa">f</span><span class="s2">"  N = </span><span class="si">{</span><span class="n">N</span><span class="si">}</span><span class="s2"> layers,  dz = </span><span class="si">{</span><span class="n">fmt</span><span class="p">(</span><span class="n">dz</span><span class="p">)</span><span class="si">}</span><span class="s2"> m"</span><span class="p">)</span>
+</span><span data-line="612">        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="sa">f</span><span class="s2">"  V_node = </span><span class="si">{</span><span class="n">fmt</span><span class="p">(</span><span class="n">V_node</span><span class="p">)</span><span class="si">}</span><span class="s2"> m³,  V_total = </span><span class="si">{</span><span class="n">fmt</span><span class="p">(</span><span class="n">V_tot</span><span class="p">)</span><span class="si">}</span><span class="s2"> m³"</span><span class="p">)</span>
+</span><span data-line="613">        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="s2">"[Thermal]"</span><span class="p">)</span>
+</span><span data-line="614">        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="sa">f</span><span class="s2">"  C_node = </span><span class="si">{</span><span class="n">fmt</span><span class="p">(</span><span class="n">C_node</span><span class="p">)</span><span class="si">}</span><span class="s2"> J/K,  C_total = </span><span class="si">{</span><span class="n">fmt</span><span class="p">(</span><span class="n">C_tot</span><span class="p">)</span><span class="si">}</span><span class="s2"> J/K"</span><span class="p">)</span>
+</span><span data-line="615">        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="sa">f</span><span class="s2">"  K_axial (conduction) = </span><span class="si">{</span><span class="n">fmt</span><span class="p">(</span><span class="n">K_ax</span><span class="p">)</span><span class="si">}</span><span class="s2"> W/K"</span><span class="p">)</span>
+</span><span data-line="616">        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="sa">f</span><span class="s2">"  UA_sum = </span><span class="si">{</span><span class="n">fmt</span><span class="p">(</span><span class="n">UA_sum</span><span class="p">)</span><span class="si">}</span><span class="s2"> W/K  (min </span><span class="si">{</span><span class="n">fmt</span><span class="p">(</span><span class="n">UA_min</span><span class="p">)</span><span class="si">}</span><span class="s2">, max </span><span class="si">{</span><span class="n">fmt</span><span class="p">(</span><span class="n">UA_max</span><span class="p">)</span><span class="si">}</span><span class="s2">)"</span><span class="p">)</span>
+</span><span data-line="617">        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="s2">"[Mixing]"</span><span class="p">)</span>
+</span><span data-line="618">        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="sa">f</span><span class="s2">"  C_d_mix = </span><span class="si">{</span><span class="n">fmt</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="s1">'C_d_mix'</span><span class="p">,</span><span class="w"> </span><span class="kc">None</span><span class="p">))</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="619">        <span class="nb">print</span><span class="p">(</span><span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">lines</span><span class="p">))</span></div>
+</div>
+
+</span></pre></div>
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../../_static/design-tabs.js?v=fcb327ea"></script>
+      <script src="../../_static/shibuya.js?v=50760d75"></script></body>
+</html>

@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.enex_functions - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/enex_functions.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=6a604523" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    
+  <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/enex_functions.html"/>
+  <meta property="og:title" content="enex_analysis.enex_functions"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../../api/index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../api/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../api/core.html">Core &amp; Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.solar_site.html">enex_analysis.solar_site</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.epw.html">enex_analysis.epw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.exergy_efficiency.html">enex_analysis.exergy_efficiency</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">Module code</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.enex_functions</strong>
+        <meta itemprop="position" content="3" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue" role="main">
+          <h1>Source code for enex_analysis.enex_functions</h1><div class="highlight"><pre>
+<span></span><span data-line="1"><span class="sd">"""</span>
+</span><span data-line="2"><span class="sd">Utility functions for energy, entropy, and exergy analysis.</span>
+</span><span data-line="3">
+</span><span data-line="4"><span class="sd">Defined here:</span>
+</span><span data-line="5">
+</span><span data-line="6"><span class="sd">- Curve fitting: ``linear_function``, ``quadratic_function``, ``cubic_function``,</span>
+</span><span data-line="7"><span class="sd">  ``quartic_function``.</span>
+</span><span data-line="8"><span class="sd">- Balances: ``print_balance`` prints an energy, entropy or exergy balance dictionary.</span>
+</span><span data-line="9"><span class="sd">- Mixing valve: ``calc_mixing_valve_temp``, ``calc_mixing_valve_flows``.</span>
+</span><span data-line="10"><span class="sd">- Flow: ``calc_Orifice_flow_coefficient``, ``calc_boussinessq_mixing_flow``.</span>
+</span><span data-line="11"><span class="sd">- Heat exchanger: ``calc_HX_perf_for_target_heat``.</span>
+</span><span data-line="12"><span class="sd">- Tank: ``update_tank_temperature`` (exact solution of a one-node tank step).</span>
+</span><span data-line="13"><span class="sd">- Solar collector: ``calc_stc_performance`` (one step of the TMHP ISO 9806 collector at a site and time).</span>
+</span><span data-line="14">
+</span><span data-line="15"><span class="sd">Re-exported from the embedded TMHP package (``enex_analysis.tmhp``): the COP</span>
+</span><span data-line="16"><span class="sd">correlations ``calc_ASHP_cooling_COP``, ``calc_ASHP_heating_COP`` and</span>
+</span><span data-line="17"><span class="sd">``calc_GSHP_COP`` (``tmhp.cop``); the g-function helpers ``f``, ``chi``,</span>
+</span><span data-line="18"><span class="sd">``G_FLS``, ``air_dynamic_viscosity`` and ``air_prandtl_number``</span>
+</span><span data-line="19"><span class="sd">(``tmhp.g_function``); ``calc_UA_from_dV_fan`` and ``calc_fan_power_from_dV_fan``</span>
+</span><span data-line="20"><span class="sd">(``tmhp.hx_fan``); ``calc_energy_flow`` (``tmhp.thermodynamics``); and the UV</span>
+</span><span data-line="21"><span class="sd">helpers ``calc_uv_exposure_time``, ``calc_uv_lamp_power`` and</span>
+</span><span data-line="22"><span class="sd">``get_uv_params_from_turbidity`` (``tmhp.uv_treatment``).</span>
+</span><span data-line="23">
+</span><span data-line="24"><span class="sd">The tri-diagonal solvers are not here: import ``TDMA`` and</span>
+</span><span data-line="25"><span class="sd">``solve_tridiagonal_with_entry`` from ``enex_analysis.tdma``.</span>
+</span><span data-line="26"><span class="sd">"""</span>
+</span><span data-line="27">
+</span><span data-line="28"><span class="kn">import</span><span class="w"> </span><span class="nn">contextlib</span>
+</span><span data-line="29"><span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+</span><span data-line="30"><span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span>
+</span><span data-line="31">
+</span><span data-line="32"><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+</span><span data-line="33"><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.optimize</span><span class="w"> </span><span class="kn">import</span> <span class="n">root_scalar</span>
+</span><span data-line="34">
+</span><span data-line="35"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp</span><span class="w"> </span><span class="kn">import</span> <span class="n">calc_util</span> <span class="k">as</span> <span class="n">cu</span>
+</span><span data-line="36"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.constants</span><span class="w"> </span><span class="kn">import</span> <span class="n">c_a</span><span class="p">,</span> <span class="n">rho_a</span>
+</span><span data-line="37"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.constants</span><span class="w"> </span><span class="kn">import</span> <span class="n">c_w</span> <span class="k">as</span> <span class="n">c_w</span>
+</span><span data-line="38"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.constants</span><span class="w"> </span><span class="kn">import</span> <span class="n">rho_w</span> <span class="k">as</span> <span class="n">rho_w</span>
+</span><span data-line="39"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.cop</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="40">    <span class="n">calc_ASHP_cooling_COP</span> <span class="k">as</span> <span class="n">calc_ASHP_cooling_COP</span><span class="p">,</span>
+</span><span data-line="41"><span class="p">)</span>
+</span><span data-line="42"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.cop</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="43">    <span class="n">calc_ASHP_heating_COP</span> <span class="k">as</span> <span class="n">calc_ASHP_heating_COP</span><span class="p">,</span>
+</span><span data-line="44"><span class="p">)</span>
+</span><span data-line="45"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.cop</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="46">    <span class="n">calc_GSHP_COP</span> <span class="k">as</span> <span class="n">calc_GSHP_COP</span><span class="p">,</span>
+</span><span data-line="47"><span class="p">)</span>
+</span><span data-line="48"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.g_function</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="49">    <span class="n">G_FLS</span> <span class="k">as</span> <span class="n">G_FLS</span><span class="p">,</span>
+</span><span data-line="50"><span class="p">)</span>
+</span><span data-line="51"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.g_function</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="52">    <span class="n">air_dynamic_viscosity</span> <span class="k">as</span> <span class="n">air_dynamic_viscosity</span><span class="p">,</span>
+</span><span data-line="53"><span class="p">)</span>
+</span><span data-line="54"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.g_function</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="55">    <span class="n">air_prandtl_number</span> <span class="k">as</span> <span class="n">air_prandtl_number</span><span class="p">,</span>
+</span><span data-line="56"><span class="p">)</span>
+</span><span data-line="57"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.g_function</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="58">    <span class="n">chi</span> <span class="k">as</span> <span class="n">chi</span><span class="p">,</span>
+</span><span data-line="59"><span class="p">)</span>
+</span><span data-line="60"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.g_function</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="61">    <span class="n">f</span> <span class="k">as</span> <span class="n">f</span><span class="p">,</span>
+</span><span data-line="62"><span class="p">)</span>
+</span><span data-line="63"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.hx_fan</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="64">    <span class="n">calc_fan_power_from_dV_fan</span> <span class="k">as</span> <span class="n">calc_fan_power_from_dV_fan</span><span class="p">,</span>
+</span><span data-line="65"><span class="p">)</span>
+</span><span data-line="66"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.hx_fan</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="67">    <span class="n">calc_UA_from_dV_fan</span> <span class="k">as</span> <span class="n">calc_UA_from_dV_fan</span><span class="p">,</span>
+</span><span data-line="68"><span class="p">)</span>
+</span><span data-line="69"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.thermodynamics</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="70">    <span class="n">calc_energy_flow</span> <span class="k">as</span> <span class="n">calc_energy_flow</span><span class="p">,</span>
+</span><span data-line="71"><span class="p">)</span>
+</span><span data-line="72"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.uv_treatment</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="73">    <span class="n">calc_uv_exposure_time</span> <span class="k">as</span> <span class="n">calc_uv_exposure_time</span><span class="p">,</span>
+</span><span data-line="74"><span class="p">)</span>
+</span><span data-line="75"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.uv_treatment</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="76">    <span class="n">calc_uv_lamp_power</span> <span class="k">as</span> <span class="n">calc_uv_lamp_power</span><span class="p">,</span>
+</span><span data-line="77"><span class="p">)</span>
+</span><span data-line="78"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.uv_treatment</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="79">    <span class="n">get_uv_params_from_turbidity</span> <span class="k">as</span> <span class="n">get_uv_params_from_turbidity</span><span class="p">,</span>
+</span><span data-line="80"><span class="p">)</span>
+</span><span data-line="81">
+</span><span data-line="82"><span class="k">try</span><span class="p">:</span>
+</span><span data-line="83">    <span class="kn">import</span><span class="w"> </span><span class="nn">dartwork_mpl</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">dm</span>
+</span><span data-line="84"><span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+</span><span data-line="85">    <span class="c1"># dartwork_mpl이 없는 경우를 대비한 fallback</span>
+</span><span data-line="86">    <span class="n">dm</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span data-line="87">
+</span><span data-line="88">
+<div class="viewcode-block" id="linear_function">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_functions.html#enex_analysis.enex_functions.linear_function">[docs]</a>
+</span><span data-line="89"><span class="k">def</span><span class="w"> </span><span class="nf">linear_function</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">):</span>
+</span><span data-line="90"><span class="w">    </span><span class="sd">"""Linear function: y = a*x + b"""</span>
+</span><span data-line="91">    <span class="k">return</span> <span class="n">a</span> <span class="o">*</span> <span class="n">x</span> <span class="o">+</span> <span class="n">b</span></div>
+
+</span><span data-line="92">
+</span><span data-line="93">
+<div class="viewcode-block" id="quadratic_function">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_functions.html#enex_analysis.enex_functions.quadratic_function">[docs]</a>
+</span><span data-line="94"><span class="k">def</span><span class="w"> </span><span class="nf">quadratic_function</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">):</span>
+</span><span data-line="95"><span class="w">    </span><span class="sd">"""Quadratic function: y = a*x² + b*x + c"""</span>
+</span><span data-line="96">    <span class="k">return</span> <span class="n">a</span> <span class="o">*</span> <span class="n">x</span><span class="o">**</span><span class="mi">2</span> <span class="o">+</span> <span class="n">b</span> <span class="o">*</span> <span class="n">x</span> <span class="o">+</span> <span class="n">c</span></div>
+
+</span><span data-line="97">
+</span><span data-line="98">
+<div class="viewcode-block" id="cubic_function">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_functions.html#enex_analysis.enex_functions.cubic_function">[docs]</a>
+</span><span data-line="99"><span class="k">def</span><span class="w"> </span><span class="nf">cubic_function</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="p">):</span>
+</span><span data-line="100"><span class="w">    </span><span class="sd">"""Cubic function: y = a*x³ + b*x² + c*x + d"""</span>
+</span><span data-line="101">    <span class="k">return</span> <span class="n">a</span> <span class="o">*</span> <span class="n">x</span><span class="o">**</span><span class="mi">3</span> <span class="o">+</span> <span class="n">b</span> <span class="o">*</span> <span class="n">x</span><span class="o">**</span><span class="mi">2</span> <span class="o">+</span> <span class="n">c</span> <span class="o">*</span> <span class="n">x</span> <span class="o">+</span> <span class="n">d</span></div>
+
+</span><span data-line="102">
+</span><span data-line="103">
+<div class="viewcode-block" id="quartic_function">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_functions.html#enex_analysis.enex_functions.quartic_function">[docs]</a>
+</span><span data-line="104"><span class="k">def</span><span class="w"> </span><span class="nf">quartic_function</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="p">,</span> <span class="n">e</span><span class="p">):</span>
+</span><span data-line="105"><span class="w">    </span><span class="sd">"""Quartic function: y = a*x⁴ + b*x³ + c*x² + d*x + e"""</span>
+</span><span data-line="106">    <span class="k">return</span> <span class="n">a</span> <span class="o">*</span> <span class="n">x</span><span class="o">**</span><span class="mi">4</span> <span class="o">+</span> <span class="n">b</span> <span class="o">*</span> <span class="n">x</span><span class="o">**</span><span class="mi">3</span> <span class="o">+</span> <span class="n">c</span> <span class="o">*</span> <span class="n">x</span><span class="o">**</span><span class="mi">2</span> <span class="o">+</span> <span class="n">d</span> <span class="o">*</span> <span class="n">x</span> <span class="o">+</span> <span class="n">e</span></div>
+
+</span><span data-line="107">
+</span><span data-line="108">
+<div class="viewcode-block" id="print_balance">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_functions.html#enex_analysis.enex_functions.print_balance">[docs]</a>
+</span><span data-line="109"><span class="k">def</span><span class="w"> </span><span class="nf">print_balance</span><span class="p">(</span><span class="n">balance</span><span class="p">,</span> <span class="n">decimal</span><span class="o">=</span><span class="mi">2</span><span class="p">):</span>
+</span><span data-line="110"><span class="w">    </span><span class="sd">"""</span>
+</span><span data-line="111"><span class="sd">    Print energy, entropy, or exergy balance dictionary in a formatted way.</span>
+</span><span data-line="112">
+</span><span data-line="113"><span class="sd">    This function prints balance information for subsystems, categorizing entries</span>
+</span><span data-line="114"><span class="sd">    into in, out, consumed, and generated categories.</span>
+</span><span data-line="115">
+</span><span data-line="116"><span class="sd">    Parameters</span>
+</span><span data-line="117"><span class="sd">    ----------</span>
+</span><span data-line="118"><span class="sd">    balance : dict</span>
+</span><span data-line="119"><span class="sd">        Dictionary containing balance information for subsystems.</span>
+</span><span data-line="120"><span class="sd">        Structure: {subsystem_name: {category: {symbol: value}}}</span>
+</span><span data-line="121"><span class="sd">        Categories: 'in', 'out', 'con' (consumed), 'gen' (generated)</span>
+</span><span data-line="122"><span class="sd">    decimal : int, optional</span>
+</span><span data-line="123"><span class="sd">        Number of decimal places for output (default: 2)</span>
+</span><span data-line="124">
+</span><span data-line="125"><span class="sd">    Returns</span>
+</span><span data-line="126"><span class="sd">    -------</span>
+</span><span data-line="127"><span class="sd">    None</span>
+</span><span data-line="128"><span class="sd">        Only prints output</span>
+</span><span data-line="129">
+</span><span data-line="130"><span class="sd">    Example</span>
+</span><span data-line="131"><span class="sd">    -------</span>
+</span><span data-line="132"><span class="sd">    &gt;&gt;&gt; balance = {</span>
+</span><span data-line="133"><span class="sd">    ...     "hot water tank": {</span>
+</span><span data-line="134"><span class="sd">    ...         "in": {"E_heater": 5000.0},</span>
+</span><span data-line="135"><span class="sd">    ...         "out": {"Q_w_tank": 4500.0, "Q_l_tank": 400.0},</span>
+</span><span data-line="136"><span class="sd">    ...         "con": {"X_c_tank": 100.0}</span>
+</span><span data-line="137"><span class="sd">    ...     }</span>
+</span><span data-line="138"><span class="sd">    ... }</span>
+</span><span data-line="139"><span class="sd">    &gt;&gt;&gt; print_balance(balance)</span>
+</span><span data-line="140"><span class="sd">    """</span>
+</span><span data-line="141">    <span class="n">total_length</span> <span class="o">=</span> <span class="mi">50</span>
+</span><span data-line="142">
+</span><span data-line="143">    <span class="n">balance_type</span> <span class="o">=</span> <span class="s2">"energy"</span>
+</span><span data-line="144">    <span class="n">unit</span> <span class="o">=</span> <span class="s2">"[W]"</span>
+</span><span data-line="145">
+</span><span data-line="146">    <span class="c1"># Determine balance type and unit from dictionary structure</span>
+</span><span data-line="147">    <span class="k">for</span> <span class="n">_subsystem</span><span class="p">,</span> <span class="n">category_dict</span> <span class="ow">in</span> <span class="n">balance</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+</span><span data-line="148">        <span class="k">for</span> <span class="n">category</span><span class="p">,</span> <span class="n">_terms</span> <span class="ow">in</span> <span class="n">category_dict</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+</span><span data-line="149">            <span class="k">if</span> <span class="s2">"gen"</span> <span class="ow">in</span> <span class="n">category</span><span class="p">:</span>
+</span><span data-line="150">                <span class="n">balance_type</span> <span class="o">=</span> <span class="s2">"entropy"</span>
+</span><span data-line="151">                <span class="n">unit</span> <span class="o">=</span> <span class="s2">"[W/K]"</span>
+</span><span data-line="152">            <span class="k">elif</span> <span class="s2">"con"</span> <span class="ow">in</span> <span class="n">category</span><span class="p">:</span>
+</span><span data-line="153">                <span class="n">balance_type</span> <span class="o">=</span> <span class="s2">"exergy"</span>
+</span><span data-line="154">
+</span><span data-line="155">    <span class="c1"># Print balance for each subsystem</span>
+</span><span data-line="156">    <span class="k">for</span> <span class="n">subsystem</span><span class="p">,</span> <span class="n">category_dict</span> <span class="ow">in</span> <span class="n">balance</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+</span><span data-line="157">        <span class="n">text</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">subsystem</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">balance_type</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span><span class="si">}</span><span class="s2"> BALANCE:"</span>
+</span><span data-line="158">        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="se">\n\n</span><span class="si">{</span><span class="n">text</span><span class="si">}</span><span class="s2">"</span> <span class="o">+</span> <span class="s2">"="</span> <span class="o">*</span> <span class="p">(</span><span class="n">total_length</span> <span class="o">-</span> <span class="nb">len</span><span class="p">(</span><span class="n">text</span><span class="p">)))</span>
+</span><span data-line="159">
+</span><span data-line="160">        <span class="k">for</span> <span class="n">category</span><span class="p">,</span> <span class="n">terms</span> <span class="ow">in</span> <span class="n">category_dict</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+</span><span data-line="161">            <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="se">\n</span><span class="si">{</span><span class="n">category</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span><span class="si">}</span><span class="s2"> ENTRIES:"</span><span class="p">)</span>
+</span><span data-line="162">
+</span><span data-line="163">            <span class="k">for</span> <span class="n">symbol</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">terms</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+</span><span data-line="164">                <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">symbol</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="nb">round</span><span class="p">(</span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="n">decimal</span><span class="p">)</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">unit</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span></div>
+
+</span><span data-line="165">
+</span><span data-line="166">
+</span><span data-line="167"><span class="c1"># ============================================================================</span>
+</span><span data-line="168"><span class="c1"># Exergy and Entropy Functions</span>
+</span><span data-line="169"><span class="c1"># ============================================================================</span>
+</span><span data-line="170">
+</span><span data-line="171">
+</span><span data-line="172"><span class="c1"># ============================================================================</span>
+</span><span data-line="173"><span class="c1"># Flow and Mixing Functions</span>
+</span><span data-line="174"><span class="c1"># ============================================================================</span>
+</span><span data-line="175">
+</span><span data-line="176">
+<div class="viewcode-block" id="calc_mixing_valve_temp">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_functions.html#enex_analysis.enex_functions.calc_mixing_valve_temp">[docs]</a>
+</span><span data-line="177"><span class="k">def</span><span class="w"> </span><span class="nf">calc_mixing_valve_temp</span><span class="p">(</span><span class="n">T_tank_w_K</span><span class="p">,</span> <span class="n">T_tank_w_in_K</span><span class="p">,</span> <span class="n">T_mix_w_out_K</span><span class="p">):</span>
+</span><span data-line="178"><span class="w">    </span><span class="sd">"""Calculate 3-way mixing valve output temperature and mixing ratio.</span>
+</span><span data-line="179">
+</span><span data-line="180"><span class="sd">    Mixes hot tank water with cold mains water to achieve the target</span>
+</span><span data-line="181"><span class="sd">    service temperature ``T_mix_w_out_K``.</span>
+</span><span data-line="182">
+</span><span data-line="183"><span class="sd">    Parameters</span>
+</span><span data-line="184"><span class="sd">    ----------</span>
+</span><span data-line="185"><span class="sd">    T_tank_w_K : float</span>
+</span><span data-line="186"><span class="sd">        Current tank water temperature [K].</span>
+</span><span data-line="187"><span class="sd">    T_tank_w_in_K : float</span>
+</span><span data-line="188"><span class="sd">        Mains (cold) water supply temperature [K].</span>
+</span><span data-line="189"><span class="sd">    T_mix_w_out_K : float</span>
+</span><span data-line="190"><span class="sd">        Target delivery temperature [K].</span>
+</span><span data-line="191">
+</span><span data-line="192"><span class="sd">    Returns</span>
+</span><span data-line="193"><span class="sd">    -------</span>
+</span><span data-line="194"><span class="sd">    dict</span>
+</span><span data-line="195"><span class="sd">        ``{'alp': float, 'T_mix_w_out': float, 'T_mix_w_out_K': float}``</span>
+</span><span data-line="196"><span class="sd">        - ``alp``: hot-water fraction [0–1]</span>
+</span><span data-line="197"><span class="sd">        - ``T_mix_w_out``: actual service temperature [°C]</span>
+</span><span data-line="198"><span class="sd">        - ``T_mix_w_out_K``: actual service temperature [K]</span>
+</span><span data-line="199"><span class="sd">    """</span>
+</span><span data-line="200">    <span class="n">den</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mf">1e-6</span><span class="p">,</span> <span class="n">T_tank_w_K</span> <span class="o">-</span> <span class="n">T_tank_w_in_K</span><span class="p">)</span>
+</span><span data-line="201">    <span class="n">alp</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="nb">max</span><span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="p">(</span><span class="n">T_mix_w_out_K</span> <span class="o">-</span> <span class="n">T_tank_w_in_K</span><span class="p">)</span> <span class="o">/</span> <span class="n">den</span><span class="p">))</span>
+</span><span data-line="202">
+</span><span data-line="203">    <span class="n">T_mix_w_out_val_K</span> <span class="o">=</span> <span class="n">T_tank_w_K</span> <span class="k">if</span> <span class="n">alp</span> <span class="o">&gt;=</span> <span class="mf">1.0</span> <span class="k">else</span> <span class="n">alp</span> <span class="o">*</span> <span class="n">T_tank_w_K</span> <span class="o">+</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">alp</span><span class="p">)</span> <span class="o">*</span> <span class="n">T_tank_w_in_K</span>
+</span><span data-line="204">
+</span><span data-line="205">    <span class="n">T_mix_w_out_val</span> <span class="o">=</span> <span class="n">cu</span><span class="o">.</span><span class="n">K2C</span><span class="p">(</span><span class="n">T_mix_w_out_val_K</span><span class="p">)</span>
+</span><span data-line="206">    <span class="k">return</span> <span class="p">{</span>
+</span><span data-line="207">        <span class="s2">"alp"</span><span class="p">:</span> <span class="n">alp</span><span class="p">,</span>
+</span><span data-line="208">        <span class="s2">"T_mix_w_out"</span><span class="p">:</span> <span class="n">T_mix_w_out_val</span><span class="p">,</span>
+</span><span data-line="209">        <span class="s2">"T_mix_w_out_K"</span><span class="p">:</span> <span class="n">T_mix_w_out_val_K</span><span class="p">,</span>
+</span><span data-line="210">    <span class="p">}</span></div>
+
+</span><span data-line="211">
+</span><span data-line="212">
+<div class="viewcode-block" id="calc_mixing_valve_flows">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_functions.html#enex_analysis.enex_functions.calc_mixing_valve_flows">[docs]</a>
+</span><span data-line="213"><span class="k">def</span><span class="w"> </span><span class="nf">calc_mixing_valve_flows</span><span class="p">(</span><span class="n">dV_mix_out</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">alp</span><span class="p">:</span> <span class="nb">float</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+</span><span data-line="214"><span class="w">    </span><span class="sd">"""</span>
+</span><span data-line="215"><span class="sd">    Calculate volumetric flow rates at a 3-way mixing valve given a mixing ratio.</span>
+</span><span data-line="216">
+</span><span data-line="217"><span class="sd">    Parameters</span>
+</span><span data-line="218"><span class="sd">    ----------</span>
+</span><span data-line="219"><span class="sd">    dV_mix_out : float</span>
+</span><span data-line="220"><span class="sd">        Total requested service/mixed flow rate [m³/s].</span>
+</span><span data-line="221"><span class="sd">    alp : float</span>
+</span><span data-line="222"><span class="sd">        Hot water mixing ratio [0-1].</span>
+</span><span data-line="223">
+</span><span data-line="224"><span class="sd">    Returns</span>
+</span><span data-line="225"><span class="sd">    -------</span>
+</span><span data-line="226"><span class="sd">    dict</span>
+</span><span data-line="227"><span class="sd">        Dictionary containing generic mixing valve mass balances:</span>
+</span><span data-line="228"><span class="sd">        - `dV_hot_in`: Flow rate drawn from the hot source [m³/s]</span>
+</span><span data-line="229"><span class="sd">        - `dV_cold_in`: Flow rate drawn from the cold source [m³/s]</span>
+</span><span data-line="230"><span class="sd">        - `dV_mix_out`: Total mixed flow rate [m³/s]</span>
+</span><span data-line="231"><span class="sd">    """</span>
+</span><span data-line="232">    <span class="n">dV_hot_in</span> <span class="o">=</span> <span class="n">alp</span> <span class="o">*</span> <span class="n">dV_mix_out</span>
+</span><span data-line="233">    <span class="n">dV_cold_in</span> <span class="o">=</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">-</span> <span class="n">alp</span><span class="p">)</span> <span class="o">*</span> <span class="n">dV_mix_out</span>
+</span><span data-line="234">
+</span><span data-line="235">    <span class="k">return</span> <span class="p">{</span>
+</span><span data-line="236">        <span class="s2">"dV_hot_in"</span><span class="p">:</span> <span class="n">dV_hot_in</span><span class="p">,</span>
+</span><span data-line="237">        <span class="s2">"dV_cold_in"</span><span class="p">:</span> <span class="n">dV_cold_in</span><span class="p">,</span>
+</span><span data-line="238">        <span class="s2">"dV_mix_out"</span><span class="p">:</span> <span class="n">dV_mix_out</span><span class="p">,</span>
+</span><span data-line="239">    <span class="p">}</span></div>
+
+</span><span data-line="240">
+</span><span data-line="241">
+</span><span data-line="242"><span class="c1"># UV functions have been moved to uv_treatment.py.</span>
+</span><span data-line="243"><span class="c1"># Re-exported above via ``from .tmhp.uv_treatment import …``</span>
+</span><span data-line="244">
+</span><span data-line="245">
+<div class="viewcode-block" id="calc_Orifice_flow_coefficient">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_functions.html#enex_analysis.enex_functions.calc_Orifice_flow_coefficient">[docs]</a>
+</span><span data-line="246"><span class="k">def</span><span class="w"> </span><span class="nf">calc_Orifice_flow_coefficient</span><span class="p">(</span><span class="n">D0</span><span class="p">,</span> <span class="n">D1</span><span class="p">):</span>
+</span><span data-line="247"><span class="w">    </span><span class="sd">"""</span>
+</span><span data-line="248"><span class="sd">    Calculate the orifice flow coefficient based on diameters.</span>
+</span><span data-line="249">
+</span><span data-line="250"><span class="sd">    Flow configuration:</span>
+</span><span data-line="251"><span class="sd">    ---------------</span>
+</span><span data-line="252"><span class="sd">     -&gt;      |</span>
+</span><span data-line="253"><span class="sd">     D0     D1 -&gt;</span>
+</span><span data-line="254"><span class="sd">     -&gt;      |</span>
+</span><span data-line="255"><span class="sd">    ---------------</span>
+</span><span data-line="256">
+</span><span data-line="257"><span class="sd">    Parameters</span>
+</span><span data-line="258"><span class="sd">    ----------</span>
+</span><span data-line="259"><span class="sd">    D0 : float</span>
+</span><span data-line="260"><span class="sd">        Pipe diameter [m]</span>
+</span><span data-line="261"><span class="sd">    D1 : float</span>
+</span><span data-line="262"><span class="sd">        Hole diameter [m]</span>
+</span><span data-line="263">
+</span><span data-line="264"><span class="sd">    Returns</span>
+</span><span data-line="265"><span class="sd">    -------</span>
+</span><span data-line="266"><span class="sd">    C_d : float</span>
+</span><span data-line="267"><span class="sd">        Orifice flow coefficient (dimensionless)</span>
+</span><span data-line="268">
+</span><span data-line="269"><span class="sd">    Notes</span>
+</span><span data-line="270"><span class="sd">    -----</span>
+</span><span data-line="271"><span class="sd">    This is a simplified calculation. A more complete implementation</span>
+</span><span data-line="272"><span class="sd">    should be based on physical equations.</span>
+</span><span data-line="273"><span class="sd">    """</span>
+</span><span data-line="274">    <span class="n">m</span> <span class="o">=</span> <span class="n">D1</span> <span class="o">/</span> <span class="n">D0</span>  <span class="c1"># Opening ratio</span>
+</span><span data-line="275">    <span class="k">return</span> <span class="n">m</span><span class="o">**</span><span class="mi">2</span></div>
+
+</span><span data-line="276">
+</span><span data-line="277">
+<div class="viewcode-block" id="calc_boussinessq_mixing_flow">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_functions.html#enex_analysis.enex_functions.calc_boussinessq_mixing_flow">[docs]</a>
+</span><span data-line="278"><span class="k">def</span><span class="w"> </span><span class="nf">calc_boussinessq_mixing_flow</span><span class="p">(</span><span class="n">T_upper</span><span class="p">,</span> <span class="n">T_lower</span><span class="p">,</span> <span class="n">A</span><span class="p">,</span> <span class="n">dz</span><span class="p">,</span> <span class="n">C_d</span><span class="o">=</span><span class="mf">0.1</span><span class="p">):</span>
+</span><span data-line="279"><span class="w">    </span><span class="sd">"""</span>
+</span><span data-line="280"><span class="sd">    Calculate mixing flow rate between two adjacent nodes based on Boussinesq approximation.</span>
+</span><span data-line="281">
+</span><span data-line="282"><span class="sd">    Mixing occurs only when the lower node temperature is higher than the upper node,</span>
+</span><span data-line="283"><span class="sd">    creating a gravitationally unstable condition.</span>
+</span><span data-line="284">
+</span><span data-line="285"><span class="sd">    Parameters</span>
+</span><span data-line="286"><span class="sd">    ----------</span>
+</span><span data-line="287"><span class="sd">    T_upper : float</span>
+</span><span data-line="288"><span class="sd">        Upper node temperature [K]</span>
+</span><span data-line="289"><span class="sd">    T_lower : float</span>
+</span><span data-line="290"><span class="sd">        Lower node temperature [K]</span>
+</span><span data-line="291"><span class="sd">    A : float</span>
+</span><span data-line="292"><span class="sd">        Tank cross-sectional area [m²]</span>
+</span><span data-line="293"><span class="sd">    dz : float</span>
+</span><span data-line="294"><span class="sd">        Node height [m]</span>
+</span><span data-line="295"><span class="sd">    C_d : float, optional</span>
+</span><span data-line="296"><span class="sd">        Flow coefficient (empirical constant), default 0.1</span>
+</span><span data-line="297">
+</span><span data-line="298"><span class="sd">    Returns</span>
+</span><span data-line="299"><span class="sd">    -------</span>
+</span><span data-line="300"><span class="sd">    dV_mix : float</span>
+</span><span data-line="301"><span class="sd">        Volumetric flow rate exchanged between nodes [m3/s]</span>
+</span><span data-line="302">
+</span><span data-line="303"><span class="sd">    Notes</span>
+</span><span data-line="304"><span class="sd">    -----</span>
+</span><span data-line="305"><span class="sd">    TODO: C_d value should be calculated based on physical equations.</span>
+</span><span data-line="306"><span class="sd">    """</span>
+</span><span data-line="307">    <span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.constants</span><span class="w"> </span><span class="kn">import</span> <span class="n">beta</span><span class="p">,</span> <span class="n">g</span>
+</span><span data-line="308">
+</span><span data-line="309">    <span class="k">if</span> <span class="n">T_upper</span> <span class="o">&lt;</span> <span class="n">T_lower</span><span class="p">:</span>
+</span><span data-line="310">        <span class="c1"># Upper is colder (higher density) -&gt; unstable -&gt; mixing occurs</span>
+</span><span data-line="311">        <span class="n">delta_T</span> <span class="o">=</span> <span class="n">T_lower</span> <span class="o">-</span> <span class="n">T_upper</span>
+</span><span data-line="312">        <span class="n">dV_mix</span> <span class="o">=</span> <span class="n">C_d</span> <span class="o">*</span> <span class="n">A</span> <span class="o">*</span> <span class="n">math</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">g</span> <span class="o">*</span> <span class="n">beta</span> <span class="o">*</span> <span class="n">delta_T</span> <span class="o">*</span> <span class="n">dz</span><span class="p">)</span>
+</span><span data-line="313">        <span class="k">return</span> <span class="n">dV_mix</span>  <span class="c1"># From top to bottom</span>
+</span><span data-line="314">    <span class="k">else</span><span class="p">:</span>
+</span><span data-line="315">        <span class="c1"># Stable condition -&gt; no mixing</span>
+</span><span data-line="316">        <span class="k">return</span> <span class="mf">0.0</span></div>
+
+</span><span data-line="317">
+</span><span data-line="318">
+</span><span data-line="319"><span class="c1"># ============================================================================</span>
+</span><span data-line="320"><span class="c1"># Tank Heat Transfer Functions</span>
+</span><span data-line="321"><span class="c1"># ============================================================================</span>
+</span><span data-line="322">
+</span><span data-line="323">
+</span><span data-line="324"><span class="c1"># calc_UA_from_dV_fan has been moved to hx_fan.py.</span>
+</span><span data-line="325"><span class="c1"># Re-exported above via ``from .hx_fan import …``</span>
+</span><span data-line="326">
+</span><span data-line="327">
+<div class="viewcode-block" id="calc_HX_perf_for_target_heat">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_functions.html#enex_analysis.enex_functions.calc_HX_perf_for_target_heat">[docs]</a>
+</span><span data-line="328"><span class="k">def</span><span class="w"> </span><span class="nf">calc_HX_perf_for_target_heat</span><span class="p">(</span>
+</span><span data-line="329">    <span class="n">Q_ref_target</span><span class="p">,</span>
+</span><span data-line="330">    <span class="n">T_a_in_C</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="331">    <span class="n">T_ref_sat_K</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="332">    <span class="n">A_cross</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="333">    <span class="n">UA_design</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="334">    <span class="n">dV_fan_design</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="335">    <span class="n">is_active</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+</span><span data-line="336">    <span class="n">exponent</span><span class="o">=</span><span class="mf">0.71</span><span class="p">,</span>
+</span><span data-line="337">    <span class="c1"># Legacy parameters for backward compatibility</span>
+</span><span data-line="338">    <span class="n">T_ou_a_in_C</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="339">    <span class="n">T_ref_evap_sat_K</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="340">    <span class="n">T_ref_cond_sat_l_K</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="341"><span class="p">):</span>
+</span><span data-line="342"><span class="w">    </span><span class="sd">"""ε-NTU 기반 공기측 열교환기 풍량 수치 해석.</span>
+</span><span data-line="343">
+</span><span data-line="344"><span class="sd">    This function determines the airflow that is needed to meet a specified heat transfer demand, accounting for dynamic changes in the overall heat transfer coefficient (UA) as a function of flow velocity based on the correlation for fin-and-tube heat exchangers by Wang et al. (2000) where UA ∝ velocity^0.71.</span>
+</span><span data-line="345">
+</span><span data-line="346"><span class="sd">    Parameters</span>
+</span><span data-line="347"><span class="sd">    ----------</span>
+</span><span data-line="348"><span class="sd">    Q_ref_target : float</span>
+</span><span data-line="349"><span class="sd">        목표 열전달량 [W] (항상 양수).</span>
+</span><span data-line="350"><span class="sd">    T_a_in_C : float, optional</span>
+</span><span data-line="351"><span class="sd">        공기 입구 온도 [°C].</span>
+</span><span data-line="352"><span class="sd">    T_ref_sat_K : float, optional</span>
+</span><span data-line="353"><span class="sd">        냉매 포화 온도 [K] (일정 온도측).</span>
+</span><span data-line="354"><span class="sd">    A_cross : float</span>
+</span><span data-line="355"><span class="sd">        HX 단면적 [m²].</span>
+</span><span data-line="356"><span class="sd">    UA_design : float</span>
+</span><span data-line="357"><span class="sd">        설계 UA [W/K].</span>
+</span><span data-line="358"><span class="sd">    dV_fan_design : float</span>
+</span><span data-line="359"><span class="sd">        설계 팬 풍량 [m³/s].</span>
+</span><span data-line="360">
+</span><span data-line="361"><span class="sd">    is_active : bool</span>
+</span><span data-line="362"><span class="sd">        활성화 여부.</span>
+</span><span data-line="363"><span class="sd">    exponent : float</span>
+</span><span data-line="364"><span class="sd">        UA scaling exponent (default: 0.71).</span>
+</span><span data-line="365">
+</span><span data-line="366"><span class="sd">    # Legacy Aliases (optional)</span>
+</span><span data-line="367"><span class="sd">    T_ou_a_in_C : float, optional</span>
+</span><span data-line="368"><span class="sd">        (하위 호환성) 과거 버전의 ``T_a_in_C`` 역할을 수행합니다.</span>
+</span><span data-line="369"><span class="sd">    T_ref_evap_sat_K : float, optional</span>
+</span><span data-line="370"><span class="sd">        (하위 호환성) 과거 버전의 ``T_ref_sat_K`` 역할을 수행합니다.</span>
+</span><span data-line="371"><span class="sd">    T_ref_cond_sat_l_K : float, optional</span>
+</span><span data-line="372"><span class="sd">        (하위 호환성) 과거 함수 시그니처 유지를 위한 미사용 파라미터입니다.</span>
+</span><span data-line="373">
+</span><span data-line="374"><span class="sd">    Returns</span>
+</span><span data-line="375"><span class="sd">    -------</span>
+</span><span data-line="376"><span class="sd">    dict</span>
+</span><span data-line="377"><span class="sd">        Dictionary containing:</span>
+</span><span data-line="378"><span class="sd">            - dV_fan : Required air-side flow rate [m3/s]</span>
+</span><span data-line="379"><span class="sd">            - UA : Actual heat exchanger overall heat transfer coefficient at solution point [W/K]</span>
+</span><span data-line="380"><span class="sd">            - T_a_mid_C : air temperature between heat exchanger and fan [°C]</span>
+</span><span data-line="381"><span class="sd">            - Q_air : Heat transfer rate at operating point [W]</span>
+</span><span data-line="382"><span class="sd">            - epsilon : Effectiveness at operating point [–]</span>
+</span><span data-line="383"><span class="sd">            - converged : Whether the solver converged</span>
+</span><span data-line="384"><span class="sd">        Returns dict with all values as np.nan if is_active=False</span>
+</span><span data-line="385">
+</span><span data-line="386"><span class="sd">        Two early exits come before any input of the search is read or</span>
+</span><span data-line="387"><span class="sd">        validated: an inactive call (``is_active`` false, or no air inlet or</span>
+</span><span data-line="388"><span class="sd">        refrigerant temperature) returns ``converged`` True with every value</span>
+</span><span data-line="389"><span class="sd">        NaN, and a target with ``abs(Q_ref_target) &lt; 1e-6`` W returns the</span>
+</span><span data-line="390"><span class="sd">        zero-load result (``converged`` True, ``dV_fan``, ``UA``, ``Q_air``</span>
+</span><span data-line="391"><span class="sd">        and ``epsilon`` 0, the outlet at the inlet temperature) without</span>
+</span><span data-line="392"><span class="sd">        checking ``UA_design``, ``dV_fan_design``, ``A_cross`` or</span>
+</span><span data-line="393"><span class="sd">        ``exponent``, so a sub-threshold target with invalid scaling inputs</span>
+</span><span data-line="394"><span class="sd">        still reports ``converged`` True and ``UA = 0``.  Only a target at or</span>
+</span><span data-line="395"><span class="sd">        above the threshold reaches the search and the failure contract below.</span>
+</span><span data-line="396">
+</span><span data-line="397"><span class="sd">        The UA scaling is TMHP's ``calc_UA_from_dV_fan``, which rejects a</span>
+</span><span data-line="398"><span class="sd">        missing ``UA_design`` or ``A_cross``, a non-finite or non-positive</span>
+</span><span data-line="399"><span class="sd">        ``UA_design``, ``dV_fan_design`` or ``A_cross``, and a non-finite or</span>
+</span><span data-line="400"><span class="sd">        negative ``exponent``.  Such an input returns the failure result</span>
+</span><span data-line="401"><span class="sd">        (``converged`` False, the other values NaN), as an unreachable target</span>
+</span><span data-line="402"><span class="sd">        does and as ``UA_design = 0`` always did; it does not raise.</span>
+</span><span data-line="403"><span class="sd">        ``None`` for the two numbers the search reads directly raises</span>
+</span><span data-line="404"><span class="sd">        ``TypeError``: ``dV_fan_design = None`` before the search (it sets the</span>
+</span><span data-line="405"><span class="sd">        search bracket), ``exponent = None`` at the first UA evaluation in the</span>
+</span><span data-line="406"><span class="sd">        search (TMHP's finiteness check rejects it with a ``TypeError``, which</span>
+</span><span data-line="407"><span class="sd">        the failure path does not catch).</span>
+</span><span data-line="408"><span class="sd">        (Before TMHP's pinned revision a negative exponent was scaled as</span>
+</span><span data-line="409"><span class="sd">        given, a non-positive ``A_cross`` raised ``ZeroDivisionError``,</span>
+</span><span data-line="410"><span class="sd">        ``A_cross = None`` and ``UA_design = None`` raised ``TypeError``, and</span>
+</span><span data-line="411"><span class="sd">        ``UA_design = inf`` returned a converged result with ``UA = inf``.)</span>
+</span><span data-line="412"><span class="sd">    """</span>
+</span><span data-line="413">    <span class="c1"># ── Legacy alias 하위호환 ──</span>
+</span><span data-line="414">    <span class="k">if</span> <span class="n">T_a_in_C</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="415">        <span class="n">T_a_in_C</span> <span class="o">=</span> <span class="n">T_ou_a_in_C</span>
+</span><span data-line="416">    <span class="k">if</span> <span class="n">T_ref_sat_K</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="417">        <span class="n">T_ref_sat_K</span> <span class="o">=</span> <span class="n">T_ref_evap_sat_K</span>
+</span><span data-line="418">
+</span><span data-line="419">    <span class="k">if</span> <span class="ow">not</span> <span class="n">is_active</span> <span class="ow">or</span> <span class="n">T_a_in_C</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">T_ref_sat_K</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="420">        <span class="k">return</span> <span class="p">{</span>
+</span><span data-line="421">            <span class="s2">"converged"</span><span class="p">:</span> <span class="kc">True</span><span class="p">,</span>
+</span><span data-line="422">            <span class="s2">"dV_fan"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="423">            <span class="s2">"UA"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="424">            <span class="s2">"T_a_mid_C"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="425">            <span class="s2">"Q_air"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="426">            <span class="s2">"epsilon"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="427">            <span class="c1"># Legacy keys</span>
+</span><span data-line="428">            <span class="s2">"T_ou_a_mid"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="429">            <span class="s2">"Q_ou_air"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="430">        <span class="p">}</span>
+</span><span data-line="431">
+</span><span data-line="432">    <span class="n">T_a_in_K</span> <span class="o">=</span> <span class="n">cu</span><span class="o">.</span><span class="n">C2K</span><span class="p">(</span><span class="n">T_a_in_C</span><span class="p">)</span>
+</span><span data-line="433">
+</span><span data-line="434">    <span class="k">if</span> <span class="nb">abs</span><span class="p">(</span><span class="n">Q_ref_target</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">1e-6</span><span class="p">:</span>
+</span><span data-line="435">        <span class="k">return</span> <span class="p">{</span>
+</span><span data-line="436">            <span class="s2">"converged"</span><span class="p">:</span> <span class="kc">True</span><span class="p">,</span>
+</span><span data-line="437">            <span class="s2">"dV_fan"</span><span class="p">:</span> <span class="mf">0.0</span><span class="p">,</span>
+</span><span data-line="438">            <span class="s2">"UA"</span><span class="p">:</span> <span class="mf">0.0</span><span class="p">,</span>
+</span><span data-line="439">            <span class="s2">"T_a_mid_C"</span><span class="p">:</span> <span class="n">T_a_in_C</span><span class="p">,</span>
+</span><span data-line="440">            <span class="s2">"Q_air"</span><span class="p">:</span> <span class="mf">0.0</span><span class="p">,</span>
+</span><span data-line="441">            <span class="s2">"epsilon"</span><span class="p">:</span> <span class="mf">0.0</span><span class="p">,</span>
+</span><span data-line="442">            <span class="c1"># Legacy keys</span>
+</span><span data-line="443">            <span class="s2">"T_ou_a_mid"</span><span class="p">:</span> <span class="n">T_a_in_C</span><span class="p">,</span>
+</span><span data-line="444">            <span class="s2">"Q_ou_air"</span><span class="p">:</span> <span class="mf">0.0</span><span class="p">,</span>
+</span><span data-line="445">        <span class="p">}</span>
+</span><span data-line="446">
+</span><span data-line="447">    <span class="k">def</span><span class="w"> </span><span class="nf">_error_function</span><span class="p">(</span><span class="n">dV_fan</span><span class="p">):</span>
+</span><span data-line="448">        <span class="k">if</span> <span class="n">dV_fan</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="449">            <span class="k">return</span> <span class="o">-</span><span class="n">Q_ref_target</span>
+</span><span data-line="450">        <span class="n">UA</span> <span class="o">=</span> <span class="n">calc_UA_from_dV_fan</span><span class="p">(</span><span class="n">dV_fan</span><span class="p">,</span> <span class="n">dV_fan_design</span><span class="p">,</span> <span class="n">A_cross</span><span class="p">,</span> <span class="n">UA_design</span><span class="p">,</span> <span class="n">exponent</span><span class="p">)</span>
+</span><span data-line="451">        <span class="n">C_air</span> <span class="o">=</span> <span class="n">c_a</span> <span class="o">*</span> <span class="n">rho_a</span> <span class="o">*</span> <span class="n">dV_fan</span>
+</span><span data-line="452">        <span class="n">epsilon</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">UA</span> <span class="o">/</span> <span class="n">C_air</span><span class="p">)</span>
+</span><span data-line="453">        <span class="c1"># Heat transfer Q = C_air * epsilon * abs(T_air_in - T_ref_sat)</span>
+</span><span data-line="454">        <span class="n">Q_air</span> <span class="o">=</span> <span class="n">C_air</span> <span class="o">*</span> <span class="n">epsilon</span> <span class="o">*</span> <span class="nb">abs</span><span class="p">(</span><span class="n">T_a_in_K</span> <span class="o">-</span> <span class="n">T_ref_sat_K</span><span class="p">)</span>
+</span><span data-line="455">        <span class="k">return</span> <span class="n">Q_air</span> <span class="o">-</span> <span class="n">Q_ref_target</span>
+</span><span data-line="456">
+</span><span data-line="457">    <span class="c1"># Search range: 1% to 100% of design flow</span>
+</span><span data-line="458">    <span class="n">dV_min</span> <span class="o">=</span> <span class="n">dV_fan_design</span> <span class="o">*</span> <span class="mf">0.05</span>
+</span><span data-line="459">    <span class="n">dV_max</span> <span class="o">=</span> <span class="n">dV_fan_design</span>
+</span><span data-line="460">
+</span><span data-line="461">    <span class="k">try</span><span class="p">:</span>
+</span><span data-line="462">        <span class="n">sol</span> <span class="o">=</span> <span class="n">root_scalar</span><span class="p">(</span><span class="n">_error_function</span><span class="p">,</span> <span class="n">bracket</span><span class="o">=</span><span class="p">[</span><span class="n">dV_min</span><span class="p">,</span> <span class="n">dV_max</span><span class="p">],</span> <span class="n">method</span><span class="o">=</span><span class="s2">"bisect"</span><span class="p">)</span>
+</span><span data-line="463">        <span class="n">dV_sol</span> <span class="o">=</span> <span class="n">sol</span><span class="o">.</span><span class="n">root</span>
+</span><span data-line="464">        <span class="n">converged</span> <span class="o">=</span> <span class="n">sol</span><span class="o">.</span><span class="n">converged</span>
+</span><span data-line="465">    <span class="k">except</span> <span class="ne">ValueError</span><span class="p">:</span>
+</span><span data-line="466">        <span class="c1"># Optimization loop penalty handling: return failure flag</span>
+</span><span data-line="467">        <span class="k">return</span> <span class="p">{</span>
+</span><span data-line="468">            <span class="s2">"converged"</span><span class="p">:</span> <span class="kc">False</span><span class="p">,</span>
+</span><span data-line="469">            <span class="s2">"dV_fan"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="470">            <span class="s2">"UA"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="471">            <span class="s2">"T_a_mid_C"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="472">            <span class="s2">"Q_air"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="473">            <span class="s2">"epsilon"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="474">            <span class="s2">"T_ou_a_mid"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="475">            <span class="s2">"Q_ou_air"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span>
+</span><span data-line="476">        <span class="p">}</span>
+</span><span data-line="477">
+</span><span data-line="478">    <span class="c1"># Final calculations at solved point</span>
+</span><span data-line="479">    <span class="n">UA_sol</span> <span class="o">=</span> <span class="n">calc_UA_from_dV_fan</span><span class="p">(</span><span class="n">dV_sol</span><span class="p">,</span> <span class="n">dV_fan_design</span><span class="p">,</span> <span class="n">A_cross</span><span class="p">,</span> <span class="n">UA_design</span><span class="p">,</span> <span class="n">exponent</span><span class="p">)</span>
+</span><span data-line="480">    <span class="n">C_air_sol</span> <span class="o">=</span> <span class="n">c_a</span> <span class="o">*</span> <span class="n">rho_a</span> <span class="o">*</span> <span class="n">dV_sol</span>
+</span><span data-line="481">    <span class="n">eps_sol</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">UA_sol</span> <span class="o">/</span> <span class="n">C_air_sol</span><span class="p">)</span> <span class="k">if</span> <span class="n">dV_sol</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="mf">0.0</span>
+</span><span data-line="482">
+</span><span data-line="483">    <span class="c1"># Exit air temperature (before fan heat if any)</span>
+</span><span data-line="484">    <span class="n">T_a_mid_K</span> <span class="o">=</span> <span class="n">T_a_in_K</span> <span class="o">-</span> <span class="p">(</span><span class="n">T_a_in_K</span> <span class="o">-</span> <span class="n">T_ref_sat_K</span><span class="p">)</span> <span class="o">*</span> <span class="n">eps_sol</span>
+</span><span data-line="485">    <span class="n">T_a_mid_C</span> <span class="o">=</span> <span class="n">cu</span><span class="o">.</span><span class="n">K2C</span><span class="p">(</span><span class="n">T_a_mid_K</span><span class="p">)</span>
+</span><span data-line="486">    <span class="n">Q_air_sol</span> <span class="o">=</span> <span class="n">C_air_sol</span> <span class="o">*</span> <span class="nb">abs</span><span class="p">(</span><span class="n">T_a_in_K</span> <span class="o">-</span> <span class="n">T_a_mid_K</span><span class="p">)</span>
+</span><span data-line="487">
+</span><span data-line="488">    <span class="k">return</span> <span class="p">{</span>
+</span><span data-line="489">        <span class="s2">"converged"</span><span class="p">:</span> <span class="n">converged</span><span class="p">,</span>
+</span><span data-line="490">        <span class="s2">"dV_fan"</span><span class="p">:</span> <span class="n">dV_sol</span><span class="p">,</span>
+</span><span data-line="491">        <span class="s2">"UA"</span><span class="p">:</span> <span class="n">UA_sol</span><span class="p">,</span>
+</span><span data-line="492">        <span class="s2">"T_a_mid_C"</span><span class="p">:</span> <span class="n">T_a_mid_C</span><span class="p">,</span>
+</span><span data-line="493">        <span class="s2">"Q_air"</span><span class="p">:</span> <span class="n">Q_air_sol</span><span class="p">,</span>
+</span><span data-line="494">        <span class="s2">"epsilon"</span><span class="p">:</span> <span class="n">eps_sol</span><span class="p">,</span>
+</span><span data-line="495">        <span class="c1"># Legacy keys</span>
+</span><span data-line="496">        <span class="s2">"T_ou_a_mid"</span><span class="p">:</span> <span class="n">T_a_mid_C</span><span class="p">,</span>
+</span><span data-line="497">        <span class="s2">"Q_ou_air"</span><span class="p">:</span> <span class="n">Q_air_sol</span><span class="p">,</span>
+</span><span data-line="498">    <span class="p">}</span></div>
+
+</span><span data-line="499">
+</span><span data-line="500">
+</span><span data-line="501"><span class="c1"># calc_fan_power_from_dV_fan and check_hp_schedule_active have been moved</span>
+</span><span data-line="502"><span class="c1"># to hx_fan.py.  Re-exported above via ``from .hx_fan import …``</span>
+</span><span data-line="503">
+</span><span data-line="504">
+</span><span data-line="505"><span class="c1"># get_uv_params_from_turbidity and calc_uv_exposure_time have been moved</span>
+</span><span data-line="506"><span class="c1"># to uv_treatment.py.  Re-exported above via ``from .tmhp.uv_treatment import …``</span>
+</span><span data-line="507">
+</span><span data-line="508">
+<div class="viewcode-block" id="update_tank_temperature">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_functions.html#enex_analysis.enex_functions.update_tank_temperature">[docs]</a>
+</span><span data-line="509"><span class="k">def</span><span class="w"> </span><span class="nf">update_tank_temperature</span><span class="p">(</span><span class="n">T_tank_w_K</span><span class="p">,</span> <span class="n">Q_gain</span><span class="p">,</span> <span class="n">UA_tank</span><span class="p">,</span> <span class="n">T0_K</span><span class="p">,</span> <span class="n">C_tank</span><span class="p">,</span> <span class="n">dt</span><span class="p">):</span>
+</span><span data-line="510"><span class="w">    </span><span class="sd">"""Advance a lumped tank over one step with constant inputs (exact solution).</span>
+</span><span data-line="511">
+</span><span data-line="512"><span class="sd">    The governing ODE for a lumped-capacitance tank is::</span>
+</span><span data-line="513">
+</span><span data-line="514"><span class="sd">        C dT/dt = Q_gain − UA (T − T0)</span>
+</span><span data-line="515">
+</span><span data-line="516"><span class="sd">    With ``Q_gain``, ``UA`` and ``T0`` constant over the step the exact solution is::</span>
+</span><span data-line="517">
+</span><span data-line="518"><span class="sd">        T(t + dt) = T_eq + (T − T_eq) exp(−UA dt / C),   T_eq = T0 + Q_gain / UA</span>
+</span><span data-line="519">
+</span><span data-line="520"><span class="sd">    and ``T + Q_gain dt / C`` when ``UA = 0``.  It is evaluated in the</span>
+</span><span data-line="521"><span class="sd">    equivalent form ``T + (Q_gain − UA (T − T0)) (dt/C) φ(UA dt/C)`` with</span>
+</span><span data-line="522"><span class="sd">    ``φ(x) = −expm1(−x)/x`` (``φ(0) = 1``), which stays accurate and continuous</span>
+</span><span data-line="523"><span class="sd">    as ``UA → 0`` (the form through ``T_eq = T0 + Q_gain/UA`` loses all digits</span>
+</span><span data-line="524"><span class="sd">    for a small ``UA``).  Unlike the Crank–Nicolson</span>
+</span><span data-line="525"><span class="sd">    update used previously, whose amplification factor</span>
+</span><span data-line="526"><span class="sd">    ``(1 − r/2)/(1 + r/2)`` with ``r = UA dt / C`` turns negative for</span>
+</span><span data-line="527"><span class="sd">    ``r &gt; 2`` (the temperature then oscillates around ``T_eq``), the exact</span>
+</span><span data-line="528"><span class="sd">    update relaxes monotonically towards ``T_eq`` for any step size.</span>
+</span><span data-line="529">
+</span><span data-line="530"><span class="sd">    Parameters</span>
+</span><span data-line="531"><span class="sd">    ----------</span>
+</span><span data-line="532"><span class="sd">    T_tank_w_K : float</span>
+</span><span data-line="533"><span class="sd">        Current tank temperature [K].</span>
+</span><span data-line="534"><span class="sd">    Q_gain : float</span>
+</span><span data-line="535"><span class="sd">        Total heat gain rate [W], held constant over the step.</span>
+</span><span data-line="536"><span class="sd">    UA_tank : float</span>
+</span><span data-line="537"><span class="sd">        Overall tank heat-loss coefficient [W/K]; ≥ 0.</span>
+</span><span data-line="538"><span class="sd">    T0_K : float</span>
+</span><span data-line="539"><span class="sd">        Ambient temperature for the loss [K].</span>
+</span><span data-line="540"><span class="sd">    C_tank : float</span>
+</span><span data-line="541"><span class="sd">        Tank thermal capacitance [J/K]; &gt; 0.</span>
+</span><span data-line="542"><span class="sd">    dt : float</span>
+</span><span data-line="543"><span class="sd">        Time step [s]; ≥ 0.</span>
+</span><span data-line="544">
+</span><span data-line="545"><span class="sd">    Returns</span>
+</span><span data-line="546"><span class="sd">    -------</span>
+</span><span data-line="547"><span class="sd">    float</span>
+</span><span data-line="548"><span class="sd">        Tank temperature at the end of the step [K].</span>
+</span><span data-line="549">
+</span><span data-line="550"><span class="sd">    Raises</span>
+</span><span data-line="551"><span class="sd">    ------</span>
+</span><span data-line="552"><span class="sd">    ValueError</span>
+</span><span data-line="553"><span class="sd">        If ``C_tank &lt;= 0``, ``UA_tank &lt; 0`` or ``dt &lt; 0``.</span>
+</span><span data-line="554"><span class="sd">    """</span>
+</span><span data-line="555">    <span class="k">if</span> <span class="ow">not</span> <span class="n">C_tank</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">UA_tank</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">dt</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="556">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"update_tank_temperature needs C_tank &gt; 0, UA_tank &gt;= 0 and dt &gt;= 0"</span><span class="p">)</span>
+</span><span data-line="557">    <span class="c1"># Same exact solution written without T_eq = T0 + Q/UA, which cancels</span>
+</span><span data-line="558">    <span class="c1"># catastrophically for a small UA:</span>
+</span><span data-line="559">    <span class="c1">#   T_new = T + (Q − UA (T − T0)) · dt/C · φ(x),  x = UA dt / C,</span>
+</span><span data-line="560">    <span class="c1">#   φ(x) = (1 − e^{−x}) / x = −expm1(−x) / x,     φ(0) = 1.</span>
+</span><span data-line="561">    <span class="n">x</span> <span class="o">=</span> <span class="n">UA_tank</span> <span class="o">*</span> <span class="n">dt</span> <span class="o">/</span> <span class="n">C_tank</span>
+</span><span data-line="562">    <span class="n">phi</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="k">if</span> <span class="n">x</span> <span class="o">==</span> <span class="mi">0</span> <span class="k">else</span> <span class="o">-</span><span class="n">math</span><span class="o">.</span><span class="n">expm1</span><span class="p">(</span><span class="o">-</span><span class="n">x</span><span class="p">)</span> <span class="o">/</span> <span class="n">x</span>
+</span><span data-line="563">    <span class="k">return</span> <span class="n">T_tank_w_K</span> <span class="o">+</span> <span class="p">(</span><span class="n">Q_gain</span> <span class="o">-</span> <span class="n">UA_tank</span> <span class="o">*</span> <span class="p">(</span><span class="n">T_tank_w_K</span> <span class="o">-</span> <span class="n">T0_K</span><span class="p">))</span> <span class="o">*</span> <span class="n">dt</span> <span class="o">/</span> <span class="n">C_tank</span> <span class="o">*</span> <span class="n">phi</span></div>
+
+</span><span data-line="564">
+</span><span data-line="565">
+<div class="viewcode-block" id="calc_stc_performance">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_functions.html#enex_analysis.enex_functions.calc_stc_performance">[docs]</a>
+</span><span data-line="566"><span class="k">def</span><span class="w"> </span><span class="nf">calc_stc_performance</span><span class="p">(</span>
+</span><span data-line="567">    <span class="n">I_DN_stc</span><span class="p">,</span>
+</span><span data-line="568">    <span class="n">I_dH_stc</span><span class="p">,</span>
+</span><span data-line="569">    <span class="n">T_stc_w_in_K</span><span class="p">,</span>
+</span><span data-line="570">    <span class="n">T0_K</span><span class="p">,</span>
+</span><span data-line="571">    <span class="o">*</span><span class="p">,</span>
+</span><span data-line="572">    <span class="n">collector</span><span class="p">,</span>
+</span><span data-line="573">    <span class="n">site</span><span class="p">,</span>
+</span><span data-line="574">    <span class="n">start_time</span><span class="p">,</span>
+</span><span data-line="575">    <span class="n">time_s</span><span class="p">,</span>
+</span><span data-line="576">    <span class="n">dt_s</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="577">    <span class="n">dV_stc</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="578">    <span class="n">is_active</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+</span><span data-line="579"><span class="p">):</span>
+</span><span data-line="580"><span class="w">    </span><span class="sd">"""Solar thermal collector performance of one step (TMHP ISO 9806 collector).</span>
+</span><span data-line="581">
+</span><span data-line="582"><span class="sd">    Places ``collector`` at ``site`` and ``start_time`` (see</span>
+</span><span data-line="583"><span class="sd">    :mod:`enex_analysis.solar_site`) and returns</span>
+</span><span data-line="584"><span class="sd">    :meth:`tmhp.subsystems.SolarThermalCollector.calc_performance` of the</span>
+</span><span data-line="585"><span class="sd">    step starting ``time_s`` seconds after ``start_time``: the irradiance on</span>
+</span><span data-line="586"><span class="sd">    the collector plane follows the sun at that time (averaged over</span>
+</span><span data-line="587"><span class="sd">    ``[time_s, time_s + dt_s)`` when ``dt_s`` is given), and on the mean fluid</span>
+</span><span data-line="588"><span class="sd">    temperature ``T_m = (T_in + T_out)/2``::</span>
+</span><span data-line="589">
+</span><span data-line="590"><span class="sd">        Q_u = A [η0 (K_b G_b + K_d G_d) − a1 (T_m − T0) − a2 (T_m − T0)|T_m − T0|] = ṁ c (T_out − T_in)</span>
+</span><span data-line="591">
+</span><span data-line="592"><span class="sd">    Parameters</span>
+</span><span data-line="593"><span class="sd">    ----------</span>
+</span><span data-line="594"><span class="sd">    I_DN_stc, I_dH_stc : float</span>
+</span><span data-line="595"><span class="sd">        Direct-normal and diffuse-horizontal irradiance [W/m²].</span>
+</span><span data-line="596"><span class="sd">    T_stc_w_in_K : float</span>
+</span><span data-line="597"><span class="sd">        Collector inlet temperature [K].</span>
+</span><span data-line="598"><span class="sd">    T0_K : float</span>
+</span><span data-line="599"><span class="sd">        Ambient (dead-state) temperature [K].</span>
+</span><span data-line="600"><span class="sd">    collector : SolarThermalCollector</span>
+</span><span data-line="601"><span class="sd">        TMHP collector (area, orientation, ISO 9806 coefficients, pump power).</span>
+</span><span data-line="602"><span class="sd">    site : Site</span>
+</span><span data-line="603"><span class="sd">        Location and time zone (:class:`enex_analysis.solar_site.Site`).</span>
+</span><span data-line="604"><span class="sd">    start_time : str, datetime, pandas.Timestamp or numpy.datetime64</span>
+</span><span data-line="605"><span class="sd">        Local standard time of simulation second 0, read as</span>
+</span><span data-line="606"><span class="sd">        :mod:`enex_analysis.solar_site` states; it must be local standard</span>
+</span><span data-line="607"><span class="sd">        midnight, as for the models.</span>
+</span><span data-line="608"><span class="sd">    time_s : float</span>
+</span><span data-line="609"><span class="sd">        Start of the step, seconds after ``start_time``.</span>
+</span><span data-line="610"><span class="sd">    dt_s : float, optional</span>
+</span><span data-line="611"><span class="sd">        Step width [s] over which the plane irradiance is averaged; ``None``</span>
+</span><span data-line="612"><span class="sd">        takes the sun at ``time_s``.</span>
+</span><span data-line="613"><span class="sd">    dV_stc : float, optional</span>
+</span><span data-line="614"><span class="sd">        Collector flow [m³/s], positive; default the collector's ``loop_flow``.</span>
+</span><span data-line="615"><span class="sd">    is_active : bool</span>
+</span><span data-line="616"><span class="sd">        When false, the flow terms are NaN and the outlet equals the inlet.</span>
+</span><span data-line="617">
+</span><span data-line="618"><span class="sd">    Returns</span>
+</span><span data-line="619"><span class="sd">    -------</span>
+</span><span data-line="620"><span class="sd">    dict</span>
+</span><span data-line="621"><span class="sd">        TMHP's result: ``I_sol_stc`` (plane irradiance), ``Q_sol_stc``</span>
+</span><span data-line="622"><span class="sd">        (absorbed), ``S_sol_stc``, ``X_sol_stc``, ``Q_stc_w_in``,</span>
+</span><span data-line="623"><span class="sd">        ``Q_stc_w_out``, ``Q_stc_pump_w_out``, ``T_stc_w_out_K``,</span>
+</span><span data-line="624"><span class="sd">        ``T_stc_pump_w_out_K`` (after the pump), ``T_stc_w_in_K``, ``T_stc_K``</span>
+</span><span data-line="625"><span class="sd">        (mean fluid), ``Q_l_stc``, ``eta_stc``, ``aoi_stc``, ``T_stc_stag_K``</span>
+</span><span data-line="626"><span class="sd">        and the plane components ``G_stc_beam``/``G_stc_sky``/``G_stc_ground``.</span>
+</span><span data-line="627"><span class="sd">        ``T_stc_stag_K`` is always finite: with no absorbed irradiance it is</span>
+</span><span data-line="628"><span class="sd">        ``T0_K`` (the idle absorber's only equilibrium; TMHP's formula</span>
+</span><span data-line="629"><span class="sd">        divides 0/0 there for ``a1_stc = 0``), as in the models.</span>
+</span><span data-line="630">
+</span><span data-line="631"><span class="sd">    Raises</span>
+</span><span data-line="632"><span class="sd">    ------</span>
+</span><span data-line="633"><span class="sd">    MissingSolarClockError</span>
+</span><span data-line="634"><span class="sd">        If ``site`` or ``start_time`` is ``None``: checked after the</span>
+</span><span data-line="635"><span class="sd">        arguments and the collector below, and before the type of ``site``.</span>
+</span><span data-line="636"><span class="sd">    TypeError</span>
+</span><span data-line="637"><span class="sd">        If ``collector`` is not TMHP's ``SolarThermalCollector`` itself (a</span>
+</span><span data-line="638"><span class="sd">        subclass is rejected too; checked first), or if ``site`` is not a</span>
+</span><span data-line="639"><span class="sd">        :class:`~enex_analysis.solar_site.Site`.</span>
+</span><span data-line="640"><span class="sd">    ValueError</span>
+</span><span data-line="641"><span class="sd">        Checked before either branch, each message naming the argument:</span>
+</span><span data-line="642"><span class="sd">        if ``T0_K`` or ``T_stc_w_in_K`` is not a finite real number above</span>
+</span><span data-line="643"><span class="sd">        0 K; if ``I_DN_stc`` or ``I_dH_stc`` is not a finite real number or</span>
+</span><span data-line="644"><span class="sd">        is negative (the models' rule for their irradiance schedules); if</span>
+</span><span data-line="645"><span class="sd">        ``time_s`` is not a finite real number; if ``dt_s`` (when given) is</span>
+</span><span data-line="646"><span class="sd">        not a finite positive real number (the models' step-width rule); or</span>
+</span><span data-line="647"><span class="sd">        if ``dV_stc`` (when given) is not a finite positive real number (the</span>
+</span><span data-line="648"><span class="sd">        models' rule for the collector loop flow).  Every number is then</span>
+</span><span data-line="649"><span class="sd">        used as its Python float, so a NumPy ``float16`` or ``float32``</span>
+</span><span data-line="650"><span class="sd">        scalar gives exactly the result of its ``float(x)``; TMHP's</span>
+</span><span data-line="651"><span class="sd">        arithmetic would otherwise stay in the scalar's own precision.</span>
+</span><span data-line="652"><span class="sd">        Also, before the collector is placed, for an invalid start time or</span>
+</span><span data-line="653"><span class="sd">        a collector value the models reject</span>
+</span><span data-line="654"><span class="sd">        (:func:`enex_analysis.dynamic_context.check_live_collector`: a</span>
+</span><span data-line="655"><span class="sd">        parameter of the former lumped model set after construction, a value</span>
+</span><span data-line="656"><span class="sd">        that is not a real number, including its site fields, a lossless</span>
+</span><span data-line="657"><span class="sd">        collector, or a value TMHP rejects); or if the stagnation</span>
+</span><span data-line="658"><span class="sd">        temperature is not finite.</span>
+</span><span data-line="659">
+</span><span data-line="660"><span class="sd">    Warns</span>
+</span><span data-line="661"><span class="sd">    -----</span>
+</span><span data-line="662"><span class="sd">    BeamBelowHorizonWarning</span>
+</span><span data-line="663"><span class="sd">        If ``I_DN_stc`` is above 1 W/m² while the sun is below the horizon;</span>
+</span><span data-line="664"><span class="sd">        the beam is dropped (TMHP's rule).</span>
+</span><span data-line="665"><span class="sd">    """</span>
+</span><span data-line="666">    <span class="kn">from</span><span class="w"> </span><span class="nn">.dynamic_context</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="667">        <span class="n">absolute_temperature</span><span class="p">,</span>
+</span><span data-line="668">        <span class="n">check_live_collector</span><span class="p">,</span>
+</span><span data-line="669">        <span class="n">check_solar_collector</span><span class="p">,</span>
+</span><span data-line="670">        <span class="n">finite_number</span><span class="p">,</span>
+</span><span data-line="671">        <span class="n">positive_step</span><span class="p">,</span>
+</span><span data-line="672">    <span class="p">)</span>
+</span><span data-line="673">    <span class="kn">from</span><span class="w"> </span><span class="nn">.solar_site</span><span class="w"> </span><span class="kn">import</span> <span class="n">BeamLog</span><span class="p">,</span> <span class="n">SolarClock</span>
+</span><span data-line="674">
+</span><span data-line="675">    <span class="n">check_solar_collector</span><span class="p">(</span><span class="s2">"collector"</span><span class="p">,</span> <span class="n">collector</span><span class="p">)</span>
+</span><span data-line="676">    <span class="n">T0</span> <span class="o">=</span> <span class="n">absolute_temperature</span><span class="p">(</span><span class="s2">"T0_K"</span><span class="p">,</span> <span class="n">T0_K</span><span class="p">)</span>  <span class="c1"># both branches below rely on a valid ambient temperature</span>
+</span><span data-line="677">    <span class="c1"># Every number reaches TMHP as its checked Python float: a NumPy float16 scalar would keep TMHP's</span>
+</span><span data-line="678">    <span class="c1"># arithmetic (day of year, energy balance) in half precision.</span>
+</span><span data-line="679">    <span class="n">I_DN</span><span class="p">,</span> <span class="n">I_dH</span> <span class="o">=</span> <span class="p">(</span><span class="n">_irradiance</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="p">((</span><span class="s2">"I_DN_stc"</span><span class="p">,</span> <span class="n">I_DN_stc</span><span class="p">),</span> <span class="p">(</span><span class="s2">"I_dH_stc"</span><span class="p">,</span> <span class="n">I_dH_stc</span><span class="p">)))</span>
+</span><span data-line="680">    <span class="n">T_in</span> <span class="o">=</span> <span class="n">absolute_temperature</span><span class="p">(</span><span class="s2">"T_stc_w_in_K"</span><span class="p">,</span> <span class="n">T_stc_w_in_K</span><span class="p">)</span>
+</span><span data-line="681">    <span class="n">time</span> <span class="o">=</span> <span class="n">finite_number</span><span class="p">(</span><span class="s2">"time_s"</span><span class="p">,</span> <span class="n">time_s</span><span class="p">)</span>
+</span><span data-line="682">    <span class="n">width</span> <span class="o">=</span> <span class="kc">None</span> <span class="k">if</span> <span class="n">dt_s</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">positive_step</span><span class="p">(</span><span class="s2">"dt_s"</span><span class="p">,</span> <span class="n">finite_number</span><span class="p">(</span><span class="s2">"dt_s"</span><span class="p">,</span> <span class="n">dt_s</span><span class="p">))</span>
+</span><span data-line="683">    <span class="n">flow</span> <span class="o">=</span> <span class="kc">None</span> <span class="k">if</span> <span class="n">dV_stc</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">finite_number</span><span class="p">(</span><span class="s2">"dV_stc"</span><span class="p">,</span> <span class="n">dV_stc</span><span class="p">)</span>
+</span><span data-line="684">    <span class="k">if</span> <span class="n">flow</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">flow</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="685">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"dV_stc must be positive and finite, got </span><span class="si">{</span><span class="n">flow</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="686">    <span class="n">checked</span> <span class="o">=</span> <span class="n">check_live_collector</span><span class="p">(</span><span class="n">collector</span><span class="p">)</span>  <span class="c1"># the models' check of the live values, on a copy</span>
+</span><span data-line="687">    <span class="n">clock</span> <span class="o">=</span> <span class="n">SolarClock</span><span class="o">.</span><span class="n">require</span><span class="p">(</span><span class="n">site</span><span class="p">,</span> <span class="n">start_time</span><span class="p">,</span> <span class="s2">"calc_stc_performance"</span><span class="p">)</span>
+</span><span data-line="688">    <span class="n">placed</span> <span class="o">=</span> <span class="n">clock</span><span class="o">.</span><span class="n">place</span><span class="p">(</span><span class="n">checked</span><span class="p">,</span> <span class="s2">"collector"</span><span class="p">)</span>
+</span><span data-line="689">    <span class="n">beam</span> <span class="o">=</span> <span class="n">BeamLog</span><span class="p">(</span><span class="s2">"collector"</span><span class="p">)</span>
+</span><span data-line="690">    <span class="n">plane</span> <span class="o">=</span> <span class="n">beam</span><span class="o">.</span><span class="n">plane</span><span class="p">(</span><span class="n">placed</span><span class="p">,</span> <span class="n">I_DN</span><span class="p">,</span> <span class="n">I_dH</span><span class="p">,</span> <span class="n">time</span><span class="p">,</span> <span class="n">width</span><span class="p">)</span>
+</span><span data-line="691">    <span class="n">beam</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span><span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+</span><span data-line="692">    <span class="n">dark</span> <span class="o">=</span> <span class="ow">not</span> <span class="n">placed</span><span class="o">.</span><span class="n">absorbed_irradiance</span><span class="p">(</span><span class="n">plane</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mf">0.0</span>
+</span><span data-line="693">    <span class="c1"># No absorbed irradiance: the idle absorber is at T0 (the loss law's only root), where TMHP's</span>
+</span><span data-line="694">    <span class="c1"># stagnation formula divides 0/0 for a1_stc = 0; answer it as the models' adapters do.</span>
+</span><span data-line="695">    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">)</span> <span class="k">if</span> <span class="n">dark</span> <span class="k">else</span> <span class="n">contextlib</span><span class="o">.</span><span class="n">nullcontext</span><span class="p">():</span>
+</span><span data-line="696">        <span class="n">result</span> <span class="o">=</span> <span class="n">placed</span><span class="o">.</span><span class="n">calc_performance</span><span class="p">(</span><span class="n">I_DN</span><span class="p">,</span> <span class="n">I_dH</span><span class="p">,</span> <span class="n">T_in</span><span class="p">,</span> <span class="n">T0</span><span class="p">,</span> <span class="n">dV_stc</span><span class="o">=</span><span class="n">flow</span><span class="p">,</span> <span class="n">is_active</span><span class="o">=</span><span class="n">is_active</span><span class="p">,</span> <span class="n">plane</span><span class="o">=</span><span class="n">plane</span><span class="p">)</span>
+</span><span data-line="697">    <span class="k">if</span> <span class="n">dark</span><span class="p">:</span>
+</span><span data-line="698">        <span class="n">result</span><span class="p">[</span><span class="s2">"T_stc_stag_K"</span><span class="p">]</span> <span class="o">=</span> <span class="n">T0</span>
+</span><span data-line="699">    <span class="k">if</span> <span class="ow">not</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">result</span><span class="p">[</span><span class="s2">"T_stc_stag_K"</span><span class="p">]):</span>
+</span><span data-line="700">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"collector stagnation temperature is not finite; check a1_stc and a2_stc"</span><span class="p">)</span>
+</span><span data-line="701">    <span class="k">return</span> <span class="n">result</span></div>
+
+</span><span data-line="702">
+</span><span data-line="703">
+</span><span data-line="704"><span class="k">def</span><span class="w"> </span><span class="nf">_irradiance</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">value</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+</span><span data-line="705"><span class="w">    </span><span class="sd">"""``value`` [W/m²] as a finite non-negative Python float, as the models require of their irradiance schedules.</span>
+</span><span data-line="706">
+</span><span data-line="707"><span class="sd">    Raises</span>
+</span><span data-line="708"><span class="sd">    ------</span>
+</span><span data-line="709"><span class="sd">    ValueError</span>
+</span><span data-line="710"><span class="sd">        If ``value`` is not a finite real number or is negative (the message names ``name``).</span>
+</span><span data-line="711"><span class="sd">    """</span>
+</span><span data-line="712">    <span class="kn">from</span><span class="w"> </span><span class="nn">.dynamic_context</span><span class="w"> </span><span class="kn">import</span> <span class="n">finite_number</span>
+</span><span data-line="713">
+</span><span data-line="714">    <span class="n">number</span> <span class="o">=</span> <span class="n">finite_number</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
+</span><span data-line="715">    <span class="k">if</span> <span class="ow">not</span> <span class="n">number</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="716">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be &gt;= 0 W/m2, got </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="717">    <span class="k">return</span> <span class="n">number</span>
+</span></pre></div>
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../../_static/design-tabs.js?v=fcb327ea"></script>
+      <script src="../../_static/shibuya.js?v=50760d75"></script></body>
+</html>

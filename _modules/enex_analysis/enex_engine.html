@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.enex_engine - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/enex_engine.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=6a604523" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    
+  <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/_modules/enex_analysis/enex_engine.html"/>
+  <meta property="og:title" content="enex_analysis.enex_engine"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../../api/index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../api/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../api/core.html">Core &amp; Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.solar_site.html">enex_analysis.solar_site</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.epw.html">enex_analysis.epw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.exergy_efficiency.html">enex_analysis.exergy_efficiency</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../api/generated/enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">Module code</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.enex_engine</strong>
+        <meta itemprop="position" content="3" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue" role="main">
+          <h1>Source code for enex_analysis.enex_engine</h1><div class="highlight"><pre>
+<span></span><span data-line="1"><span class="sd">"""</span>
+</span><span data-line="2"><span class="sd">Energy, Entropy, and Exergy Analysis Engine.</span>
+</span><span data-line="3">
+</span><span data-line="4"><span class="sd">This module contains classes for modeling various energy systems including:</span>
+</span><span data-line="5"><span class="sd">- Domestic hot water systems (electric boiler, gas boiler, heat pump boiler)</span>
+</span><span data-line="6"><span class="sd">- Air source heat pumps (cooling and heating modes)</span>
+</span><span data-line="7"><span class="sd">- Ground source heat pump ``GroundSourceHeatPumpEmpirical`` (re-exported from TMHP)</span>
+</span><span data-line="8"><span class="sd">"""</span>
+</span><span data-line="9">
+</span><span data-line="10"><span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+</span><span data-line="11"><span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
+</span><span data-line="12"><span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span>
+</span><span data-line="13">
+</span><span data-line="14"><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+</span><span data-line="15"><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.optimize</span><span class="w"> </span><span class="kn">import</span> <span class="n">brentq</span>
+</span><span data-line="16">
+</span><span data-line="17"><span class="kn">from</span><span class="w"> </span><span class="nn">._inputs</span><span class="w"> </span><span class="kn">import</span> <span class="n">as_python_floats</span><span class="p">,</span> <span class="n">require_finite</span>
+</span><span data-line="18"><span class="kn">from</span><span class="w"> </span><span class="nn">.components.fan</span><span class="w"> </span><span class="kn">import</span> <span class="n">Fan</span>
+</span><span data-line="19"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp</span><span class="w"> </span><span class="kn">import</span> <span class="n">calc_util</span> <span class="k">as</span> <span class="n">cu</span>
+</span><span data-line="20"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.constants</span><span class="w"> </span><span class="kn">import</span> <span class="n">c_a</span><span class="p">,</span> <span class="n">rho_a</span>
+</span><span data-line="21"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.cop</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span data-line="22">    <span class="n">calc_ASHP_cooling_COP</span><span class="p">,</span>
+</span><span data-line="23">    <span class="n">calc_ASHP_heating_COP</span><span class="p">,</span>
+</span><span data-line="24"><span class="p">)</span>
+</span><span data-line="25"><span class="kn">from</span><span class="w"> </span><span class="nn">.tmhp.gshp_empirical</span><span class="w"> </span><span class="kn">import</span> <span class="n">GroundSourceHeatPumpEmpirical</span>
+</span><span data-line="26">
+</span><span data-line="27"><span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span>
+</span><span data-line="28">    <span class="s2">"AirSourceHeatPump_cooling"</span><span class="p">,</span>
+</span><span data-line="29">    <span class="s2">"AirSourceHeatPump_heating"</span><span class="p">,</span>
+</span><span data-line="30">    <span class="s2">"GroundSourceHeatPump"</span><span class="p">,</span>
+</span><span data-line="31">    <span class="s2">"GroundSourceHeatPumpEmpirical"</span><span class="p">,</span>
+</span><span data-line="32"><span class="p">]</span>
+</span><span data-line="33">
+</span><span data-line="34">
+</span><span data-line="35"><span class="k">def</span><span class="w"> </span><span class="nf">_air_flow_with_fan_heat</span><span class="p">(</span><span class="n">fan</span><span class="p">,</span> <span class="n">coil_heat_to_air</span><span class="p">,</span> <span class="n">dT_air</span><span class="p">,</span> <span class="n">unit</span><span class="p">):</span>
+</span><span data-line="36"><span class="w">    </span><span class="sd">"""Air flow [m3/s] and fan power [W] of one unit with the fan's heat in the air stream.</span>
+</span><span data-line="37">
+</span><span data-line="38"><span class="sd">    The fan's electrical power ends up as heat in the air it moves, so</span>
+</span><span data-line="39"><span class="sd">    ``c_a * rho_a * dV * dT_air = |coil_heat_to_air + E_fan(dV)|``, where</span>
+</span><span data-line="40"><span class="sd">    ``coil_heat_to_air`` [W] is signed (positive when the coil heats the air)</span>
+</span><span data-line="41"><span class="sd">    and ``dT_air`` [K] is the magnitude of the air temperature change.</span>
+</span><span data-line="42">
+</span><span data-line="43"><span class="sd">    When the coil heats the air, fan power can grow faster than the air</span>
+</span><span data-line="44"><span class="sd">    capacity, so the balance can hold at two flows of the catalog range</span>
+</span><span data-line="45"><span class="sd">    ``[0, maximum]`` or at none.  The range is split where the residual is</span>
+</span><span data-line="46"><span class="sd">    monotone (:meth:`Fan.monotone_breakpoints`) and the lowest balancing flow</span>
+</span><span data-line="47"><span class="sd">    (least fan power) is returned.  At a double root, a breakpoint, rounding</span>
+</span><span data-line="48"><span class="sd">    leaves the residual a few ulps below zero, so a breakpoint also counts as</span>
+</span><span data-line="49"><span class="sd">    balancing within 16 machine epsilons of the balanced terms.</span>
+</span><span data-line="50">
+</span><span data-line="51"><span class="sd">    Raises</span>
+</span><span data-line="52"><span class="sd">    ------</span>
+</span><span data-line="53"><span class="sd">    ValueError</span>
+</span><span data-line="54"><span class="sd">        If no flow of the catalog range balances the unit.</span>
+</span><span data-line="55"><span class="sd">    """</span>
+</span><span data-line="56">    <span class="n">capacity</span> <span class="o">=</span> <span class="n">c_a</span> <span class="o">*</span> <span class="n">rho_a</span> <span class="o">*</span> <span class="n">dT_air</span>
+</span><span data-line="57">    <span class="n">sign</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="k">if</span> <span class="n">coil_heat_to_air</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="o">-</span><span class="mf">1.0</span>
+</span><span data-line="58">    <span class="n">fan_model</span> <span class="o">=</span> <span class="n">Fan</span><span class="p">()</span>
+</span><span data-line="59">
+</span><span data-line="60">    <span class="k">def</span><span class="w"> </span><span class="nf">imbalance</span><span class="p">(</span><span class="n">dV</span><span class="p">):</span>
+</span><span data-line="61">        <span class="c1"># Air heat carried by the flow minus the heat the coil and fan supply.</span>
+</span><span data-line="62">        <span class="k">return</span> <span class="n">capacity</span> <span class="o">*</span> <span class="n">dV</span> <span class="o">-</span> <span class="n">sign</span> <span class="o">*</span> <span class="p">(</span><span class="n">coil_heat_to_air</span> <span class="o">+</span> <span class="n">fan_model</span><span class="o">.</span><span class="n">get_power</span><span class="p">(</span><span class="n">fan</span><span class="p">,</span> <span class="n">dV</span><span class="p">))</span>
+</span><span data-line="63">
+</span><span data-line="64">    <span class="k">def</span><span class="w"> </span><span class="nf">rounding</span><span class="p">(</span><span class="n">dV</span><span class="p">):</span>
+</span><span data-line="65">        <span class="n">terms</span> <span class="o">=</span> <span class="nb">abs</span><span class="p">(</span><span class="n">coil_heat_to_air</span><span class="p">)</span> <span class="o">+</span> <span class="n">fan_model</span><span class="o">.</span><span class="n">get_power</span><span class="p">(</span><span class="n">fan</span><span class="p">,</span> <span class="n">dV</span><span class="p">)</span> <span class="o">+</span> <span class="n">capacity</span> <span class="o">*</span> <span class="n">dV</span>
+</span><span data-line="66">        <span class="k">return</span> <span class="mi">16</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="n">terms</span>
+</span><span data-line="67">
+</span><span data-line="68">    <span class="c1"># imbalance' = capacity - sign * E_fan', monotone between these flows.</span>
+</span><span data-line="69">    <span class="n">points</span> <span class="o">=</span> <span class="n">fan_model</span><span class="o">.</span><span class="n">monotone_breakpoints</span><span class="p">(</span><span class="n">fan</span><span class="p">,</span> <span class="n">sign</span> <span class="o">*</span> <span class="n">capacity</span><span class="p">)</span>
+</span><span data-line="70">    <span class="n">first</span> <span class="o">=</span> <span class="nb">next</span><span class="p">((</span><span class="n">i</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">dV</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">points</span><span class="p">)</span> <span class="k">if</span> <span class="n">imbalance</span><span class="p">(</span><span class="n">dV</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="o">-</span><span class="n">rounding</span><span class="p">(</span><span class="n">dV</span><span class="p">)),</span> <span class="kc">None</span><span class="p">)</span>
+</span><span data-line="71">    <span class="k">if</span> <span class="n">first</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="72">        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="73">            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">unit</span><span class="si">}</span><span class="s2">: coil heat </span><span class="si">{</span><span class="n">coil_heat_to_air</span><span class="si">:</span><span class="s2">.6g</span><span class="si">}</span><span class="s2"> W with a </span><span class="si">{</span><span class="n">dT_air</span><span class="si">}</span><span class="s2"> K air temperature change "</span>
+</span><span data-line="74">            <span class="sa">f</span><span class="s2">"cannot be carried by any air flow in the fan catalog range [0, </span><span class="si">{</span><span class="nb">max</span><span class="p">(</span><span class="n">fan</span><span class="p">[</span><span class="s1">'flow rate'</span><span class="p">])</span><span class="si">}</span><span class="s2">] m3/s"</span>
+</span><span data-line="75">        <span class="p">)</span>
+</span><span data-line="76">    <span class="n">dV</span> <span class="o">=</span> <span class="n">points</span><span class="p">[</span><span class="n">first</span><span class="p">]</span>
+</span><span data-line="77">    <span class="k">if</span> <span class="n">first</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">imbalance</span><span class="p">(</span><span class="n">dV</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="78">        <span class="n">dV</span> <span class="o">=</span> <span class="n">brentq</span><span class="p">(</span><span class="n">imbalance</span><span class="p">,</span> <span class="n">points</span><span class="p">[</span><span class="n">first</span> <span class="o">-</span> <span class="mi">1</span><span class="p">],</span> <span class="n">dV</span><span class="p">,</span> <span class="n">xtol</span><span class="o">=</span><span class="mf">1e-15</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mi">4</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">)</span>
+</span><span data-line="79">    <span class="k">return</span> <span class="n">dV</span><span class="p">,</span> <span class="n">fan_model</span><span class="o">.</span><span class="n">get_power</span><span class="p">(</span><span class="n">fan</span><span class="p">,</span> <span class="n">dV</span><span class="p">)</span>
+</span><span data-line="80">
+</span><span data-line="81">
+</span><span data-line="82"><span class="k">def</span><span class="w"> </span><span class="nf">_air_exergy</span><span class="p">(</span><span class="n">dV</span><span class="p">,</span> <span class="n">T_K</span><span class="p">,</span> <span class="n">T0_K</span><span class="p">):</span>
+</span><span data-line="83"><span class="w">    </span><span class="sd">"""Flow exergy rate [W] of an air stream at ``T_K`` relative to the dead state ``T0_K``.</span>
+</span><span data-line="84">
+</span><span data-line="85"><span class="sd">    ``c_a*rho_a*dV*((T - T0) - T0*ln(T/T0))`` written with ``x = (T - T0)/T0``.</span>
+</span><span data-line="86"><span class="sd">    """</span>
+</span><span data-line="87">    <span class="n">x</span> <span class="o">=</span> <span class="p">(</span><span class="n">T_K</span> <span class="o">-</span> <span class="n">T0_K</span><span class="p">)</span> <span class="o">/</span> <span class="n">T0_K</span>
+</span><span data-line="88">    <span class="k">return</span> <span class="n">c_a</span> <span class="o">*</span> <span class="n">rho_a</span> <span class="o">*</span> <span class="n">dV</span> <span class="o">*</span> <span class="n">T0_K</span> <span class="o">*</span> <span class="p">(</span><span class="n">x</span> <span class="o">-</span> <span class="n">math</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">x</span><span class="p">))</span>
+</span><span data-line="89">
+</span><span data-line="90">
+</span><span data-line="91"><span class="k">class</span><span class="w"> </span><span class="nc">_AirSourceHeatPump</span><span class="p">:</span>
+</span><span data-line="92"><span class="w">    </span><span class="sd">"""Shared single-step model of the cooling and heating heat pumps.</span>
+</span><span data-line="93">
+</span><span data-line="94"><span class="sd">    ``_SIGN`` is +1 where the indoor coil heats the room air (heating) and -1</span>
+</span><span data-line="95"><span class="sd">    where it cools it (cooling); the outdoor coil does the reverse.</span>
+</span><span data-line="96"><span class="sd">    """</span>
+</span><span data-line="97">
+</span><span data-line="98">    <span class="n">_SIGN</span><span class="p">:</span> <span class="nb">float</span>
+</span><span data-line="99">    <span class="n">_MODE</span><span class="p">:</span> <span class="nb">str</span>
+</span><span data-line="100">
+</span><span data-line="101">    <span class="n">_SCALAR_INPUTS</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+</span><span data-line="102">        <span class="s2">"Q_r_max"</span><span class="p">,</span>
+</span><span data-line="103">        <span class="s2">"T0"</span><span class="p">,</span>
+</span><span data-line="104">        <span class="s2">"T_a_room"</span><span class="p">,</span>
+</span><span data-line="105">        <span class="s2">"dT_a_int"</span><span class="p">,</span>
+</span><span data-line="106">        <span class="s2">"dT_r_int"</span><span class="p">,</span>
+</span><span data-line="107">        <span class="s2">"dT_a_ext"</span><span class="p">,</span>
+</span><span data-line="108">        <span class="s2">"dT_r_ext"</span><span class="p">,</span>
+</span><span data-line="109">        <span class="s2">"Q_r_int"</span><span class="p">,</span>
+</span><span data-line="110">    <span class="p">)</span>
+</span><span data-line="111">
+</span><span data-line="112">    <span class="c1">#: Results of a run; a new run removes them first, so a run that fails leaves none of an earlier one.</span>
+</span><span data-line="113">    <span class="n">_RESULTS</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span>
+</span><span data-line="114">        <span class="p">[</span>
+</span><span data-line="115">            <span class="s2">"hp_is_on"</span><span class="p">,</span>
+</span><span data-line="116">            <span class="s2">"COP"</span><span class="p">,</span>
+</span><span data-line="117">            <span class="s2">"COP_sys"</span><span class="p">,</span>
+</span><span data-line="118">            <span class="s2">"E_cmp"</span><span class="p">,</span>
+</span><span data-line="119">            <span class="s2">"Q_r_ext"</span><span class="p">,</span>
+</span><span data-line="120">            <span class="s2">"dV_int"</span><span class="p">,</span>
+</span><span data-line="121">            <span class="s2">"dV_ext"</span><span class="p">,</span>
+</span><span data-line="122">            <span class="s2">"E_fan_int"</span><span class="p">,</span>
+</span><span data-line="123">            <span class="s2">"E_fan_ext"</span><span class="p">,</span>
+</span><span data-line="124">            <span class="s2">"Q_a_int"</span><span class="p">,</span>
+</span><span data-line="125">            <span class="s2">"Q_a_ext"</span><span class="p">,</span>
+</span><span data-line="126">            <span class="s2">"E_tot"</span><span class="p">,</span>
+</span><span data-line="127">            <span class="s2">"X_r_int"</span><span class="p">,</span>
+</span><span data-line="128">            <span class="s2">"X_r_ext"</span><span class="p">,</span>
+</span><span data-line="129">            <span class="s2">"X_a_int_in"</span><span class="p">,</span>
+</span><span data-line="130">            <span class="s2">"X_a_int_out"</span><span class="p">,</span>
+</span><span data-line="131">            <span class="s2">"X_a_ext_in"</span><span class="p">,</span>
+</span><span data-line="132">            <span class="s2">"X_a_ext_out"</span><span class="p">,</span>
+</span><span data-line="133">            <span class="s2">"X_in_int"</span><span class="p">,</span>
+</span><span data-line="134">            <span class="s2">"X_out_int"</span><span class="p">,</span>
+</span><span data-line="135">            <span class="s2">"X_c_int"</span><span class="p">,</span>
+</span><span data-line="136">            <span class="s2">"X_in_r"</span><span class="p">,</span>
+</span><span data-line="137">            <span class="s2">"X_out_r"</span><span class="p">,</span>
+</span><span data-line="138">            <span class="s2">"X_c_r"</span><span class="p">,</span>
+</span><span data-line="139">            <span class="s2">"X_in_ext"</span><span class="p">,</span>
+</span><span data-line="140">            <span class="s2">"X_out_ext"</span><span class="p">,</span>
+</span><span data-line="141">            <span class="s2">"X_c_ext"</span><span class="p">,</span>
+</span><span data-line="142">            <span class="s2">"X_c_exh"</span><span class="p">,</span>
+</span><span data-line="143">            <span class="s2">"X_in"</span><span class="p">,</span>
+</span><span data-line="144">            <span class="s2">"X_out"</span><span class="p">,</span>
+</span><span data-line="145">            <span class="s2">"X_c"</span><span class="p">,</span>
+</span><span data-line="146">            <span class="s2">"X_eff"</span><span class="p">,</span>
+</span><span data-line="147">            <span class="s2">"exergy_balance"</span><span class="p">,</span>
+</span><span data-line="148">        <span class="p">]</span>
+</span><span data-line="149">    <span class="p">)</span>
+</span><span data-line="150">
+</span><span data-line="151">    <span class="k">def</span><span class="w"> </span><span class="nf">__post_init__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="152">        <span class="c1"># fan</span>
+</span><span data-line="153">        <span class="bp">self</span><span class="o">.</span><span class="n">fan_int</span> <span class="o">=</span> <span class="n">Fan</span><span class="p">()</span><span class="o">.</span><span class="n">fan1</span>
+</span><span data-line="154">        <span class="bp">self</span><span class="o">.</span><span class="n">fan_ext</span> <span class="o">=</span> <span class="n">Fan</span><span class="p">()</span><span class="o">.</span><span class="n">fan2</span>
+</span><span data-line="155">
+</span><span data-line="156">        <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_max</span> <span class="o">=</span> <span class="mi">20000</span>  <span class="c1"># rated (maximum) capacity [W]</span>
+</span><span data-line="157">        <span class="bp">self</span><span class="o">.</span><span class="n">T_a_room</span> <span class="o">=</span> <span class="mi">20</span>  <span class="c1"># room air temperature [°C]</span>
+</span><span data-line="158">
+</span><span data-line="159">        <span class="c1"># approach offsets [K]: outlet and refrigerant temperatures are derived</span>
+</span><span data-line="160">        <span class="c1"># from the current T0 and T_a_room on every system_update()</span>
+</span><span data-line="161">        <span class="bp">self</span><span class="o">.</span><span class="n">dT_a_int</span> <span class="o">=</span> <span class="mi">10</span>  <span class="c1"># room air to internal unit air outlet [K]</span>
+</span><span data-line="162">        <span class="bp">self</span><span class="o">.</span><span class="n">dT_r_int</span> <span class="o">=</span> <span class="mi">15</span>  <span class="c1"># room air to internal unit refrigerant [K]</span>
+</span><span data-line="163">        <span class="bp">self</span><span class="o">.</span><span class="n">dT_a_ext</span> <span class="o">=</span> <span class="mi">10</span>  <span class="c1"># outdoor air to external unit air outlet [K]</span>
+</span><span data-line="164">        <span class="bp">self</span><span class="o">.</span><span class="n">dT_r_ext</span> <span class="o">=</span> <span class="mi">15</span>  <span class="c1"># outdoor air to external unit refrigerant [K]</span>
+</span><span data-line="165">
+</span><span data-line="166">        <span class="c1"># load</span>
+</span><span data-line="167">        <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span> <span class="o">=</span> <span class="mi">6000</span>  <span class="c1"># [W]</span>
+</span><span data-line="168">
+</span><span data-line="169">    <span class="k">def</span><span class="w"> </span><span class="nf">_derive_temperatures</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="170"><span class="w">        </span><span class="sd">"""Derive outlet and refrigerant temperatures [°C] and all Kelvin values from the current inputs.</span>
+</span><span data-line="171">
+</span><span data-line="172"><span class="sd">        Raises</span>
+</span><span data-line="173"><span class="sd">        ------</span>
+</span><span data-line="174"><span class="sd">        ValueError</span>
+</span><span data-line="175"><span class="sd">            For approach offsets that would reverse a heat flow or divide by</span>
+</span><span data-line="176"><span class="sd">            zero, or a temperature at or below absolute zero.</span>
+</span><span data-line="177"><span class="sd">        """</span>
+</span><span data-line="178">        <span class="n">name</span> <span class="o">=</span> <span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span>
+</span><span data-line="179">        <span class="k">for</span> <span class="n">offset</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"dT_a_int"</span><span class="p">,</span> <span class="s2">"dT_r_int"</span><span class="p">,</span> <span class="s2">"dT_a_ext"</span><span class="p">,</span> <span class="s2">"dT_r_ext"</span><span class="p">):</span>
+</span><span data-line="180">            <span class="k">if</span> <span class="ow">not</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">offset</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="181">                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">.</span><span class="si">{</span><span class="n">offset</span><span class="si">}</span><span class="s2"> must be positive, got </span><span class="si">{</span><span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">offset</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="182">        <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">dT_r_int</span> <span class="o">&gt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">dT_a_int</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">dT_r_ext</span> <span class="o">&gt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">dT_a_ext</span><span class="p">):</span>
+</span><span data-line="183">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="184">                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">: refrigerant offsets must exceed the air offsets so the refrigerant "</span>
+</span><span data-line="185">                <span class="sa">f</span><span class="s2">"stays beyond the air outlet (dT_r_int=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">dT_r_int</span><span class="si">}</span><span class="s2">, dT_a_int=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">dT_a_int</span><span class="si">}</span><span class="s2">, "</span>
+</span><span data-line="186">                <span class="sa">f</span><span class="s2">"dT_r_ext=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">dT_r_ext</span><span class="si">}</span><span class="s2">, dT_a_ext=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">dT_a_ext</span><span class="si">}</span><span class="s2">)"</span>
+</span><span data-line="187">            <span class="p">)</span>
+</span><span data-line="188">        <span class="bp">self</span><span class="o">.</span><span class="n">T_a_int_in</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_a_room</span>  <span class="c1"># internal unit air inlet temperature [°C]</span>
+</span><span data-line="189">        <span class="bp">self</span><span class="o">.</span><span class="n">T_a_int_out</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_a_room</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">_SIGN</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">dT_a_int</span>  <span class="c1"># internal unit air outlet temperature [°C]</span>
+</span><span data-line="190">        <span class="bp">self</span><span class="o">.</span><span class="n">T_r_int</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_a_room</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">_SIGN</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">dT_r_int</span>  <span class="c1"># internal unit refrigerant temperature [°C]</span>
+</span><span data-line="191">        <span class="bp">self</span><span class="o">.</span><span class="n">T_a_ext_in</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">T0</span>  <span class="c1"># external unit air inlet temperature [°C]</span>
+</span><span data-line="192">        <span class="bp">self</span><span class="o">.</span><span class="n">T_a_ext_out</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">T0</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">_SIGN</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">dT_a_ext</span>  <span class="c1"># external unit air outlet temperature [°C]</span>
+</span><span data-line="193">        <span class="bp">self</span><span class="o">.</span><span class="n">T_r_ext</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">T0</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">_SIGN</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">dT_r_ext</span>  <span class="c1"># external unit refrigerant temperature [°C]</span>
+</span><span data-line="194">        <span class="n">names</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"T0"</span><span class="p">,</span> <span class="s2">"T_a_room"</span><span class="p">,</span> <span class="s2">"T_a_int_in"</span><span class="p">,</span> <span class="s2">"T_a_int_out"</span><span class="p">,</span> <span class="s2">"T_r_int"</span><span class="p">,</span> <span class="s2">"T_a_ext_in"</span><span class="p">,</span> <span class="s2">"T_a_ext_out"</span><span class="p">,</span> <span class="s2">"T_r_ext"</span><span class="p">)</span>
+</span><span data-line="195">        <span class="k">for</span> <span class="n">temperature</span> <span class="ow">in</span> <span class="n">names</span><span class="p">:</span>
+</span><span data-line="196">            <span class="nb">setattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">temperature</span><span class="si">}</span><span class="s2">_K"</span><span class="p">,</span> <span class="n">cu</span><span class="o">.</span><span class="n">C2K</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">temperature</span><span class="p">)))</span>
+</span><span data-line="197">        <span class="n">coldest</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">temperature</span><span class="si">}</span><span class="s2">_K"</span><span class="p">)</span> <span class="k">for</span> <span class="n">temperature</span> <span class="ow">in</span> <span class="n">names</span><span class="p">)</span>
+</span><span data-line="198">        <span class="k">if</span> <span class="ow">not</span> <span class="n">coldest</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="199">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="200">                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">: absolute temperatures must be positive "</span>
+</span><span data-line="201">                <span class="sa">f</span><span class="s2">"(T0=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">T0</span><span class="si">}</span><span class="s2"> °C, T_a_room=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">T_a_room</span><span class="si">}</span><span class="s2"> °C, lowest derived </span><span class="si">{</span><span class="n">coldest</span><span class="si">}</span><span class="s2"> K)"</span>
+</span><span data-line="202">            <span class="p">)</span>
+</span><span data-line="203">
+</span><span data-line="204">    <span class="k">def</span><span class="w"> </span><span class="nf">_correlation</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="205"><span class="w">        </span><span class="sd">"""COP [-] of the ``tmhp.cop`` correlation at the current inputs."""</span>
+</span><span data-line="206">        <span class="k">raise</span> <span class="ne">NotImplementedError</span>
+</span><span data-line="207">
+</span><span data-line="208">    <span class="k">def</span><span class="w"> </span><span class="nf">_run</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="209"><span class="w">        </span><span class="sd">"""Set ``COP``, ``E_cmp``, ``Q_r_ext`` and the outdoor air flow and fan power of an operating unit."""</span>
+</span><span data-line="210">        <span class="k">raise</span> <span class="ne">NotImplementedError</span>
+</span><span data-line="211">
+</span><span data-line="212">    <span class="k">def</span><span class="w"> </span><span class="nf">_checked_correlation</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="213"><span class="w">        </span><span class="sd">"""COP [-] of the correlation, rejected unless physical: positive in cooling, at least 1 in heating.</span>
+</span><span data-line="214">
+</span><span data-line="215"><span class="sd">        The ``tmhp.cop`` correlations document no fitted temperature range</span>
+</span><span data-line="216"><span class="sd">        (only the part-load ratio is clamped to [0.2, 1]), so the checks use</span>
+</span><span data-line="217"><span class="sd">        physical limits.</span>
+</span><span data-line="218"><span class="sd">        """</span>
+</span><span data-line="219">        <span class="k">try</span><span class="p">:</span>
+</span><span data-line="220">            <span class="n">cop</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_correlation</span><span class="p">()</span>
+</span><span data-line="221">        <span class="k">except</span> <span class="ne">ArithmeticError</span><span class="p">:</span>  <span class="c1"># a denominator of zero or an overflow</span>
+</span><span data-line="222">            <span class="n">cop</span> <span class="o">=</span> <span class="n">math</span><span class="o">.</span><span class="n">inf</span>
+</span><span data-line="223">        <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">cop</span> <span class="o">&gt;=</span> <span class="mi">1</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_SIGN</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="n">cop</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">):</span>
+</span><span data-line="224">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="225">                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_MODE</span><span class="si">}</span><span class="s2"> COP </span><span class="si">{</span><span class="n">cop</span><span class="si">:</span><span class="s2">.6g</span><span class="si">}</span><span class="s2"> from calc_ASHP_</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_MODE</span><span class="si">}</span><span class="s2">_COP is not physical "</span>
+</span><span data-line="226">                <span class="sa">f</span><span class="s2">"(must be </span><span class="si">{</span><span class="s1">'&gt;= 1'</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="bp">self</span><span class="o">.</span><span class="n">_SIGN</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="s1">'&gt; 0'</span><span class="si">}</span><span class="s2">) at </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_where</span><span class="p">()</span><span class="si">}</span><span class="s2">"</span>
+</span><span data-line="227">            <span class="p">)</span>
+</span><span data-line="228">        <span class="k">return</span> <span class="n">cop</span>
+</span><span data-line="229">
+</span><span data-line="230">    <span class="k">def</span><span class="w"> </span><span class="nf">_check_carnot</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">E_cmp</span><span class="p">):</span>
+</span><span data-line="231"><span class="w">        </span><span class="sd">"""Reject a compressor power [W] below the Carnot limit ``Q_r_int * lift / T_r_int_K``.</span>
+</span><span data-line="232">
+</span><span data-line="233"><span class="sd">        ``lift`` is the difference of the refrigerant temperatures.  Below</span>
+</span><span data-line="234"><span class="sd">        that power the refrigerant loop would destroy negative exergy.</span>
+</span><span data-line="235"><span class="sd">        """</span>
+</span><span data-line="236">        <span class="n">lift</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_SIGN</span> <span class="o">*</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">T_r_int_K</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_r_ext_K</span><span class="p">)</span>
+</span><span data-line="237">        <span class="k">if</span> <span class="ow">not</span> <span class="n">lift</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="238">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="239">                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">: no </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_MODE</span><span class="si">}</span><span class="s2"> temperature lift between refrigerant temperatures "</span>
+</span><span data-line="240">                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">T_r_int</span><span class="si">}</span><span class="s2"> °C (indoor) and </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">T_r_ext</span><span class="si">}</span><span class="s2"> °C (outdoor), so the Carnot COP is undefined"</span>
+</span><span data-line="241">            <span class="p">)</span>
+</span><span data-line="242">        <span class="k">if</span> <span class="n">E_cmp</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_r_int_K</span> <span class="o">&lt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span> <span class="o">*</span> <span class="n">lift</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="mf">1e-12</span><span class="p">):</span>  <span class="c1"># the limit itself, but for rounding, passes</span>
+</span><span data-line="243">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="244">                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">: compressor power </span><span class="si">{</span><span class="n">E_cmp</span><span class="si">:</span><span class="s2">.6g</span><span class="si">}</span><span class="s2"> W for </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span><span class="si">:</span><span class="s2">.6g</span><span class="si">}</span><span class="s2"> W at the indoor coil "</span>
+</span><span data-line="245">                <span class="sa">f</span><span class="s2">"is beyond the Carnot limit (</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_MODE</span><span class="si">}</span><span class="s2"> COP </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">T_r_int_K</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">lift</span><span class="si">:</span><span class="s2">.6g</span><span class="si">}</span><span class="s2">) at </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_where</span><span class="p">()</span><span class="si">}</span><span class="s2">"</span>
+</span><span data-line="246">            <span class="p">)</span>
+</span><span data-line="247">
+</span><span data-line="248">    <span class="k">def</span><span class="w"> </span><span class="nf">_where</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="249">        <span class="k">return</span> <span class="p">(</span>
+</span><span data-line="250">            <span class="sa">f</span><span class="s2">"T0=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">T0</span><span class="si">}</span><span class="s2"> °C, T_a_room=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">T_a_room</span><span class="si">}</span><span class="s2"> °C, Q_r_int=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span><span class="si">}</span><span class="s2"> W, Q_r_max=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">Q_r_max</span><span class="si">}</span><span class="s2"> W; "</span>
+</span><span data-line="251">            <span class="s2">"the correlation is outside its valid regime"</span>
+</span><span data-line="252">        <span class="p">)</span>
+</span><span data-line="253">
+</span><span data-line="254">    <span class="k">def</span><span class="w"> </span><span class="nf">system_update</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="255"><span class="w">        </span><span class="sd">"""Compute COP, flows, powers and the exergy balance from the current inputs.</span>
+</span><span data-line="256">
+</span><span data-line="257"><span class="sd">        Inputs stay in °C and every derived value is recomputed, so repeated</span>
+</span><span data-line="258"><span class="sd">        calls and changed inputs give the same result as a fresh instance.</span>
+</span><span data-line="259"><span class="sd">        ``Q_r_int == 0`` is Off: every operating output, flow and exergy term</span>
+</span><span data-line="260"><span class="sd">        is 0, and ``X_eff`` is NaN.</span>
+</span><span data-line="261">
+</span><span data-line="262"><span class="sd">        Raises</span>
+</span><span data-line="263"><span class="sd">        ------</span>
+</span><span data-line="264"><span class="sd">        TypeError</span>
+</span><span data-line="265"><span class="sd">            For an input that is not a real number.</span>
+</span><span data-line="266"><span class="sd">        ValueError</span>
+</span><span data-line="267"><span class="sd">            For a NaN or infinite input, a rated capacity or ``COP_ref`` that</span>
+</span><span data-line="268"><span class="sd">            is not positive, a negative load, offsets or temperatures that</span>
+</span><span data-line="269"><span class="sd">            give no heat pump (:meth:`_derive_temperatures`), a COP outside</span>
+</span><span data-line="270"><span class="sd">            the physical limits (:meth:`_checked_correlation`,</span>
+</span><span data-line="271"><span class="sd">            :meth:`_check_carnot`) or a coil heat no catalog air flow can</span>
+</span><span data-line="272"><span class="sd">            carry.</span>
+</span><span data-line="273"><span class="sd">        """</span>
+</span><span data-line="274">        <span class="k">for</span> <span class="n">result</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_RESULTS</span><span class="p">:</span>
+</span><span data-line="275">            <span class="bp">self</span><span class="o">.</span><span class="vm">__dict__</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span data-line="276">        <span class="n">name</span> <span class="o">=</span> <span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span>
+</span><span data-line="277">        <span class="n">as_python_floats</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_SCALAR_INPUTS</span><span class="p">)</span>
+</span><span data-line="278">        <span class="n">require_finite</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_SCALAR_INPUTS</span><span class="p">)</span>
+</span><span data-line="279">        <span class="k">for</span> <span class="n">rating</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"Q_r_max"</span><span class="p">,</span> <span class="s2">"COP_ref"</span><span class="p">):</span>
+</span><span data-line="280">            <span class="k">if</span> <span class="n">rating</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_SCALAR_INPUTS</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">rating</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="281">                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">.</span><span class="si">{</span><span class="n">rating</span><span class="si">}</span><span class="s2"> must be positive, got </span><span class="si">{</span><span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">rating</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="282">        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="283">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="284">                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">: Q_r_int=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span><span class="si">}</span><span class="s2"> W must be a non-negative magnitude; "</span>
+</span><span data-line="285">                <span class="s2">"the class sets the mode (cooling or heating)"</span>
+</span><span data-line="286">            <span class="p">)</span>
+</span><span data-line="287">        <span class="bp">self</span><span class="o">.</span><span class="n">_derive_temperatures</span><span class="p">()</span>
+</span><span data-line="288">        <span class="n">sign</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_SIGN</span>
+</span><span data-line="289">
+</span><span data-line="290">        <span class="bp">self</span><span class="o">.</span><span class="n">hp_is_on</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span> <span class="o">&gt;</span> <span class="mi">0</span>
+</span><span data-line="291">        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">hp_is_on</span><span class="p">:</span>
+</span><span data-line="292">            <span class="c1"># Volumetric flow rate [m3/s] and fan power [W]; each fan's power heats its own air stream.</span>
+</span><span data-line="293">            <span class="bp">self</span><span class="o">.</span><span class="n">dV_int</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_int</span> <span class="o">=</span> <span class="n">_air_flow_with_fan_heat</span><span class="p">(</span>
+</span><span data-line="294">                <span class="bp">self</span><span class="o">.</span><span class="n">fan_int</span><span class="p">,</span> <span class="n">sign</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">dT_a_int</span><span class="p">,</span> <span class="s2">"internal unit"</span>
+</span><span data-line="295">            <span class="p">)</span>
+</span><span data-line="296">            <span class="bp">self</span><span class="o">.</span><span class="n">_run</span><span class="p">()</span>
+</span><span data-line="297">        <span class="k">else</span><span class="p">:</span>
+</span><span data-line="298">            <span class="bp">self</span><span class="o">.</span><span class="n">COP</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_cmp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_ext</span> <span class="o">=</span> <span class="mf">0.0</span>
+</span><span data-line="299">            <span class="bp">self</span><span class="o">.</span><span class="n">dV_int</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_int</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">dV_ext</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_ext</span> <span class="o">=</span> <span class="mf">0.0</span>
+</span><span data-line="300">        <span class="bp">self</span><span class="o">.</span><span class="n">Q_a_int</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span> <span class="o">+</span> <span class="n">sign</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_int</span>  <span class="c1"># net heat exchanged with the room air [W]</span>
+</span><span data-line="301">        <span class="bp">self</span><span class="o">.</span><span class="n">Q_a_ext</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_ext</span> <span class="o">-</span> <span class="n">sign</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_ext</span>  <span class="c1"># net heat exchanged with the outdoor air [W]</span>
+</span><span data-line="302">        <span class="bp">self</span><span class="o">.</span><span class="n">E_tot</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_int</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_cmp</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_ext</span>  <span class="c1"># total electric input [W]</span>
+</span><span data-line="303">        <span class="bp">self</span><span class="o">.</span><span class="n">COP_sys</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_tot</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">hp_is_on</span> <span class="k">else</span> <span class="mf">0.0</span>  <span class="c1"># COP of the whole unit [-]</span>
+</span><span data-line="304">        <span class="bp">self</span><span class="o">.</span><span class="n">_exergy</span><span class="p">()</span>
+</span><span data-line="305">
+</span><span data-line="306">    <span class="k">def</span><span class="w"> </span><span class="nf">_exergy</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="307"><span class="w">        </span><span class="sd">"""Exergy of the refrigerant heat and the air streams, component destructions and the balance dictionary.</span>
+</span><span data-line="308">
+</span><span data-line="309"><span class="sd">        Components: internal unit, refrigerant loop, external unit and the</span>
+</span><span data-line="310"><span class="sd">        mixing of the outdoor exhaust air with the environment.  Their</span>
+</span><span data-line="311"><span class="sd">        destructions add up to ``X_c = X_in - X_out``.  ``X_eff = X_out / X_in``</span>
+</span><span data-line="312"><span class="sd">        is the signed exergy change of the indoor air per electrical watt (the</span>
+</span><span data-line="313"><span class="sd">        service-based definition of enex-analysis-engine#17): cooling air</span>
+</span><span data-line="314"><span class="sd">        towards ``T0`` gives a negative value, which is kept; a unit that is</span>
+</span><span data-line="315"><span class="sd">        off has ``X_eff = NaN``.</span>
+</span><span data-line="316"><span class="sd">        """</span>
+</span><span data-line="317">        <span class="bp">self</span><span class="o">.</span><span class="n">X_r_int</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_SIGN</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">T0_K</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_r_int_K</span><span class="p">)</span>
+</span><span data-line="318">        <span class="bp">self</span><span class="o">.</span><span class="n">X_r_ext</span> <span class="o">=</span> <span class="o">-</span><span class="bp">self</span><span class="o">.</span><span class="n">_SIGN</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_ext</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">T0_K</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_r_ext_K</span><span class="p">)</span>
+</span><span data-line="319">        <span class="bp">self</span><span class="o">.</span><span class="n">X_a_int_in</span> <span class="o">=</span> <span class="n">_air_exergy</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">dV_int</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_a_int_in_K</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T0_K</span><span class="p">)</span>
+</span><span data-line="320">        <span class="bp">self</span><span class="o">.</span><span class="n">X_a_int_out</span> <span class="o">=</span> <span class="n">_air_exergy</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">dV_int</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_a_int_out_K</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T0_K</span><span class="p">)</span>
+</span><span data-line="321">        <span class="bp">self</span><span class="o">.</span><span class="n">X_a_ext_in</span> <span class="o">=</span> <span class="n">_air_exergy</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">dV_ext</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_a_ext_in_K</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T0_K</span><span class="p">)</span>
+</span><span data-line="322">        <span class="bp">self</span><span class="o">.</span><span class="n">X_a_ext_out</span> <span class="o">=</span> <span class="n">_air_exergy</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">dV_ext</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_a_ext_out_K</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T0_K</span><span class="p">)</span>
+</span><span data-line="323">
+</span><span data-line="324">        <span class="c1"># Internal unit</span>
+</span><span data-line="325">        <span class="bp">self</span><span class="o">.</span><span class="n">X_in_int</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_int</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_r_int</span>
+</span><span data-line="326">        <span class="bp">self</span><span class="o">.</span><span class="n">X_out_int</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_a_int_out</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_a_int_in</span>
+</span><span data-line="327">        <span class="bp">self</span><span class="o">.</span><span class="n">X_c_int</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_in_int</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_out_int</span>
+</span><span data-line="328">
+</span><span data-line="329">        <span class="c1"># Closed refrigerant loop</span>
+</span><span data-line="330">        <span class="bp">self</span><span class="o">.</span><span class="n">X_in_r</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_cmp</span>
+</span><span data-line="331">        <span class="bp">self</span><span class="o">.</span><span class="n">X_out_r</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_r_int</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_r_ext</span>
+</span><span data-line="332">        <span class="bp">self</span><span class="o">.</span><span class="n">X_c_r</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_in_r</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_out_r</span>
+</span><span data-line="333">
+</span><span data-line="334">        <span class="c1"># External unit</span>
+</span><span data-line="335">        <span class="bp">self</span><span class="o">.</span><span class="n">X_in_ext</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_ext</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_r_ext</span>
+</span><span data-line="336">        <span class="bp">self</span><span class="o">.</span><span class="n">X_out_ext</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_a_ext_out</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_a_ext_in</span>
+</span><span data-line="337">        <span class="bp">self</span><span class="o">.</span><span class="n">X_c_ext</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_in_ext</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_out_ext</span>
+</span><span data-line="338">
+</span><span data-line="339">        <span class="c1"># Exhaust air leaving the external unit relaxes to T0 in the environment; its inlet air is at T0, so the</span>
+</span><span data-line="340">        <span class="c1"># destruction is the exergy the outdoor air gained.</span>
+</span><span data-line="341">        <span class="bp">self</span><span class="o">.</span><span class="n">X_c_exh</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_out_ext</span>
+</span><span data-line="342">
+</span><span data-line="343">        <span class="c1"># Total exergy of ASHP</span>
+</span><span data-line="344">        <span class="bp">self</span><span class="o">.</span><span class="n">X_in</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_tot</span>
+</span><span data-line="345">        <span class="bp">self</span><span class="o">.</span><span class="n">X_out</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_out_int</span>
+</span><span data-line="346">        <span class="bp">self</span><span class="o">.</span><span class="n">X_c</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_in</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_out</span>
+</span><span data-line="347">        <span class="c1"># A unit that is off takes in no exergy, so its efficiency is undefined: NaN, not 0.</span>
+</span><span data-line="348">        <span class="bp">self</span><span class="o">.</span><span class="n">X_eff</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_out</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_in</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">hp_is_on</span> <span class="k">else</span> <span class="n">math</span><span class="o">.</span><span class="n">nan</span>
+</span><span data-line="349">
+</span><span data-line="350">        <span class="bp">self</span><span class="o">.</span><span class="n">exergy_balance</span> <span class="o">=</span> <span class="p">{</span>
+</span><span data-line="351">            <span class="s2">"internal unit"</span><span class="p">:</span> <span class="p">{</span>
+</span><span data-line="352">                <span class="s2">"in"</span><span class="p">:</span> <span class="p">{</span>
+</span><span data-line="353">                    <span class="s2">"$E_{f,int}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_int</span><span class="p">,</span>
+</span><span data-line="354">                    <span class="s2">"$X_{r,int}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_r_int</span><span class="p">,</span>
+</span><span data-line="355">                    <span class="s2">"$X_{a,int,in}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_a_int_in</span><span class="p">,</span>
+</span><span data-line="356">                <span class="p">},</span>
+</span><span data-line="357">                <span class="s2">"con"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"$X_{c,int}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_c_int</span><span class="p">},</span>
+</span><span data-line="358">                <span class="s2">"out"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"$X_{a,int,out}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_a_int_out</span><span class="p">},</span>
+</span><span data-line="359">            <span class="p">},</span>
+</span><span data-line="360">            <span class="s2">"refrigerant loop"</span><span class="p">:</span> <span class="p">{</span>
+</span><span data-line="361">                <span class="s2">"in"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"$E_</span><span class="si">{cmp}</span><span class="s2">$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_cmp</span><span class="p">},</span>
+</span><span data-line="362">                <span class="s2">"con"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"$X_{c,r}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_c_r</span><span class="p">},</span>
+</span><span data-line="363">                <span class="s2">"out"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"$X_{r,int}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_r_int</span><span class="p">,</span> <span class="s2">"$X_{r,ext}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_r_ext</span><span class="p">},</span>
+</span><span data-line="364">            <span class="p">},</span>
+</span><span data-line="365">            <span class="s2">"external unit"</span><span class="p">:</span> <span class="p">{</span>
+</span><span data-line="366">                <span class="s2">"in"</span><span class="p">:</span> <span class="p">{</span>
+</span><span data-line="367">                    <span class="s2">"$E_{f,ext}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_ext</span><span class="p">,</span>
+</span><span data-line="368">                    <span class="s2">"$X_{r,ext}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_r_ext</span><span class="p">,</span>
+</span><span data-line="369">                    <span class="s2">"$X_{a,ext,in}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_a_ext_in</span><span class="p">,</span>
+</span><span data-line="370">                <span class="p">},</span>
+</span><span data-line="371">                <span class="s2">"con"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"$X_{c,ext}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_c_ext</span><span class="p">},</span>
+</span><span data-line="372">                <span class="s2">"out"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"$X_{a,ext,out}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_a_ext_out</span><span class="p">},</span>
+</span><span data-line="373">            <span class="p">},</span>
+</span><span data-line="374">            <span class="s2">"exhaust air mixing"</span><span class="p">:</span> <span class="p">{</span>
+</span><span data-line="375">                <span class="s2">"in"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"$X_{a,ext,out}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_a_ext_out</span><span class="p">},</span>
+</span><span data-line="376">                <span class="s2">"con"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"$X_{c,exh}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_c_exh</span><span class="p">},</span>
+</span><span data-line="377">                <span class="s2">"out"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"$X_{a,ext,in}$"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">X_a_ext_in</span><span class="p">},</span>
+</span><span data-line="378">            <span class="p">},</span>
+</span><span data-line="379">        <span class="p">}</span>
+</span><span data-line="380">
+</span><span data-line="381">
+<div class="viewcode-block" id="AirSourceHeatPump_cooling">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_engine.html#enex_analysis.enex_engine.AirSourceHeatPump_cooling">[docs]</a>
+</span><span data-line="382"><span class="nd">@dataclass</span>
+</span><span data-line="383"><span class="k">class</span><span class="w"> </span><span class="nc">AirSourceHeatPump_cooling</span><span class="p">(</span><span class="n">_AirSourceHeatPump</span><span class="p">):</span>
+</span><span data-line="384"><span class="w">    </span><span class="sd">"""Air source heat pump model for cooling mode.</span>
+</span><span data-line="385">
+</span><span data-line="386"><span class="sd">    Simulates a single-step refrigerant cycle with indoor/outdoor</span>
+</span><span data-line="387"><span class="sd">    heat exchangers and fans.  Call ``system_update()`` after</span>
+</span><span data-line="388"><span class="sd">    setting operating conditions to compute COP, capacities, and</span>
+</span><span data-line="389"><span class="sd">    component powers.</span>
+</span><span data-line="390">
+</span><span data-line="391"><span class="sd">    Inputs (set as attributes, then call ``system_update()``):</span>
+</span><span data-line="392">
+</span><span data-line="393"><span class="sd">    * ``Q_r_int`` [W] -- heat absorbed by the refrigerant at the indoor</span>
+</span><span data-line="394"><span class="sd">      coil (gross coil capacity, the load passed to the COP correlation);</span>
+</span><span data-line="395"><span class="sd">      must be ``&gt;= 0``.</span>
+</span><span data-line="396"><span class="sd">    * ``T0``, ``T_a_room`` [°C] -- outdoor/dead-state and room air</span>
+</span><span data-line="397"><span class="sd">      temperatures; ``dT_*`` [K] -- approach offsets from which the air</span>
+</span><span data-line="398"><span class="sd">      outlet and refrigerant temperatures are derived on every call.</span>
+</span><span data-line="399">
+</span><span data-line="400"><span class="sd">    The correlation gives the compressor's ``COP = Q_r_int / E_cmp`` from</span>
+</span><span data-line="401"><span class="sd">    ``COP_ref``; the power of the two fans is added to it (``COP_sys =</span>
+</span><span data-line="402"><span class="sd">    Q_r_int / E_tot``).</span>
+</span><span data-line="403">
+</span><span data-line="404"><span class="sd">    The indoor fan's power heats the indoor air stream, so the net heat</span>
+</span><span data-line="405"><span class="sd">    removed from room air is ``Q_a_int = Q_r_int - E_fan_int``.  Likewise</span>
+</span><span data-line="406"><span class="sd">    the outdoor air receives ``Q_a_ext = Q_r_ext + E_fan_ext``.  Kelvin</span>
+</span><span data-line="407"><span class="sd">    values are stored in ``*_K`` attributes; inputs stay in °C, so</span>
+</span><span data-line="408"><span class="sd">    ``system_update()`` may be called repeatedly.</span>
+</span><span data-line="409"><span class="sd">    """</span>
+</span><span data-line="410">
+</span><span data-line="411">    <span class="n">_SIGN</span> <span class="o">=</span> <span class="o">-</span><span class="mf">1.0</span>
+</span><span data-line="412">    <span class="n">_MODE</span> <span class="o">=</span> <span class="s2">"cooling"</span>
+</span><span data-line="413">    <span class="n">_SCALAR_INPUTS</span> <span class="o">=</span> <span class="p">(</span><span class="o">*</span><span class="n">_AirSourceHeatPump</span><span class="o">.</span><span class="n">_SCALAR_INPUTS</span><span class="p">,</span> <span class="s2">"COP_ref"</span><span class="p">)</span>
+</span><span data-line="414">
+</span><span data-line="415">    <span class="k">def</span><span class="w"> </span><span class="nf">__post_init__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="416">        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">__post_init__</span><span class="p">()</span>
+</span><span data-line="417">        <span class="bp">self</span><span class="o">.</span><span class="n">T0</span> <span class="o">=</span> <span class="mi">32</span>  <span class="c1"># environmental (dead-state) and outdoor air temperature [°C]</span>
+</span><span data-line="418">        <span class="bp">self</span><span class="o">.</span><span class="n">COP_ref</span> <span class="o">=</span> <span class="mi">4</span>  <span class="c1"># rated COP of the correlation, without the fans [-]</span>
+</span><span data-line="419">        <span class="bp">self</span><span class="o">.</span><span class="n">_derive_temperatures</span><span class="p">()</span>
+</span><span data-line="420">
+</span><span data-line="421">    <span class="k">def</span><span class="w"> </span><span class="nf">_run</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="422">        <span class="bp">self</span><span class="o">.</span><span class="n">COP</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_checked_correlation</span><span class="p">()</span>  <span class="c1"># COP of the compressor [-]</span>
+</span><span data-line="423">        <span class="bp">self</span><span class="o">.</span><span class="n">E_cmp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">COP</span>  <span class="c1"># compressor power input [W]</span>
+</span><span data-line="424">        <span class="bp">self</span><span class="o">.</span><span class="n">_check_carnot</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">E_cmp</span><span class="p">)</span>
+</span><span data-line="425">        <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_ext</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_cmp</span>  <span class="c1"># refrigerant heat at the external unit [W]</span>
+</span><span data-line="426">        <span class="bp">self</span><span class="o">.</span><span class="n">dV_ext</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_ext</span> <span class="o">=</span> <span class="n">_air_flow_with_fan_heat</span><span class="p">(</span>
+</span><span data-line="427">            <span class="bp">self</span><span class="o">.</span><span class="n">fan_ext</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_ext</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">dT_a_ext</span><span class="p">,</span> <span class="s2">"external unit"</span>
+</span><span data-line="428">        <span class="p">)</span>
+</span><span data-line="429">
+</span><span data-line="430">    <span class="k">def</span><span class="w"> </span><span class="nf">_correlation</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="431">        <span class="k">return</span> <span class="n">calc_ASHP_cooling_COP</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">T_a_int_out_K</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">T_a_ext_in_K</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_max</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">COP_ref</span><span class="p">)</span></div>
+
+</span><span data-line="432">
+</span><span data-line="433">
+<div class="viewcode-block" id="AirSourceHeatPump_heating">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_engine.html#enex_analysis.enex_engine.AirSourceHeatPump_heating">[docs]</a>
+</span><span data-line="434"><span class="nd">@dataclass</span>
+</span><span data-line="435"><span class="k">class</span><span class="w"> </span><span class="nc">AirSourceHeatPump_heating</span><span class="p">(</span><span class="n">_AirSourceHeatPump</span><span class="p">):</span>
+</span><span data-line="436"><span class="w">    </span><span class="sd">"""Air source heat pump model for heating mode.</span>
+</span><span data-line="437">
+</span><span data-line="438"><span class="sd">    Mirror of ``AirSourceHeatPump_cooling`` configured for space</span>
+</span><span data-line="439"><span class="sd">    heating.  The condenser rejects heat to the indoor side while</span>
+</span><span data-line="440"><span class="sd">    the evaporator absorbs from outdoor air.</span>
+</span><span data-line="441">
+</span><span data-line="442"><span class="sd">    ``Q_r_int`` [W] is the heat the refrigerant rejects at the indoor coil</span>
+</span><span data-line="443"><span class="sd">    (gross coil capacity, the load passed to the COP correlation); must be</span>
+</span><span data-line="444"><span class="sd">    ``&gt;= 0``.  The indoor fan's power also heats the room air, so the net</span>
+</span><span data-line="445"><span class="sd">    heat delivered to room air is ``Q_a_int = Q_r_int + E_fan_int``; the</span>
+</span><span data-line="446"><span class="sd">    outdoor air gives up ``Q_a_ext = Q_r_ext - E_fan_ext``.  Temperatures</span>
+</span><span data-line="447"><span class="sd">    are inputs in °C with Kelvin twins in ``*_K`` attributes.</span>
+</span><span data-line="448">
+</span><span data-line="449"><span class="sd">    The correlation was fitted to the electricity of whole units (Sustainability</span>
+</span><span data-line="450"><span class="sd">    2023, 15(3), 1880), so it gives ``COP_sys = Q_r_int / E_tot`` with both</span>
+</span><span data-line="451"><span class="sd">    fans inside ``E_tot``.  The compressor takes what the fans leave,</span>
+</span><span data-line="452"><span class="sd">    ``E_cmp = E_tot - E_fan_int - E_fan_ext``, and ``COP = Q_r_int / E_cmp``.</span>
+</span><span data-line="453"><span class="sd">    """</span>
+</span><span data-line="454">
+</span><span data-line="455">    <span class="n">_SIGN</span> <span class="o">=</span> <span class="mf">1.0</span>
+</span><span data-line="456">    <span class="n">_MODE</span> <span class="o">=</span> <span class="s2">"heating"</span>
+</span><span data-line="457">
+</span><span data-line="458">    <span class="k">def</span><span class="w"> </span><span class="nf">__post_init__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="459">        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">__post_init__</span><span class="p">()</span>
+</span><span data-line="460">        <span class="bp">self</span><span class="o">.</span><span class="n">T0</span> <span class="o">=</span> <span class="mi">0</span>  <span class="c1"># environmental (dead-state) and outdoor air temperature [°C]</span>
+</span><span data-line="461">        <span class="bp">self</span><span class="o">.</span><span class="n">_derive_temperatures</span><span class="p">()</span>
+</span><span data-line="462">
+</span><span data-line="463">    <span class="k">def</span><span class="w"> </span><span class="nf">_run</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="464">        <span class="n">E_tot</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">_checked_correlation</span><span class="p">()</span>  <span class="c1"># electricity of the unit, fans included [W]</span>
+</span><span data-line="465">        <span class="c1"># What the room air gains beyond the electricity comes from the outdoor air (first law of the unit).</span>
+</span><span data-line="466">        <span class="n">Q_a_ext</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_int</span> <span class="o">-</span> <span class="n">E_tot</span>
+</span><span data-line="467">        <span class="bp">self</span><span class="o">.</span><span class="n">dV_ext</span> <span class="o">=</span> <span class="n">Q_a_ext</span> <span class="o">/</span> <span class="p">(</span><span class="n">c_a</span> <span class="o">*</span> <span class="n">rho_a</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">dT_a_ext</span><span class="p">)</span>
+</span><span data-line="468">        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">dV_ext</span> <span class="o">&gt;</span> <span class="nb">max</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">fan_ext</span><span class="p">[</span><span class="s2">"flow rate"</span><span class="p">]):</span>
+</span><span data-line="469">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="470">                <span class="sa">f</span><span class="s2">"external unit: </span><span class="si">{</span><span class="n">Q_a_ext</span><span class="si">:</span><span class="s2">.6g</span><span class="si">}</span><span class="s2"> W with a </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">dT_a_ext</span><span class="si">}</span><span class="s2"> K air temperature change cannot be carried "</span>
+</span><span data-line="471">                <span class="sa">f</span><span class="s2">"by any air flow in the fan catalog range [0, </span><span class="si">{</span><span class="nb">max</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">fan_ext</span><span class="p">[</span><span class="s1">'flow rate'</span><span class="p">])</span><span class="si">}</span><span class="s2">] m3/s"</span>
+</span><span data-line="472">            <span class="p">)</span>
+</span><span data-line="473">        <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_ext</span> <span class="o">=</span> <span class="n">Fan</span><span class="p">()</span><span class="o">.</span><span class="n">get_power</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">fan_ext</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">dV_ext</span><span class="p">)</span>
+</span><span data-line="474">        <span class="n">fans</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_int</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_fan_ext</span>
+</span><span data-line="475">        <span class="k">if</span> <span class="ow">not</span> <span class="n">fans</span> <span class="o">&lt;</span> <span class="n">E_tot</span><span class="p">:</span>
+</span><span data-line="476">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="477">                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">: the fans take </span><span class="si">{</span><span class="n">fans</span><span class="si">:</span><span class="s2">.6g</span><span class="si">}</span><span class="s2"> W of the </span><span class="si">{</span><span class="n">E_tot</span><span class="si">:</span><span class="s2">.6g</span><span class="si">}</span><span class="s2"> W the correlation gives the "</span>
+</span><span data-line="478">                <span class="s2">"whole unit; larger air temperature changes dT_a_int and dT_a_ext need less air"</span>
+</span><span data-line="479">            <span class="p">)</span>
+</span><span data-line="480">        <span class="bp">self</span><span class="o">.</span><span class="n">E_cmp</span> <span class="o">=</span> <span class="n">E_tot</span> <span class="o">-</span> <span class="n">fans</span>  <span class="c1"># compressor power input [W]</span>
+</span><span data-line="481">        <span class="bp">self</span><span class="o">.</span><span class="n">_check_carnot</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">E_cmp</span><span class="p">)</span>
+</span><span data-line="482">        <span class="bp">self</span><span class="o">.</span><span class="n">COP</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_cmp</span>  <span class="c1"># COP of the compressor [-]</span>
+</span><span data-line="483">        <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_ext</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">E_cmp</span>  <span class="c1"># refrigerant heat at the external unit [W]</span>
+</span><span data-line="484">
+</span><span data-line="485">    <span class="k">def</span><span class="w"> </span><span class="nf">_correlation</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span data-line="486">        <span class="k">return</span> <span class="n">calc_ASHP_heating_COP</span><span class="p">(</span><span class="n">T0</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">T0_K</span><span class="p">,</span> <span class="n">Q_r_int</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">Q_r_int</span><span class="p">,</span> <span class="n">Q_r_max</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">Q_r_max</span><span class="p">)</span></div>
+
+</span><span data-line="487">
+</span><span data-line="488">
+</span><span data-line="489"><span class="c1"># class - GroundSourceHeatPump</span>
+</span><span data-line="490"><span class="c1">#</span>
+</span><span data-line="491"><span class="c1"># The combined cooling/heating ground-source model lives in TMHP as</span>
+</span><span data-line="492"><span class="c1"># ``tmhp.gshp_empirical.GroundSourceHeatPumpEmpirical`` (EnergyPlus</span>
+</span><span data-line="493"><span class="c1"># water-to-air EquationFit COP, pygfunction g-function, fixed refrigerant</span>
+</span><span data-line="494"><span class="c1"># approach temperatures).  enex re-exports that class unchanged so there is</span>
+</span><span data-line="495"><span class="c1"># a single source of truth.  It is a different model from</span>
+</span><span data-line="496"><span class="c1"># ``tmhp.GroundSourceHeatPump``, which is a CoolProp refrigerant-cycle model.</span>
+<div class="viewcode-block" id="GroundSourceHeatPump">
+<a class="viewcode-back" href="../../api/generated/enex_analysis.enex_engine.html#enex_analysis.enex_engine.GroundSourceHeatPump">[docs]</a>
+</span><span data-line="497"><span class="k">class</span><span class="w"> </span><span class="nc">GroundSourceHeatPump</span><span class="p">(</span><span class="n">GroundSourceHeatPumpEmpirical</span><span class="p">):</span>
+</span><span data-line="498"><span class="w">    </span><span class="sd">"""Deprecated name of :class:`GroundSourceHeatPumpEmpirical`.</span>
+</span><span data-line="499">
+</span><span data-line="500"><span class="sd">    Construction emits a :class:`DeprecationWarning`; behaviour and results</span>
+</span><span data-line="501"><span class="sd">    are identical to :class:`GroundSourceHeatPumpEmpirical`.  The old name</span>
+</span><span data-line="502"><span class="sd">    was easy to confuse with the refrigerant-cycle model</span>
+</span><span data-line="503"><span class="sd">    ``tmhp.GroundSourceHeatPump``.</span>
+</span><span data-line="504"><span class="sd">    """</span>
+</span><span data-line="505">
+</span><span data-line="506">    <span class="k">def</span><span class="w"> </span><span class="nf">__post_init__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="507">        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+</span><span data-line="508">            <span class="s2">"enex_analysis.enex_engine.GroundSourceHeatPump is deprecated; use "</span>
+</span><span data-line="509">            <span class="s2">"GroundSourceHeatPumpEmpirical (the same empirical model). It is not the "</span>
+</span><span data-line="510">            <span class="s2">"refrigerant-cycle model tmhp.GroundSourceHeatPump."</span><span class="p">,</span>
+</span><span data-line="511">            <span class="ne">DeprecationWarning</span><span class="p">,</span>
+</span><span data-line="512">            <span class="n">stacklevel</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span>
+</span><span data-line="513">        <span class="p">)</span>
+</span><span data-line="514">        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">__post_init__</span><span class="p">()</span></div>
+
+</span></pre></div>
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../../_static/design-tabs.js?v=fcb327ea"></script>
+      <script src="../../_static/shibuya.js?v=50760d75"></script></body>
+</html>

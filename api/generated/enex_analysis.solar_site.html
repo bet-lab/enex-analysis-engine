@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.solar_site - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" /><link rel="next" title="enex_analysis.epw" href="enex_analysis.epw.html" /><link rel="prev" title="enex_analysis.tmhp.weather" href="enex_analysis.tmhp.weather.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.solar_site.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=6a604523" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    
+  <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.solar_site.html"/>
+  <meta property="og:title" content="enex_analysis.solar_site"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1 current"><a class="reference internal" href="../index.html">API Reference</a><ul class="current">
+<li class="toctree-l2 current"><a class="reference internal" href="../core.html">Core &amp; Utilities</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">enex_analysis.solar_site</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.epw.html">enex_analysis.epw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.exergy_efficiency.html">enex_analysis.exergy_efficiency</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div class="localtoc"><h3>On this page</h3><ul>
+<li><a class="reference internal" href="#enex_analysis.solar_site.BeamBelowHorizonWarning"><code class="docutils literal notranslate"><span class="pre">BeamBelowHorizonWarning</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.MissingSolarClockError"><code class="docutils literal notranslate"><span class="pre">MissingSolarClockError</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.Site"><code class="docutils literal notranslate"><span class="pre">Site</span></code></a><ul>
+<li><a class="reference internal" href="#enex_analysis.solar_site.Site.latitude"><code class="docutils literal notranslate"><span class="pre">Site.latitude</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.Site.longitude"><code class="docutils literal notranslate"><span class="pre">Site.longitude</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.Site.utc_offset_h"><code class="docutils literal notranslate"><span class="pre">Site.utc_offset_h</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.Site.__post_init__"><code class="docutils literal notranslate"><span class="pre">Site.__post_init__()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.Site.__init__"><code class="docutils literal notranslate"><span class="pre">Site.__init__()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.SolarClock"><code class="docutils literal notranslate"><span class="pre">SolarClock</span></code></a><ul>
+<li><a class="reference internal" href="#enex_analysis.solar_site.SolarClock.site"><code class="docutils literal notranslate"><span class="pre">SolarClock.site</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.SolarClock.start_time"><code class="docutils literal notranslate"><span class="pre">SolarClock.start_time</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.SolarClock.midnight"><code class="docutils literal notranslate"><span class="pre">SolarClock.midnight</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.SolarClock.day_of_year"><code class="docutils literal notranslate"><span class="pre">SolarClock.day_of_year</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.SolarClock.require"><code class="docutils literal notranslate"><span class="pre">SolarClock.require()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.SolarClock.place"><code class="docutils literal notranslate"><span class="pre">SolarClock.place()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.SolarClock.__init__"><code class="docutils literal notranslate"><span class="pre">SolarClock.__init__()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#enex_analysis.solar_site.local_midnight"><code class="docutils literal notranslate"><span class="pre">local_midnight()</span></code></a></li>
+</ul>
+</div><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">API Reference</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../core.html"><span itemprop="name">Core &amp; Utilities</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="3" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.solar_site</strong>
+        <meta itemprop="position" content="4" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <div class="copy-page-wrapper relative pb-4 lg:absolute lg:top-8 lg:right-6 xl:right-12">
+  <div id="copy-page-trigger">
+    <button
+      type="button"
+      class="js-copy px-3 py-1 inline-flex items-center gap-1"
+      data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.solar_site.rst.txt"
+    >
+      <i class="i-lucide" data-icon="copy"></i>
+      <span>Copy page</span>
+    </button>
+    <button class="js-menu px-2 py-1" type="button" aria-label="More actions"
+      aria-haspopup="menu" aria-expanded="false" aria-controls="copy-page-content">
+      <i class="i-lucide chevron-down"></i>
+    </button>
+  </div>
+  <div id="copy-page-content" role="menu" aria-orientation="vertical" aria-hidden="true">
+    <div role="presentation">
+      <div class="flex flex-col" role="group">
+        <button class="js-copy" type="button" role="menuitem"
+          data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.solar_site.rst.txt">
+          <span class="iconify-icon">
+            <i class="i-lucide" data-icon="copy"></i>
+          </span>
+          <span>Copy page</span>
+        </button>
+        <a role="menuitem" href="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.solar_site.rst.txt" target="_blank" rel="nofollow"><iconify-icon icon="bi:code-slash"></iconify-icon>
+            <span>View Source</span></a><a role="menuitem" href="https://chatgpt.com/?hints=search&q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.solar_site.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:openai"></iconify-icon>
+          <span>Open in ChatGPT</span>
+        </a><a role="menuitem" href="https://claude.ai/new?q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.solar_site.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:claude"></iconify-icon>
+          <span>Open in Claude</span>
+        </a></div>
+    </div>
+  </div>
+</div><article class="yue" role="main">
+          <section id="module-enex_analysis.solar_site">
+<span id="enex-analysis-solar-site"></span><h1>enex_analysis.solar_site<a class="headerlink" href="#module-enex_analysis.solar_site" title="Link to this heading">#</a></h1>
+<p>Site and clock of the models that evaluate a solar collector or a PV array.</p>
+<p>The TMHP <code class="docutils literal notranslate"><span class="pre">SolarThermalCollector</span></code> and <code class="docutils literal notranslate"><span class="pre">PhotovoltaicSystem</span></code> turn the
+direct-normal and diffuse-horizontal irradiance schedules (<code class="docutils literal notranslate"><span class="pre">I_DN_schedule</span></code>,
+<code class="docutils literal notranslate"><span class="pre">I_dH_schedule</span></code>) into the irradiance on their own plane from the position of
+the sun.  The sun position needs the site (latitude, longitude and the time
+zone of the run’s clock) and the calendar time of simulation second 0.  Every
+model of this package that evaluates a collector or a PV array therefore takes
+two required inputs:</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">site</span></code></dt><dd><p>a <a class="reference internal" href="#enex_analysis.solar_site.Site" title="enex_analysis.solar_site.Site"><code class="xref py py-class docutils literal notranslate"><span class="pre">Site</span></code></a> (<code class="docutils literal notranslate"><span class="pre">latitude</span></code> and <code class="docutils literal notranslate"><span class="pre">longitude</span></code> in degrees, north and east
+positive, and <code class="docutils literal notranslate"><span class="pre">utc_offset_h</span></code>, the local standard time offset from UTC in
+hours);</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">start_time</span></code></dt><dd><p>the local standard time of simulation second 0: an ISO 8601 string
+(<code class="docutils literal notranslate"><span class="pre">&quot;2026-06-01&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;2026-06-01</span> <span class="pre">00:00&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;2026-06-01T00:00+09:00&quot;</span></code>),
+a <code class="xref py py-class docutils literal notranslate"><span class="pre">datetime.datetime</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">datetime.date</span></code>,
+<code class="xref py py-class docutils literal notranslate"><span class="pre">pandas.Timestamp</span></code> or <code class="xref py py-class docutils literal notranslate"><span class="pre">numpy.datetime64</span></code>
+(<code class="xref py py-func docutils literal notranslate"><span class="pre">calendar_time()</span></code>).  A string is read to the microsecond; give a
+pandas or NumPy time for finer steps.  A timezone-aware value is converted to
+<code class="docutils literal notranslate"><span class="pre">utc_offset_h</span></code>, as TMHP reads it for the day of year.  It must be local
+standard midnight: 00:00:00 at <code class="docutils literal notranslate"><span class="pre">utc_offset_h</span></code> (<code class="docutils literal notranslate"><span class="pre">ValueError</span></code>
+otherwise).</p>
+</dd>
+</dl>
+<p>There is no default.  <code class="docutils literal notranslate"><span class="pre">EB_STC_tank</span></code>, <code class="docutils literal notranslate"><span class="pre">EB_STC_preheat</span></code> and <code class="docutils literal notranslate"><span class="pre">EB_PV_ESS</span></code>
+take both as required keywords, so leaving one out there is Python’s own
+<code class="docutils literal notranslate"><span class="pre">TypeError</span></code> for a missing argument.  Every model then checks the clock in
+this order, at construction and at every run: a <code class="docutils literal notranslate"><span class="pre">site</span></code> that is neither
+<code class="docutils literal notranslate"><span class="pre">None</span></code> nor a <a class="reference internal" href="#enex_analysis.solar_site.Site" title="enex_analysis.solar_site.Site"><code class="xref py py-class docutils literal notranslate"><span class="pre">Site</span></code></a> is a <code class="docutils literal notranslate"><span class="pre">TypeError</span></code>; then a
+given <code class="docutils literal notranslate"><span class="pre">start_time</span></code> that is not a calendar time at local standard
+midnight, or a timezone-aware one without <code class="docutils literal notranslate"><span class="pre">site</span></code> (its local standard time
+needs the site’s offset), is a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>; only then does a model with a
+collector or PV array raise <a class="reference internal" href="#enex_analysis.solar_site.MissingSolarClockError" title="enex_analysis.solar_site.MissingSolarClockError"><code class="xref py py-class docutils literal notranslate"><span class="pre">MissingSolarClockError</span></code></a> (a
+<code class="docutils literal notranslate"><span class="pre">TypeError</span></code>) for a <code class="docutils literal notranslate"><span class="pre">site</span></code> or <code class="docutils literal notranslate"><span class="pre">start_time</span></code> that is <code class="docutils literal notranslate"><span class="pre">None</span></code> or not
+given.  A model without a collector or PV array accepts <code class="docutils literal notranslate"><span class="pre">site=None</span></code>.
+<a class="reference internal" href="enex_analysis.enex_functions.html#enex_analysis.enex_functions.calc_stc_performance" title="enex_analysis.enex_functions.calc_stc_performance"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_stc_performance()</span></code></a> checks its
+collector and numbers first, then reports a missing <code class="docutils literal notranslate"><span class="pre">site</span></code> or
+<code class="docutils literal notranslate"><span class="pre">start_time</span></code> before checking either.  The step
+starting at simulation time <code class="docutils literal notranslate"><span class="pre">t</span></code> [s] sees the sun of <code class="docutils literal notranslate"><span class="pre">start_time</span> <span class="pre">+</span> <span class="pre">t</span></code>; the
+devices average the plane irradiance over the step (TMHP
+<code class="docutils literal notranslate"><span class="pre">plane_irradiance</span></code> with the step width).  The model’s <code class="docutils literal notranslate"><span class="pre">site</span></code> and
+<code class="docutils literal notranslate"><span class="pre">start_time</span></code> replace the device’s own <code class="docutils literal notranslate"><span class="pre">latitude</span></code>, <code class="docutils literal notranslate"><span class="pre">longitude</span></code>,
+<code class="docutils literal notranslate"><span class="pre">utc_offset_h</span></code> and <code class="docutils literal notranslate"><span class="pre">start_time</span></code>; a device whose own values were changed
+from TMHP’s defaults must agree with them (<code class="docutils literal notranslate"><span class="pre">ValueError</span></code> otherwise), so a
+site is never given twice with two values.</p>
+<p>Schedules that count the hour of day (service-water draws, heat-source and
+collector operating windows) count it from simulation second 0, as TMHP does
+(<code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">%</span> <span class="pre">86400</span></code>), while the sun is placed from <code class="docutils literal notranslate"><span class="pre">start_time</span></code>.  Second 0 is
+therefore local midnight: a <code class="docutils literal notranslate"><span class="pre">start_time</span></code> at another time of day would put
+every schedule out of step with the sun, so it is rejected
+(<a class="reference internal" href="#enex_analysis.solar_site.local_midnight" title="enex_analysis.solar_site.local_midnight"><code class="xref py py-func docutils literal notranslate"><span class="pre">local_midnight()</span></code></a>).  A run meant to begin at another hour starts at
+midnight and shifts its schedules.  The same rule holds wherever enex takes
+a <code class="docutils literal notranslate"><span class="pre">start_time</span></code> (the models and
+<a class="reference internal" href="enex_analysis.enex_functions.html#enex_analysis.enex_functions.calc_stc_performance" title="enex_analysis.enex_functions.calc_stc_performance"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_stc_performance()</span></code></a>).</p>
+<p>A direct-normal irradiance above 1 W/m² in a step in which the sun is below
+the horizon at the site contradicts the site or the clock.  TMHP drops that
+beam; the model keeps this behaviour and, after a run in which it happened,
+warns once per device with the number of steps and the first one
+(<a class="reference internal" href="#enex_analysis.solar_site.BeamBelowHorizonWarning" title="enex_analysis.solar_site.BeamBelowHorizonWarning"><code class="xref py py-class docutils literal notranslate"><span class="pre">BeamBelowHorizonWarning</span></code></a>).</p>
+<p class="rubric">Classes</p>
+<div class="table-wrapper autosummary longtable docutils container">
+<table class="autosummary longtable docutils align-default">
+<tbody>
+<tr class="row-odd"><td><p><a class="reference internal" href="#enex_analysis.solar_site.Site" title="enex_analysis.solar_site.Site"><code class="xref py py-obj docutils literal notranslate"><span class="pre">Site</span></code></a>(latitude, longitude, utc_offset_h)</p></td>
+<td><p>Location and time zone of a run.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#enex_analysis.solar_site.SolarClock" title="enex_analysis.solar_site.SolarClock"><code class="xref py py-obj docutils literal notranslate"><span class="pre">SolarClock</span></code></a>(site, start_time, midnight, ...)</p></td>
+<td><p>A checked <code class="docutils literal notranslate"><span class="pre">(site,</span> <span class="pre">start_time)</span></code> pair; it places the devices of one model.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p class="rubric">Exceptions</p>
+<div class="table-wrapper autosummary longtable docutils container">
+<table class="autosummary longtable docutils align-default">
+<tbody>
+<tr class="row-odd"><td><p><a class="reference internal" href="#enex_analysis.solar_site.BeamBelowHorizonWarning" title="enex_analysis.solar_site.BeamBelowHorizonWarning"><code class="xref py py-obj docutils literal notranslate"><span class="pre">BeamBelowHorizonWarning</span></code></a></p></td>
+<td><p>Direct-normal irradiance arrived while the sun was below the horizon at the site; the beam was dropped.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#enex_analysis.solar_site.MissingSolarClockError" title="enex_analysis.solar_site.MissingSolarClockError"><code class="xref py py-obj docutils literal notranslate"><span class="pre">MissingSolarClockError</span></code></a></p></td>
+<td><p>A model that evaluates a solar collector or PV array was given no <code class="docutils literal notranslate"><span class="pre">site</span></code> or no <code class="docutils literal notranslate"><span class="pre">start_time</span></code>.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<dl class="py exception">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.BeamBelowHorizonWarning">
+<span class="property"><span class="k"><span class="pre">exception</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.solar_site.</span></span><span class="sig-name descname"><span class="pre">BeamBelowHorizonWarning</span></span><a class="reference internal" href="../../_modules/enex_analysis/solar_site.html#BeamBelowHorizonWarning"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.solar_site.BeamBelowHorizonWarning" title="Link to this definition">#</a></dt>
+<dd><p>Direct-normal irradiance arrived while the sun was below the horizon at the site; the beam was dropped.</p>
+</dd></dl>
+
+<dl class="py exception">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.MissingSolarClockError">
+<span class="property"><span class="k"><span class="pre">exception</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.solar_site.</span></span><span class="sig-name descname"><span class="pre">MissingSolarClockError</span></span><a class="reference internal" href="../../_modules/enex_analysis/solar_site.html#MissingSolarClockError"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.solar_site.MissingSolarClockError" title="Link to this definition">#</a></dt>
+<dd><p>A model that evaluates a solar collector or PV array was given no <code class="docutils literal notranslate"><span class="pre">site</span></code> or no <code class="docutils literal notranslate"><span class="pre">start_time</span></code>.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.Site">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.solar_site.</span></span><span class="sig-name descname"><span class="pre">Site</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">latitude</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">longitude</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">utc_offset_h</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/solar_site.html#Site"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.solar_site.Site" title="Link to this definition">#</a></dt>
+<dd><p>Location and time zone of a run.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>latitude</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Latitude [°], north positive, in [-90, 90].</p></li>
+<li><p><strong>longitude</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Longitude [°], east positive, in [-180, 180].</p></li>
+<li><p><strong>utc_offset_h</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Local standard time offset from UTC [h] of the run’s clock, in
+[-14, 14] (Korea Standard Time: 9).</p></li>
+</ul>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>ValueError</strong> – For a value that is not a finite real number in its range (the
+    message names it); a duration or date (<code class="docutils literal notranslate"><span class="pre">np.timedelta64</span></code>,
+    <code class="docutils literal notranslate"><span class="pre">np.datetime64</span></code>, <code class="docutils literal notranslate"><span class="pre">datetime.timedelta</span></code>, <code class="docutils literal notranslate"><span class="pre">datetime.datetime</span></code>) is
+    not a number, and an integer beyond the float range is rejected
+    with the same named error.</p>
+</dd>
+</dl>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.Site.latitude">
+<span class="sig-name descname"><span class="pre">latitude</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">float</span></span><a class="headerlink" href="#enex_analysis.solar_site.Site.latitude" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.Site.longitude">
+<span class="sig-name descname"><span class="pre">longitude</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">float</span></span><a class="headerlink" href="#enex_analysis.solar_site.Site.longitude" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.Site.utc_offset_h">
+<span class="sig-name descname"><span class="pre">utc_offset_h</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">float</span></span><a class="headerlink" href="#enex_analysis.solar_site.Site.utc_offset_h" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.Site.__post_init__">
+<span class="sig-name descname"><span class="pre">__post_init__</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/solar_site.html#Site.__post_init__"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.solar_site.Site.__post_init__" title="Link to this definition">#</a></dt>
+<dd><p>Check the three values and store them as Python floats.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.Site.__init__">
+<span class="sig-name descname"><span class="pre">__init__</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">latitude</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">longitude</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">utc_offset_h</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#enex_analysis.solar_site.Site.__init__" title="Link to this definition">#</a></dt>
+<dd><dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>latitude</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>)</p></li>
+<li><p><strong>longitude</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>)</p></li>
+<li><p><strong>utc_offset_h</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>)</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.SolarClock">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.solar_site.</span></span><span class="sig-name descname"><span class="pre">SolarClock</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">site</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">start_time</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">midnight</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">day_of_year</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/solar_site.html#SolarClock"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.solar_site.SolarClock" title="Link to this definition">#</a></dt>
+<dd><p>A checked <code class="docutils literal notranslate"><span class="pre">(site,</span> <span class="pre">start_time)</span></code> pair; it places the devices of one model.</p>
+<p>Build it with <a class="reference internal" href="#enex_analysis.solar_site.SolarClock.require" title="enex_analysis.solar_site.SolarClock.require"><code class="xref py py-meth docutils literal notranslate"><span class="pre">require()</span></code></a>.  <code class="docutils literal notranslate"><span class="pre">start_time</span></code> is the value as given
+(shown in messages), <code class="docutils literal notranslate"><span class="pre">midnight</span></code> its local standard time at the site’s
+<code class="docutils literal notranslate"><span class="pre">utc_offset_h</span></code> (<a class="reference internal" href="#enex_analysis.solar_site.local_midnight" title="enex_analysis.solar_site.local_midnight"><code class="xref py py-func docutils literal notranslate"><span class="pre">local_midnight()</span></code></a>, a naive
+<code class="xref py py-class docutils literal notranslate"><span class="pre">pandas.Timestamp</span></code>), which every comparison and every placed
+device uses, and <code class="docutils literal notranslate"><span class="pre">day_of_year</span></code> TMHP’s fractional day of year of
+simulation second 0, read from <code class="docutils literal notranslate"><span class="pre">midnight</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>site</strong> (<span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#enex_analysis.solar_site.Site" title="enex_analysis.solar_site.Site"><code class="xref py py-class docutils literal notranslate"><span class="pre">Site</span></code></a></span>)</p></li>
+<li><p><strong>start_time</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-data docutils literal notranslate"><span class="pre">Any</span></code></span>)</p></li>
+<li><p><strong>midnight</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Timestamp</span></code></span>)</p></li>
+<li><p><strong>day_of_year</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>)</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.SolarClock.site">
+<span class="sig-name descname"><span class="pre">site</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference internal" href="#enex_analysis.solar_site.Site" title="enex_analysis.solar_site.Site"><span class="pre">Site</span></a></span><a class="headerlink" href="#enex_analysis.solar_site.SolarClock.site" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.SolarClock.start_time">
+<span class="sig-name descname"><span class="pre">start_time</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">Any</span></span><a class="headerlink" href="#enex_analysis.solar_site.SolarClock.start_time" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.SolarClock.midnight">
+<span class="sig-name descname"><span class="pre">midnight</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">Timestamp</span></span><a class="headerlink" href="#enex_analysis.solar_site.SolarClock.midnight" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.SolarClock.day_of_year">
+<span class="sig-name descname"><span class="pre">day_of_year</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">float</span></span><a class="headerlink" href="#enex_analysis.solar_site.SolarClock.day_of_year" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.SolarClock.require">
+<span class="property"><span class="k"><span class="pre">classmethod</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">require</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">site</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">start_time</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">what</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/solar_site.html#SolarClock.require"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.solar_site.SolarClock.require" title="Link to this definition">#</a></dt>
+<dd><p>Check the model’s <code class="docutils literal notranslate"><span class="pre">site</span></code> and <code class="docutils literal notranslate"><span class="pre">start_time</span></code> for <code class="docutils literal notranslate"><span class="pre">what</span></code> (the device the model evaluates).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><a class="reference internal" href="#enex_analysis.solar_site.MissingSolarClockError" title="enex_analysis.solar_site.MissingSolarClockError"><strong>MissingSolarClockError</strong></a> – If <code class="docutils literal notranslate"><span class="pre">site</span></code> or <code class="docutils literal notranslate"><span class="pre">start_time</span></code> is <code class="docutils literal notranslate"><span class="pre">None</span></code> (the message names the
+    missing input and <code class="docutils literal notranslate"><span class="pre">what</span></code>), checked first.</p></li>
+<li><p><strong>TypeError</strong> – If <code class="docutils literal notranslate"><span class="pre">site</span></code> is not a <a class="reference internal" href="#enex_analysis.solar_site.Site" title="enex_analysis.solar_site.Site"><code class="xref py py-class docutils literal notranslate"><span class="pre">Site</span></code></a>.</p></li>
+<li><p><strong>ValueError</strong> – If <code class="docutils literal notranslate"><span class="pre">start_time</span></code> is not a calendar time or not local standard
+    midnight at the site’s <code class="docutils literal notranslate"><span class="pre">utc_offset_h</span></code> (<a class="reference internal" href="#enex_analysis.solar_site.local_midnight" title="enex_analysis.solar_site.local_midnight"><code class="xref py py-func docutils literal notranslate"><span class="pre">local_midnight()</span></code></a>).</p></li>
+</ul>
+</dd>
+<dt class="field-even">Parameters<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><strong>site</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-data docutils literal notranslate"><span class="pre">Any</span></code></span>)</p></li>
+<li><p><strong>start_time</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-data docutils literal notranslate"><span class="pre">Any</span></code></span>)</p></li>
+<li><p><strong>what</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>)</p></li>
+</ul>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#enex_analysis.solar_site.SolarClock" title="enex_analysis.solar_site.SolarClock"><code class="xref py py-class docutils literal notranslate"><span class="pre">SolarClock</span></code></a></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.SolarClock.place">
+<span class="sig-name descname"><span class="pre">place</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">device</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/solar_site.html#SolarClock.place"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.solar_site.SolarClock.place" title="Link to this definition">#</a></dt>
+<dd><p>A copy of the TMHP collector or PV array <code class="docutils literal notranslate"><span class="pre">device</span></code> at this site and clock.</p>
+<p><code class="docutils literal notranslate"><span class="pre">device</span></code> is TMHP’s own class (<code class="xref py py-func docutils literal notranslate"><span class="pre">check_device_type()</span></code>, which the
+models run first) and is not changed.  The copy has its site set, its
+<code class="docutils literal notranslate"><span class="pre">start_time</span></code> is the model’s local standard <a class="reference internal" href="#enex_analysis.solar_site.SolarClock.midnight" title="enex_analysis.solar_site.SolarClock.midnight"><code class="xref py py-attr docutils literal notranslate"><span class="pre">midnight</span></code></a> (naive,
+so TMHP reads it at the placed site’s <code class="docutils literal notranslate"><span class="pre">utc_offset_h</span></code> without
+shifting it), and TMHP’s checks are run on it again.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>ValueError</strong> – If the device’s own <code class="docutils literal notranslate"><span class="pre">latitude</span></code>, <code class="docutils literal notranslate"><span class="pre">longitude</span></code> or <code class="docutils literal notranslate"><span class="pre">utc_offset_h</span></code>
+    is not a real number or differs from TMHP’s default and from the
+    site; if its own <code class="docutils literal notranslate"><span class="pre">start_time</span></code> is set to another instant (both
+    read in the site’s local standard time, so
+    <code class="docutils literal notranslate"><span class="pre">'2026-06-20</span> <span class="pre">15:00+00:00'</span></code> and <code class="docutils literal notranslate"><span class="pre">'2026-06-21</span> <span class="pre">00:00'</span></code> agree at
+    UTC+9); or for a value TMHP rejects.  The message names the field
+    and <code class="docutils literal notranslate"><span class="pre">name</span></code>.</p>
+</dd>
+<dt class="field-even">Parameters<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><strong>device</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-data docutils literal notranslate"><span class="pre">Any</span></code></span>)</p></li>
+<li><p><strong>name</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>)</p></li>
+</ul>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-data docutils literal notranslate"><span class="pre">Any</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.SolarClock.__init__">
+<span class="sig-name descname"><span class="pre">__init__</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">site</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">start_time</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">midnight</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">day_of_year</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#enex_analysis.solar_site.SolarClock.__init__" title="Link to this definition">#</a></dt>
+<dd><dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>site</strong> (<span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#enex_analysis.solar_site.Site" title="enex_analysis.solar_site.Site"><code class="xref py py-class docutils literal notranslate"><span class="pre">Site</span></code></a></span>)</p></li>
+<li><p><strong>start_time</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-data docutils literal notranslate"><span class="pre">Any</span></code></span>)</p></li>
+<li><p><strong>midnight</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Timestamp</span></code></span>)</p></li>
+<li><p><strong>day_of_year</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>)</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.solar_site.local_midnight">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.solar_site.</span></span><span class="sig-name descname"><span class="pre">local_midnight</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">start_time</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">utc_offset_h</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'start_time'</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/solar_site.html#local_midnight"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.solar_site.local_midnight" title="Link to this definition">#</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">start_time</span></code> as a naive local standard time at <code class="docutils literal notranslate"><span class="pre">utc_offset_h</span></code>, checked to be midnight.</p>
+<p>A naive <code class="docutils literal notranslate"><span class="pre">start_time</span></code> is local standard time already; a timezone-aware
+one is converted to UTC and shifted by <code class="docutils literal notranslate"><span class="pre">utc_offset_h</span></code>, as TMHP reads it
+for the day of year (<code class="docutils literal notranslate"><span class="pre">tmhp.weather.start_day_of_year</span></code>), so the time
+zone’s daylight saving does not move it: 00:00 CEST is 23:00 local
+standard time at <code class="docutils literal notranslate"><span class="pre">utc_offset_h</span> <span class="pre">=</span> <span class="pre">1</span></code>.  <code class="docutils literal notranslate"><span class="pre">utc_offset_h</span> <span class="pre">=</span> <span class="pre">None</span></code> (a model
+given <code class="docutils literal notranslate"><span class="pre">start_time</span></code> without <code class="docutils literal notranslate"><span class="pre">site</span></code>) checks a naive value and rejects an
+aware one, whose local standard time needs the site’s offset.</p>
+<p>Why midnight: every schedule of a model counts the hour of day from
+simulation second 0 (<code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">%</span> <span class="pre">86400</span></code>) while the sun is placed from
+<code class="docutils literal notranslate"><span class="pre">start_time</span></code>; the two agree only when second 0 is local midnight.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>ValueError</strong> – If <code class="xref py py-func docutils literal notranslate"><span class="pre">calendar_time()</span></code> rejects <code class="docutils literal notranslate"><span class="pre">start_time</span></code>, if it is
+    timezone-aware while <code class="docutils literal notranslate"><span class="pre">utc_offset_h</span></code> is <code class="docutils literal notranslate"><span class="pre">None</span></code>, or if its local
+    standard time of day is not 00:00:00 (the message names <code class="docutils literal notranslate"><span class="pre">name</span></code> and
+    shows the value and its local time).</p>
+</dd>
+<dt class="field-even">Parameters<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><strong>start_time</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-data docutils literal notranslate"><span class="pre">Any</span></code></span>)</p></li>
+<li><p><strong>utc_offset_h</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>)</p></li>
+<li><p><strong>name</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>)</p></li>
+</ul>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Timestamp</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"><div class="navigation-prev">
+    <a href="enex_analysis.tmhp.weather.html">
+      <i class="i-lucide chevron-left"></i>
+      <div class="page-info">
+        <span>Previous</span><div class="title">enex_analysis.tmhp.weather</div></div>
+    </a>
+  </div><div class="navigation-next">
+    <a href="enex_analysis.epw.html">
+      <div class="page-info">
+        <span>Next</span>
+        <div class="title">enex_analysis.epw</div>
+      </div>
+      <i class="i-lucide chevron-right"></i>
+    </a>
+  </div></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../../_static/design-tabs.js?v=fcb327ea"></script>
+      <script src="../../_static/shibuya.js?v=50760d75"></script></body>
+</html>

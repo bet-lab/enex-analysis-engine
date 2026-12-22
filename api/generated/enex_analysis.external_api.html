@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.external_api package - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.external_api.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=6a604523" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    
+  <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.external_api.html"/>
+  <meta property="og:title" content="enex_analysis.external_api package"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../core.html">Core &amp; Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.solar_site.html">enex_analysis.solar_site</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.epw.html">enex_analysis.epw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.exergy_efficiency.html">enex_analysis.exergy_efficiency</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div class="localtoc"><h3>On this page</h3><ul>
+<li><a class="reference internal" href="#submodules">Submodules</a></li>
+<li><a class="reference internal" href="#module-enex_analysis.external_api.kma_loader">enex_analysis.external_api.kma_loader module</a><ul>
+<li><a class="reference internal" href="#enex_analysis.external_api.kma_loader.get_kma_api_key"><code class="docutils literal notranslate"><span class="pre">get_kma_api_key()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.external_api.kma_loader.build_kma_frame"><code class="docutils literal notranslate"><span class="pre">build_kma_frame()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.external_api.kma_loader.get_kma_weather_data"><code class="docutils literal notranslate"><span class="pre">get_kma_weather_data()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#module-enex_analysis.external_api.nier_loader">enex_analysis.external_api.nier_loader module</a><ul>
+<li><a class="reference internal" href="#enex_analysis.external_api.nier_loader.get_nier_api_key"><code class="docutils literal notranslate"><span class="pre">get_nier_api_key()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.external_api.nier_loader.build_nier_frame"><code class="docutils literal notranslate"><span class="pre">build_nier_frame()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.external_api.nier_loader.get_nier_water_temp"><code class="docutils literal notranslate"><span class="pre">get_nier_water_temp()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#module-enex_analysis.external_api">Module contents</a><ul>
+<li><a class="reference internal" href="#enex_analysis.external_api.ExternalApiError"><code class="docutils literal notranslate"><span class="pre">ExternalApiError</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.external_api.MissingApiKeyError"><code class="docutils literal notranslate"><span class="pre">MissingApiKeyError</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.external_api.ServiceConnectionError"><code class="docutils literal notranslate"><span class="pre">ServiceConnectionError</span></code></a><ul>
+<li><a class="reference internal" href="#enex_analysis.external_api.ServiceConnectionError.service"><code class="docutils literal notranslate"><span class="pre">ServiceConnectionError.service</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.external_api.ServiceConnectionError.reason"><code class="docutils literal notranslate"><span class="pre">ServiceConnectionError.reason</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.external_api.ServiceConnectionError.status_code"><code class="docutils literal notranslate"><span class="pre">ServiceConnectionError.status_code</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.external_api.ServiceConnectionError.__init__"><code class="docutils literal notranslate"><span class="pre">ServiceConnectionError.__init__()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#enex_analysis.external_api.ServiceResponseError"><code class="docutils literal notranslate"><span class="pre">ServiceResponseError</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.external_api.resolve_api_key"><code class="docutils literal notranslate"><span class="pre">resolve_api_key()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</div><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.external_api package</strong>
+        <meta itemprop="position" content="2" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <div class="copy-page-wrapper relative pb-4 lg:absolute lg:top-8 lg:right-6 xl:right-12">
+  <div id="copy-page-trigger">
+    <button
+      type="button"
+      class="js-copy px-3 py-1 inline-flex items-center gap-1"
+      data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.external_api.rst.txt"
+    >
+      <i class="i-lucide" data-icon="copy"></i>
+      <span>Copy page</span>
+    </button>
+    <button class="js-menu px-2 py-1" type="button" aria-label="More actions"
+      aria-haspopup="menu" aria-expanded="false" aria-controls="copy-page-content">
+      <i class="i-lucide chevron-down"></i>
+    </button>
+  </div>
+  <div id="copy-page-content" role="menu" aria-orientation="vertical" aria-hidden="true">
+    <div role="presentation">
+      <div class="flex flex-col" role="group">
+        <button class="js-copy" type="button" role="menuitem"
+          data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.external_api.rst.txt">
+          <span class="iconify-icon">
+            <i class="i-lucide" data-icon="copy"></i>
+          </span>
+          <span>Copy page</span>
+        </button>
+        <a role="menuitem" href="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.external_api.rst.txt" target="_blank" rel="nofollow"><iconify-icon icon="bi:code-slash"></iconify-icon>
+            <span>View Source</span></a><a role="menuitem" href="https://chatgpt.com/?hints=search&q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.external_api.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:openai"></iconify-icon>
+          <span>Open in ChatGPT</span>
+        </a><a role="menuitem" href="https://claude.ai/new?q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.external_api.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:claude"></iconify-icon>
+          <span>Open in Claude</span>
+        </a></div>
+    </div>
+  </div>
+</div><article class="yue" role="main">
+          <section id="enex-analysis-external-api-package">
+<h1>enex_analysis.external_api package<a class="headerlink" href="#enex-analysis-external-api-package" title="Link to this heading">#</a></h1>
+<section id="submodules">
+<h2>Submodules<a class="headerlink" href="#submodules" title="Link to this heading">#</a></h2>
+</section>
+<section id="module-enex_analysis.external_api.kma_loader">
+<span id="enex-analysis-external-api-kma-loader-module"></span><h2>enex_analysis.external_api.kma_loader module<a class="headerlink" href="#module-enex_analysis.external_api.kma_loader" title="Link to this heading">#</a></h2>
+<p>Korea Meteorological Administration (KMA) ASOS hourly weather loader.</p>
+<p>The loader returns the measured series with explicit quality columns instead of
+a gap-free series: missing readings are counted before anything is filled, only
+short interior temperature gaps are interpolated, and every reconstructed or
+absent value is flagged.</p>
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.external_api.kma_loader.get_kma_api_key">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.external_api.kma_loader.</span></span><span class="sig-name descname"><span class="pre">get_kma_api_key</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">api_key</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/external_api/kma_loader.html#get_kma_api_key"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.external_api.kma_loader.get_kma_api_key" title="Link to this definition">#</a></dt>
+<dd><p>Return the KMA service key from <code class="docutils literal notranslate"><span class="pre">api_key</span></code> or <code class="docutils literal notranslate"><span class="pre">KMA_API_KEY</span></code>.</p>
+<p>Raises <code class="docutils literal notranslate"><span class="pre">MissingApiKeyError</span></code> (a <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>) when neither is set.
+No key is built into the package.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>api_key</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>)</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.external_api.kma_loader.build_kma_frame">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.external_api.kma_loader.</span></span><span class="sig-name descname"><span class="pre">build_kma_frame</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">items</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_gap_hours</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">3.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">latitude</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">longitude</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">days</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/external_api/kma_loader.html#build_kma_frame"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.external_api.kma_loader.build_kma_frame" title="Link to this definition">#</a></dt>
+<dd><p>Turn raw KMA rows into a quality-flagged hourly frame.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>items</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">list</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">dict</span></code>]</span>) – Row dictionaries with <code class="docutils literal notranslate"><span class="pre">tm</span></code> (hour label), <code class="docutils literal notranslate"><span class="pre">ta</span></code> (°C) and optionally
+<code class="docutils literal notranslate"><span class="pre">icsr</span></code> (MJ/m² accumulated over the hour).</p></li>
+<li><p><strong>max_gap_hours</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Largest time between the two observed temperatures that bracket a
+gap that may be interpolated.</p></li>
+<li><p><strong>latitude</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>) – Station position in degrees. When both are given, a missing
+irradiance in an hour with the sun below the horizon is set to 0 and
+flagged <code class="docutils literal notranslate"><span class="pre">ghi_night_assumed</span></code>; without them no night is assumed.</p></li>
+<li><p><strong>longitude</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>) – Station position in degrees. When both are given, a missing
+irradiance in an hour with the sun below the horizon is set to 0 and
+flagged <code class="docutils literal notranslate"><span class="pre">ghi_night_assumed</span></code>; without them no night is assumed.</p></li>
+<li><p><strong>days</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">tuple</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>] | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>) – First and last requested day (ISO <code class="docutils literal notranslate"><span class="pre">YYYY-MM-DD</span></code>, local). When given,
+every row must lie on one of those local days.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Index: complete hourly <code class="docutils literal notranslate"><span class="pre">Asia/Seoul</span></code> grid (<code class="docutils literal notranslate"><span class="pre">datetime64[ns,</span> <span class="pre">Asia/Seoul]</span></code>)
+from the first to the last row, so absent hours are visible. Times
+with a UTC offset are converted; times without one are local. Columns: <code class="docutils literal notranslate"><span class="pre">T0_K</span></code>, <code class="docutils literal notranslate"><span class="pre">ghi</span></code> (W/m²,
+NaN when unknown), <code class="docutils literal notranslate"><span class="pre">T0_missing</span></code> (no finite numeric raw reading: blank,
+text, <code class="docutils literal notranslate"><span class="pre">±inf</span></code> and booleans count as missing), <code class="docutils literal notranslate"><span class="pre">T0_filled</span></code>
+(interpolated), <code class="docutils literal notranslate"><span class="pre">ghi_missing</span></code> (no finite, non-negative numeric raw
+irradiance, or one whose value in W/m² is not a finite number),
+<code class="docutils literal notranslate"><span class="pre">ghi_night_assumed</span></code>. No value is <code class="docutils literal notranslate"><span class="pre">inf</span></code>.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">DataFrame</span></code></span></p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><strong>ValueError</strong> – If no row has a <code class="docutils literal notranslate"><span class="pre">tm</span></code> field, no temperature was read at all, a time
+    is missing, is not a full date and time, lies outside the supported
+    window or cannot be placed (the message names the field <code class="docutils literal notranslate"><span class="pre">tm</span></code>; see
+    <code class="xref py py-func docutils literal notranslate"><span class="pre">to_local_index()</span></code>), a time
+    is not on the hour (it would vanish from the hourly grid; the message
+    names the row and the time with its fractional seconds), a time
+    on the hour is not a whole number of hours after the earliest time
+    (the 30-minute Seoul offset changes of 1912-01-01, 1954-03-21 and
+    1961-08-10; it would vanish from the grid too; the message names the
+    row and its local time), a time occurs more than once (see
+    <code class="xref py py-func docutils literal notranslate"><span class="pre">require_unique_times()</span></code>), or,
+    with <code class="docutils literal notranslate"><span class="pre">days</span></code>, a time lies outside the requested days.</p></li>
+<li><p><strong>Effects</strong> – </p></li>
+<li><p><strong>-------</strong> – </p></li>
+<li><p><strong>Emits a UserWarning when more than half</strong><strong> of </strong><strong>the raw hourly</strong> – </p></li>
+<li><p><strong>temperatures are missing</strong><strong> (</strong><strong>measured before filling</strong><strong>)</strong><strong>.</strong> – </p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.external_api.kma_loader.get_kma_weather_data">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.external_api.kma_loader.</span></span><span class="sig-name descname"><span class="pre">get_kma_weather_data</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">start_date</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">end_date</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">stn_id</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">108</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">api_key</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_gap_hours</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">3.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">latitude</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">longitude</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/external_api/kma_loader.html#get_kma_weather_data"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.external_api.kma_loader.get_kma_weather_data" title="Link to this definition">#</a></dt>
+<dd><p>Fetch KMA ASOS hourly temperature and global horizontal irradiance.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>start_date</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – First and last day, anything <code class="docutils literal notranslate"><span class="pre">pandas.Timestamp</span></code> accepts
+(<code class="docutils literal notranslate"><span class="pre">2024-01-01</span></code>, <code class="docutils literal notranslate"><span class="pre">2024/01/01</span></code>, …). Whole days are requested.
+Both must lie from 1908-04-01 to 2099-12-31, the local days of the
+supported window (<code class="xref py py-data docutils literal notranslate"><span class="pre">WINDOW_TEXT</span></code>):
+before 1908-04-01 00:02:08 Seoul kept local mean time, whose offset
+differs between time-zone databases (pytz +08:28, zoneinfo
++08:27:52), so pandas 2 and 3 would place its times apart; a day
+outside is a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> naming the argument, before any request.
+<code class="docutils literal notranslate"><span class="pre">start_date</span></code> may be the same day as <code class="docutils literal notranslate"><span class="pre">end_date</span></code> but not a later
+one (times of day are dropped first); a later start day is a
+<code class="docutils literal notranslate"><span class="pre">ValueError</span></code> naming both days, before the cache lookup and any
+request.</p></li>
+<li><p><strong>end_date</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – First and last day, anything <code class="docutils literal notranslate"><span class="pre">pandas.Timestamp</span></code> accepts
+(<code class="docutils literal notranslate"><span class="pre">2024-01-01</span></code>, <code class="docutils literal notranslate"><span class="pre">2024/01/01</span></code>, …). Whole days are requested.
+Both must lie from 1908-04-01 to 2099-12-31, the local days of the
+supported window (<code class="xref py py-data docutils literal notranslate"><span class="pre">WINDOW_TEXT</span></code>):
+before 1908-04-01 00:02:08 Seoul kept local mean time, whose offset
+differs between time-zone databases (pytz +08:28, zoneinfo
++08:27:52), so pandas 2 and 3 would place its times apart; a day
+outside is a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> naming the argument, before any request.
+<code class="docutils literal notranslate"><span class="pre">start_date</span></code> may be the same day as <code class="docutils literal notranslate"><span class="pre">end_date</span></code> but not a later
+one (times of day are dropped first); a later start day is a
+<code class="docutils literal notranslate"><span class="pre">ValueError</span></code> naming both days, before the cache lookup and any
+request.</p></li>
+<li><p><strong>stn_id</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>) – ASOS station number.</p></li>
+<li><p><strong>api_key</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>) – Service key; defaults to the <code class="docutils literal notranslate"><span class="pre">KMA_API_KEY</span></code> environment variable.
+Only needed on a cache miss.</p></li>
+<li><p><strong>max_gap_hours</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – See <a class="reference internal" href="#enex_analysis.external_api.kma_loader.build_kma_frame" title="enex_analysis.external_api.kma_loader.build_kma_frame"><code class="xref py py-func docutils literal notranslate"><span class="pre">build_kma_frame()</span></code></a>.</p></li>
+<li><p><strong>latitude</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>) – See <a class="reference internal" href="#enex_analysis.external_api.kma_loader.build_kma_frame" title="enex_analysis.external_api.kma_loader.build_kma_frame"><code class="xref py py-func docutils literal notranslate"><span class="pre">build_kma_frame()</span></code></a>.</p></li>
+<li><p><strong>longitude</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>) – See <a class="reference internal" href="#enex_analysis.external_api.kma_loader.build_kma_frame" title="enex_analysis.external_api.kma_loader.build_kma_frame"><code class="xref py py-func docutils literal notranslate"><span class="pre">build_kma_frame()</span></code></a>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">DataFrame</span></code></span></p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><ul class="simple">
+<li><p><em>pandas.DataFrame</em> – The frame of <a class="reference internal" href="#enex_analysis.external_api.kma_loader.build_kma_frame" title="enex_analysis.external_api.kma_loader.build_kma_frame"><code class="xref py py-func docutils literal notranslate"><span class="pre">build_kma_frame()</span></code></a>. Values the station did not
+report are NaN and flagged, never silently filled; callers choose how
+to treat flagged rows.</p></li>
+<li><p><em>Effects</em></p></li>
+<li><p><em>——-</em></p></li>
+<li><p>Reads or writes <code class="docutils literal notranslate"><span class="pre">CACHE_DIR</span></code> (the file name carries the format version,</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">max_gap_hours</span></code> and the position, so a call with other options never</p></li>
+<li><p><em>reuses another call’s frame; caches written by earlier format versions,</em></p></li>
+<li><p><em>including v3 files that may hold over-bridged gaps, v4 files that may hold</em></p></li>
+<li><p><em>unchecked values, v6 files that may hold a repeated page, completed</em></p></li>
+<li><p><em>times or rows outside the requested days, v7 files that may hold</em></p></li>
+<li><p>collapsed repeated times or <code class="docutils literal notranslate"><span class="pre">inf</span></code>, v8 files that may have lost a</p></li>
+<li><p><em>reading at a 30-minute offset change or hold a wrapped date, and v9</em></p></li>
+<li><p><em>files that may hold a time before the supported window placed by</em></p></li>
+<li><p><em>another time-zone database, are not reused) and may issue HTTP requests. On a cache hit no key is needed and nothing is requested.</em></p></li>
+<li><p><em>The file is written to a temporary name and renamed when complete, so an</em></p></li>
+<li><p><em>interrupted write leaves no cache behind. Nothing is written when the</em></p></li>
+<li><p><em>answer is refused, nor when paging stopped at a repeated or unreadable</em></p></li>
+<li><p><em>time (even if the frame builder accepted the rows).</em></p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><a class="reference internal" href="#enex_analysis.external_api.MissingApiKeyError" title="enex_analysis.external_api.MissingApiKeyError"><strong>MissingApiKeyError</strong></a> – On a cache miss without a key; no request is sent.</p></li>
+<li><p><a class="reference internal" href="#enex_analysis.external_api.ServiceConnectionError" title="enex_analysis.external_api.ServiceConnectionError"><strong>ServiceConnectionError</strong></a><strong>, </strong><a class="reference internal" href="#enex_analysis.external_api.ServiceResponseError" title="enex_analysis.external_api.ServiceResponseError"><strong>ServiceResponseError</strong></a><strong>, </strong><strong>ValueError</strong> – On transport, service or data failure (the first two subclass
+    <code class="docutils literal notranslate"><span class="pre">ConnectionError</span></code> and <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>; neither message nor chain holds
+    the key).</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+<section id="module-enex_analysis.external_api.nier_loader">
+<span id="enex-analysis-external-api-nier-loader-module"></span><h2>enex_analysis.external_api.nier_loader module<a class="headerlink" href="#module-enex_analysis.external_api.nier_loader" title="Link to this heading">#</a></h2>
+<p>NIER real-time water-quality loader (water temperature).</p>
+<p>Like the KMA loader, it returns measured values with explicit quality columns:
+missingness is counted before filling, only short interior gaps are
+interpolated, and reconstructed values are flagged.</p>
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.external_api.nier_loader.get_nier_api_key">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.external_api.nier_loader.</span></span><span class="sig-name descname"><span class="pre">get_nier_api_key</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">api_key</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/external_api/nier_loader.html#get_nier_api_key"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.external_api.nier_loader.get_nier_api_key" title="Link to this definition">#</a></dt>
+<dd><p>Return the NIER service key from <code class="docutils literal notranslate"><span class="pre">api_key</span></code> or <code class="docutils literal notranslate"><span class="pre">NIER_API_KEY</span></code>.</p>
+<p>Raises <code class="docutils literal notranslate"><span class="pre">MissingApiKeyError</span></code> (a <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>) when neither is set.
+No key is built into the package.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>api_key</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>)</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.external_api.nier_loader.build_nier_frame">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.external_api.nier_loader.</span></span><span class="sig-name descname"><span class="pre">build_nier_frame</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">items</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">station_code</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">''</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_gap_hours</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">3.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">days</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/external_api/nier_loader.html#build_nier_frame"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.external_api.nier_loader.build_nier_frame" title="Link to this definition">#</a></dt>
+<dd><p>Turn raw NIER rows into a quality-flagged water-temperature frame.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>items</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">list</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">dict</span></code>]</span>) – Row dictionaries with the fields of one time scheme
+(<code class="xref py py-data docutils literal notranslate"><span class="pre">TIME_SCHEMES</span></code>) and one water-temperature field, the same in
+every row: <code class="docutils literal notranslate"><span class="pre">M38</span></code>, <code class="docutils literal notranslate"><span class="pre">m38</span></code> or <code class="docutils literal notranslate"><span class="pre">ITEM_TEMP</span></code> (°C). Every row carries
+each of these fields under exactly that name; <code class="docutils literal notranslate"><span class="pre">null</span></code> is a missing
+reading.</p></li>
+<li><p><strong>station_code</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Used only in messages.</p></li>
+<li><p><strong>max_gap_hours</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Largest time between the two observed values that bracket a gap that
+may be interpolated.</p></li>
+<li><p><strong>days</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">tuple</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>] | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>) – First and last requested day (ISO <code class="docutils literal notranslate"><span class="pre">YYYY-MM-DD</span></code>, local). When given,
+every row must lie on one of those local days.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Index: the measurement times (<code class="docutils literal notranslate"><span class="pre">datetime64[ns,</span> <span class="pre">Asia/Seoul]</span></code>),
+sorted; every time occurs once. Times with a UTC offset are
+converted; times without one are local. Columns: <code class="docutils literal notranslate"><span class="pre">Ts_C</span></code>, <code class="docutils literal notranslate"><span class="pre">Ts_K</span></code> (NaN where unknown),
+<code class="docutils literal notranslate"><span class="pre">Ts_missing</span></code> (no finite numeric raw reading: blank, text, <code class="docutils literal notranslate"><span class="pre">±inf</span></code> and
+booleans count as missing), <code class="docutils literal notranslate"><span class="pre">Ts_filled</span></code> (interpolated). No value is
+<code class="docutils literal notranslate"><span class="pre">inf</span></code>.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">DataFrame</span></code></span></p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><strong>ValueError</strong> – If no temperature field, or more than one of <code class="docutils literal notranslate"><span class="pre">M38</span></code>, <code class="docutils literal notranslate"><span class="pre">m38</span></code> and
+    <code class="docutils literal notranslate"><span class="pre">ITEM_TEMP</span></code>, occurs in the rows (rows are never merged across
+    names), a row does not carry the temperature field or a field of the
+    time scheme (the message names the field and the 0-based rows; checked
+    on the row objects, so an absent field is not read as a missing
+    reading), every reading is missing, the answer does not use exactly one
+    time scheme, a date or hour field is blank, a time is missing, is not
+    a full date and time, lies outside the supported window or cannot be
+    placed (the message names the scheme’s fields), a time occurs more than once
+    (see <code class="xref py py-func docutils literal notranslate"><span class="pre">require_unique_times()</span></code>),
+    or, with <code class="docutils literal notranslate"><span class="pre">days</span></code>, a time lies outside the requested days.</p></li>
+<li><p><strong>Effects</strong> – </p></li>
+<li><p><strong>-------</strong> – </p></li>
+<li><p><strong>Emits a UserWarning when more than half</strong><strong> of </strong><strong>the raw readings are</strong> – </p></li>
+<li><p><strong>missing</strong><strong> (</strong><strong>measured before filling</strong><strong>)</strong><strong>.</strong> – </p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.external_api.nier_loader.get_nier_water_temp">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.external_api.nier_loader.</span></span><span class="sig-name descname"><span class="pre">get_nier_water_temp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">start_date</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">end_date</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">station_code</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'S04005'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">api_key</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_gap_hours</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">3.0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/external_api/nier_loader.html#get_nier_water_temp"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.external_api.nier_loader.get_nier_water_temp" title="Link to this definition">#</a></dt>
+<dd><p>Fetch NIER water temperature with explicit missing-data flags.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>start_date</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – First and last day, anything <code class="docutils literal notranslate"><span class="pre">pandas.Timestamp</span></code> accepts
+(<code class="docutils literal notranslate"><span class="pre">2024-01-01</span></code>, <code class="docutils literal notranslate"><span class="pre">2024/01/01</span></code>, …). Whole days are requested.
+Both must lie from 1908-04-01 to 2099-12-31, the local days of the
+supported window (<code class="xref py py-data docutils literal notranslate"><span class="pre">WINDOW_TEXT</span></code>):
+before 1908-04-01 00:02:08 Seoul kept local mean time, whose offset
+differs between time-zone databases (pytz +08:28, zoneinfo
++08:27:52), so pandas 2 and 3 would place its times apart; a day
+outside is a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> naming the argument, before any request.
+<code class="docutils literal notranslate"><span class="pre">start_date</span></code> may be the same day as <code class="docutils literal notranslate"><span class="pre">end_date</span></code> but not a later
+one (times of day are dropped first); a later start day is a
+<code class="docutils literal notranslate"><span class="pre">ValueError</span></code> naming both days, before the cache lookup and any
+request.</p></li>
+<li><p><strong>end_date</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – First and last day, anything <code class="docutils literal notranslate"><span class="pre">pandas.Timestamp</span></code> accepts
+(<code class="docutils literal notranslate"><span class="pre">2024-01-01</span></code>, <code class="docutils literal notranslate"><span class="pre">2024/01/01</span></code>, …). Whole days are requested.
+Both must lie from 1908-04-01 to 2099-12-31, the local days of the
+supported window (<code class="xref py py-data docutils literal notranslate"><span class="pre">WINDOW_TEXT</span></code>):
+before 1908-04-01 00:02:08 Seoul kept local mean time, whose offset
+differs between time-zone databases (pytz +08:28, zoneinfo
++08:27:52), so pandas 2 and 3 would place its times apart; a day
+outside is a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> naming the argument, before any request.
+<code class="docutils literal notranslate"><span class="pre">start_date</span></code> may be the same day as <code class="docutils literal notranslate"><span class="pre">end_date</span></code> but not a later
+one (times of day are dropped first); a later start day is a
+<code class="docutils literal notranslate"><span class="pre">ValueError</span></code> naming both days, before the cache lookup and any
+request.</p></li>
+<li><p><strong>station_code</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – NIER site id.</p></li>
+<li><p><strong>api_key</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>) – Service key; defaults to the <code class="docutils literal notranslate"><span class="pre">NIER_API_KEY</span></code> environment variable.
+Only needed on a cache miss.</p></li>
+<li><p><strong>max_gap_hours</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – See <a class="reference internal" href="#enex_analysis.external_api.nier_loader.build_nier_frame" title="enex_analysis.external_api.nier_loader.build_nier_frame"><code class="xref py py-func docutils literal notranslate"><span class="pre">build_nier_frame()</span></code></a>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">DataFrame</span></code></span></p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><ul class="simple">
+<li><p><em>pandas.DataFrame</em> – The frame of <a class="reference internal" href="#enex_analysis.external_api.nier_loader.build_nier_frame" title="enex_analysis.external_api.nier_loader.build_nier_frame"><code class="xref py py-func docutils literal notranslate"><span class="pre">build_nier_frame()</span></code></a>.</p></li>
+<li><p><em>Effects</em></p></li>
+<li><p><em>——-</em></p></li>
+<li><p>Reads or writes <code class="docutils literal notranslate"><span class="pre">CACHE_DIR</span></code> (the file name carries the format version and</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">max_gap_hours</span></code>, so a call with another limit never reuses another call’s</p></li>
+<li><p><em>frame; caches written by earlier format versions, including v3 files that</em></p></li>
+<li><p><em>may hold over-bridged gaps, v4 files that may hold unchecked values, v6</em></p></li>
+<li><p><em>files that may hold a repeated page, completed times or rows outside the</em></p></li>
+<li><p>requested days, v7 files that may hold a misread <code class="docutils literal notranslate"><span class="pre">msr_dt</span></code>, v8 files</p></li>
+<li><p>that may hold times read from <code class="docutils literal notranslate"><span class="pre">updateTime</span></code>, merged temperature fields,</p></li>
+<li><p>collapsed repeated times or <code class="docutils literal notranslate"><span class="pre">inf</span></code>, and v9 files that may hold a row</p></li>
+<li><p><em>without the temperature field filled by interpolation or a sub-second</em></p></li>
+<li><p><em>fill weighted by an earlier row, and v10 files that may hold a wrapped</em></p></li>
+<li><p><em>date or a fill that lost the small weight of a long gap, and v11 files</em></p></li>
+<li><p><em>that may hold a time before the supported window placed by another</em></p></li>
+<li><p><em>time-zone database or a fill of 0 across an overflowing span, are not</em></p></li>
+<li><p><em>reused) and may issue HTTP</em></p></li>
+<li><p><em>requests. On a cache hit no key is needed and nothing is requested. The</em></p></li>
+<li><p><em>file is written to a temporary name and renamed when complete, so an</em></p></li>
+<li><p><em>interrupted write leaves no cache behind. Nothing is written when the</em></p></li>
+<li><p><em>answer is refused, nor when paging stopped at a repeated or unreadable</em></p></li>
+<li><p><em>time (even if the frame builder accepted the rows).</em></p></li>
+<li><p><strong>A cache file whose ``Ts_C`` is entirely NaN is treated as a miss</strong> (<em>it is</em>)</p></li>
+<li><p><em>deleted (with a log warning) and the data are fetched again.</em></p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><a class="reference internal" href="#enex_analysis.external_api.MissingApiKeyError" title="enex_analysis.external_api.MissingApiKeyError"><strong>MissingApiKeyError</strong></a> – On a cache miss without a key; no request is sent.</p></li>
+<li><p><a class="reference internal" href="#enex_analysis.external_api.ServiceConnectionError" title="enex_analysis.external_api.ServiceConnectionError"><strong>ServiceConnectionError</strong></a><strong>, </strong><a class="reference internal" href="#enex_analysis.external_api.ServiceResponseError" title="enex_analysis.external_api.ServiceResponseError"><strong>ServiceResponseError</strong></a><strong>, </strong><strong>ValueError</strong> – On transport, service or data failure (the first two subclass
+    <code class="docutils literal notranslate"><span class="pre">ConnectionError</span></code> and <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>; neither message nor chain holds
+    the key), or when no reading is valid.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+<section id="module-enex_analysis.external_api">
+<span id="module-contents"></span><h2>Module contents<a class="headerlink" href="#module-enex_analysis.external_api" title="Link to this heading">#</a></h2>
+<p>External API loaders for enex_analysis_engine.</p>
+<p>The loaders read their service keys from the caller: an explicit <code class="docutils literal notranslate"><span class="pre">api_key</span></code>
+argument or the <code class="docutils literal notranslate"><span class="pre">KMA_API_KEY</span></code> / <code class="docutils literal notranslate"><span class="pre">NIER_API_KEY</span></code> environment variables.
+No key is shipped with the package.</p>
+<p>Both services take the key as a URL query parameter (<code class="docutils literal notranslate"><span class="pre">serviceKey</span></code>), so the
+request URL contains it. The loaders therefore never let a URL or a raw
+transport exception escape: failures are raised as the exceptions below, whose
+messages and exception chains contain only the service name, an exception class
+name, an HTTP status or a service result code with a message written in this
+package. Text returned by a service is never shown.</p>
+<dl class="py exception">
+<dt class="sig sig-object py" id="enex_analysis.external_api.ExternalApiError">
+<span class="property"><span class="k"><span class="pre">exception</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.external_api.</span></span><span class="sig-name descname"><span class="pre">ExternalApiError</span></span><a class="reference internal" href="../../_modules/enex_analysis/external_api.html#ExternalApiError"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.external_api.ExternalApiError" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">Exception</span></code></p>
+<p>Base class of the errors raised by the external-data loaders.</p>
+<p>No message of this hierarchy contains a service key.</p>
+</dd></dl>
+
+<dl class="py exception">
+<dt class="sig sig-object py" id="enex_analysis.external_api.MissingApiKeyError">
+<span class="property"><span class="k"><span class="pre">exception</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.external_api.</span></span><span class="sig-name descname"><span class="pre">MissingApiKeyError</span></span><a class="reference internal" href="../../_modules/enex_analysis/external_api.html#MissingApiKeyError"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.external_api.MissingApiKeyError" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <a class="reference internal" href="#enex_analysis.external_api.ExternalApiError" title="enex_analysis.external_api.ExternalApiError"><code class="xref py py-class docutils literal notranslate"><span class="pre">ExternalApiError</span></code></a>, <code class="xref py py-class docutils literal notranslate"><span class="pre">RuntimeError</span></code></p>
+<p>Raised when a loader needs a service key and none was supplied.</p>
+</dd></dl>
+
+<dl class="py exception">
+<dt class="sig sig-object py" id="enex_analysis.external_api.ServiceConnectionError">
+<span class="property"><span class="k"><span class="pre">exception</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.external_api.</span></span><span class="sig-name descname"><span class="pre">ServiceConnectionError</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">service</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">reason</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">status_code</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/external_api.html#ServiceConnectionError"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.external_api.ServiceConnectionError" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <a class="reference internal" href="#enex_analysis.external_api.ExternalApiError" title="enex_analysis.external_api.ExternalApiError"><code class="xref py py-class docutils literal notranslate"><span class="pre">ExternalApiError</span></code></a>, <code class="xref py py-class docutils literal notranslate"><span class="pre">ConnectionError</span></code></p>
+<p>A request to an external service failed in transport or with a non-200 HTTP status.</p>
+<p>Raised with no <code class="docutils literal notranslate"><span class="pre">__cause__</span></code> or <code class="docutils literal notranslate"><span class="pre">__context__</span></code>, because the underlying
+<code class="docutils literal notranslate"><span class="pre">requests</span></code> exception carries the request URL, which contains the key.</p>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.external_api.ServiceConnectionError.service">
+<span class="sig-name descname"><span class="pre">service</span></span><a class="headerlink" href="#enex_analysis.external_api.ServiceConnectionError.service" title="Link to this definition">#</a></dt>
+<dd><p>Service name, e.g. <code class="docutils literal notranslate"><span class="pre">&quot;KMA&quot;</span></code>.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.external_api.ServiceConnectionError.reason">
+<span class="sig-name descname"><span class="pre">reason</span></span><a class="headerlink" href="#enex_analysis.external_api.ServiceConnectionError.reason" title="Link to this definition">#</a></dt>
+<dd><p>Class name of the transport exception (e.g. <code class="docutils literal notranslate"><span class="pre">&quot;ConnectionError&quot;</span></code>), or
+<code class="docutils literal notranslate"><span class="pre">None</span></code> for an HTTP status failure.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.external_api.ServiceConnectionError.status_code">
+<span class="sig-name descname"><span class="pre">status_code</span></span><a class="headerlink" href="#enex_analysis.external_api.ServiceConnectionError.status_code" title="Link to this definition">#</a></dt>
+<dd><p>HTTP status of the answer, or <code class="docutils literal notranslate"><span class="pre">None</span></code> for a transport failure.</p>
+</dd></dl>
+
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>service</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>)</p></li>
+<li><p><strong>reason</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>)</p></li>
+<li><p><strong>status_code</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>)</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="py method">
+<dt class="sig sig-object py" id="enex_analysis.external_api.ServiceConnectionError.__init__">
+<span class="sig-name descname"><span class="pre">__init__</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">service</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">reason</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">status_code</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/external_api.html#ServiceConnectionError.__init__"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.external_api.ServiceConnectionError.__init__" title="Link to this definition">#</a></dt>
+<dd><dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>service</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>)</p></li>
+<li><p><strong>reason</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>)</p></li>
+<li><p><strong>status_code</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>)</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py exception">
+<dt class="sig sig-object py" id="enex_analysis.external_api.ServiceResponseError">
+<span class="property"><span class="k"><span class="pre">exception</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.external_api.</span></span><span class="sig-name descname"><span class="pre">ServiceResponseError</span></span><a class="reference internal" href="../../_modules/enex_analysis/external_api.html#ServiceResponseError"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.external_api.ServiceResponseError" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <a class="reference internal" href="#enex_analysis.external_api.ExternalApiError" title="enex_analysis.external_api.ExternalApiError"><code class="xref py py-class docutils literal notranslate"><span class="pre">ExternalApiError</span></code></a>, <code class="xref py py-class docutils literal notranslate"><span class="pre">ValueError</span></code></p>
+<p>An external service answered, but with an error code or an unreadable body.</p>
+<p>The message names the service and, for an error code, the code and a fixed
+description of it; no text taken from the answer is included.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.external_api.resolve_api_key">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.external_api.</span></span><span class="sig-name descname"><span class="pre">resolve_api_key</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">explicit</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">env_var</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">service</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/external_api.html#resolve_api_key"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.external_api.resolve_api_key" title="Link to this definition">#</a></dt>
+<dd><p>Return the service key from the argument or the environment.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>explicit</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>) – Key passed by the caller. Used first when it is not blank.</p></li>
+<li><p><strong>env_var</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Name of the environment variable consulted when <code class="docutils literal notranslate"><span class="pre">explicit</span></code> is
+<code class="docutils literal notranslate"><span class="pre">None</span></code> or blank.</p></li>
+<li><p><strong>service</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Human-readable service name used only in the error message.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>The non-blank key, stripped of surrounding whitespace.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span></p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference internal" href="#enex_analysis.external_api.MissingApiKeyError" title="enex_analysis.external_api.MissingApiKeyError"><strong>MissingApiKeyError</strong></a> – If neither source supplies a non-blank key. The message names the
+    variable to set and never contains a key value.</p>
+</dd>
+</dl>
+<p class="rubric">Notes</p>
+<p>Reads <code class="docutils literal notranslate"><span class="pre">os.environ</span></code>; has no other side effect and performs no network
+access.</p>
+</dd></dl>
+
+</section>
+</section>
+
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../../_static/design-tabs.js?v=fcb327ea"></script>
+      <script src="../../_static/shibuya.js?v=50760d75"></script></body>
+</html>

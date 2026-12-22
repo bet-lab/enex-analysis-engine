@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.tmhp.dhw - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" /><link rel="next" title="enex_analysis.tmhp.cop" href="enex_analysis.tmhp.cop.html" /><link rel="prev" title="enex_analysis.heat_transfer" href="enex_analysis.tmhp.heat_transfer.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.tmhp.dhw.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=6a604523" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    
+  <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.tmhp.dhw.html"/>
+  <meta property="og:title" content="enex_analysis.tmhp.dhw"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1 current"><a class="reference internal" href="../index.html">API Reference</a><ul class="current">
+<li class="toctree-l2 current"><a class="reference internal" href="../core.html">Core &amp; Utilities</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.solar_site.html">enex_analysis.solar_site</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.epw.html">enex_analysis.epw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.exergy_efficiency.html">enex_analysis.exergy_efficiency</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div class="localtoc"><h3>On this page</h3><ul>
+<li><a class="reference internal" href="#enex_analysis.tmhp.dhw.DHW_REQUEST_KEY"><code class="docutils literal notranslate"><span class="pre">DHW_REQUEST_KEY</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.tmhp.dhw.DHW_SETPOINT_TOL_K"><code class="docutils literal notranslate"><span class="pre">DHW_SETPOINT_TOL_K</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.tmhp.dhw.DHW_UNMET_KEY"><code class="docutils literal notranslate"><span class="pre">DHW_UNMET_KEY</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.tmhp.dhw.DHWUnmetWarning"><code class="docutils literal notranslate"><span class="pre">DHWUnmetWarning</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.tmhp.dhw.build_dhw_usage_ratio"><code class="docutils literal notranslate"><span class="pre">build_dhw_usage_ratio()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.tmhp.dhw.calc_cold_water_temp"><code class="docutils literal notranslate"><span class="pre">calc_cold_water_temp()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.tmhp.dhw.calc_total_water_use_from_schedule"><code class="docutils literal notranslate"><span class="pre">calc_total_water_use_from_schedule()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.tmhp.dhw.dhw_service_columns"><code class="docutils literal notranslate"><span class="pre">dhw_service_columns()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.tmhp.dhw.make_dhw_schedule_from_Annex_42_profile"><code class="docutils literal notranslate"><span class="pre">make_dhw_schedule_from_Annex_42_profile()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.tmhp.dhw.summarize_dhw_service"><code class="docutils literal notranslate"><span class="pre">summarize_dhw_service()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.tmhp.dhw.warn_if_dhw_unmet"><code class="docutils literal notranslate"><span class="pre">warn_if_dhw_unmet()</span></code></a></li>
+</ul>
+</div><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">API Reference</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../core.html"><span itemprop="name">Core &amp; Utilities</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="3" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.tmhp.dhw</strong>
+        <meta itemprop="position" content="4" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <div class="copy-page-wrapper relative pb-4 lg:absolute lg:top-8 lg:right-6 xl:right-12">
+  <div id="copy-page-trigger">
+    <button
+      type="button"
+      class="js-copy px-3 py-1 inline-flex items-center gap-1"
+      data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tmhp.dhw.rst.txt"
+    >
+      <i class="i-lucide" data-icon="copy"></i>
+      <span>Copy page</span>
+    </button>
+    <button class="js-menu px-2 py-1" type="button" aria-label="More actions"
+      aria-haspopup="menu" aria-expanded="false" aria-controls="copy-page-content">
+      <i class="i-lucide chevron-down"></i>
+    </button>
+  </div>
+  <div id="copy-page-content" role="menu" aria-orientation="vertical" aria-hidden="true">
+    <div role="presentation">
+      <div class="flex flex-col" role="group">
+        <button class="js-copy" type="button" role="menuitem"
+          data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tmhp.dhw.rst.txt">
+          <span class="iconify-icon">
+            <i class="i-lucide" data-icon="copy"></i>
+          </span>
+          <span>Copy page</span>
+        </button>
+        <a role="menuitem" href="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tmhp.dhw.rst.txt" target="_blank" rel="nofollow"><iconify-icon icon="bi:code-slash"></iconify-icon>
+            <span>View Source</span></a><a role="menuitem" href="https://chatgpt.com/?hints=search&q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tmhp.dhw.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:openai"></iconify-icon>
+          <span>Open in ChatGPT</span>
+        </a><a role="menuitem" href="https://claude.ai/new?q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tmhp.dhw.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:claude"></iconify-icon>
+          <span>Open in Claude</span>
+        </a></div>
+    </div>
+  </div>
+</div><article class="yue" role="main">
+          <section id="enex-analysis-tmhp-dhw">
+<h1>enex_analysis.tmhp.dhw<a class="headerlink" href="#enex-analysis-tmhp-dhw" title="Link to this heading">#</a></h1>
+<p id="module-enex_analysis.tmhp.dhw">Domestic Hot Water (DHW) load modeling.</p>
+<p>Besides the draw-schedule helpers, this module holds the hot-water service
+accounting the boiler models share: what a step was asked to deliver, what it
+did not deliver (<a class="reference internal" href="#enex_analysis.tmhp.dhw.dhw_service_columns" title="enex_analysis.tmhp.dhw.dhw_service_columns"><code class="xref py py-func docutils literal notranslate"><span class="pre">dhw_service_columns()</span></code></a>), the totals of a run
+(<a class="reference internal" href="#enex_analysis.tmhp.dhw.summarize_dhw_service" title="enex_analysis.tmhp.dhw.summarize_dhw_service"><code class="xref py py-func docutils literal notranslate"><span class="pre">summarize_dhw_service()</span></code></a>) and the end-of-run warning
+(<a class="reference internal" href="#enex_analysis.tmhp.dhw.warn_if_dhw_unmet" title="enex_analysis.tmhp.dhw.warn_if_dhw_unmet"><code class="xref py py-func docutils literal notranslate"><span class="pre">warn_if_dhw_unmet()</span></code></a>).</p>
+<p class="rubric">Functions</p>
+<div class="table-wrapper autosummary longtable docutils container">
+<table class="autosummary longtable docutils align-default">
+<tbody>
+<tr class="row-odd"><td><p><a class="reference internal" href="#enex_analysis.tmhp.dhw.build_dhw_usage_ratio" title="enex_analysis.tmhp.dhw.build_dhw_usage_ratio"><code class="xref py py-obj docutils literal notranslate"><span class="pre">build_dhw_usage_ratio</span></code></a>(entries, t_array)</p></td>
+<td><p>Build schedule ratio array from schedule entries for each timestep.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#enex_analysis.tmhp.dhw.calc_cold_water_temp" title="enex_analysis.tmhp.dhw.calc_cold_water_temp"><code class="xref py py-obj docutils literal notranslate"><span class="pre">calc_cold_water_temp</span></code></a>(df, target_date_str, *)</p></td>
+<td><p>Mains water temperature [°C] by the EnergyPlus <code class="docutils literal notranslate"><span class="pre">Site:WaterMainsTemperature</span></code> correlation.</p></td>
+</tr>
+<tr class="row-odd"><td><p><a class="reference internal" href="#enex_analysis.tmhp.dhw.calc_total_water_use_from_schedule" title="enex_analysis.tmhp.dhw.calc_total_water_use_from_schedule"><code class="xref py py-obj docutils literal notranslate"><span class="pre">calc_total_water_use_from_schedule</span></code></a>(schedule, ...)</p></td>
+<td><p>Calculate total daily water use from a schedule.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#enex_analysis.tmhp.dhw.make_dhw_schedule_from_Annex_42_profile" title="enex_analysis.tmhp.dhw.make_dhw_schedule_from_Annex_42_profile"><code class="xref py py-obj docutils literal notranslate"><span class="pre">make_dhw_schedule_from_Annex_42_profile</span></code></a>(...)</p></td>
+<td><p>Generate DHW schedule list from flow profile data.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<dl class="py data">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.dhw.DHW_REQUEST_KEY">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.tmhp.dhw.</span></span><span class="sig-name descname"><span class="pre">DHW_REQUEST_KEY</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">str</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">'Q_dhw_request</span> <span class="pre">[W]'</span></span><a class="headerlink" href="#enex_analysis.tmhp.dhw.DHW_REQUEST_KEY" title="Link to this definition">#</a></dt>
+<dd><p>hot-water heat a step was asked to deliver [W].</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Result key</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.dhw.DHW_SETPOINT_TOL_K">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.tmhp.dhw.</span></span><span class="sig-name descname"><span class="pre">DHW_SETPOINT_TOL_K</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">float</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">0.01</span></span><a class="headerlink" href="#enex_analysis.tmhp.dhw.DHW_SETPOINT_TOL_K" title="Link to this definition">#</a></dt>
+<dd><p>Width of the service set point [K].</p>
+<p>A delivery whose shortfall is no more than the requested flow cooled by this
+much counts as met (<code class="docutils literal notranslate"><span class="pre">Q_dhw_unmet</span> <span class="pre">[W]</span></code> is 0). The mixing valve of a
+multi-node tank is set on the outlet temperature by iteration (to 1e-3 K),
+and a lumped tank sitting on the set point differs between platforms in the
+last digits; neither is a hot-water shortfall. 0.01 K is 0.04 % of a 25 K lift.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.dhw.DHW_UNMET_KEY">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.tmhp.dhw.</span></span><span class="sig-name descname"><span class="pre">DHW_UNMET_KEY</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">str</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">'Q_dhw_unmet</span> <span class="pre">[W]'</span></span><a class="headerlink" href="#enex_analysis.tmhp.dhw.DHW_UNMET_KEY" title="Link to this definition">#</a></dt>
+<dd><p>part of <code class="docutils literal notranslate"><span class="pre">Q_dhw_request</span> <span class="pre">[W]</span></code> a step did not deliver [W].</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Result key</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py exception">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.dhw.DHWUnmetWarning">
+<span class="property"><span class="k"><span class="pre">exception</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.tmhp.dhw.</span></span><span class="sig-name descname"><span class="pre">DHWUnmetWarning</span></span><a class="reference internal" href="../../_modules/enex_analysis/tmhp/dhw.html#DHWUnmetWarning"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.tmhp.dhw.DHWUnmetWarning" title="Link to this definition">#</a></dt>
+<dd><p>A dynamic run delivered less hot water than its draw schedule asked for.</p>
+<p>A <code class="xref py py-class docutils literal notranslate"><span class="pre">tmhp.OperatingLimitWarning</span></code> (itself a <code class="docutils literal notranslate"><span class="pre">UserWarning</span></code>): a filter
+on that class covers this one together with the warnings about a
+compressor that did not run or ran below the request.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.dhw.build_dhw_usage_ratio">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.tmhp.dhw.</span></span><span class="sig-name descname"><span class="pre">build_dhw_usage_ratio</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">entries</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">t_array</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/tmhp/dhw.html#build_dhw_usage_ratio"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.tmhp.dhw.build_dhw_usage_ratio" title="Link to this definition">#</a></dt>
+<dd><p>Build schedule ratio array from schedule entries for each timestep.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>entries</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">list</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">tuple</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code>]]</span>) – Schedule entry list. Each item is (start_str, end_str, frac) with
+times in hours, hours:minutes or hours:minutes:seconds.</p></li>
+<li><p><strong>t_array</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span>) – Array of time seconds from start of day.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Array of fractions corresponding to <code class="docutils literal notranslate"><span class="pre">t_array</span></code>.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.dhw.calc_cold_water_temp">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.tmhp.dhw.</span></span><span class="sig-name descname"><span class="pre">calc_cold_water_temp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">df</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">target_date_str</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">latitude</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/tmhp/dhw.html#calc_cold_water_temp"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.tmhp.dhw.calc_cold_water_temp" title="Link to this definition">#</a></dt>
+<dd><p>Mains water temperature [°C] by the EnergyPlus <code class="docutils literal notranslate"><span class="pre">Site:WaterMainsTemperature</span></code> correlation.</p>
+<p>The correlation of Burch &amp; Christensen (NREL; Hendron et al. 2004) as
+EnergyPlus evaluates it (Engineering Reference, “Water Mains
+Temperatures”; <code class="docutils literal notranslate"><span class="pre">WaterMainsTempFromCorrelation</span></code> in <code class="docutils literal notranslate"><span class="pre">WeatherManager.cc</span></code>).
+It is fitted in °F, so the inputs are converted to °F, the correlation
+is evaluated there and the result converted back:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span data-line="1">T_mains = (T_avg + 6) + ratio · (ΔT_max / 2) · sin(0.986·(day − 15 − lag) − 90)
+</span><span data-line="2">ratio   = 0.4 + 0.01·(T_avg − 44)
+</span><span data-line="3">lag     = 35 − 1.0·(T_avg − 44)
+</span></pre></div>
+</div>
+<p>in °F with the sine argument in degrees, <code class="docutils literal notranslate"><span class="pre">T_avg</span></code> the annual mean
+outdoor temperature and <code class="docutils literal notranslate"><span class="pre">ΔT_max</span></code> the spread (max − min) of the monthly
+mean outdoor temperatures. The result is not allowed below 32 °F (0 °C).
+South of the equator the seasonal term changes sign, as in EnergyPlus.</p>
+<p class="rubric">References</p>
+<p>Hendron, R., Anderson, R., Christensen, C., Eastment, M., &amp; Reeves, P. (2004).
+Development of an Energy Savings Benchmark for All Residential End-Uses.
+SimBuild 2004, IBPSA-USA. EnergyPlus Engineering Reference, Water Systems.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>df</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">DataFrame</span></code></span>) – The twelve monthly mean outdoor temperatures [°C] in a column whose
+name contains <code class="docutils literal notranslate"><span class="pre">T_avg</span></code> (or <code class="docutils literal notranslate"><span class="pre">기온</span></code>, <code class="docutils literal notranslate"><span class="pre">temp</span></code>, <code class="docutils literal notranslate"><span class="pre">T0</span></code>, <code class="docutils literal notranslate"><span class="pre">°C</span></code>, <code class="docutils literal notranslate"><span class="pre">℃</span></code>).</p></li>
+<li><p><strong>target_date_str</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Target date string in ‘YYYY-MM-DD’ format.</p></li>
+<li><p><strong>latitude</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>) – Site latitude [°]; negative flips the season. <code class="docutils literal notranslate"><span class="pre">None</span></code>: northern hemisphere.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Mains water temperature [°C].</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.dhw.calc_total_water_use_from_schedule">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.tmhp.dhw.</span></span><span class="sig-name descname"><span class="pre">calc_total_water_use_from_schedule</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">schedule</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">peak_load_m3s</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">info</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">info_unit</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'L'</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/tmhp/dhw.html#calc_total_water_use_from_schedule"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.tmhp.dhw.calc_total_water_use_from_schedule" title="Link to this definition">#</a></dt>
+<dd><p>Calculate total daily water use from a schedule.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>schedule</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">list</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">tuple</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code>]]</span>) – Schedule list. Each item is (start_str, end_str, ratio) with times
+in hours, hours:minutes or hours:minutes:seconds.</p></li>
+<li><p><strong>peak_load_m3s</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Peak load water flow rate [m3/s].</p></li>
+<li><p><strong>info</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span>) – Flag to print info. Default is True.</p></li>
+<li><p><strong>info_unit</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Unit to print info. Default is ‘L’.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Total daily water usage [m3].</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.dhw.dhw_service_columns">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.tmhp.dhw.</span></span><span class="sig-name descname"><span class="pre">dhw_service_columns</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dV_request</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dV_delivered</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">T_delivered_K</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">T_set_K</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">T_sup_w_K</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/tmhp/dhw.html#dhw_service_columns"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.tmhp.dhw.dhw_service_columns" title="Link to this definition">#</a></dt>
+<dd><p>Hot-water heat a step was asked for and the part it did not deliver.</p>
+<p>The request is the scheduled mixed-water flow at the service set point,
+counted from the mains temperature:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span data-line="1">Q_dhw_request = rho·c · dV_request · (T_set − T_sup_w)
+</span></pre></div>
+</div>
+<p>The delivery is the mixed water that actually left the valve at the
+temperature it left at, <code class="docutils literal notranslate"><span class="pre">rho·c</span> <span class="pre">·</span> <span class="pre">dV_delivered</span> <span class="pre">·</span> <span class="pre">(T_delivered</span> <span class="pre">−</span> <span class="pre">T_sup_w)</span></code>,
+and <code class="docutils literal notranslate"><span class="pre">Q_dhw_unmet</span> <span class="pre">=</span> <span class="pre">Q_dhw_request</span> <span class="pre">−</span> <span class="pre">delivery</span></code> (never negative). Two things
+make it positive:</p>
+<ul class="simple">
+<li><p>the tank is colder than the set point, so the mixing valve passes tank
+water unmixed and the water arrives below the set point;</p></li>
+<li><p>a tank whose level varies stopped the draw at its lowest level, so less
+water was delivered (<code class="docutils literal notranslate"><span class="pre">dV_mix_w_out_unmet</span> <span class="pre">[m3/s]</span></code>).</p></li>
+</ul>
+<p>Both are step averages like every other rate in a dynamic result:
+<code class="docutils literal notranslate"><span class="pre">Q_dhw_unmet·dt</span></code> is the step’s shortfall in joules. A shortfall within
+<a class="reference internal" href="#enex_analysis.tmhp.dhw.DHW_SETPOINT_TOL_K" title="enex_analysis.tmhp.dhw.DHW_SETPOINT_TOL_K"><code class="xref py py-data docutils literal notranslate"><span class="pre">DHW_SETPOINT_TOL_K</span></code></a> of the set point is reported as 0.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>dV_request</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Mixed-water flow the draw schedule asks for [m³/s].</p></li>
+<li><p><strong>dV_delivered</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Mixed-water flow that left the mixing valve [m³/s].</p></li>
+<li><p><strong>T_delivered_K</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Temperature of the delivered water [K]; unused when nothing was delivered.</p></li>
+<li><p><strong>T_set_K</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Service set point of the mixing valve [K].</p></li>
+<li><p><strong>T_sup_w_K</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Mains water temperature [K].</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">{&quot;Q_dhw_request</span> <span class="pre">[W]&quot;:</span> <span class="pre">...,</span> <span class="pre">&quot;Q_dhw_unmet</span> <span class="pre">[W]&quot;:</span> <span class="pre">...}</span></code>. Both are 0 on a
+step without a draw, and when the mains water is already at the set
+point (nothing to heat).</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">dict</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code>]</span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.dhw.make_dhw_schedule_from_Annex_42_profile">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.tmhp.dhw.</span></span><span class="sig-name descname"><span class="pre">make_dhw_schedule_from_Annex_42_profile</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">flow_rate_array</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">df_time_step</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">simulation_time_step</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/tmhp/dhw.html#make_dhw_schedule_from_Annex_42_profile"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.tmhp.dhw.make_dhw_schedule_from_Annex_42_profile" title="Link to this definition">#</a></dt>
+<dd><p>Generate DHW schedule list from flow profile data.</p>
+<p>Treat each input rate as constant over its sample interval. Each output
+fraction is the time-weighted mean rate over the interval divided by the
+profile peak. The last interval ends at midnight, even for a step that
+does not divide the day.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>flow_rate_array</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span>) – One day of finite, nonnegative flow rates [L/min].</p></li>
+<li><p><strong>df_time_step</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>) – Time step of the input <code class="docutils literal notranslate"><span class="pre">flow_rate_array</span></code> [min].</p></li>
+<li><p><strong>simulation_time_step</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>) – Positive whole-second time step for the simulation schedule [s].</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Nonzero intervals as tuples (start_time, end_time, fraction). Times
+include seconds for boundaries that do not fall on a whole minute.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">list</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">tuple</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code>]]</span></p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>ValueError</strong> – If the profile is not a day of finite, nonnegative rates or the
+    target step is not a positive whole number of seconds.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.dhw.summarize_dhw_service">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.tmhp.dhw.</span></span><span class="sig-name descname"><span class="pre">summarize_dhw_service</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">df</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dt_s</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/tmhp/dhw.html#summarize_dhw_service"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.tmhp.dhw.summarize_dhw_service" title="Link to this definition">#</a></dt>
+<dd><p>Hot-water service totals of a dynamic result.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>df</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">DataFrame</span></code></span>) – Result of a boiler <code class="docutils literal notranslate"><span class="pre">analyze_dynamic</span></code> (or rows of <code class="docutils literal notranslate"><span class="pre">step</span></code>) carrying
+<code class="docutils literal notranslate"><span class="pre">Q_dhw_request</span> <span class="pre">[W]</span></code> and <code class="docutils literal notranslate"><span class="pre">Q_dhw_unmet</span> <span class="pre">[W]</span></code>.</p></li>
+<li><p><strong>dt_s</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Time step of the result [s].</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">Q_dhw_request</span> <span class="pre">[kWh]</span></code>: heat the draw schedule asked for;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">Q_dhw_delivered</span> <span class="pre">[kWh]</span></code>: heat delivered (request less unmet);</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">Q_dhw_unmet</span> <span class="pre">[kWh]</span></code>: heat not delivered;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">dhw_unmet_fraction</span> <span class="pre">[-]</span></code>: unmet / request (0 without a request);</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">dhw_draw_steps</span> <span class="pre">[-]</span></code>: steps with a draw request;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">dhw_unmet_steps</span> <span class="pre">[-]</span></code>: steps with <code class="docutils literal notranslate"><span class="pre">Q_dhw_unmet</span> <span class="pre">[W]</span> <span class="pre">&gt;</span> <span class="pre">0</span></code>;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">T_mix_w_out_min</span> <span class="pre">[°C]</span></code>: lowest delivered temperature on a step
+with a draw (NaN without a draw or without the column).</p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">dict</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code>]</span></p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>KeyError</strong> – If <code class="docutils literal notranslate"><span class="pre">df</span></code> does not carry the two hot-water columns.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.dhw.warn_if_dhw_unmet">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.tmhp.dhw.</span></span><span class="sig-name descname"><span class="pre">warn_if_dhw_unmet</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">df</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dt_s</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">who</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">T_set_C</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/tmhp/dhw.html#warn_if_dhw_unmet"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.tmhp.dhw.warn_if_dhw_unmet" title="Link to this definition">#</a></dt>
+<dd><p>Warn once (<a class="reference internal" href="#enex_analysis.tmhp.dhw.DHWUnmetWarning" title="enex_analysis.tmhp.dhw.DHWUnmetWarning"><code class="xref py py-class docutils literal notranslate"><span class="pre">DHWUnmetWarning</span></code></a>) if a run left hot-water demand unmet.</p>
+<p>Called at the end of each boiler <code class="docutils literal notranslate"><span class="pre">analyze_dynamic</span></code>. Silent when every
+draw was delivered at the set point, and on frames without the hot-water
+columns.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>df</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">DataFrame</span></code></span>)</p></li>
+<li><p><strong>dt_s</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>)</p></li>
+<li><p><strong>who</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>)</p></li>
+<li><p><strong>T_set_C</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"><div class="navigation-prev">
+    <a href="enex_analysis.tmhp.heat_transfer.html">
+      <i class="i-lucide chevron-left"></i>
+      <div class="page-info">
+        <span>Previous</span><div class="title">enex_analysis.heat_transfer</div></div>
+    </a>
+  </div><div class="navigation-next">
+    <a href="enex_analysis.tmhp.cop.html">
+      <div class="page-info">
+        <span>Next</span>
+        <div class="title">enex_analysis.tmhp.cop</div>
+      </div>
+      <i class="i-lucide chevron-right"></i>
+    </a>
+  </div></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../../_static/design-tabs.js?v=fcb327ea"></script>
+      <script src="../../_static/shibuya.js?v=50760d75"></script></body>
+</html>

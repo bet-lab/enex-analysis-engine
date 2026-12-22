@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.api.routers package - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.api.routers.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=6a604523" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    
+  <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.api.routers.html"/>
+  <meta property="og:title" content="enex_analysis.api.routers package"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../core.html">Core &amp; Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.solar_site.html">enex_analysis.solar_site</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.epw.html">enex_analysis.epw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.exergy_efficiency.html">enex_analysis.exergy_efficiency</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../engines.html">Energy System Engines</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_pv_ess.html">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div class="localtoc"><h3>On this page</h3><ul>
+<li><a class="reference internal" href="#submodules">Submodules</a></li>
+<li><a class="reference internal" href="#module-enex_analysis.api.routers.ashpb_router">enex_analysis.api.routers.ashpb_router module</a><ul>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ProfileDataError"><code class="docutils literal notranslate"><span class="pre">ProfileDataError</span></code></a><ul>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ProfileDataError.status_code"><code class="docutils literal notranslate"><span class="pre">ProfileDataError.status_code</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ProfileDataError.detail"><code class="docutils literal notranslate"><span class="pre">ProfileDataError.detail</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ProfileDataError.__init__"><code class="docutils literal notranslate"><span class="pre">ProfileDataError.__init__()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest"><code class="docutils literal notranslate"><span class="pre">ASHPBSimulationRequest</span></code></a><ul>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.season_profile"><code class="docutils literal notranslate"><span class="pre">ASHPBSimulationRequest.season_profile</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.simulation_period_hours"><code class="docutils literal notranslate"><span class="pre">ASHPBSimulationRequest.simulation_period_hours</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.dt_s"><code class="docutils literal notranslate"><span class="pre">ASHPBSimulationRequest.dt_s</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.T_tank_init_C"><code class="docutils literal notranslate"><span class="pre">ASHPBSimulationRequest.T_tank_init_C</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.T0_C"><code class="docutils literal notranslate"><span class="pre">ASHPBSimulationRequest.T0_C</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.dhw_usage_LPM"><code class="docutils literal notranslate"><span class="pre">ASHPBSimulationRequest.dhw_usage_LPM</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.hp_capacity"><code class="docutils literal notranslate"><span class="pre">ASHPBSimulationRequest.hp_capacity</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.model_config"><code class="docutils literal notranslate"><span class="pre">ASHPBSimulationRequest.model_config</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.get_weather_files"><code class="docutils literal notranslate"><span class="pre">get_weather_files()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.rebin_mean"><code class="docutils literal notranslate"><span class="pre">rebin_mean()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.load_season_data"><code class="docutils literal notranslate"><span class="pre">load_season_data()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.simulate_ashpb"><code class="docutils literal notranslate"><span class="pre">simulate_ashpb()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.summarize_annual"><code class="docutils literal notranslate"><span class="pre">summarize_annual()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.get_annual_data"><code class="docutils literal notranslate"><span class="pre">get_annual_data()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.CycleDiagramRequest"><code class="docutils literal notranslate"><span class="pre">CycleDiagramRequest</span></code></a><ul>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.CycleDiagramRequest.index"><code class="docutils literal notranslate"><span class="pre">CycleDiagramRequest.index</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.CycleDiagramRequest.model_config"><code class="docutils literal notranslate"><span class="pre">CycleDiagramRequest.model_config</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.generate_cycle_diagram"><code class="docutils literal notranslate"><span class="pre">generate_cycle_diagram()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#module-enex_analysis.api.routers">Module contents</a></li>
+</ul>
+</div><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.api.routers package</strong>
+        <meta itemprop="position" content="2" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <div class="copy-page-wrapper relative pb-4 lg:absolute lg:top-8 lg:right-6 xl:right-12">
+  <div id="copy-page-trigger">
+    <button
+      type="button"
+      class="js-copy px-3 py-1 inline-flex items-center gap-1"
+      data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.api.routers.rst.txt"
+    >
+      <i class="i-lucide" data-icon="copy"></i>
+      <span>Copy page</span>
+    </button>
+    <button class="js-menu px-2 py-1" type="button" aria-label="More actions"
+      aria-haspopup="menu" aria-expanded="false" aria-controls="copy-page-content">
+      <i class="i-lucide chevron-down"></i>
+    </button>
+  </div>
+  <div id="copy-page-content" role="menu" aria-orientation="vertical" aria-hidden="true">
+    <div role="presentation">
+      <div class="flex flex-col" role="group">
+        <button class="js-copy" type="button" role="menuitem"
+          data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.api.routers.rst.txt">
+          <span class="iconify-icon">
+            <i class="i-lucide" data-icon="copy"></i>
+          </span>
+          <span>Copy page</span>
+        </button>
+        <a role="menuitem" href="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.api.routers.rst.txt" target="_blank" rel="nofollow"><iconify-icon icon="bi:code-slash"></iconify-icon>
+            <span>View Source</span></a><a role="menuitem" href="https://chatgpt.com/?hints=search&q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.api.routers.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:openai"></iconify-icon>
+          <span>Open in ChatGPT</span>
+        </a><a role="menuitem" href="https://claude.ai/new?q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.api.routers.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:claude"></iconify-icon>
+          <span>Open in Claude</span>
+        </a></div>
+    </div>
+  </div>
+</div><article class="yue" role="main">
+          <section id="enex-analysis-api-routers-package">
+<h1>enex_analysis.api.routers package<a class="headerlink" href="#enex-analysis-api-routers-package" title="Link to this heading">#</a></h1>
+<section id="submodules">
+<h2>Submodules<a class="headerlink" href="#submodules" title="Link to this heading">#</a></h2>
+</section>
+<section id="module-enex_analysis.api.routers.ashpb_router">
+<span id="enex-analysis-api-routers-ashpb-router-module"></span><h2>enex_analysis.api.routers.ashpb_router module<a class="headerlink" href="#module-enex_analysis.api.routers.ashpb_router" title="Link to this heading">#</a></h2>
+<p>FastAPI routes for the air-source heat-pump boiler (ASHPB) model.</p>
+<p>Data files are configured explicitly:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">ENEX_DATA_DIR</span></code> (or the module variable <code class="docutils literal notranslate"><span class="pre">DATA_DIR</span></code>) holds the one-day,
+one-minute DHW and outdoor-temperature profiles used by the <code class="docutils literal notranslate"><span class="pre">Mild</span></code>,
+<code class="docutils literal notranslate"><span class="pre">Summer</span></code> and <code class="docutils literal notranslate"><span class="pre">Winter</span></code> season profiles. Each is looked up under its
+<code class="docutils literal notranslate"><span class="pre">.csv</span></code> name or that name plus <code class="docutils literal notranslate"><span class="pre">.gz</span></code>, <code class="docutils literal notranslate"><span class="pre">.bz2</span></code>, <code class="docutils literal notranslate"><span class="pre">.xz</span></code> or <code class="docutils literal notranslate"><span class="pre">.zip</span></code>;
+exactly one of those forms must exist.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">ENEX_ANNUAL_DATA_PATH</span></code> (or <code class="docutils literal notranslate"><span class="pre">ANNUAL_DATA_PATH</span></code>) is the annual result table
+served by <code class="docutils literal notranslate"><span class="pre">/annual-data</span></code> and <code class="docutils literal notranslate"><span class="pre">/cycle-diagram</span></code>. Both require a finite,
+strictly increasing <code class="docutils literal notranslate"><span class="pre">time_h</span></code> [h] column and a finite, numeric (not
+boolean) <code class="docutils literal notranslate"><span class="pre">E_tot</span> <span class="pre">[W]</span></code> column.</p></li>
+<li><p>The outdoor temperature of a weather profile is the column named exactly
+<code class="docutils literal notranslate"><span class="pre">기온(°C)</span></code>; the station is the column named exactly <code class="docutils literal notranslate"><span class="pre">지점</span></code>, whose
+cells must be station numbers written as ASCII digits (read as text and
+compared with 108 by their digits after any leading zeros, so a code of
+any length the CSV reader accepts is compared exactly; any other cell is
+422 naming the rows).</p></li>
+</ul>
+<p>Every table (profiles and annual) must be unambiguous: each record has exactly
+as many fields as the header (empty trailing fields count), no column name
+repeats, no column is taken as an index, and no C0 control character other
+than tab, CR and LF appears; lines holding only spaces and tabs outside quotes
+are skipped. Records are split with Python’s <code class="docutils literal notranslate"><span class="pre">csv</span></code> module, which accepts a
+field of at most <code class="docutils literal notranslate"><span class="pre">csv.field_size_limit()</span></code> characters (131,072 by default);
+a longer field makes the file unreadable as a CSV table (422). Files may be plain or compressed
+as <code class="docutils literal notranslate"><span class="pre">.gz</span></code>, <code class="docutils literal notranslate"><span class="pre">.bz2</span></code>, <code class="docutils literal notranslate"><span class="pre">.xz</span></code> or a single-file <code class="docutils literal notranslate"><span class="pre">.zip</span></code>; tar and zstd are
+refused.</p>
+<p>Nothing is assumed when a file is absent or unusable: the routes answer with an
+explicit HTTP error (503 not configured, 404 absent, 422 unreadable, unopenable
+or invalid content, naming only the file’s base name) instead of simulating
+with placeholder weather and zero draw.</p>
+<dl class="py exception">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.ProfileDataError">
+<span class="property"><span class="k"><span class="pre">exception</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.api.routers.ashpb_router.</span></span><span class="sig-name descname"><span class="pre">ProfileDataError</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">status_code</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">detail</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/api/routers/ashpb_router.html#ProfileDataError"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.ProfileDataError" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">Exception</span></code></p>
+<p>A required input file is unconfigured, absent or unusable.</p>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.ProfileDataError.status_code">
+<span class="sig-name descname"><span class="pre">status_code</span></span><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.ProfileDataError.status_code" title="Link to this definition">#</a></dt>
+<dd><p>HTTP status the routes report: 503 not configured, 404 file missing,
+422 file content unusable.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.ProfileDataError.detail">
+<span class="sig-name descname"><span class="pre">detail</span></span><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.ProfileDataError.detail" title="Link to this definition">#</a></dt>
+<dd><p>Human-readable explanation that names the file or variable.</p>
+</dd></dl>
+
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>status_code</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>)</p></li>
+<li><p><strong>detail</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>)</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="py method">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.ProfileDataError.__init__">
+<span class="sig-name descname"><span class="pre">__init__</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">status_code</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">detail</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/api/routers/ashpb_router.html#ProfileDataError.__init__"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.ProfileDataError.__init__" title="Link to this definition">#</a></dt>
+<dd><dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>status_code</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>)</p></li>
+<li><p><strong>detail</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>)</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.api.routers.ashpb_router.</span></span><span class="sig-name descname"><span class="pre">ASHPBSimulationRequest</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">season_profile</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'Constant'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">simulation_period_hours</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">24</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dt_s</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">180</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">T_tank_init_C</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">45.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">T0_C</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">5.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dhw_usage_LPM</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">hp_capacity</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">15000.0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/api/routers/ashpb_router.html#ASHPBSimulationRequest"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">BaseModel</span></code></p>
+<p>Request body of <code class="docutils literal notranslate"><span class="pre">/simulate/ashpb</span></code>.</p>
+<p>The run length <code class="docutils literal notranslate"><span class="pre">simulation_period_hours</span></code> must be a whole number of
+<code class="docutils literal notranslate"><span class="pre">dt_s</span></code> steps; otherwise validation fails (HTTP 422 through FastAPI).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>season_profile</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-data docutils literal notranslate"><span class="pre">Literal</span></code>[<span class="highlight sphinx_autodoc_typehints-value"><code class="docutils literal notranslate"><span class="s1"><span class="pre">'Constant'</span></span></code></span>, <span class="highlight sphinx_autodoc_typehints-value"><code class="docutils literal notranslate"><span class="s1"><span class="pre">'Mild'</span></span></code></span>, <span class="highlight sphinx_autodoc_typehints-value"><code class="docutils literal notranslate"><span class="s1"><span class="pre">'Summer'</span></span></code></span>, <span class="highlight sphinx_autodoc_typehints-value"><code class="docutils literal notranslate"><span class="s1"><span class="pre">'Winter'</span></span></code></span>]</span>)</p></li>
+<li><p><strong>simulation_period_hours</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>)</p></li>
+<li><p><strong>dt_s</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>)</p></li>
+<li><p><strong>T_tank_init_C</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>)</p></li>
+<li><p><strong>T0_C</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>)</p></li>
+<li><p><strong>dhw_usage_LPM</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>)</p></li>
+<li><p><strong>hp_capacity</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>)</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.season_profile">
+<span class="sig-name descname"><span class="pre">season_profile</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">Literal</span><span class="p"><span class="pre">[</span></span><span class="s"><span class="pre">'Constant'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'Mild'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'Summer'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'Winter'</span></span><span class="p"><span class="pre">]</span></span></span><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.season_profile" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.simulation_period_hours">
+<span class="sig-name descname"><span class="pre">simulation_period_hours</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">int</span></span><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.simulation_period_hours" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.dt_s">
+<span class="sig-name descname"><span class="pre">dt_s</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">int</span></span><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.dt_s" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.T_tank_init_C">
+<span class="sig-name descname"><span class="pre">T_tank_init_C</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">float</span></span><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.T_tank_init_C" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.T0_C">
+<span class="sig-name descname"><span class="pre">T0_C</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">float</span></span><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.T0_C" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.dhw_usage_LPM">
+<span class="sig-name descname"><span class="pre">dhw_usage_LPM</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">float</span></span><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.dhw_usage_LPM" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.hp_capacity">
+<span class="sig-name descname"><span class="pre">hp_capacity</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">float</span></span><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.hp_capacity" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.model_config">
+<span class="sig-name descname"><span class="pre">model_config</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">ClassVar</span><span class="p"><span class="pre">[</span></span><span class="pre">ConfigDict</span><span class="p"><span class="pre">]</span></span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">{}</span></span><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest.model_config" title="Link to this definition">#</a></dt>
+<dd><p>Configuration for the model, should be a dictionary conforming to [<cite>ConfigDict</cite>][pydantic.config.ConfigDict].</p>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.get_weather_files">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.api.routers.ashpb_router.</span></span><span class="sig-name descname"><span class="pre">get_weather_files</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/api/routers/ashpb_router.html#get_weather_files"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.get_weather_files" title="Link to this definition">#</a></dt>
+<dd><p>Return the accepted <code class="docutils literal notranslate"><span class="pre">season_profile</span></code> names.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.rebin_mean">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.api.routers.ashpb_router.</span></span><span class="sig-name descname"><span class="pre">rebin_mean</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">values_per_period</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">period_s</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dt_s</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">n_steps</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/api/routers/ashpb_router.html#rebin_mean"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.rebin_mean" title="Link to this definition">#</a></dt>
+<dd><p>Average a piecewise-constant series over each step by time overlap.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>values_per_period</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span>) – Value held during each consecutive source period of <code class="docutils literal notranslate"><span class="pre">period_s</span></code>
+seconds. It is repeated cyclically if the run is longer.</p></li>
+<li><p><strong>period_s</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Source period width [s].</p></li>
+<li><p><strong>dt_s</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Step width of the result [s].</p></li>
+<li><p><strong>n_steps</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>) – Number of result steps, covering <code class="docutils literal notranslate"><span class="pre">[0,</span> <span class="pre">n_steps</span> <span class="pre">*</span> <span class="pre">dt_s]</span></code>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">n_steps</span></code> values; step <code class="docutils literal notranslate"><span class="pre">j</span></code> is the time-weighted mean over
+<code class="docutils literal notranslate"><span class="pre">[j*dt_s,</span> <span class="pre">(j+1)*dt_s)</span></code>. The time integral is conserved exactly, so a
+short pulse is neither dropped nor stretched whatever <code class="docutils literal notranslate"><span class="pre">dt_s</span></code> is.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.load_season_data">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.api.routers.ashpb_router.</span></span><span class="sig-name descname"><span class="pre">load_season_data</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">season</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tN</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dt_s</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/api/routers/ashpb_router.html#load_season_data"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.load_season_data" title="Link to this definition">#</a></dt>
+<dd><p>Load one season’s outdoor temperature and DHW draw on the simulation grid.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>season</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – <code class="docutils literal notranslate"><span class="pre">&quot;Mild&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;Summer&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;Winter&quot;</span></code>.</p></li>
+<li><p><strong>tN</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>) – Number of steps and step width [s].</p></li>
+<li><p><strong>dt_s</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>) – Number of steps and step width [s].</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Two arrays of length <code class="docutils literal notranslate"><span class="pre">tN</span></code>, each the time-weighted mean over its
+step, repeating the one-day profile. The temperature is the column
+named exactly <code class="xref py py-data docutils literal notranslate"><span class="pre">TEMPERATURE_COLUMN</span></code> (<code class="docutils literal notranslate"><span class="pre">기온(°C)</span></code>).</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>(<a class="reference internal" href="enex_analysis.dynamic_context.html#id4" title="enex_analysis.dynamic_context.StepContext.T0">T0</a> [°C], draw [m³/s])</p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ProfileDataError" title="enex_analysis.api.routers.ashpb_router.ProfileDataError"><strong>ProfileDataError</strong></a> – If the data directory is unconfigured (503), a file is absent in every
+    stored form of <code class="xref py py-data docutils literal notranslate"><span class="pre">PROFILE_SUFFIXES</span></code> (404), present in more than
+    one form (422), or a file cannot be read as an unambiguous CSV table (a record whose
+    field count differs from the header’s, a repeated column name, an
+    unsupported compression), has no column named exactly <code class="docutils literal notranslate"><span class="pre">기온(°C)</span></code>
+    (no other name, unit or spelling is taken for it) or no column named
+    exactly <code class="docutils literal notranslate"><span class="pre">지점</span></code> (<code class="docutils literal notranslate"><span class="pre">지점명</span></code> or <code class="docutils literal notranslate"><span class="pre">지점</span> <span class="pre">``</span> <span class="pre">with</span> <span class="pre">a</span> <span class="pre">space</span> <span class="pre">is</span> <span class="pre">not</span> <span class="pre">it),</span> <span class="pre">has</span>
+&#160;&#160;&#160; <span class="pre">fewer</span> <span class="pre">than</span> <span class="pre">one</span> <span class="pre">day</span> <span class="pre">of</span> <span class="pre">rows</span> <span class="pre">for</span> <span class="pre">station</span> <span class="pre">108,</span> <span class="pre">or</span> <span class="pre">has</span> <span class="pre">non-numeric</span> <span class="pre">or</span>
+&#160;&#160;&#160; <span class="pre">non-finite</span> <span class="pre">values</span> <span class="pre">(422),</span> <span class="pre">or</span> <span class="pre">has</span> <span class="pre">a</span> <span class="pre">``지점</span></code> cell that is not a station
+    number written as ASCII digits (<code class="docutils literal notranslate"><span class="pre">108.0</span></code>, <code class="docutils literal notranslate"><span class="pre">108.000000000000001</span></code>,
+    empty, <code class="docutils literal notranslate"><span class="pre">inf</span></code>, text or a padded `` 108``; 422 naming the column and up
+    to five 0-based rows). Only the rows whose <code class="docutils literal notranslate"><span class="pre">지점</span></code> is 108 are used
+    (its digits after any leading zeros, read from the text without a
+    number conversion); the rows of other stations are always left out.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.simulate_ashpb">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.api.routers.ashpb_router.</span></span><span class="sig-name descname"><span class="pre">simulate_ashpb</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">req</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/api/routers/ashpb_router.html#simulate_ashpb"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.simulate_ashpb" title="Link to this definition">#</a></dt>
+<dd><p>Run the dynamic ASHPB model and return per-step results.</p>
+<p>Each row describes the interval <code class="docutils literal notranslate"><span class="pre">[time_h,</span> <span class="pre">time_end_h)</span></code>.
+<code class="docutils literal notranslate"><span class="pre">cumulative_energy</span> <span class="pre">[kWh]</span></code> is the energy used up to and including that
+interval, i.e. it belongs to <code class="docutils literal notranslate"><span class="pre">time_end_h</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>HTTPException</strong> – With the status of a <code class="docutils literal notranslate"><span class="pre">ProfileDataError</span></code> when a season profile cannot
+    be loaded; no placeholder data is substituted.</p>
+</dd>
+<dt class="field-even">Parameters<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>req</strong> (<span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest" title="enex_analysis.api.routers.ashpb_router.ASHPBSimulationRequest"><code class="xref py py-class docutils literal notranslate"><span class="pre">ASHPBSimulationRequest</span></code></a></span>)</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.summarize_annual">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.api.routers.ashpb_router.</span></span><span class="sig-name descname"><span class="pre">summarize_annual</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">df</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">step</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">15</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/api/routers/ashpb_router.html#summarize_annual"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.summarize_annual" title="Link to this definition">#</a></dt>
+<dd><p>Thin an annual table for plotting without changing its energy.</p>
+<p>Energy is integrated on the original row grid first; thinning only selects
+rows afterwards. Each kept row carries the cumulative energy at the end of
+its own interval (<code class="docutils literal notranslate"><span class="pre">time_end_h</span></code>), taken from the full-resolution sum.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>df</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">DataFrame</span></code></span>) – Annual results with <code class="docutils literal notranslate"><span class="pre">time_h</span></code> [h] and <code class="docutils literal notranslate"><span class="pre">E_tot</span> <span class="pre">[W]</span></code> (both required).
+Rows are used by position; the index labels are ignored.</p></li>
+<li><p><strong>step</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>) – Keep every <code class="docutils literal notranslate"><span class="pre">step</span></code>-th row, starting with row 0.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">results</span></code>: list of records with <code class="docutils literal notranslate"><span class="pre">original_idx</span></code> (row position in the
+table), <code class="docutils literal notranslate"><span class="pre">time_end_h</span></code>, <code class="docutils literal notranslate"><span class="pre">cumulative_energy</span> <span class="pre">[kWh]</span></code> and
+<code class="docutils literal notranslate"><span class="pre">E_tot_block_mean</span> <span class="pre">[W]</span></code> (time-weighted mean power of the <code class="docutils literal notranslate"><span class="pre">step</span></code> rows
+starting at that row, i.e. their energy divided by their duration,
+which keeps short pulses visible); <code class="docutils literal notranslate"><span class="pre">total_energy_kWh</span></code>: exact total
+over all rows. Missing or non-finite values in the other columns are
+reported as <code class="docutils literal notranslate"><span class="pre">null</span></code>.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">dict</span></code></span></p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.ProfileDataError" title="enex_analysis.api.routers.ashpb_router.ProfileDataError"><strong>ProfileDataError</strong></a> – See <code class="xref py py-func docutils literal notranslate"><span class="pre">_annual_energy()</span></code>: the table checks of <code class="docutils literal notranslate"><span class="pre">_annual_series</span></code>,
+    and (422) a derived value (end time, cumulative energy, block mean)
+    that overflows to infinity.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.get_annual_data">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.api.routers.ashpb_router.</span></span><span class="sig-name descname"><span class="pre">get_annual_data</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/api/routers/ashpb_router.html#get_annual_data"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.get_annual_data" title="Link to this definition">#</a></dt>
+<dd><p>Return the thinned annual table with exact, phase-independent energy.</p>
+<p>See <code class="docutils literal notranslate"><span class="pre">summarize_annual</span></code>. Raises <code class="docutils literal notranslate"><span class="pre">HTTPException</span></code> with the status of a
+<code class="docutils literal notranslate"><span class="pre">ProfileDataError</span></code> when the file is unconfigured, absent or unusable.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.CycleDiagramRequest">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.api.routers.ashpb_router.</span></span><span class="sig-name descname"><span class="pre">CycleDiagramRequest</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">index</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/api/routers/ashpb_router.html#CycleDiagramRequest"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.CycleDiagramRequest" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">BaseModel</span></code></p>
+<p>Request body of <code class="docutils literal notranslate"><span class="pre">/cycle-diagram</span></code>: row index in the annual table.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>index</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code></span>)</p>
+</dd>
+</dl>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.CycleDiagramRequest.index">
+<span class="sig-name descname"><span class="pre">index</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">int</span></span><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.CycleDiagramRequest.index" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.CycleDiagramRequest.model_config">
+<span class="sig-name descname"><span class="pre">model_config</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">ClassVar</span><span class="p"><span class="pre">[</span></span><span class="pre">ConfigDict</span><span class="p"><span class="pre">]</span></span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">{}</span></span><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.CycleDiagramRequest.model_config" title="Link to this definition">#</a></dt>
+<dd><p>Configuration for the model, should be a dictionary conforming to [<cite>ConfigDict</cite>][pydantic.config.ConfigDict].</p>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="enex_analysis.api.routers.ashpb_router.generate_cycle_diagram">
+<span class="sig-prename descclassname"><span class="pre">enex_analysis.api.routers.ashpb_router.</span></span><span class="sig-name descname"><span class="pre">generate_cycle_diagram</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">req</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/api/routers/ashpb_router.html#generate_cycle_diagram"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.api.routers.ashpb_router.generate_cycle_diagram" title="Link to this definition">#</a></dt>
+<dd><p>Render the P–h and T–h diagrams of one annual-table row as SVG.</p>
+<p>The table must pass the same checks as <code class="docutils literal notranslate"><span class="pre">/annual-data</span></code>, through the one
+shared function <code class="xref py py-func docutils literal notranslate"><span class="pre">_annual_energy()</span></code> (the table checks and the
+derived-energy overflow check). The row’s refrigerant states (enthalpies,
+temperatures, pressures) are drawn with the T-h and P-h functions of the
+pinned TMHP package; states the row lacks are not drawn.</p>
+<p>Raises <code class="docutils literal notranslate"><span class="pre">HTTPException</span></code>: 503/404/422 for an unconfigured, absent or
+unusable annual file (the same status and message as <code class="docutils literal notranslate"><span class="pre">/annual-data</span></code>),
+400 for an index outside the table, 500 if plotting fails.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>req</strong> (<span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#enex_analysis.api.routers.ashpb_router.CycleDiagramRequest" title="enex_analysis.api.routers.ashpb_router.CycleDiagramRequest"><code class="xref py py-class docutils literal notranslate"><span class="pre">CycleDiagramRequest</span></code></a></span>)</p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+<section id="module-enex_analysis.api.routers">
+<span id="module-contents"></span><h2>Module contents<a class="headerlink" href="#module-enex_analysis.api.routers" title="Link to this heading">#</a></h2>
+</section>
+</section>
+
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../../_static/design-tabs.js?v=fcb327ea"></script>
+      <script src="../../_static/shibuya.js?v=50760d75"></script></body>
+</html>

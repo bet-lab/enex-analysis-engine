@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="violet" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>enex_analysis.ashpb_pv_ess - Energy-Exergy Analysis Engine</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" /><link rel="next" title="enex_analysis.ashpb_stc_preheat" href="enex_analysis.tmhp.ashpb_stc_preheat.html" /><link rel="prev" title="enex_analysis.water_source_heat_pump_boiler" href="enex_analysis.tmhp.water_source_heat_pump_boiler.html" />
+      <link rel="canonical" href="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.tmhp.ashpb_pv_ess.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=6a604523" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=e84031eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    
+  <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://bet-lab.github.io/enex_analysis_engine/api/generated/enex_analysis.tmhp.ashpb_pv_ess.html"/>
+  <meta property="og:title" content="enex_analysis.ashpb_pv_ess"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>Energy-Exergy Analysis Engine</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="../../getting-started/index.html">Getting Started</a></li><li class="link"><a href="../../theory/index.html">Theory</a></li><li class="link"><a href="../index.html">API Reference</a></li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Documentation</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../../getting-started/index.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/quickstart.html">Quick Start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../getting-started/configuration.html">Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../guides/index.html">User Guides</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/user-guide.html">User Guide</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/io-guide.html">Input/Output Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/advanced-topics.html">Advanced Topics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../guides/nomenclature.html">Symbol Naming Convention</a></li>
+</ul>
+</li>
+<li class="toctree-l1 current"><a class="reference internal" href="../index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../core.html">Core &amp; Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.thermodynamics.html">enex_analysis.tmhp.thermodynamics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.refrigerant.html">enex_analysis.tmhp.refrigerant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.heat_transfer.html">enex_analysis.heat_transfer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.dhw.html">enex_analysis.tmhp.dhw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.cop.html">enex_analysis.tmhp.cop</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.calc_util.html">enex_analysis.calc_util</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.constants.html">enex_analysis.tmhp.constants</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.weather.html">enex_analysis.tmhp.weather</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.solar_site.html">enex_analysis.solar_site</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.epw.html">enex_analysis.epw</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_functions.html">enex_analysis.enex_functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.dynamic_context.html">enex_analysis.dynamic_context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.exergy_efficiency.html">enex_analysis.exergy_efficiency</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.simulation_runner.html">enex_analysis.simulation_runner</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="../engines.html">Energy System Engines</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump.html">enex_analysis.air_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump.html">enex_analysis.ground_source_heat_pump</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.electric_boiler.html">enex_analysis.electric_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler.html">enex_analysis.gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.gas_boiler_tank.html">enex_analysis.gas_boiler_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.solar_assisted_gas_boiler.html">enex_analysis.solar_assisted_gas_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.air_source_heat_pump_boiler.html">enex_analysis.air_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ground_source_heat_pump_boiler.html">enex_analysis.ground_source_heat_pump_boiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.water_source_heat_pump_boiler.html">enex_analysis.water_source_heat_pump_boiler</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">enex_analysis.ashpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_preheat.html">enex_analysis.ashpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.ashpb_stc_tank.html">enex_analysis.ashpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_pv_ess.html">enex_analysis.eb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_preheat.html">enex_analysis.eb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.eb_stc_tank.html">enex_analysis.eb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_pv_ess.html">enex_analysis.gshpb_pv_ess</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_preheat.html">enex_analysis.gshpb_stc_preheat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.gshpb_stc_tank.html">enex_analysis.gshpb_stc_tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.enex_engine.html">enex_analysis.enex_engine</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../subsystems.html">Subsystems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.subsystems.html">enex_analysis.tmhp.subsystems</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tank_stratification_model.html">enex_analysis.tank_stratification_model</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.hx_fan.html">enex_analysis.hx_fan</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.uv_treatment.html">enex_analysis.uv_treatment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tmhp.g_function.html">enex_analysis.g_function</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../advanced.html">Advanced &amp; Tools</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.tdma.html">enex_analysis.tdma</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enex_analysis.visualization.html">enex_analysis.visualization</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../theory/index.html">Systems</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/components/index.html">Subsystem Components</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/refrigerant_cycle.html">Refrigerant Cycle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/thermal_storage.html">Thermal Storage Tank</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/borehole_he.html">Borehole Heat Exchanger (BHE)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/solar_thermal.html">Solar Thermal Collector (STC)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/components/pv_ess.html">Photovoltaic and Energy Storage Systems (PV + ESS)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/systems/index.html">Integrated Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/ashp_boiler.html">Air Source Heat Pump Boiler (ASHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/gshp_boiler.html">Ground Source Heat Pump Boiler (GSHPB)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/systems/hybrid_systems.html">Hybrid Heat Pump Systems</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../theory/scenarios/index.html">Scenarios &amp; Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../theory/scenarios/pv_vs_stc.html">Photovoltaic vs. Solar Thermal Collector</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project Links</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/bet-lab/enex-analysis-engine">GitHub Repository</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div class="localtoc"><h3>On this page</h3><ul>
+<li><a class="reference internal" href="#enex_analysis.tmhp.ashpb_pv_ess.ASHPB_PV_ESS"><code class="docutils literal notranslate"><span class="pre">ASHPB_PV_ESS</span></code></a><ul>
+<li><a class="reference internal" href="#enex_analysis.tmhp.ashpb_pv_ess.ASHPB_PV_ESS.__init__"><code class="docutils literal notranslate"><span class="pre">ASHPB_PV_ESS.__init__()</span></code></a></li>
+<li><a class="reference internal" href="#enex_analysis.tmhp.ashpb_pv_ess.ASHPB_PV_ESS.make_initial_state"><code class="docutils literal notranslate"><span class="pre">ASHPB_PV_ESS.make_initial_state()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</div><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">Energy-Exergy Analysis Engine</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">API Reference</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../engines.html"><span itemprop="name">Energy System Engines</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="3" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">enex_analysis.ashpb_pv_ess</strong>
+        <meta itemprop="position" content="4" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <div class="copy-page-wrapper relative pb-4 lg:absolute lg:top-8 lg:right-6 xl:right-12">
+  <div id="copy-page-trigger">
+    <button
+      type="button"
+      class="js-copy px-3 py-1 inline-flex items-center gap-1"
+      data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tmhp.ashpb_pv_ess.rst.txt"
+    >
+      <i class="i-lucide" data-icon="copy"></i>
+      <span>Copy page</span>
+    </button>
+    <button class="js-menu px-2 py-1" type="button" aria-label="More actions"
+      aria-haspopup="menu" aria-expanded="false" aria-controls="copy-page-content">
+      <i class="i-lucide chevron-down"></i>
+    </button>
+  </div>
+  <div id="copy-page-content" role="menu" aria-orientation="vertical" aria-hidden="true">
+    <div role="presentation">
+      <div class="flex flex-col" role="group">
+        <button class="js-copy" type="button" role="menuitem"
+          data-url="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tmhp.ashpb_pv_ess.rst.txt">
+          <span class="iconify-icon">
+            <i class="i-lucide" data-icon="copy"></i>
+          </span>
+          <span>Copy page</span>
+        </button>
+        <a role="menuitem" href="https://bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tmhp.ashpb_pv_ess.rst.txt" target="_blank" rel="nofollow"><iconify-icon icon="bi:code-slash"></iconify-icon>
+            <span>View Source</span></a><a role="menuitem" href="https://chatgpt.com/?hints=search&q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tmhp.ashpb_pv_ess.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:openai"></iconify-icon>
+          <span>Open in ChatGPT</span>
+        </a><a role="menuitem" href="https://claude.ai/new?q=Read%20https%3A//bet-lab.github.io/enex_analysis_engine/_sources/api/generated/enex_analysis.tmhp.ashpb_pv_ess.rst.txt%20so%20I%20can%20ask%20questions%20about%20it." target="_blank" rel="nofollow">
+          <iconify-icon icon="bi:claude"></iconify-icon>
+          <span>Open in Claude</span>
+        </a></div>
+    </div>
+  </div>
+</div><article class="yue" role="main">
+          <section id="module-enex_analysis.tmhp.ashpb_pv_ess">
+<span id="enex-analysis-ashpb-pv-ess"></span><h1>enex_analysis.ashpb_pv_ess<a class="headerlink" href="#module-enex_analysis.tmhp.ashpb_pv_ess" title="Link to this heading">#</a></h1>
+<p>ASHPB Scenario: Heat Pump driven by PV + ESS with Grid/Dump integration.</p>
+<p>Energy routing (all logic lives in <code class="xref py py-func docutils literal notranslate"><span class="pre">tmhp.subsystems.route_pv_ess()</span></code>,
+the subsystems are pure physics):</p>
+<ol class="arabic simple">
+<li><p>PV generation  → <code class="docutils literal notranslate"><span class="pre">pv.calc_performance()</span></code> (array output <code class="docutils literal notranslate"><span class="pre">E_pv_out</span></code>, then the
+charge controller: <code class="docutils literal notranslate"><span class="pre">E_ctrl_out</span> <span class="pre">=</span> <span class="pre">eta_ctrl</span> <span class="pre">·</span> <span class="pre">E_pv_out</span></code>)</p></li>
+<li><p>DC routing of <code class="docutils literal notranslate"><span class="pre">E_ctrl_out</span></code>:
+- PV surplus   → <code class="docutils literal notranslate"><span class="pre">ess.charge()</span></code>; leftover → dump
+- PV deficit   → <code class="docutils literal notranslate"><span class="pre">ess.discharge()</span></code>; leftover →  grid import</p></li>
+<li><p>Inverter conversion loss applied to the DC supply (PV direct + battery discharge)</p></li>
+<li><p>Grid import covers any remaining AC shortfall</p></li>
+</ol>
+<p>There is <strong>no grid export</strong>: DC power that neither the load nor the battery can
+take is discarded and reported as <code class="docutils literal notranslate"><span class="pre">E_dump</span> <span class="pre">[W]</span></code>.</p>
+<p>Per-step balances (every term is a result column, [W]):</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span data-line="1">E_pv_out  = Q_l_ctrl + E_pv_to_inv + E_ess_chg + E_dump
+</span><span data-line="2">E_tot     = E_inv_out + E_grid_import            (AC load)
+</span><span data-line="3">E_inv_out = eta_inv · (E_pv_to_inv + E_ess_dis),  Q_l_inv = (1-eta_inv)·(...)
+</span><span data-line="4">E_ess_chg - E_ess_dis = C_ess_max·ΔSOC_ess/dt + Q_l_ess
+</span></pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">E_tot</span></code> is the whole electric draw: compressor + outdoor fan + UV lamp.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>See the project paper for the orchestration logic and energy/exergy
+boundaries used by hybrid (PV + ESS + HP) systems.</p>
+</div>
+<p class="rubric">Classes</p>
+<div class="table-wrapper autosummary longtable docutils container">
+<table class="autosummary longtable docutils align-default">
+<tbody>
+<tr class="row-odd"><td><p><a class="reference internal" href="#enex_analysis.tmhp.ashpb_pv_ess.ASHPB_PV_ESS" title="enex_analysis.tmhp.ashpb_pv_ess.ASHPB_PV_ESS"><code class="xref py py-obj docutils literal notranslate"><span class="pre">ASHPB_PV_ESS</span></code></a>(*, pv[, ess, eta_inv, T_inv_K])</p></td>
+<td><p>ASHPB scenario where the heat pump is supplied by PV + ESS + Grid.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<dl class="py class">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.ashpb_pv_ess.ASHPB_PV_ESS">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">enex_analysis.tmhp.ashpb_pv_ess.</span></span><span class="sig-name descname"><span class="pre">ASHPB_PV_ESS</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">pv</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ess</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">eta_inv</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.95</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">T_inv_K</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">313.15</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/tmhp/ashpb_pv_ess.html#ASHPB_PV_ESS"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.tmhp.ashpb_pv_ess.ASHPB_PV_ESS" title="Link to this definition">#</a></dt>
+<dd><p>ASHPB scenario where the heat pump is supplied by PV + ESS + Grid.</p>
+<p>The PV/ESS routing is resolved <strong>synchronously</strong> inside
+<code class="docutils literal notranslate"><span class="pre">_augment_results</span></code> after the HP compressor load is known.
+No 1-step lag: the PV energy is allocated to the exact
+HP load produced in the same timestep.</p>
+<p>The battery state of charge belongs to a run: it is restored to
+<code class="docutils literal notranslate"><span class="pre">ess.SOC_init</span></code> when a run starts (<code class="docutils literal notranslate"><span class="pre">make_initial_state</span></code>, which both
+<code class="docutils literal notranslate"><span class="pre">analyze_dynamic</span></code> and an external <code class="docutils literal notranslate"><span class="pre">step()</span></code> driver call), so repeating a
+run on the same model reproduces it.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>pv</strong> (<span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="enex_analysis.tmhp.subsystems.html#enex_analysis.tmhp.subsystems.PhotovoltaicSystem" title="enex_analysis.tmhp.subsystems.PhotovoltaicSystem"><code class="xref py py-class docutils literal notranslate"><span class="pre">PhotovoltaicSystem</span></code></a></span>) – Pure-physics PV + charge-controller model.</p></li>
+<li><p><strong>ess</strong> (<span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="enex_analysis.tmhp.subsystems.html#enex_analysis.tmhp.subsystems.EnergyStorageSystem" title="enex_analysis.tmhp.subsystems.EnergyStorageSystem"><code class="xref py py-class docutils literal notranslate"><span class="pre">EnergyStorageSystem</span></code></a> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span>) – Pure-physics battery model with <code class="docutils literal notranslate"><span class="pre">charge()</span></code> / <code class="docutils literal notranslate"><span class="pre">discharge()</span></code>.</p></li>
+<li><p><strong>eta_inv</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Inverter DC→AC efficiency [–], <code class="docutils literal notranslate"><span class="pre">0</span> <span class="pre">&lt;</span> <span class="pre">eta_inv</span> <span class="pre">&lt;=</span> <span class="pre">1</span></code>.</p></li>
+<li><p><strong>T_inv_K</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Inverter temperature for entropy calculation [K].</p></li>
+<li><p><strong>**kwargs</strong> – Forwarded to <code class="xref py py-class docutils literal notranslate"><span class="pre">AirSourceHeatPumpBoiler</span></code>.</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="py method">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.ashpb_pv_ess.ASHPB_PV_ESS.__init__">
+<span class="sig-name descname"><span class="pre">__init__</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">pv</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ess</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">eta_inv</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.95</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">T_inv_K</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">313.15</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/tmhp/ashpb_pv_ess.html#ASHPB_PV_ESS.__init__"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.tmhp.ashpb_pv_ess.ASHPB_PV_ESS.__init__" title="Link to this definition">#</a></dt>
+<dd><p>Set up an air-source heat pump boiler: its refrigerant cycle, outdoor unit, tank and controls.</p>
+<p>Every argument has a default, so <code class="docutils literal notranslate"><span class="pre">AirSourceHeatPumpBoiler()</span></code> is a 15 kW R290 machine. An argument left as None
+is derived as its entry says; the values estimated from equipment catalogues are recorded in
+<code class="docutils literal notranslate"><span class="pre">default_input_estimates</span></code>. A request that an operating limit refuses is delivered short at a smaller duty that
+runs (<code class="docutils literal notranslate"><span class="pre">capacity_clamped</span> <span class="pre">==</span> <span class="pre">&quot;max&quot;</span></code>), or leaves the unit off when the model finds none (<code class="docutils literal notranslate"><span class="pre">failure_reason</span></code> names
+why); a request below what the compressor delivers at <code class="docutils literal notranslate"><span class="pre">rps_min</span></code> is off, as that entry says. The smaller duty
+is found by a search, which need not reach the largest duty that runs, so a smaller request can run where a
+larger one is delivered short or off; <code class="docutils literal notranslate"><span class="pre">capacity_binding</span></code> names what the model found to bind it. A request is
+compared with what the unit delivers within the tolerance of the solve, so one within that tolerance of a limit
+can be met in full, even on a row marked <code class="docutils literal notranslate"><span class="pre">capacity_clamped</span> <span class="pre">==</span> <span class="pre">&quot;max&quot;</span></code>.</p>
+<section id="compressor">
+<h2>Compressor<a class="headerlink" href="#compressor" title="Link to this heading">#</a></h2>
+<dl class="simple">
+<dt>ref</dt><dd><p>Refrigerant, as a CoolProp fluid name. The defaults of <code class="docutils literal notranslate"><span class="pre">V_cmp_ref</span></code>, <code class="docutils literal notranslate"><span class="pre">T_cond_max</span></code>, <code class="docutils literal notranslate"><span class="pre">T_dis_max</span></code> and
+<code class="docutils literal notranslate"><span class="pre">x_suction_min</span></code> depend on it. The cycle is subcritical, so a refrigerant whose critical
+temperature is not above <code class="docutils literal notranslate"><span class="pre">T_mix_w_out</span></code> raises ValueError.</p>
+</dd>
+<dt>V_cmp_ref [m³/rev]</dt><dd><p>Swept displacement of the compressor per revolution: the refrigerant mass flow is
+<code class="docutils literal notranslate"><span class="pre">V_cmp_ref</span> <span class="pre">rho_suc</span> <span class="pre">eta_v</span> <span class="pre">rps</span></code> (suction density <code class="docutils literal notranslate"><span class="pre">rho_suc</span></code>, volumetric efficiency <code class="docutils literal notranslate"><span class="pre">eta_v</span></code>, speed
+<code class="docutils literal notranslate"><span class="pre">rps</span></code>). None: the displacement that catalogue inverter twin-rotary compressors of <code class="docutils literal notranslate"><span class="pre">ref</span></code> have for
+<code class="docutils literal notranslate"><span class="pre">hp_capacity</span></code> taken as their catalogue cooling capacity
+(<code class="xref py py-func docutils literal notranslate"><span class="pre">tmhp.default_inputs.estimate_displacement()</span></code>), recorded in <code class="docutils literal notranslate"><span class="pre">default_input_estimates</span></code>.</p>
+</dd>
+<dt>dT_superheat [K]</dt><dd><p>Suction superheat at the evaporator outlet. It is capped at the evaporator approach less <code class="docutils literal notranslate"><span class="pre">dT_hx_min</span></code>,
+and the discharge-temperature control lowers it towards 0 when the discharge is above <code class="docutils literal notranslate"><span class="pre">T_dis_max</span></code>.</p>
+</dd>
+<dt>dT_subcool [K]</dt><dd><p>Liquid subcooling at the condenser outlet, capped at the condenser approach less <code class="docutils literal notranslate"><span class="pre">dT_hx_min</span></code>.</p>
+</dd>
+<dt>dT_hx_min [K]</dt><dd><p>Temperature difference that caps the superheat and the subcooling: the superheat is at most the
+evaporator approach less <code class="docutils literal notranslate"><span class="pre">dT_hx_min</span></code> and the subcooling at most the condenser approach less
+<code class="docutils literal notranslate"><span class="pre">dT_hx_min</span></code>, neither below 0. It does not bound the approach itself: a smaller approach runs with no
+superheat or subcooling.</p>
+</dd>
+<dt>hp_capacity [W]</dt><dd><p>Nameplate capacity: the load-side duty the machine delivers at the rating condition
+(<code class="docutils literal notranslate"><span class="pre">rated_condition</span></code>), at which <code class="docutils literal notranslate"><span class="pre">rps_rated</span></code> is solved. The catalogue defaults of the arguments left as
+None are sized from it. It is the heating duty to the tank water at the rating condition
+(A7/W55 by default); it sizes the defaults of <code class="docutils literal notranslate"><span class="pre">V_cmp_ref</span></code>, <code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span></code>, <code class="docutils literal notranslate"><span class="pre">UA_ou_rated</span></code>,
+<code class="docutils literal notranslate"><span class="pre">m_dot_w_rated</span></code> and <code class="docutils literal notranslate"><span class="pre">UA_tank_hx</span></code> and the defrost heat, and a dynamic run charges the tank at this
+duty, or at the smaller duty an operating limit leaves.</p>
+</dd>
+<dt>compressor_scale</dt><dd><p>Scaling of the compressor maps, a <code class="xref py py-class docutils literal notranslate"><span class="pre">CompressorMapScale</span></code>. The maps
+(volumetric efficiency <code class="docutils literal notranslate"><span class="pre">eta_v</span></code>, overall efficiency <code class="docutils literal notranslate"><span class="pre">eta_ov</span></code> and heat-loss share <code class="docutils literal notranslate"><span class="pre">f_loss</span></code>) are
+fitted to one measured 46 cm³ R290 scroll; a scale matches them to another machine, and
+<code class="xref py py-func docutils literal notranslate"><span class="pre">tmhp.calibrate_compressor()</span></code> fits one to a catalogue. None: the maps as they are. Anything else, a
+subclass of CompressorMapScale included, raises TypeError.</p>
+</dd>
+<dt>rps_min [rev/s]</dt><dd><p>Lowest compressor speed of every solve, the solve of the rated speed included. Give it below
+<code class="docutils literal notranslate"><span class="pre">rps_max</span></code> (below 150 when <code class="docutils literal notranslate"><span class="pre">rps_max</span></code> is None). A steady request smaller than what the
+compressor delivers at this speed leaves the unit off (<code class="docutils literal notranslate"><span class="pre">failure_reason</span> <span class="pre">==</span> <span class="pre">&quot;compressor_min_speed&quot;</span></code>);
+a dynamic run meets smaller loads by switching the compressor on and off.</p>
+</dd>
+<dt>rps_max [rev/s]</dt><dd><p>Highest compressor speed. None: <code class="docutils literal notranslate"><span class="pre">max(120,</span> <span class="pre">1.5</span> <span class="pre">rps_rated)</span></code>, set once <code class="docutils literal notranslate"><span class="pre">rps_rated</span></code> is known; the rated
+speed itself is then searched up to 150. A given value also bounds the search for the rated speed.</p>
+</dd>
+<dt>rps_rated [rev/s]</dt><dd><p>Compressor speed of the reference state, at which the machine delivers <code class="docutils literal notranslate"><span class="pre">hp_capacity</span></code> at the rating
+condition. None: solved there between <code class="docutils literal notranslate"><span class="pre">rps_min</span></code> and <code class="docutils literal notranslate"><span class="pre">rps_max</span></code>; a capacity that no speed in that
+range delivers, or a rating point that condenses above <code class="docutils literal notranslate"><span class="pre">T_cond_max</span></code>, raises <code class="docutils literal notranslate"><span class="pre">ReferenceStateError</span></code>.
+A given value is used as given. It sets the default <code class="docutils literal notranslate"><span class="pre">rps_max</span></code>. It is also the denominator
+of the reported speed ratio <code class="docutils literal notranslate"><span class="pre">n_star</span> <span class="pre">[-]</span></code>.</p>
+</dd>
+<dt>m_dot_ref_rated [kg/s]</dt><dd><p>Refrigerant mass flow of the reference state. None: the mass flow of the state that delivers
+<code class="docutils literal notranslate"><span class="pre">hp_capacity</span></code> at the rating condition, solved even when <code class="docutils literal notranslate"><span class="pre">rps_rated</span></code> is given (that solve does not
+use the given speed); with <code class="docutils literal notranslate"><span class="pre">rps_rated</span></code> given, a state that cannot be solved leaves it None and issues
+a RuntimeWarning. With both given, nothing is solved and <code class="docutils literal notranslate"><span class="pre">reference_state</span></code> is None. It is
+stored only: no calculation uses it.</p>
+</dd>
+<dt>rated_condition</dt><dd><p>Rating condition of the reference state. None: the model’s standard point. A mapping with any of the
+keys <code class="docutils literal notranslate"><span class="pre">mode</span></code>, <code class="docutils literal notranslate"><span class="pre">source_T_C</span></code>, <code class="docutils literal notranslate"><span class="pre">load_T_C</span></code> and <code class="docutils literal notranslate"><span class="pre">standard</span></code> changes that point (other keys raise
+ValueError, and a changed temperature without <code class="docutils literal notranslate"><span class="pre">standard</span></code> is named “user-specified rating
+condition”); a <code class="xref py py-class docutils literal notranslate"><span class="pre">RatingCondition</span></code> is used as given, its heat-exchanger
+sides included and its mode not checked. The standard point is EN 14511-2 A7/W55 (outdoor air at 7 °C,
+water leaving the tank heat exchanger at 55 °C), and <code class="docutils literal notranslate"><span class="pre">&quot;heating&quot;</span></code> is the only mode a mapping accepts
+(another raises ValueError). Its outdoor air temperature is
+where the <code class="docutils literal notranslate"><span class="pre">&quot;reduce_duty&quot;</span></code> set-point cap is evaluated (<code class="docutils literal notranslate"><span class="pre">charge_limit_reference_C</span></code>); the default
+<code class="docutils literal notranslate"><span class="pre">UA_ou_rated</span></code> is sized with air at 7 °C whatever this argument gives.</p>
+</dd>
+</dl>
+</section>
+<section id="operating-limits">
+<h2>Operating limits<a class="headerlink" href="#operating-limits" title="Link to this heading">#</a></h2>
+<dl class="simple">
+<dt>PR_cycle_min</dt><dd><p>Lowest compressor pressure ratio, condensing over evaporating pressure. A cycle below it is raised onto
+it: the condensing pressure becomes <code class="docutils literal notranslate"><span class="pre">PR_cycle_min</span></code> times the evaporating pressure. Must be at least 1
+and below <code class="docutils literal notranslate"><span class="pre">PR_cycle_max</span></code>.</p>
+</dd>
+<dt>PR_cycle_max</dt><dd><p>Highest compressor pressure ratio; the default is the limit of a single-stage scroll. A cycle above it has
+no operating point; a request that needs one is delivered short or leaves the unit off, as the introduction
+says (<code class="docutils literal notranslate"><span class="pre">failure_reason</span> <span class="pre">==</span> <span class="pre">&quot;pr_above_max&quot;</span></code> when this limit leaves it off).</p>
+</dd>
+<dt>T_cond_max [°C]</dt><dd><p>Highest condensing temperature of the compressor envelope (a dew point for a blend). <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>: the
+refrigerant’s value (R290 75, R32, R410A and R407C 65, R134a 80, R1234yf 75, R1234ze(E) 90, R600a 100, R717
+70), never above the dew point at 0.9 of the critical pressure, which alone is the value for a refrigerant
+not listed. None: no limit. A given value is used as given and must lie below the critical temperature. When
+the reference state is solved, a rating point that condenses above it is refused (see <code class="docutils literal notranslate"><span class="pre">rps_rated</span></code>). A duty
+that condenses above it is refused: the request is delivered short or leaves the unit off, as the
+introduction says (<code class="docutils literal notranslate"><span class="pre">failure_reason</span> <span class="pre">==</span> <span class="pre">&quot;condensing_temp_above_max&quot;</span></code> when this limit leaves it off). The
+tank set points are capped below it as <code class="docutils literal notranslate"><span class="pre">condensing_limit_control</span></code> says.</p>
+</dd>
+<dt>T_dis_max [°C]</dt><dd><p>Highest compressor discharge temperature. <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>: the refrigerant’s protection value, 150 for R32 and
+135 for every other refrigerant. None: no limit. A number must lie within [0, 300]. Above it the
+discharge-temperature control lowers the suction superheat towards 0 and then the suction quality towards
+<code class="docutils literal notranslate"><span class="pre">x_suction_min</span></code>. A state that the control cannot bring inside the limit is refused: the request is
+delivered short or leaves the unit off, as the introduction says (<code class="docutils literal notranslate"><span class="pre">failure_reason</span> <span class="pre">==</span>
+<span class="pre">&quot;discharge_temp_above_max&quot;</span></code> when this limit leaves it off).</p>
+</dd>
+<dt>x_suction_min</dt><dd><p>Lowest suction vapour quality the discharge-temperature control may reach once the superheat is 0 (wet
+compression). <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>: the refrigerant’s value, 0.9 for every refrigerant. 1 limits the control to
+the superheat. None: no discharge-temperature control at all. A number must lie in (0, 1].</p>
+</dd>
+<dt>condensing_limit_control</dt><dd><p>What a dynamic run does where <code class="docutils literal notranslate"><span class="pre">hp_capacity</span></code> condenses on <code class="docutils literal notranslate"><span class="pre">T_cond_max</span></code>, which happens with the tank
+at <code class="docutils literal notranslate"><span class="pre">T_cond_max</span></code> (the bubble point of that pressure for a blend) less <code class="docutils literal notranslate"><span class="pre">hp_capacity</span> <span class="pre">/</span> <span class="pre">K_tank_hx</span></code>.
+<code class="docutils literal notranslate"><span class="pre">&quot;stop&quot;</span></code>: the charge ends there, and a <code class="docutils literal notranslate"><span class="pre">T_tank_w_upper_bound</span></code> above that tank temperature is
+lowered to it. <code class="docutils literal notranslate"><span class="pre">&quot;reduce_duty&quot;</span></code>: an inverter unit that slows down and keeps charging at the largest
+duty inside the limit, down to its smallest continuous duty; the upper set point is lowered only where
+that smallest duty meets the limit, or, where the search finds no continuous duty below <code class="docutils literal notranslate"><span class="pre">hp_capacity</span></code>
+at the tank temperature of <code class="docutils literal notranslate"><span class="pre">&quot;stop&quot;</span></code>, to that temperature. A lowered set point comes with an
+<code class="xref py py-class docutils literal notranslate"><span class="pre">OperatingLimitWarning</span></code>, and the values asked for stay in
+<code class="docutils literal notranslate"><span class="pre">T_tank_w_setpoints_requested</span></code>. <code class="docutils literal notranslate"><span class="pre">analyze_steady</span></code> is the same with either value. Any other value
+raises ValueError. The <code class="docutils literal notranslate"><span class="pre">&quot;reduce_duty&quot;</span></code> cap is evaluated at the rating point’s outdoor air
+(<code class="docutils literal notranslate"><span class="pre">charge_limit_reference_C</span></code>), each step applies the limit of its own outdoor air, and the class
+docstring says where another limit withholds the reduced duty.</p>
+</dd>
+</dl>
+</section>
+<section id="heat-exchangers">
+<h2>Heat exchangers<a class="headerlink" href="#heat-exchangers" title="Link to this heading">#</a></h2>
+<dl class="simple">
+<dt>UA_tank_hx [W/K]</dt><dd><p>Conductance of the tank heat exchanger, an external plate condenser fed with tank water by a circulation
+pump (the tank water is the water entering it). Per kelvin of condensing temperature above the tank
+water it carries <code class="docutils literal notranslate"><span class="pre">K_tank_hx</span> <span class="pre">=</span> <span class="pre">C_w</span> <span class="pre">(1</span> <span class="pre">-</span> <span class="pre">exp(-UA_tank_hx</span> <span class="pre">/</span> <span class="pre">C_w))</span></code> with <code class="docutils literal notranslate"><span class="pre">C_w</span> <span class="pre">=</span> <span class="pre">m_dot_w_rated</span> <span class="pre">c_w</span></code>, or
+<code class="docutils literal notranslate"><span class="pre">UA_tank_hx</span></code> itself without circulating water (<code class="docutils literal notranslate"><span class="pre">m_dot_w_rated</span></code> 0). None: the effective conductance
+that reproduces the leaving-end approach of the plate condensers of air-to-water units at
+<code class="docutils literal notranslate"><span class="pre">hp_capacity</span></code> and <code class="docutils literal notranslate"><span class="pre">m_dot_w_rated</span></code> (<code class="xref py py-func docutils literal notranslate"><span class="pre">tmhp.default_inputs.estimate_hx_UA()</span></code>), recorded in
+<code class="docutils literal notranslate"><span class="pre">default_input_estimates</span></code>. Give it when <code class="docutils literal notranslate"><span class="pre">m_dot_w_rated</span></code> is 0: None then raises ValueError.</p>
+</dd>
+<dt>dT_w_rated [K]</dt><dd><p>Water temperature rise across the tank heat exchanger at <code class="docutils literal notranslate"><span class="pre">hp_capacity</span></code>, used only for the default
+<code class="docutils literal notranslate"><span class="pre">m_dot_w_rated</span></code>.</p>
+</dd>
+<dt>m_dot_w_rated [kg/s]</dt><dd><p>Water flow through the tank heat exchanger (the circulation flow) at which <code class="docutils literal notranslate"><span class="pre">UA_tank_hx</span></code> is stated and
+with which the model runs. None: <code class="docutils literal notranslate"><span class="pre">hp_capacity</span> <span class="pre">/</span> <span class="pre">(c_w</span> <span class="pre">dT_w_rated)</span></code>. 0: no circulating water, a coil in
+or around the tank whose <code class="docutils literal notranslate"><span class="pre">UA_tank_hx</span></code> works against the tank temperature. A dynamic run
+uses this flow throughout, and <code class="docutils literal notranslate"><span class="pre">analyze_steady</span></code> takes another one through its <code class="docutils literal notranslate"><span class="pre">m_dot_w</span></code>.</p>
+</dd>
+<dt>UA_ou_rated [W/K]</dt><dd><p>Conductance of the outdoor coil, the evaporator, at <code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span></code>; at another airflow <code class="docutils literal notranslate"><span class="pre">dV</span></code> it is
+<code class="docutils literal notranslate"><span class="pre">UA_ou_rated</span> <span class="pre">(dV</span> <span class="pre">/</span> <span class="pre">dV_fan_a_rated)^n_ou</span></code>. None: the effective conductance that reproduces the
+leaving-end approach air-to-water outdoor units print as evaporators, for the duty they absorb per watt
+of heating nameplate at <code class="docutils literal notranslate"><span class="pre">hp_capacity</span></code>, with air at 7 °C at <code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span></code>
+(<code class="xref py py-func docutils literal notranslate"><span class="pre">tmhp.default_inputs.estimate_hx_UA()</span></code>), recorded in <code class="docutils literal notranslate"><span class="pre">default_input_estimates</span></code>. The default is
+that of a dry coil.</p>
+</dd>
+<dt>n_ou</dt><dd><p>Exponent of the airflow ratio in the outdoor coil’s conductance,
+<code class="docutils literal notranslate"><span class="pre">UA</span> <span class="pre">=</span> <span class="pre">UA_ou_rated</span> <span class="pre">(dV</span> <span class="pre">/</span> <span class="pre">dV_fan_a_rated)^n_ou</span></code>.</p>
+</dd>
+<dt>outdoor_wet_coil</dt><dd><p>Whether the outdoor coil takes water out of the outdoor air where the evaporating temperature is below
+the air’s dew or frost point. True: the coil duty is the sensible heat plus the latent heat of the water
+condensed, or frozen below 0.01 °C, at the outdoor relative humidity of the call (<code class="docutils literal notranslate"><span class="pre">RH_out</span></code>). False: a
+dry coil, sensible heat only. Anything other than True or False raises ValueError. The rating point and
+the defaults are those of the dry coil either way.</p>
+</dd>
+</dl>
+</section>
+<section id="outdoor-unit-fan">
+<h2>Outdoor-unit fan<a class="headerlink" href="#outdoor-unit-fan" title="Link to this heading">#</a></h2>
+<dl class="simple">
+<dt>dV_fan_a_rated [m³/s]</dt><dd><p>Rated airflow of the outdoor fan, by default its largest (see <code class="docutils literal notranslate"><span class="pre">dV_fan_a_max</span></code>): <code class="docutils literal notranslate"><span class="pre">UA_ou_rated</span></code>,
+<code class="docutils literal notranslate"><span class="pre">E_fan_rated</span></code> and the default airflow limits are stated at it. None: the largest fan airflow that
+air-to-water outdoor units of this heating capacity publish
+(<code class="xref py py-func docutils literal notranslate"><span class="pre">tmhp.default_inputs.estimate_max_airflow()</span></code>), recorded in <code class="docutils literal notranslate"><span class="pre">default_input_estimates</span></code>.</p>
+</dd>
+<dt>dV_fan_a_min [m³/s]</dt><dd><p>Smallest airflow of the outdoor fan. None: <code class="docutils literal notranslate"><span class="pre">0.15</span> <span class="pre">dV_fan_a_rated</span></code>. With the generic ASHRAE curve in
+<code class="docutils literal notranslate"><span class="pre">vsd_coeffs</span></code> a smaller value is raised to <code class="docutils literal notranslate"><span class="pre">0.15</span> <span class="pre">dV_fan_a_rated</span></code>, and limits that do not overlap 0.15
+to 1.0 of <code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span></code> raise ValueError; any other curve, the default one included, takes it as
+given. Equal to <code class="docutils literal notranslate"><span class="pre">dV_fan_a_max</span></code> it describes a constant-speed fan. Must be at
+least 0 and not above <code class="docutils literal notranslate"><span class="pre">dV_fan_a_max</span></code>.</p>
+</dd>
+<dt>dV_fan_a_max [m³/s]</dt><dd><p>Largest airflow of the outdoor fan. None: <code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span></code>. With the generic ASHRAE curve a larger
+value is lowered to <code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span></code>; any other curve takes it as given. Must be positive.</p>
+</dd>
+<dt>E_fan_rated [W]</dt><dd><p>Electric power of the outdoor fan at <code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span></code>, for example a catalogue fan power. None:
+<code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span> <span class="pre">dP_fan_rated</span> <span class="pre">/</span> <span class="pre">eta_fan_rated</span></code>. The fan draws it times the curve of <code class="docutils literal notranslate"><span class="pre">vsd_coeffs</span></code>; the
+default curve gives 0.998 of it at <code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span></code>. Do not give it together with <code class="docutils literal notranslate"><span class="pre">dP_fan_rated</span></code> or
+<code class="docutils literal notranslate"><span class="pre">eta_fan_rated</span></code>: that raises ValueError.</p>
+</dd>
+<dt>dP_fan_rated [Pa]</dt><dd><p>Pressure rise of the outdoor fan at <code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span></code>, used only to compute <code class="docutils literal notranslate"><span class="pre">E_fan_rated</span></code> when that
+is None. None: 60.</p>
+</dd>
+<dt>eta_fan_rated</dt><dd><p>Efficiency of the outdoor fan from electric power to air power at <code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span></code>, used only to
+compute <code class="docutils literal notranslate"><span class="pre">E_fan_rated</span></code> when that is None. None: 0.6. Must lie in (0, 1].</p>
+</dd>
+<dt>A_cross [m²]</dt><dd><p>Face area of the outdoor coil. It gives only the reported face velocity <code class="docutils literal notranslate"><span class="pre">v_ou_a</span> <span class="pre">[m/s]</span></code>, the airflow
+over <code class="docutils literal notranslate"><span class="pre">A_cross</span></code>; the coil’s conductance does not depend on it. None: <code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span> <span class="pre">/</span> <span class="pre">(2</span> <span class="pre">m/s)</span></code>.</p>
+</dd>
+<dt>vsd_coeffs</dt><dd><p>Part-airflow power curve of the outdoor fan, a dict: the power is
+<code class="docutils literal notranslate"><span class="pre">E_fan_rated</span> <span class="pre">max(0,</span> <span class="pre">c1</span> <span class="pre">+</span> <span class="pre">c2</span> <span class="pre">x</span> <span class="pre">+</span> <span class="pre">c3</span> <span class="pre">x^2</span> <span class="pre">+</span> <span class="pre">c4</span> <span class="pre">x^3</span> <span class="pre">+</span> <span class="pre">c5</span> <span class="pre">x^4,</span> <span class="pre">power_min_ratio)</span></code> with <code class="docutils literal notranslate"><span class="pre">x</span></code> the airflow
+over <code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span></code>. A missing coefficient <code class="docutils literal notranslate"><span class="pre">c1</span></code> to <code class="docutils literal notranslate"><span class="pre">c5</span></code> takes the ASHRAE 90.1 Appendix G
+Method 2 value, a missing <code class="docutils literal notranslate"><span class="pre">power_min_ratio</span></code> is 0, and <code class="docutils literal notranslate"><span class="pre">curve_type=&quot;custom&quot;</span></code> marks a custom curve.
+None or an empty dict: the PNNL-26917 single-zone VAV curve, a custom curve with <code class="docutils literal notranslate"><span class="pre">c1</span></code> 0.027828,
+<code class="docutils literal notranslate"><span class="pre">c2</span></code> 0.026583, <code class="docutils literal notranslate"><span class="pre">c3</span></code> -0.087069, <code class="docutils literal notranslate"><span class="pre">c4</span></code> 1.030920, <code class="docutils literal notranslate"><span class="pre">c5</span></code> 0 and <code class="docutils literal notranslate"><span class="pre">power_min_ratio</span></code> 0.10. Coefficients
+equal to the ASHRAE ones, without <code class="docutils literal notranslate"><span class="pre">curve_type=&quot;custom&quot;</span></code>, are the generic ASHRAE curve, which holds the
+airflow within 0.15 to 1.0 of <code class="docutils literal notranslate"><span class="pre">dV_fan_a_rated</span></code>.</p>
+</dd>
+</dl>
+</section>
+<section id="frost-and-defrost">
+<h2>Frost and defrost<a class="headerlink" href="#frost-and-defrost" title="Link to this heading">#</a></h2>
+<dl class="simple">
+<dt>defrost</dt><dd><p>Frost on the outdoor coil and its reverse-cycle defrost, the EnergyPlus / DOE-2.1E adjustment of a
+<code class="xref py py-class docutils literal notranslate"><span class="pre">DefrostModel</span></code>. True: <code class="docutils literal notranslate"><span class="pre">DefrostModel()</span></code> with its defaults (frost at and below
+5 °C outdoor air). A DefrostModel is used as given. None or False: no frost, the frost-free steady
+state. Any other value raises ValueError. With frost, <code class="docutils literal notranslate"><span class="pre">analyze_steady</span></code> and each dynamic step report
+the mean over frosting and defrost, the defrost takes its heat from the tank, and an outdoor relative
+humidity that a call does not give is the model’s <code class="docutils literal notranslate"><span class="pre">RH_out</span></code>.</p>
+</dd>
+</dl>
+</section>
+<section id="tank">
+<h2>Tank<a class="headerlink" href="#tank" title="Link to this heading">#</a></h2>
+<dl class="simple">
+<dt>r0 [m]</dt><dd><p>Inner radius of the cylindrical tank. With <code class="docutils literal notranslate"><span class="pre">H</span></code> it gives the full volume <code class="docutils literal notranslate"><span class="pre">pi</span> <span class="pre">r0^2</span> <span class="pre">H</span></code> and the water’s
+heat capacity; the wall layers start at it.</p>
+</dd>
+<dt>H [m]</dt><dd><p>Height of the tank, of its water and of its side wall.</p>
+</dd>
+<dt>T_tank_w_upper_bound [°C]</dt><dd><p>Upper set point of the tank thermostat: a running compressor stops when the tank water reaches it. A
+value above the tank temperature the compressor envelope allows is lowered to that temperature, as
+<code class="docutils literal notranslate"><span class="pre">condensing_limit_control</span></code> says. Must be above <code class="docutils literal notranslate"><span class="pre">T_tank_w_lower_bound</span></code>.</p>
+</dd>
+<dt>T_tank_w_lower_bound [°C]</dt><dd><p>Lower set point of the tank thermostat: the compressor is called when the tank water falls to it, within
+<code class="docutils literal notranslate"><span class="pre">hp_on_schedule</span></code>. When the upper set point is lowered to a limit, a lower set point that is not below
+that limit is moved down to keep the band’s width.</p>
+</dd>
+</dl>
+</section>
+<section id="tank-wall">
+<h2>Tank wall<a class="headerlink" href="#tank-wall" title="Link to this heading">#</a></h2>
+<dl class="simple">
+<dt>x_shell [m]</dt><dd><p>Thickness of the tank shell, the inner layer of the side wall, the top and the bottom.</p>
+</dd>
+<dt>x_ins [m]</dt><dd><p>Thickness of the insulation outside the shell.</p>
+</dd>
+<dt>k_shell [W/(m·K)]</dt><dd><p>Thermal conductivity of the shell.</p>
+</dd>
+<dt>k_ins [W/(m·K)]</dt><dd><p>Thermal conductivity of the insulation.</p>
+</dd>
+<dt>h_o [W/(m²·K)]</dt><dd><p>Heat transfer coefficient from the outer surface of the tank to the surrounding air.</p>
+</dd>
+<dt>T_sur [°C]</dt><dd><p>Temperature of the air around the tank. The tank loses <code class="docutils literal notranslate"><span class="pre">UA_tank_wall</span> <span class="pre">(T_tank</span> <span class="pre">-</span> <span class="pre">T_sur)</span></code>, where
+<code class="docutils literal notranslate"><span class="pre">UA_tank_wall</span></code> combines the shell and the insulation (radial conduction through the side wall, plane
+conduction through the top and the bottom) with <code class="docutils literal notranslate"><span class="pre">h_o</span></code> outside. It is the value a dynamic
+run uses when <code class="docutils literal notranslate"><span class="pre">analyze_dynamic</span></code> gets no <code class="docutils literal notranslate"><span class="pre">T_sur_schedule</span></code>. A <code class="docutils literal notranslate"><span class="pre">step</span></code> takes it from its inputs and
+keeps it on the model, so a later run without a schedule uses the last step’s value.
+<code class="docutils literal notranslate"><span class="pre">analyze_steady</span></code> has no wall loss.</p>
+</dd>
+</dl>
+</section>
+<section id="tank-water-level">
+<h2>Tank water level<a class="headerlink" href="#tank-water-level" title="Link to this heading">#</a></h2>
+<dl class="simple">
+<dt>tank_always_full</dt><dd><p>Whether mains water replaces every draw at once, so that the tank stays full. False: the level varies;
+the draw lowers it, a refill valve opens when it falls to <code class="docutils literal notranslate"><span class="pre">tank_level_lower_bound</span></code> and closes when it
+is back at <code class="docutils literal notranslate"><span class="pre">tank_level_upper_bound</span></code>, and a draw the tank cannot pass at its lowest level is reported
+as <code class="docutils literal notranslate"><span class="pre">dV_mix_w_out_unmet</span> <span class="pre">[m3/s]</span></code>.</p>
+</dd>
+<dt>tank_level_lower_bound</dt><dd><p>Fill level, as a fraction of the full volume, at which the refill valve opens. Used only when
+<code class="docutils literal notranslate"><span class="pre">tank_always_full</span></code> is False. Must lie in [0, 1] and below <code class="docutils literal notranslate"><span class="pre">tank_level_upper_bound</span></code>.</p>
+</dd>
+<dt>tank_level_upper_bound</dt><dd><p>Fill level, as a fraction of the full volume, at which the refill valve closes. Used only when
+<code class="docutils literal notranslate"><span class="pre">tank_always_full</span></code> is False. Must lie in [0, 1].</p>
+</dd>
+<dt>dV_tank_w_in_refill [m³/s]</dt><dd><p>Make-up water flow while the refill valve is open: with <code class="docutils literal notranslate"><span class="pre">tank_always_full</span></code> False, and between draws
+with <code class="docutils literal notranslate"><span class="pre">prevent_simultaneous_flow</span></code>. A step in which this flow would overshoot the target level takes
+the part that reaches it.</p>
+</dd>
+<dt>prevent_simultaneous_flow</dt><dd><p>Whether make-up water and the hot-water draw are kept apart in a tank kept full
+(<code class="docutils literal notranslate"><span class="pre">tank_always_full=True</span></code>): a step that draws takes no make-up, and a step without a draw refills at
+<code class="docutils literal notranslate"><span class="pre">dV_tank_w_in_refill</span></code> until the tank is full, so the level varies. With <code class="docutils literal notranslate"><span class="pre">tank_always_full=False</span></code> it
+changes nothing.</p>
+</dd>
+</dl>
+</section>
+<section id="hot-water-draw">
+<h2>Hot-water draw<a class="headerlink" href="#hot-water-draw" title="Link to this heading">#</a></h2>
+<dl class="simple">
+<dt>T_mix_w_out [°C]</dt><dd><p>Delivery temperature of the mixing valve at the tank outlet: the valve mixes tank water with mains
+water to reach it. It delivers mains water alone when the mains water is not colder than it, and
+otherwise tank water unmixed when the tank is not hotter than it. A refrigerant whose
+critical temperature is not above it raises ValueError. A warning is issued when it is above
+<code class="docutils literal notranslate"><span class="pre">T_tank_w_upper_bound</span></code> or not above the mains water temperature. The mains water is at
+<code class="docutils literal notranslate"><span class="pre">T_sup_w</span></code>.</p>
+</dd>
+<dt>T_sup_w [°C]</dt><dd><p>Mains water temperature: the make-up water entering the tank and the cold side of the mixing valve. It
+is the value a dynamic run uses when <code class="docutils literal notranslate"><span class="pre">analyze_dynamic</span></code> gets no <code class="docutils literal notranslate"><span class="pre">T_sup_w_schedule</span></code>. A <code class="docutils literal notranslate"><span class="pre">step</span></code> takes
+it from its inputs and keeps it on the model, so a later run without a schedule uses the last step’s
+value. <code class="docutils literal notranslate"><span class="pre">analyze_steady</span></code> draws no water and only reports it.</p>
+</dd>
+</dl>
+</section>
+<section id="heat-pump-schedule">
+<h2>Heat-pump schedule<a class="headerlink" href="#heat-pump-schedule" title="Link to this heading">#</a></h2>
+<dl class="simple">
+<dt>hp_on_schedule</dt><dd><p>Hours of the day in which the heat pump may run, a list of <code class="docutils literal notranslate"><span class="pre">(start_hour,</span> <span class="pre">end_hour)</span></code> windows with
+<code class="docutils literal notranslate"><span class="pre">0</span> <span class="pre">&lt;=</span> <span class="pre">start_hour</span> <span class="pre">&lt;=</span> <span class="pre">end_hour</span> <span class="pre">&lt;=</span> <span class="pre">24</span></code>. The hour is a step’s <code class="docutils literal notranslate"><span class="pre">current_time_s</span></code> modulo 24 h, and it is
+in a window when <code class="docutils literal notranslate"><span class="pre">start_hour</span> <span class="pre">&lt;=</span> <span class="pre">hour</span> <span class="pre">&lt;</span> <span class="pre">end_hour</span></code>. Outside every window the compressor is off,
+whatever the tank temperature and the minimum run time. None: <code class="docutils literal notranslate"><span class="pre">[(0.0,</span> <span class="pre">24.0)]</span></code>, always. Split a
+window across midnight in two; <code class="docutils literal notranslate"><span class="pre">start_hour</span> <span class="pre">==</span> <span class="pre">end_hour</span></code> is an empty window.</p>
+</dd>
+<dt>min_on_time_s [s]</dt><dd><p>Minimum compressor run time: a compressor that started runs at least this long, past the upper set
+point if need be, but not past the tank cut-out, 100 °C at most: with <code class="docutils literal notranslate"><span class="pre">&quot;stop&quot;</span></code> the tank temperature
+at which <code class="docutils literal notranslate"><span class="pre">hp_capacity</span></code> condenses on <code class="docutils literal notranslate"><span class="pre">T_cond_max</span></code>, with <code class="docutils literal notranslate"><span class="pre">&quot;reduce_duty&quot;</span></code> the one at which the
+smallest continuous duty does, or the <code class="docutils literal notranslate"><span class="pre">&quot;stop&quot;</span></code> one in a step where reduced-duty charging is withheld
+(<code class="docutils literal notranslate"><span class="pre">reduced_duty_withheld</span></code>). 0: no minimum.</p>
+</dd>
+<dt>min_off_time_s [s]</dt><dd><p>Minimum compressor rest time: after a stop the compressor waits at least this long before a call can start
+it again. 0: no minimum. With <code class="docutils literal notranslate"><span class="pre">&quot;reduce_duty&quot;</span></code>, where reduced-duty charging is not withheld, it also sets
+what the compressor does once a call brings the tank to the condensing cut-out, by the heat the tank loses
+there without the compressor (losses and draws, less any other heat it takes in). Where it loses as much as
+the compressor delivers at the cut-out, or more, the compressor runs on while the call lasts, and the tank
+stays at the cut-out or, losing more, settles below it. Where it loses less, but some, a value of 0, or one
+too small to count as a switching time (the step solve treats times below a microsecond as instants), holds
+the tank at the cut-out while the call lasts, and a larger value stops the compressor there and starts it
+again once this time has passed, the call still lasts and the tank has cooled below the cut-out. Where it
+loses none, the compressor stops.</p>
+</dd>
+</dl>
+</section>
+<section id="solar-and-battery-subsystems">
+<h2>Solar and battery subsystems<a class="headerlink" href="#solar-and-battery-subsystems" title="Link to this heading">#</a></h2>
+<dl class="simple">
+<dt>stc</dt><dd><p>Subsystem on the tank in the place of a solar thermal collector: an object with the <code class="docutils literal notranslate"><span class="pre">step</span></code> and
+<code class="docutils literal notranslate"><span class="pre">assemble_results</span></code> methods of <code class="xref py py-class docutils literal notranslate"><span class="pre">Subsystem</span></code>. None: none. Each step of a dynamic
+run passes it the irradiance schedules and adds the heat and electric power it reports to the tank water. A
+<code class="xref py py-class docutils literal notranslate"><span class="pre">SolarThermalCollector</span></code> has neither method and raises TypeError. A collector is
+modelled by the solar variants, <code class="xref py py-class docutils literal notranslate"><span class="pre">ASHPB_STC_preheat</span></code> (the collector preheats
+the mains water) and <code class="xref py py-class docutils literal notranslate"><span class="pre">ASHPB_STC_tank</span></code> (a collector loop on the tank).</p>
+</dd>
+<dt>pv</dt><dd><p>Subsystem on the tank in the place of a photovoltaic system, with the same methods and the same coupling as
+<code class="docutils literal notranslate"><span class="pre">stc</span></code>. None: none. A <code class="xref py py-class docutils literal notranslate"><span class="pre">PhotovoltaicSystem</span></code> has neither method and raises TypeError.
+The battery variant <code class="xref py py-class docutils literal notranslate"><span class="pre">ASHPB_PV_ESS</span></code> supplies the heat pump from a photovoltaic
+system, a battery and the grid.</p>
+</dd>
+<dt>uv</dt><dd><p>UV disinfection lamp in the tank, a <code class="xref py py-class docutils literal notranslate"><span class="pre">UVLamp</span></code> or another subsystem with the same
+methods. None: no lamp. Each step adds the lamp’s step-average electric power to <code class="docutils literal notranslate"><span class="pre">E_tot</span></code> and
+<code class="docutils literal notranslate"><span class="pre">heat_to_water_fraction</span></code> of it to the tank water as heat.</p>
+</dd>
+</dl>
+</section>
+<section id="arguments-without-effect">
+<h2>Arguments without effect<a class="headerlink" href="#arguments-without-effect" title="Link to this heading">#</a></h2>
+<dl class="simple">
+<dt>dV_mix_w_out_max [m³/s]</dt><dd><p>Largest hot-water flow at the mixing-valve outlet, stored as <code class="docutils literal notranslate"><span class="pre">dV_mix_w_out_max</span></code>. No calculation uses
+it: the draw of a dynamic run is the <code class="docutils literal notranslate"><span class="pre">dhw_usage_schedule</span></code> of <code class="docutils literal notranslate"><span class="pre">analyze_dynamic</span></code> or the inputs of a
+<code class="docutils literal notranslate"><span class="pre">step</span></code>. None: the model stores 0.0045. Giving it raises DeprecationWarning. Must be positive.</p>
+</dd>
+</dl>
+<dl class="field-list simple">
+<dt class="field-odd">type pv<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="enex_analysis.tmhp.subsystems.html#enex_analysis.tmhp.subsystems.PhotovoltaicSystem" title="enex_analysis.tmhp.subsystems.PhotovoltaicSystem"><code class="xref py py-class docutils literal notranslate"><span class="pre">PhotovoltaicSystem</span></code></a></span></p>
+</dd>
+<dt class="field-even">param pv<span class="colon">:</span></dt>
+<dd class="field-even"><p></p></dd>
+<dt class="field-odd">type ess<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="enex_analysis.tmhp.subsystems.html#enex_analysis.tmhp.subsystems.EnergyStorageSystem" title="enex_analysis.tmhp.subsystems.EnergyStorageSystem"><code class="xref py py-class docutils literal notranslate"><span class="pre">EnergyStorageSystem</span></code></a> | <span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+<dt class="field-even">param ess<span class="colon">:</span></dt>
+<dd class="field-even"><p></p></dd>
+<dt class="field-odd">type eta_inv<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span></p>
+</dd>
+<dt class="field-even">param eta_inv<span class="colon">:</span></dt>
+<dd class="field-even"><p></p></dd>
+<dt class="field-odd">type T_inv_K<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span></p>
+</dd>
+<dt class="field-even">param T_inv_K<span class="colon">:</span></dt>
+<dd class="field-even"><p></p></dd>
+</dl>
+</section>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="enex_analysis.tmhp.ashpb_pv_ess.ASHPB_PV_ESS.make_initial_state">
+<span class="sig-name descname"><span class="pre">make_initial_state</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">T_tank_w_init_C</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tank_level_init</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">1.0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/enex_analysis/tmhp/ashpb_pv_ess.html#ASHPB_PV_ESS.make_initial_state"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#enex_analysis.tmhp.ashpb_pv_ess.ASHPB_PV_ESS.make_initial_state" title="Link to this definition">#</a></dt>
+<dd><p>Start of a run: tank state as the base class, battery back at <code class="docutils literal notranslate"><span class="pre">SOC_init</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>T_tank_w_init_C</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>)</p></li>
+<li><p><strong>tank_level_init</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">DynamicState</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+</section>
+
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"><div class="navigation-prev">
+    <a href="enex_analysis.tmhp.water_source_heat_pump_boiler.html">
+      <i class="i-lucide chevron-left"></i>
+      <div class="page-info">
+        <span>Previous</span><div class="title">enex_analysis.water_source_heat_pump_boiler</div></div>
+    </a>
+  </div><div class="navigation-next">
+    <a href="enex_analysis.tmhp.ashpb_stc_preheat.html">
+      <div class="page-info">
+        <span>Next</span>
+        <div class="title">enex_analysis.ashpb_stc_preheat</div>
+      </div>
+      <i class="i-lucide chevron-right"></i>
+    </a>
+  </div></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2025, betlab</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials">
+  <a href="https://github.com/bet-lab/enex_analysis_engine" aria-label="GitHub">
+    <iconify-icon icon="simple-icons:github"></iconify-icon>
+  </a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../../_static/design-tabs.js?v=fcb327ea"></script>
+      <script src="../../_static/shibuya.js?v=50760d75"></script></body>
+</html>
