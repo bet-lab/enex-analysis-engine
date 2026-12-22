@@ -9,7 +9,17 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import RHO_C, Array, energy_residual, flow, mass_residual, valve_residuals
+from tank_checks import (
+    RHO_C,
+    Array,
+    energy_residual,
+    flow,
+    iso9806_outlet_K,
+    mass_residual,
+    noon_sun_clock,
+    solar_clock,
+    valve_residuals,
+)
 
 from enex_analysis.eb_pv_ess import EB_PV_ESS
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
@@ -27,7 +37,10 @@ BASE = dict(
     T_mix_w_out_C=40.0,
     dV_mix_w_out_max=1e-4,
     UA_tank=2.0,
+    **noon_sun_clock(),
 )
+#: ``BASE`` with the run starting at local midnight, for the daily irradiance profiles.
+DAY = BASE | solar_clock()
 DAY_DRAWS = [("07:00", "08:00", 1.0), ("12:00", "12:30", 0.5), ("19:00", "21:00", 0.6)]
 
 
@@ -73,7 +86,7 @@ def collector_energy_residual(df: pd.DataFrame) -> Array:
 
 def test_eb_stc_tank_runs_day_and_night():
     """The tank-loop collector runs with the real collector and no NaN heat at night."""
-    model = EB_STC_tank(stc=SolarThermalCollector(), **BASE)
+    model = EB_STC_tank(stc=SolarThermalCollector(), **DAY)
     df, irr = run_day(model)
     assert np.isfinite(df["Q_sub_tank [W]"]).all()
     night = irr == 0
@@ -103,31 +116,40 @@ def test_eb_stc_tank_runs_day_and_night():
 
 
 def test_eb_stc_preheat_uses_actual_makeup_flow():
-    """The preheat collector carries the tank makeup, with distinct pre- and post-pump states."""
-    model = EB_STC_preheat(stc=SolarThermalCollector(preheat_start_hour=0.0), **BASE)
+    """The preheat collector carries the tank makeup at the makeup's own flow, driven by the mains.
+
+    Its outlet is the ISO 9806 balance at that flow (closed form,
+    :func:`tank_checks.iso9806_outlet_K`, from the mains inlet, the outdoor
+    air and the absorbed irradiance ``Q_sol_stc / A``); the outlet is the tank
+    inlet, and no pump power is spent.
+    """
+    stc = SolarThermalCollector(preheat_start_hour=0.0)
+    model = EB_STC_preheat(stc=stc, **BASE)
     n = 4
     df = model.analyze_dynamic(
         n * 60, 60, 60.0, [("00:00", "24:00", 1.0)], np.full(n, 20.0), I_DN_schedule=np.full(n, 800.0)
     )
     assert df["stc_active [-]"].all()
-    np.testing.assert_allclose(df["dV_stc [m3/s]"], df["dV_tank_w_in [m3/s]"])
+    np.testing.assert_allclose(df["stc_duty [-]"], 1.0)
+    np.testing.assert_allclose(df["dV_stc [m3/s]"], df["dV_tank_w_in [m3/s]"], rtol=1e-12)
     np.testing.assert_allclose(df["T_stc_w_in [°C]"], 15.0)
-    np.testing.assert_allclose(df["T_tank_w_in [°C]"], df["T_stc_pump_w_out [°C]"])
-    assert (df["T_stc_pump_w_out [°C]"] > df["T_stc_w_out [°C]"]).all()
-    # The makeup (~5.6e-5 m3/s) is below the rated loop flow (1e-3 m3/s): the
-    # pump runs at its rated flow for the duty dV_in / dV_rated of each step.
-    duty = df["dV_tank_w_in [m3/s]"] / 1e-3
-    assert (duty < 1).all()
-    np.testing.assert_allclose(df["stc_duty [-]"], duty, rtol=1e-12)
-    np.testing.assert_allclose(df["E_stc_pump [W]"], 50.0 * duty, rtol=1e-12)
-    np.testing.assert_allclose(df["E_tot [W]"], df["E_heater [W]"] + df["E_stc_pump [W]"])
+    np.testing.assert_allclose(df["T_tank_w_in [°C]"], df["T_stc_w_out [°C]"], rtol=1e-12)
+    np.testing.assert_allclose(df["T_stc_pump_w_out [°C]"], df["T_stc_w_out [°C]"], rtol=1e-12)
+    expected = [
+        iso9806_outlet_K(stc, q / stc.A_stc, 288.15, 293.15, v) - 273.15
+        for q, v in zip(df["Q_sol_stc [W]"], df["dV_tank_w_in [m3/s]"], strict=True)
+    ]
+    np.testing.assert_allclose(df["T_stc_w_out [°C]"], expected, rtol=0.0, atol=1e-9)
+    assert (df["T_stc_w_out [°C]"] > 15.0).all()
+    np.testing.assert_allclose(df["E_stc_pump [W]"], 0.0)
+    np.testing.assert_allclose(df["E_tot [W]"], df["E_heater [W]"])
     np.testing.assert_allclose(collector_energy_residual(df), 0.0, atol=1e-6)
     assert df["Xc_stc [W]"].min() >= -1e-6
     assert_closed(df, model)
 
 
 def test_eb_stc_preheat_idle_without_makeup():
-    """Without makeup flow the preheat pump stays off and the inlet is the mains."""
+    """Without makeup flow the preheat collector is bypassed and the inlet is the mains."""
     model = EB_STC_preheat(stc=SolarThermalCollector(preheat_start_hour=0.0), **BASE)
     df = model.analyze_dynamic(120, 60, 55.0, [], np.full(2, 20.0), I_DN_schedule=np.full(2, 800.0))
     assert not df["stc_active [-]"].any()
@@ -137,7 +159,7 @@ def test_eb_stc_preheat_idle_without_makeup():
 
 def test_eb_stc_preheat_full_day():
     """A full preheat day closes its balances."""
-    model = EB_STC_preheat(stc=SolarThermalCollector(), **BASE)
+    model = EB_STC_preheat(stc=SolarThermalCollector(), **DAY)
     df, _ = run_day(model)
     assert df["stc_active [-]"].any()
     np.testing.assert_allclose(collector_energy_residual(df), 0.0, atol=1e-6)
@@ -164,8 +186,9 @@ def test_pv_system_balances_close_from_independent_ledgers(soc):
     """
     ess = EnergyStorageSystem(SOC_init=soc)
     uv = UVLamp(lamp_watts=100.0, exposure_sec=1800.0, num_switching=1, period_sec=3 * HOUR)
-    model = pv_model(ess=ess, subsystems={"uv": uv})
+    model = pv_model(ess=ess, subsystems={"uv": uv}, **solar_clock())
     df, _ = run_day(model, dt=1800)
+    assert df["E_pv_out [W]"].gt(0).any()
     dt = df["dt [s]"].to_numpy()
     load = df["E_heater [W]"] + df["E_uv [W]"]
     tol = 1e-9 * np.maximum(load.to_numpy(), 1.0)

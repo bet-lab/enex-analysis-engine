@@ -108,7 +108,7 @@ When a flow exists between two subsystems, name it after the **upstream (source)
 
 1. **Units in Keys**: Result dict / DataFrame columns use `[unit]` notation: `'T_ref_cmp_in [°C]'`
 2. **Aggregates**: System-wide totals omit the subsystem: `E_tot`, `X_tot`, `Xc_tot`
-3. **Dimensionless**: `cop_ref`, `cop_sys`, `eta_cmp`, `ksi_stc`
+3. **Dimensionless**: `cop_ref`, `cop_sys`, `eta_cmp`, `eta_stc`
 4. **Design Values**: `_design` suffix (e.g., `dV_ou_design`)
 5. **Losses**: `_loss` suffix (e.g., `Q_tank_loss`)
 6. **Saturation**: `_sat` suffix (e.g., `T_ref_evap_sat`)

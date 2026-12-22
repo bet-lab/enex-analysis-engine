@@ -10,7 +10,17 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from tank_checks import RHO_C, Array, energy_residual, flow, mass_residual, stored_exergy_rate, valve_residuals
+from tank_checks import (
+    RHO_C,
+    Array,
+    energy_residual,
+    flow,
+    mass_residual,
+    noon_sun_clock,
+    solar_clock,
+    stored_exergy_rate,
+    valve_residuals,
+)
 
 from enex_analysis.gas_boiler_tank import GasBoilerTank
 from enex_analysis.solar_assisted_gas_boiler import SolarAssistedGasBoiler
@@ -55,7 +65,7 @@ def gas_boundary(df: pd.DataFrame, preheat: bool = False) -> Array:
 
 def destruction_total(df: pd.DataFrame) -> Array:
     """Sum of all reported component destructions [W]."""
-    cols = [c for c in ("Xc_comb [W]", "Xc_tank [W]", "Xc_mix [W]", "Xc_stc [W]") if c in df.columns]
+    cols = [c for c in ("Xc_comb [W]", "Xc_tank [W]", "Xc_mix [W]", "Xc_stc [W]", "Xc_uv [W]") if c in df.columns]
     return df[cols].sum(axis=1).to_numpy()
 
 
@@ -97,13 +107,14 @@ def test_gas_rerun_identical_and_flows_consistent():
 
 
 def test_gas_uv_heat_counted_once():
-    """A 100 W lamp heats the gas tank by 100 W, not 200 W."""
+    """A 100 W lamp heats the gas tank once, by its in-tank share (TMHP default 0.9: 90 W, not 190 W)."""
     uv = UVLamp(lamp_watts=100.0, exposure_sec=3 * HOUR, num_switching=1, period_sec=3 * HOUR)
     model = GasBoilerTank(uv=uv, T_tank_w_lower_bound=0.0, T_tank_w_upper_bound=1.0)
     model.UA_tank = 0.0
     df = run(model, 1, 600, [("00:00", "00:00", 0.0)], T_init=50.0, T0=20.0)
     gain = model.C_tank * (df["T_tank_w [°C]"].iloc[-1] - 50.0) / HOUR
-    assert gain == pytest.approx(100.0, rel=1e-9)
+    assert gain == pytest.approx(90.0, rel=1e-9)
+    np.testing.assert_allclose(df["Xc_uv [W]"], 10.0)
     np.testing.assert_allclose(df["E_tot [W]"], 100.0)
     np.testing.assert_allclose(destruction_total(df), gas_boundary(df), atol=1e-6)
 
@@ -130,7 +141,7 @@ def daylight(n: int, dt: int, peak: float = 700.0) -> Array:
 @pytest.mark.parametrize("cls", [GasBoilerTank, SolarAssistedGasBoiler])
 def test_gas_solar_runs_day_and_night(cls, mode):
     """The real collector runs through a whole day with finite heat and closed balances."""
-    model = cls(stc=SolarThermalCollector(), stc_mode=mode, dV_mix_w_out_max=1e-4)
+    model = cls(stc=SolarThermalCollector(), stc_mode=mode, dV_mix_w_out_max=1e-4, **solar_clock())
     n = 24
     irr = daylight(n, HOUR)
     df = run(
@@ -157,6 +168,6 @@ def test_gas_solar_runs_day_and_night(cls, mode):
 def test_unsupported_stc_mode_raises():
     """An unknown collector placement is rejected instead of ignored."""
     with pytest.raises(ValueError, match="stc_mode"):
-        SolarAssistedGasBoiler(stc=SolarThermalCollector(), stc_mode="roof_loop")
+        SolarAssistedGasBoiler(**noon_sun_clock(), stc=SolarThermalCollector(), stc_mode="roof_loop")
     with pytest.raises(ValueError, match="stc_mode"):
-        GasBoilerTank(stc=SolarThermalCollector(), stc_mode="")
+        GasBoilerTank(**noon_sun_clock(), stc=SolarThermalCollector(), stc_mode="")

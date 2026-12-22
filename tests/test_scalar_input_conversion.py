@@ -215,3 +215,60 @@ def test_lists_and_tuples_of_real_scalars_still_work(shape):
 def test_a_ragged_list_is_a_type_error():
     with pytest.raises(TypeError, match="dV_fan must be a rectangular nesting"):
         FAN.get_pressure(FAN.fan1, [[0.001, 0.002], [0.003]])
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"UA_design": 0.0},
+        {"UA_design": float("nan")},
+        {"UA_design": float("inf")},
+        {"exponent": -0.1},
+        {"exponent": float("nan")},
+        {"exponent": float("inf")},
+        {"A_cross": 0.0},
+        {"A_cross": None},
+        {"dV_fan_design": 0.0},
+        {"dV_fan_design": float("nan")},
+        {"UA_design": None},
+    ],
+    ids=lambda over: "-".join(f"{k}={v}" for k, v in over.items()),
+)
+def test_hx_target_heat_reports_an_invalid_ua_scaling_input_as_not_converged(over):
+    """Inputs TMHP's UA scaling rejects give the failure result (converged False, NaN), like ``UA_design = 0``."""
+    from enex_analysis.enex_functions import calc_HX_perf_for_target_heat
+
+    base = dict(Q_ref_target=3000.0, T_a_in_C=7.0, T_ref_sat_K=273.15, A_cross=0.5, UA_design=1000.0, dV_fan_design=1.0)
+    out = calc_HX_perf_for_target_heat(**(base | over))
+    assert out["converged"] is False
+    assert all(np.isnan(out[key]) for key in ("dV_fan", "UA", "Q_air", "epsilon"))
+
+
+@pytest.mark.parametrize("name", ["dV_fan_design", "exponent"])
+def test_hx_target_heat_without_a_search_number_raises(name):
+    """A missing design flow (search bracket) or exponent (UA scaling inside the search) raises ``TypeError``."""
+    from enex_analysis.enex_functions import calc_HX_perf_for_target_heat
+
+    base = dict(Q_ref_target=3000.0, T_a_in_C=7.0, T_ref_sat_K=273.15, A_cross=0.5, UA_design=1000.0, dV_fan_design=1.0)
+    with pytest.raises(TypeError):
+        calc_HX_perf_for_target_heat(**(base | {name: None}))
+
+
+@pytest.mark.parametrize(
+    ("Q_ref_target", "converged", "UA"),
+    [(5e-7, True, 0.0), (-5e-7, True, 0.0), (3000.0, False, None)],
+    ids=["below-threshold", "below-threshold-negative", "ordinary-target"],
+)
+def test_hx_target_heat_below_a_microwatt_returns_the_zero_load_result_without_checking_the_scaling(
+    Q_ref_target, converged, UA
+):
+    """A target under 1e-6 W exits before the search: invalid UA scaling inputs are not read, unlike an ordinary target."""
+    from enex_analysis.enex_functions import calc_HX_perf_for_target_heat
+
+    invalid = dict(T_a_in_C=7.0, T_ref_sat_K=273.15, A_cross=0.5, UA_design=-100.0, dV_fan_design=1.0, exponent=-0.1)
+    out = calc_HX_perf_for_target_heat(Q_ref_target=Q_ref_target, **invalid)
+    assert out["converged"] is converged
+    if UA is None:
+        assert all(np.isnan(out[key]) for key in ("dV_fan", "UA", "Q_air", "epsilon"))
+    else:
+        assert (out["dV_fan"], out["UA"], out["Q_air"], out["epsilon"], out["T_a_mid_C"]) == (0.0, UA, 0.0, 0.0, 7.0)

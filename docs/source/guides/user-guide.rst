@@ -119,7 +119,26 @@ Renewable and Storage Components
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 * ``tmhp.subsystems.PhotovoltaicSystem`` (PV panel and charge controller),
-  ``EnergyStorageSystem`` (battery) and ``SolarThermalCollector``
+  ``EnergyStorageSystem`` (battery) and ``SolarThermalCollector`` (ISO 9806
+  collector with its controller and protections)
+
+The models take the collector, the PV array and the battery as TMHP's own
+classes: an instance of a subclass of ``SolarThermalCollector``,
+``PhotovoltaicSystem`` or ``EnergyStorageSystem`` is a ``TypeError``.
+
+A model that evaluates a collector or a PV array needs the place and the clock
+of the sun: ``site=enex_analysis.solar_site.Site(latitude, longitude,
+utc_offset_h)`` and ``start_time`` (the local standard time of simulation second
+0, which must be local standard midnight because the schedules count the hour of
+day from second 0). They have no default. ``EB_STC_tank``, ``EB_STC_preheat``
+and ``EB_PV_ESS`` take both as required keywords, so leaving one out is Python's
+``TypeError``. A ``site`` or ``start_time`` that is given is checked first: a
+``site`` other than ``None`` that is not a ``Site`` is a ``TypeError``, and a
+``start_time`` that is not a calendar time at local standard midnight, or a
+timezone-aware one given without ``site`` (its local standard time needs the
+site's offset), is a ``ValueError``. Only then does a missing one (``None``, or
+not given to a model whose clock keywords are optional) raise
+``MissingSolarClockError``, a ``TypeError``, when the model is built.
 
 Dynamic Systems and Components
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
