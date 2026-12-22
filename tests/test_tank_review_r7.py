@@ -198,8 +198,7 @@ def test_a_rejected_number_leaves_every_attribute_as_it_was():
 
 
 def test_an_adapter_built_from_a_bad_lamp_leaves_the_lamp_as_it_was():
-    """Outside a model's check (an adapter built directly) nothing is put back: the lamp's numbers must be
-    range-checked before any is stored."""
+    """A rejected lamp keeps the numbers it was given."""
     lamp = UVLamp(lamp_watts=100.0, period_sec=np.float32(HOUR), exposure_sec=np.float32(600.0), num_switching=1)
     lamp.lamp_watts = -1.0  # TMHP checks the value when the lamp is built, not when it is changed
     with pytest.raises(ValueError, match="lamp_watts"):
@@ -211,8 +210,8 @@ def test_an_adapter_built_from_a_bad_lamp_leaves_the_lamp_as_it_was():
 def test_numpy_collector_and_lamp_ratings_are_used_as_their_floats(dtype):
     """NumPy collector and lamp ratings give the result of their floats.
 
-    The collector computes from a checked copy holding the floats and is
-    itself left unchanged; the lamp's ratings are stored back as floats.
+    Both devices are left as they were given: the collector computes from a
+    checked copy, the lamp's adapter from the floats it read.
     """
 
     def collector(**kw):
@@ -227,7 +226,7 @@ def test_numpy_collector_and_lamp_ratings_are_used_as_their_floats(dtype):
     ref = EB_STC_tank(stc=rated, subsystems={"uv": lamp(100.0)}, **_kw())
     pd.testing.assert_series_equal(one_step(m, T_init=45.0), one_step(ref, T_init=45.0), check_exact=True)
     assert type(pump.E_stc_pump) is dtype and type(pump.A_stc) is dtype
-    assert type(uv.lamp_watts) is float and type(uv.exposure_sec) is float
+    assert type(uv.lamp_watts) is dtype and type(uv.exposure_sec) is float
 
 
 PV_NUMBERS = {"A_pv": 5.0, "eta_pv": 0.15, "alp_pv": 0.9, "beta_pv": 0.0045, "eta_ctrl": 0.95}

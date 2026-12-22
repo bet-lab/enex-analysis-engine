@@ -3104,13 +3104,14 @@ class UVLampAdapter:
         validation and is not put back when a later check of the same
         configuration fails: it then reflects the lamp's current values,
         which is harmless because every run validates again before it reads
-        the schedule.
+        the schedule.  The lamp itself is only read: the adapter computes
+        with the floats of its ratings, and the lamp keeps the numbers it
+        was given.
 
         Raises
         ------
         ValueError
-            For ratings that are not real numbers (checked as given, then
-            stored back on the lamp as Python floats), non-finite or negative
+            For ratings that are not real numbers, non-finite or negative
             ratings, a switching count ``num_switching`` that is not an
             integer of at least 1 (checked before it is converted; TMHP's
             own contract: a lamp is disabled by not attaching it), a
@@ -3124,24 +3125,19 @@ class UVLampAdapter:
                 f"UV lamp num_switching must be an integer >= 1, got {n_raw!r} (to disable a lamp, do not attach it)"
             )
         n = int(n_raw)
-
-        def check(values: dict[str, float]) -> None:
-            P, watts, exposure = values["period_sec"], values["lamp_watts"], values["exposure_sec"]
-            if not (math.isfinite(P) and P > 0):
-                raise ValueError(f"UV lamp period_sec must be positive and finite, got {P}")
-            if not (math.isfinite(watts) and watts >= 0 and math.isfinite(exposure) and exposure >= 0):
-                raise ValueError("UV lamp lamp_watts and exposure_sec must be finite and >= 0")
-            if n * exposure > P:
-                raise ValueError(f"UV lamp on-time {n} x {exposure} s exceeds its period {P} s")
-            fraction = values["heat_to_water_fraction"]
-            if not 0.0 <= fraction <= 1.0:
-                raise ValueError(f"UV lamp heat_to_water_fraction must lie in [0, 1], got {fraction}")
-
-        names = ("period_sec", "lamp_watts", "exposure_sec", "heat_to_water_fraction")
-        fields = {name: f"UV lamp {name}" for name in names}
-        values = store_real_numbers(lamp, fields, check=check, device=True)
-        P, watts, exposure = values["period_sec"], values["lamp_watts"], values["exposure_sec"]
-        self._fraction = values["heat_to_water_fraction"]
+        P, watts, exposure, fraction = (
+            real_number(f"UV lamp {name}", getattr(lamp, name))
+            for name in ("period_sec", "lamp_watts", "exposure_sec", "heat_to_water_fraction")
+        )
+        if not (math.isfinite(P) and P > 0):
+            raise ValueError(f"UV lamp period_sec must be positive and finite, got {P}")
+        if not (math.isfinite(watts) and watts >= 0 and math.isfinite(exposure) and exposure >= 0):
+            raise ValueError("UV lamp lamp_watts and exposure_sec must be finite and >= 0")
+        if n * exposure > P:
+            raise ValueError(f"UV lamp on-time {n} x {exposure} s exceeds its period {P} s")
+        if not 0.0 <= fraction <= 1.0:
+            raise ValueError(f"UV lamp heat_to_water_fraction must lie in [0, 1], got {fraction}")
+        self._fraction = fraction
         windows: list[tuple[float, float, float]] = []
         if watts > 0:
             interval = (P - n * exposure) / (n + 1)
@@ -3582,10 +3578,10 @@ def store_real_numbers(
 
     An attribute that is a Python ``float`` already is not written, so a
     subclass may compute one with a property that gives a float.  With
-    ``device`` (a user-supplied TMHP lamp, or a model's own copy of a
-    collector, :func:`check_live_collector`, of a PV array or of a battery) a
-    plain ``int`` is kept too: it does not change the device's computation,
-    and no instance attribute is created over a class default that holds one.
+    ``device`` (a model's own copy of a collector,
+    :func:`check_live_collector`, of a PV array or of a battery) a plain
+    ``int`` is kept too: it does not change the device's computation, and no
+    instance attribute is created over a class default that holds one.
     Result: ``{attribute: float}`` of the checked values.
 
     Raises
@@ -3943,11 +3939,10 @@ class StorageTankModel:
         this method (:meth:`__init_subclass__`).
 
         Effects: replaces the numbers of :meth:`_number_fields` by their
-        Python floats, and a UV lamp's number that is not a plain Python
-        ``float`` or ``int`` by its float (a collector, PV array or battery is
-        checked on the model's own copy and left as it is), and, when every
-        check passes, sets ``_subsystems`` to the devices compiled from the
-        current public attributes.  Nothing is put back when a later check
+        Python floats and, when every check passes, sets ``_subsystems`` to
+        the devices compiled from the current public attributes.  The
+        collector, PV array, battery and UV lamp given to the model are left
+        as they are.  Nothing is put back when a later check
         fails: a rejected configuration may leave numbers it had already
         accepted converted in place to ``float(value)``, and a lamp
         adapter's switching schedule rebuilt from the lamp's current values
