@@ -511,8 +511,9 @@ class EB_PV_ESS(ElectricBoiler):
     def _system_totals(self, df: pd.DataFrame) -> pd.DataFrame:
         """System input and destruction totals of every row (in place).
 
-        Result: ``X_tot_sys = X_grid_fuel + X_natural_in`` (the grid and the
-        sunlight on the PV array and on a collector) and ``Xc_sys_tot`` the
+        Result: ``X_tot_sys = X_grid_fuel + X_natural_in`` (the grid, the
+        sunlight on the PV array and on a collector, and the natural input a
+        custom device reports) and ``Xc_sys_tot`` the
         sum of :data:`SYSTEM_DESTRUCTION_COLUMNS` (a NaN in any term gives
         NaN, it is never skipped): the host's tank, valve, PV,
         charge-controller, battery and inverter destructions and ``Xc_sub``,

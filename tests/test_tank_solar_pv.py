@@ -21,7 +21,7 @@ from tank_checks import (
     valve_residuals,
 )
 
-from enex_analysis.dynamic_context import SolarCollectorMainsPreheat, SolarCollectorTankLoop
+from enex_analysis.dynamic_context import SolarCollectorMainsPreheat, SolarCollectorTankLoop, SubsystemExergy
 from enex_analysis.eb_pv_ess import EB_PV_ESS
 from enex_analysis.eb_stc_preheat import EB_STC_preheat
 from enex_analysis.eb_stc_tank import EB_STC_tank
@@ -233,6 +233,22 @@ def test_pv_system_balances_close_from_independent_ledgers(soc, collector):
     )
     np.testing.assert_allclose(df["Xc_sys_tot [W]"], inputs - outputs, rtol=1e-9, atol=1e-6)
     np.testing.assert_allclose(df["X_tot_sys [W]"], X_sol + df["E_grid_import [W]"])
+
+
+def test_a_natural_input_of_a_custom_device_is_a_system_input():
+    """Wind-driven shaft work of 100 W, dissipated in the tank in darkness."""
+
+    class Wind:
+        def step(self, *_args):
+            return {"Q_contribution": 100.0}
+
+        def calc_exergy(self, *_args):
+            return SubsystemExergy(columns={}, Xc=0.0, X_in_tank_add=100.0, X_natural_add=100.0)
+
+    df = pv_model(subsystems={"wind": Wind()}).analyze_dynamic(600, 600, 45.0, [], [20.0])
+    row = df.iloc[0]
+    assert row["X_sol [W]"] == 0.0 and row["X_natural_in [W]"] == 100.0
+    assert row["X_tot_sys [W]"] == row["X_grid_fuel [W]"] + 100.0 == 3100.0
 
 
 def test_grid_import_is_not_inverter_output():
