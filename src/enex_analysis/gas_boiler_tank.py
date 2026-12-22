@@ -266,7 +266,7 @@ class GasBoilerTank(StorageTankModel):
         self.site = site
         self.start_time = start_time
 
-        self.validate_configuration()
+        StorageTankModel._claim_and_check(self)
 
     @property
     def use_stc(self) -> bool:

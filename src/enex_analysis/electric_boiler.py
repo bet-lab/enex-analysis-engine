@@ -202,7 +202,7 @@ class ElectricBoiler(StorageTankModel):
         self.M_tank_empty: float = real_number("M_tank_empty", M_tank_empty)
         self.subsystems: dict = dict(subsystems or {})
         # Validate eagerly so that a bad configuration fails at construction.
-        self.validate_configuration()
+        StorageTankModel._claim_and_check(self)
 
     @property
     def T_sup_w_K(self) -> float:

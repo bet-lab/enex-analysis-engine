@@ -103,13 +103,11 @@ warns once per device with the number of steps and the first one
 
 from __future__ import annotations
 
-import copy
 import dataclasses
 import datetime
 import math
 import numbers
 import re
-import types
 import warnings
 from dataclasses import dataclass
 from typing import Any
@@ -893,7 +891,6 @@ _NOT_FOUND: Any = object()
 # metaclass defines under these names is passed over, so reading them runs no code of the class.
 _CLASS_NAMESPACE = type.__dict__["__dict__"]
 _CLASS_MRO = type.__dict__["__mro__"]
-_CLASS_DICT_OFFSET = type.__dict__["__dictoffset__"]
 
 
 def _namespace(klass: type) -> dict[str, Any]:
@@ -950,94 +947,97 @@ def _is_data_descriptor(value: Any) -> bool:
     return _type_defines(kind, "__set__") or _type_defines(kind, "__delete__")
 
 
-def _instance_dictionary(obj: Any) -> dict[str, Any]:
-    """The instance dictionary of ``obj`` (empty if it has none), read through Python's own ``__dict__`` descriptor.
+def _instance_dictionary(device: Any) -> dict[str, Any]:
+    """The attributes ``device``, an object of a TMHP class itself, holds itself, as a new dictionary.
 
-    That descriptor is the first ``__dict__`` along the MRO that Python
-    made for an instance dictionary; a ``__dict__`` a class defines itself
-    (a ``property``) is passed over, so no code of ``obj`` runs and what it
-    holds cannot be hidden.
-
-    The entries are taken as they are stored and their keys checked before
-    a dictionary is built from them, so a key that is not a plain ``str``
-    is rejected without its ``__hash__`` or ``__eq__`` running.
+    TMHP's classes keep Python's own ``__dict__`` and have no slots, so
+    ``vars`` gives what the device holds without running code of it.  The
+    entries are taken as they are stored and their keys checked before a
+    dictionary is built from them, so a key that is not a plain ``str`` is
+    rejected without its ``__hash__`` or ``__eq__`` running.
 
     Raises
     ------
     TypeError
-        If ``obj`` has an instance dictionary but its class defines
-        ``__dict__`` where Python would have put its own, so it cannot be
-        read, or if the dictionary holds a key that is not a plain ``str``
-        (a ``str`` subclass included).
+        If the device holds a key that is not a plain ``str`` (a ``str``
+        subclass included).
     """
     from .tdma import _type_name  # imported here, as in check_device_type
 
-    cls = type(obj)
-    for klass in _mro(cls):
-        found = _namespace(klass).get("__dict__", _NOT_FOUND)
-        if type(found) is types.GetSetDescriptorType:
-            entries = [*dict.items(found.__get__(obj, cls))]  # the stored pairs: nothing is hashed or compared
-            if [key for key, _ in entries if type(key) is not str]:  # a comprehension: no frame of its own
-                raise TypeError(
-                    f"{_type_name(cls)} holds an instance attribute whose name is not a plain str (a str subclass "
-                    "included), so the attributes its objects hold cannot be read: give an object whose attributes "
-                    "have plain names"
-                )
-            return dict(entries)
-    if _CLASS_DICT_OFFSET.__get__(cls) == 0:  # no instance dictionary: slots only
-        return {}
-    raise TypeError(
-        f"{_type_name(cls)} defines its own __dict__ over the instance dictionary, so the attributes its objects hold "
-        "cannot be read: give the object of a class that keeps Python's __dict__"
-    )
+    entries = [*dict.items(vars(device))]  # the stored pairs: nothing is hashed or compared
+    if [key for key, _ in entries if type(key) is not str]:  # a comprehension: no frame of its own
+        raise TypeError(
+            f"{_type_name(type(device))} holds an instance attribute whose name is not a plain str (a str subclass "
+            "included), so the attributes its objects hold cannot be read: give an object whose attributes have plain "
+            "names"
+        )
+    return dict(entries)
 
 
-def reject_own_methods(name: str, device: Any) -> None:
+def reject_own_methods(name: str, device: Any) -> dict[str, Any]:
     """Reject ``device``, an object of a TMHP class itself, if it holds a value of its own under a name its class holds
-    other than one of its dataclass fields.
+    other than one of its dataclass fields; else give the attributes it holds.
 
-    The models compute with shallow copies of a solar collector, PV array
-    or battery (``copy.copy``), which share the device's own attributes,
-    and accept only TMHP's classes themselves (:func:`check_device_type`).
-    A value of its own under a method's name, such as a saved bound method
-    set back (``c.plane_irradiance = c.plane_irradiance``,
-    ``ess.discharge = saved``), would make the copy call it on the device
-    given, with that device's clock, ratings and state, and one under a
-    name Python looks up on the object itself (``__reduce_ex__``, which
-    ``copy.copy`` calls) would decide what the copy is.  TMHP's classes
-    keep their values in dataclass fields, which the models check, and
-    their objects keep every attribute in a plain instance dictionary (no
-    slots), so the names held there are all the device holds itself: they
-    are read through Python's own descriptor (:func:`_instance_dictionary`)
-    and the class's namespaces through ``type``'s (:func:`_first_in_mro`),
-    so no code of the device runs.  A value under a name the class does not
-    hold stays: no method of the class reads it.
+    The models compute with copies of a solar collector, PV array or
+    battery that hold the same attributes (:func:`device_copy`), and accept
+    only TMHP's classes themselves (:func:`check_device_type`).  A value of
+    its own under a method's name, such as a saved bound method set back
+    (``c.plane_irradiance = c.plane_irradiance``, ``ess.discharge =
+    saved``), would make the copy call it on the device given, with that
+    device's clock, ratings and state.  TMHP's classes keep their values in
+    dataclass fields, which the models check.  The attributes are read as
+    stored (:func:`_instance_dictionary`) and the class's namespaces
+    through ``type``'s own descriptors (:func:`_first_in_mro`), so no code
+    of the device runs.  A value under a name the class does not hold
+    stays: no method of the class reads it.
+
+    Result: the attributes read, in a new dictionary.
 
     Raises
     ------
     TypeError
         Naming ``name`` and the attributes, if the device holds one under a
         name its class holds that is not a field (whatever the value); also
-        if the instance dictionary or a class namespace cannot be read
+        if a name it or its class holds is not a plain ``str``
         (:func:`_instance_dictionary`, :func:`_namespace`).
     """
     from .tdma import _type_name  # imported here, as in check_device_type
 
     cls = type(device)
     fields = {item.name for item in dataclasses.fields(cls)}
-    over = sorted(
-        [
-            attr
-            for attr in _instance_dictionary(device)
-            if attr not in fields and _first_in_mro(cls, attr) is not _NOT_FOUND
-        ]
-    )
+    held = _instance_dictionary(device)
+    over = sorted([attr for attr in held if attr not in fields and _first_in_mro(cls, attr) is not _NOT_FOUND])
     if over:
         raise TypeError(
             f"{name} holds {', '.join(over)} itself over what its class {_type_name(cls)} defines under that name (the "
             f"models compute with a copy, which would use the {name}'s own value): delete it from the {name}'s own "
             f"attributes, or give a new {_type_name(cls)} built without it"
         )
+    return held
+
+
+def device_copy(name: str, device: Any) -> Any:
+    """A new object of the TMHP class of ``device`` holding the same attributes, in an instance dictionary of its own.
+
+    Every copy of a collector, PV array or battery the models check, place
+    or compute with is made here.  The attributes copied are the ones
+    :func:`reject_own_methods` read and accepted, and they are set on a new
+    object directly: Python's copy protocol is not used, so neither a
+    reducer registered for the class (:mod:`copyreg`) nor an attribute of
+    the device decides what the copy is, and setting an attribute of the
+    copy never changes ``device``.  The attribute values themselves are
+    shared, as in a shallow copy.  ``device`` is an object of a TMHP class
+    itself (:func:`check_device_type`).
+
+    Raises
+    ------
+    TypeError
+        As :func:`reject_own_methods`.
+    """
+    held = reject_own_methods(name, device)
+    copied = object.__new__(type(device))
+    vars(copied).update(held)
+    return copied
 
 
 #: Default of :meth:`SolarClock.place`'s ``given_start_time``: show the device's ``start_time`` as stored.
@@ -1095,7 +1095,7 @@ class SolarClock:
         """A copy of the TMHP collector or PV array ``device`` at this site and clock.
 
         ``device`` is TMHP's own class (:func:`check_device_type`, which the
-        models run first).  The copy is a shallow copy whose site is set,
+        models run first).  The copy (:func:`device_copy`) has its site set,
         whose ``start_time`` is the model's local standard :attr:`midnight`
         (naive, so TMHP reads it at the placed site's ``utc_offset_h``
         without shifting it), whose TMHP checks are run again, and whose
@@ -1144,7 +1144,7 @@ class SolarClock:
                     f"{name} start_time = {_shown(shown)} differs from the model's start_time = "
                     f"{_shown(self.start_time)}; give the clock once, as the model's start_time"
                 )
-        placed = copy.copy(device)
+        placed = device_copy(name, device)
         for field in SITE_FIELDS:
             setattr(placed, field, getattr(self.site, field))
         placed.start_time = self.midnight

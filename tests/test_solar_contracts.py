@@ -4724,40 +4724,79 @@ def test_a_run_changes_neither_the_pv_array_nor_the_battery_it_was_given(ends, t
         assert all(getattr(device, name) is value for name, value in attributes.items())
 
 
-@pytest.mark.parametrize("when", ["construction", "run"])
-@pytest.mark.parametrize("copies_to", ["itself", "another class"])
-@pytest.mark.parametrize("name", ["pv", "ess"])
-def test_a_device_that_does_not_copy_to_a_new_object_of_its_class_is_rejected(name, copies_to, when, monkeypatch):
-    """The model checks, places and charges its own copies of ``pv`` and ``ess``: a device whose class's own
-    ``__copy__`` returns the device itself or an object of another class is rejected, named, before any of its
-    numbers is checked, at construction as in a run, so the model neither changes the device given (a NumPy number
-    stays as given, the state of charge does not move) nor computes with a device it did not check."""
-    import types
+def _onto(state: dict) -> Any:
+    """A battery whose instance dictionary is ``state`` itself."""
+    battery = EnergyStorageSystem()
+    battery.__dict__ = state
+    return battery
 
-    from enex_analysis.tmhp.subsystems import EnergyStorageSystem
 
-    pv = PhotovoltaicSystem(eta_pv=np.float32(0.2))
-    ess = EnergyStorageSystem(SOC_init=np.float32(0.5))
-    device = {"pv": pv, "ess": ess}[name]
+@pytest.mark.parametrize("copies_to", ["itself", "shared-dictionary", "saved-method"])
+@pytest.mark.parametrize("name", ["pv", "ess", "stc"])
+def test_python_s_copy_protocol_does_not_decide_the_devices_a_model_computes_with(name, copies_to, monkeypatch):
+    """The model checks, places and charges new objects that hold the given device's attributes in a dictionary of
+    their own.  A reducer registered for the device's class that hands back the device itself, an object sharing its
+    dictionary, or one holding a method bound to the device changes neither the results nor the device given."""
+    import copyreg
 
-    def misbehaving(self: Any) -> Any:
-        return self if copies_to == "itself" else types.SimpleNamespace(**vars(self))
+    if name == "stc":
+        device: Any = SolarThermalCollector()
+        model: Any = ElectricBoiler(subsystems={"east": device}, **BASE)
+    else:
+        model = EB_PV_ESS(pv=PhotovoltaicSystem(), ess=EnergyStorageSystem(SOC_init=0.5), **BASE)
+        device = getattr(model, name)
+    expected = one_sunny_minute(model)
+    before = dict(vars(device))
+    method = "discharge" if name == "ess" else "plane_irradiance"
 
-    model = None if when == "construction" else EB_PV_ESS(pv=pv, ess=ess, **BASE)
-    given = dict(vars(device))
-    monkeypatch.setattr(type(device), "__copy__", misbehaving, raising=False)
-    match = (
-        rf"{name} must copy to a new object \(copy\.copy\), got the {name} itself"
-        if copies_to == "itself"
-        else rf"{name} must copy to a new {type(device).__name__} \(copy\.copy\), got <class 'types\.SimpleNamespace'>"
-    )
-    with pytest.raises(TypeError, match=match):
-        if model is None:
-            EB_PV_ESS(pv=pv, ess=ess, **BASE)
-        else:
-            one_sunny_minute(model)
-    assert vars(device).keys() == given.keys()
-    assert all(getattr(device, field) is value for field, value in given.items())
+    def reduced(obj: Any) -> Any:
+        if copies_to == "itself":
+            return (lambda: device), ()
+        if copies_to == "shared-dictionary":
+            return _onto if name == "ess" else (lambda state: device), (vars(device),)
+        return type(obj), (), {**vars(obj), method: getattr(device, method)}
+
+    monkeypatch.setitem(copyreg.dispatch_table, type(device), reduced)
+    assert same_result(one_sunny_minute(model), expected)
+    assert vars(device).keys() == before.keys()
+    assert all(vars(device)[field] is value for field, value in before.items())
+
+
+@pytest.mark.parametrize("work", ["steady", "dynamic"])
+@pytest.mark.parametrize("attr", ["__class__", "__dict__"])
+def test_code_a_run_or_snapshot_calls_cannot_replace_the_whole_model(attr, work):
+    """Setting ``__class__`` or ``__dict__`` changes every setting at once, so it is refused while the model is
+    claimed as setting one of them is.  Here it would swap the checked 3 kW heater for one of 6 kW; the model works
+    as before afterwards, and outside the work both can be set."""
+
+    class Stronger(ElectricBoiler):
+        """A boiler whose heater is always 6 kW."""
+
+        heater_capacity = property(lambda self: 6000.0)  # type: ignore[assignment]
+
+    class Switching(ElectricBoiler):
+        """A boiler whose thermostat step replaces the model when armed."""
+
+        def _mains_K(self, *args: Any, **kwargs: Any) -> Any:
+            if armed:
+                setattr(self, attr, armed[0])
+            return super()._mains_K(*args, **kwargs)
+
+    armed: list[Any] = []
+    model = Switching(**BASE)
+
+    def compute() -> Any:
+        return steady_of(model) if work == "steady" else minutes(model)
+
+    expected = compute()
+    armed.append(Stronger if attr == "__class__" else {**vars(model), "heater_capacity": 6000.0})
+    with pytest.raises(RuntimeError, match=f"^Switching.{attr} cannot be set while the model "):
+        compute()
+    given = armed.pop()
+    assert type(model) is Switching
+    assert same_result(compute(), expected)
+    setattr(model, attr, given)
+    assert model.heater_capacity == 6000.0
 
 
 @pytest.mark.parametrize("call", ["model", "adapter"])
@@ -7835,32 +7874,100 @@ def test_a_model_class_overriding_its_check_is_refused_when_it_is_made(how):
 
 
 @pytest.mark.parametrize("work", ["steady", "dynamic"])
-@pytest.mark.parametrize("where", ["class", "model"])
-def test_a_check_set_on_the_class_or_the_model_later_is_refused_by_a_run_or_snapshot(where, work):
-    """A ``validate_configuration`` set on a model class after it was made, or on a model itself, is what a direct
-    call would run but not what a run or snapshot runs (the base check), so the work refuses the model before it
-    claims it.  Without it the model works as one that never had it."""
-    local = type("Local", (ElectricBoiler,), {})
+@pytest.mark.parametrize("where", ["class", "base", "model", "beside-an-int-key", "behind-its-own-dict"])
+def test_a_check_set_on_the_class_or_the_model_later_is_refused_by_a_run_or_snapshot(where, work, monkeypatch):
+    """A ``validate_configuration`` set on a model class after it was made (``StorageTankModel`` itself included) or
+    on a model is what a direct call would run but not what a run or snapshot runs (the base check), so the work
+    refuses the model, also when the model holds a name that is no ``str`` or its class defines its own
+    ``__dict__``.  Without it the model works as one that never had it."""
+    from enex_analysis.dynamic_context import _CLAIMED, _MODEL_WORK, _SETTING, StorageTankModel
+
+    hidden = {"__dict__": property(lambda self: {})} if where == "behind-its-own-dict" else {}
+    local = type("Local", (ElectricBoiler,), hidden)
     model = local(**BASE)
     expected = steady_of(model) if work == "steady" else minutes(model)
-    if where == "class":
-        local.validate_configuration = lambda self: None  # type: ignore[method-assign]
-        refused = "^Local overrides validate_configuration, which is the base check "
-    else:
-        model.validate_configuration = lambda: None  # type: ignore[method-assign]
-        refused = (
-            "^the Local holds its own validate_configuration, which a dynamic run or steady snapshot would not run"
-        )
-    with pytest.raises(TypeError, match=refused):
-        steady_of(model) if work == "steady" else minutes(model)
-    from enex_analysis.dynamic_context import _CLAIMED, _MODEL_WORK, _SETTING
-
-    assert _CLAIMED == {} and _SETTING == {} and _MODEL_WORK.running is None
-    if where == "class":
-        del local.validate_configuration
-    else:
-        del model.validate_configuration
+    with monkeypatch.context() as patch:
+        if where in ("class", "base"):
+            owner = local if where == "class" else StorageTankModel
+            patch.setattr(owner, "validate_configuration", lambda self: None)
+            refused = "^Local overrides validate_configuration, which is the base check "
+        else:
+            if where == "beside-an-int-key":
+                vars(model)[1] = "record"
+            model.validate_configuration = lambda: None  # type: ignore[method-assign]
+            refused = "^the Local holds its own validate_configuration, which no check, dynamic run or steady "
+        with pytest.raises(TypeError, match=refused):
+            steady_of(model) if work == "steady" else minutes(model)
+        assert _CLAIMED == {} and _SETTING == {} and _MODEL_WORK.running is None and _MODEL_WORK.checking is None
+        if where not in ("class", "base"):
+            del model.validate_configuration
     assert same_result(steady_of(model) if work == "steady" else minutes(model), expected)
+
+
+@pytest.mark.parametrize("model_class", [ElectricBoiler, GasBoilerTank])
+@pytest.mark.parametrize("how", ["set-later", "no-super"])
+def test_a_constructor_does_not_run_a_check_that_replaced_the_base_check(how, model_class):
+    """The constructors run the base check itself: a class given another check after it was made, or made under a
+    class whose ``__init_subclass__`` does not call ``super()``, is refused at construction, and the other check is
+    not called."""
+
+    def never(self: Any) -> None:
+        raise AssertionError("the replacement ran")
+
+    if how == "set-later":
+        local = type("Local", (model_class,), {})
+        local.validate_configuration = never  # type: ignore[attr-defined]
+    else:
+        silent = type("Silent", (model_class,), {"__init_subclass__": classmethod(lambda cls: None)})
+        local = type("Local", (silent,), {"validate_configuration": never})
+    with pytest.raises(TypeError, match="^Local overrides validate_configuration, which is the base check "):
+        local(**BASE) if model_class is ElectricBoiler else local()
+
+
+@pytest.mark.parametrize("work", ["steady", "dynamic"])
+def test_a_check_cannot_be_set_on_a_model_once_the_look_for_one_is_done(work):
+    """The look for another ``validate_configuration`` is made with the settings frozen, so a callback at its end
+    cannot set one on the model before the base check goes on."""
+    model = ElectricBoiler(**BASE)
+
+    def at_the_end(frame: Any, event: str, arg: Any) -> None:
+        if event == "return" and frame.f_code.co_name == "_reject_replaced_check":
+            model.validate_configuration = lambda: None  # type: ignore[method-assign]
+
+    before = sys.getprofile()
+    sys.setprofile(at_the_end)
+    try:
+        with pytest.raises(RuntimeError, match="^ElectricBoiler.validate_configuration cannot be set while "):
+            steady_of(model) if work == "steady" else minutes(model)
+    finally:
+        sys.setprofile(before)
+    assert "validate_configuration" not in vars(model)
+
+
+def test_a_proxy_s_battery_is_identified_without_reading_its_other_attributes():
+    """Behind a weak proxy a battery is identified by the object methods Python bound to it alone: a value the
+    battery holds under another name, or in place of one of those methods, is not looked into."""
+    looks = []
+
+    class Record:
+        """A value whose ``__self__`` notes being read."""
+
+        @property
+        def __self__(self) -> Any:
+            looks.append(1)
+            raise RuntimeError("read")
+
+    battery = EnergyStorageSystem(SOC_init=0.5)
+    proxy = weakref.proxy(battery)
+    battery.step = Record()  # type: ignore[attr-defined]
+    EB_PV_ESS(pv=PhotovoltaicSystem(), ess=proxy, **BASE)
+    vars(battery)["__sizeof__"] = Record()
+    with pytest.raises(TypeError, match="^ess holds __sizeof__ itself "):
+        EB_PV_ESS(pv=PhotovoltaicSystem(), ess=proxy, **BASE)
+    vars(battery)["__reduce_ex__"] = None
+    with pytest.raises(TypeError, match="^ess is a weak proxy whose battery cannot be established "):
+        EB_PV_ESS(pv=PhotovoltaicSystem(), ess=proxy, **BASE)
+    assert looks == []
 
 
 def test_a_battery_subclass_is_rejected_as_a_pv_subclass_is():
@@ -7899,8 +8006,8 @@ def test_a_battery_subclass_is_rejected_as_a_pv_subclass_is():
 )
 def test_a_device_value_under_a_name_its_class_defines_is_rejected_whatever_it_is(name, attr, value):
     """A collector, PV array or battery holding a value of its own under a name its class defines other than a
-    field is rejected before any check, whatever the value (not only a callable: the copy would share it, and
-    ``copy.copy`` itself calls an object's own ``__reduce_ex__``).  The device is left as it was; without the value
+    field is rejected before any check, whatever the value (not only a callable), as the copy would hold it too.
+    The device is left as it was; without the value
     it runs, and a value under a name its class does not define stays."""
     stc = SolarThermalCollector()
     if name == "stc":

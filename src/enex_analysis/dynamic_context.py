@@ -68,8 +68,6 @@ differences.
 
 from __future__ import annotations
 
-import contextlib
-import copy
 import dataclasses
 import math
 import numbers
@@ -90,20 +88,18 @@ from tqdm import tqdm
 
 from . import tdma
 from .solar_site import (
-    _NOT_FOUND,
     SITE_FIELDS,
     BeamLog,
     MissingSolarClockError,
     SolarClock,
     _check_site,
     _first_in_mro,
-    _instance_dictionary,
     _is_data_descriptor,
     _mro,
-    _namespace,
     _type_defines,
     calendar_time,
     check_device_type,
+    device_copy,
     local_midnight,
     plain_sky_model,
     reject_own_methods,
@@ -2387,13 +2383,13 @@ def check_live_collector(
     # as a TypeError, and pandas 3.1, so the TMHP constructor, rejects a 15m datetime64, which calendar_time
     # reads exactly); placement compares it with the model's clock at the site's offset (SolarClock.place).
     timestamp = None if start_time is None else calendar_time(start_time, "collector start_time")
-    checked = copy.copy(collector)
+    checked = device_copy("collector", collector)
     if timestamp is not None:
         checked.start_time = timestamp
     store_real_numbers(checked, fields, optional=COLLECTOR_OPTIONAL, check=check_values, device=True)
     if placement is not None:
         placement(checked)
-    configured = copy.copy(checked)  # dropped: placement runs TMHP's constructor on its own copy
+    configured = device_copy("collector", checked)  # dropped: placement runs TMHP's constructor on its own copy
     configured.start_time = None  # placement compares the clock with the model's, at the site's offset
     configured.__post_init__()
     checked.sky_model = plain_sky_model("collector", checked.sky_model)
@@ -2795,9 +2791,9 @@ class _SolarCollectorAdapter:
         model_check = _model_check_of(self)
         if model_check is not None:
             self._checked, self._given_start_time, self._placed = (
-                copy.copy(model_check.checked),
+                device_copy("collector", model_check.checked),
                 model_check.start_time,
-                copy.copy(model_check.placed),
+                device_copy("collector", model_check.placed),
             )
             return
         adapter = _receiving_adapter(self)
@@ -3639,9 +3635,12 @@ def _is_weak_proxy(own: type) -> bool:
     return own is weakref.ProxyType or own is weakref.CallableProxyType
 
 
-_IDENTIFYING_METHODS = ("__sizeof__", "__reduce_ex__", "step", "check_ratings", "mro")
+_OBJECT_METHODS = ("__sizeof__", "__reduce_ex__")
+"""The two methods every object inherits, by which :func:`_own_object` tries a battery behind a weak proxy (no other
+attribute of it is read)."""
+_IDENTIFYING_METHODS = (*_OBJECT_METHODS, "step", "check_ratings", "mro")
 """Methods whose ``__self__`` :func:`_own_object` tries, in order, as a weak proxy's referent."""
-_MODEL_METHODS = ("__sizeof__", "__reduce_ex__", "analyze_steady", "analyze_dynamic", "_run_dynamic")
+_MODEL_METHODS = (*_OBJECT_METHODS, "analyze_steady", "analyze_dynamic", "_run_dynamic")
 """The methods :func:`_own_object` tries for a model given as ``self`` behind a weak proxy: the two every object
 inherits, as for a device, then the model's work methods, which a model that disables pickling and size reporting
 still hands back, last the private run both works' classes share, which no instance attribute of a public name hides.
@@ -3660,9 +3659,12 @@ def _own_object(sub: Any, methods: tuple[str, ...] = _IDENTIFYING_METHODS) -> An
     whose lookup runs no code of an ordinary object, then ``step`` and
     ``check_ratings``, and last ``mro``, which a class object hands back
     bound to itself (its inherited methods and a static ``step`` come back
-    unbound); for a model (:data:`_MODEL_METHODS`) the same first two, then
+    unbound); for a battery (:data:`_OBJECT_METHODS`) the first two alone;
+    for a model (:data:`_MODEL_METHODS`) the same first two, then
     its ``analyze_steady``, ``analyze_dynamic`` and private ``_run_dynamic``
     (never its check).
+    Only a method Python itself bound is read (a Python or built-in one);
+    any other value under the name is passed over untouched.
     A candidate is accepted only if the proxy is one of its weak references
     (:func:`weakref.getweakrefs`, compared by identity), so neither a
     claimed class nor a method bound to another object decides.  A proxy
@@ -3673,9 +3675,12 @@ def _own_object(sub: Any, methods: tuple[str, ...] = _IDENTIFYING_METHODS) -> An
         return sub
     for method in methods:
         try:
-            referent = getattr(sub, method).__self__
-        except Exception:  # an expired proxy, no such bound method, or a lookup that raises
+            bound = getattr(sub, method)
+        except Exception:  # an expired proxy, no such attribute, or a lookup that raises
             continue
+        if type(bound) is not types.MethodType and type(bound) is not types.BuiltinMethodType:
+            continue  # another value under the name: its own __self__ is not read
+        referent = bound.__self__
         if any(ref is sub for ref in weakref.getweakrefs(referent)):
             return referent
     return sub
@@ -4042,6 +4047,11 @@ and takes it back in its ``finally`` with operators only (``if token in _SETTING
 set that made a token adds or removes it), so a hook that raises in between leaves no count.  A claim looks for a
 counted set of its model in one copy of the dictionary (:func:`_claim_model`), never by walking the dictionary
 itself, which another thread may change meanwhile."""
+
+
+_WHOLE_MODEL = ("__class__", "__dict__")
+"""The names that replace every setting of a model at once when set; the model refuses them as it does a setting
+(:func:`_refuse_setting`)."""
 
 
 def _is_model(obj: Any) -> bool:
@@ -5109,25 +5119,25 @@ def _check_finite_ledger(frame: pd.DataFrame, columns: _RunColumns, where: Calla
             )
 
 
-def _reject_replaced_check(cls: type, model: Any = _NOT_FOUND) -> None:
+def _reject_replaced_check(cls: type, model: Any = None) -> None:
     """Refuse model class ``cls`` (and ``model``, one of its objects) unless ``validate_configuration`` is the base check.
 
-    Every check, dynamic run and steady snapshot runs
-    :meth:`StorageTankModel.validate_configuration` itself, the base check
-    (:meth:`StorageTankModel._checked_within`), and a subclass adds its own
-    checks in :meth:`StorageTankModel._validate_parameters`, which the base
-    check calls once the numbers are stored as floats, with the settings
-    frozen.  So Python's lookup of the name from ``cls`` must find the base
-    check, and ``model`` must not hold one of its own (an attribute in its
-    instance dictionary, which a lookup finds first): a run would otherwise
-    leave out a check that ``model.validate_configuration()`` makes.  The
-    class is checked when it is made (:meth:`StorageTankModel.__init_subclass__`)
-    and, with the model, at every run and steady snapshot.  Read through
-    ``type``'s own descriptors (:func:`_first_in_mro`,
-    :func:`_instance_dictionary`), so no code of the class or the model
-    runs; an instance dictionary that cannot be read so (its class defines
-    its own ``__dict__``, or it holds a name that is not a plain ``str``) is
-    not looked at: the run checks the model with the base check all the same.
+    Every check (construction included), dynamic run and steady snapshot
+    runs the base check, and a subclass adds its own checks in
+    :meth:`StorageTankModel._validate_parameters`, which the base check
+    calls once the numbers are stored as floats, with the settings frozen.
+    So Python's lookup of the name from ``cls`` must find the base check as
+    this module defined it (:data:`_BASE_CHECK`; one set on
+    :class:`StorageTankModel` itself later is another), and ``model`` must
+    not hold one of its own, which a lookup finds first.  The class is
+    checked when it is made (:meth:`StorageTankModel.__init_subclass__`)
+    and, with the model, at the start of every base check, once the model
+    is claimed and its settings are frozen
+    (:meth:`StorageTankModel._check_claimed`).  The class is read through
+    ``type``'s own descriptors (:func:`_first_in_mro`) and the model's
+    names, as stored, through the instance dictionary descriptor
+    :class:`StorageTankModel` gives every model, whatever ``__dict__`` its
+    class defines, so no code of the class, the model or a stored name runs.
 
     Raises
     ------
@@ -5138,20 +5148,18 @@ def _reject_replaced_check(cls: type, model: Any = _NOT_FOUND) -> None:
         holds a name that is not a plain ``str`` (:func:`_namespace`).
     """
     name = tdma._type_name(cls)
-    if _first_in_mro(cls, "validate_configuration") is not _namespace(StorageTankModel)["validate_configuration"]:
+    if _first_in_mro(cls, "validate_configuration") is not _BASE_CHECK:
         raise TypeError(
             f"{name} overrides validate_configuration, which is the base check every check, dynamic run and steady "
             "snapshot runs: put the model's own checks in _validate_parameters, which the base check calls once the "
             "numbers are stored as floats"
         )
-    if model is _NOT_FOUND:
+    if model is None:
         return
-    held: dict[str, Any] = {}
-    with contextlib.suppress(TypeError):  # an instance dictionary Python's own descriptor cannot read
-        held = _instance_dictionary(model)
-    if "validate_configuration" in held:
+    stored = [*dict.keys(_MODEL_DICTIONARY.__get__(model))]  # as stored: nothing is hashed or compared
+    if [key for key in stored if issubclass(type(key), str) and str.__eq__(key, "validate_configuration")]:
         raise TypeError(
-            f"the {name} holds its own validate_configuration, which a dynamic run or steady snapshot would not run "
+            f"the {name} holds its own validate_configuration, which no check, dynamic run or steady snapshot runs "
             "(they run the base check): delete it from the model and put its checks in _validate_parameters"
         )
 
@@ -5232,9 +5240,10 @@ class StorageTankModel:
 
         The name is taken as its plain ``str`` text (``str.__str__``), so a
         ``str`` subclass's own methods cannot make a setting look private.
+        ``__class__`` and ``__dict__`` count as settings (:data:`_WHOLE_MODEL`).
         """
         name = str.__str__(name)
-        if name.startswith("_"):
+        if name.startswith("_") and name not in _WHOLE_MODEL:
             object.__setattr__(self, name, value)
             return
         token = object()
@@ -5251,7 +5260,7 @@ class StorageTankModel:
         The name is taken as its plain ``str`` text, as in :meth:`__setattr__`.
         """
         name = str.__str__(name)
-        if name.startswith("_"):
+        if name.startswith("_") and name not in _WHOLE_MODEL:
             object.__delattr__(self, name)
             return
         token = object()
@@ -5383,7 +5392,9 @@ class StorageTankModel:
             (:func:`~enex_analysis.solar_site._namespace`), though Python's
             own attribute lookups on the model before it (an assignment in
             the constructor, a method call) may compare a name the model
-            uses with it, as on any object.
+            uses with it, as on any object.  Also for a model whose class
+            overrides this method, or that holds one of its own
+            (:func:`_reject_replaced_check`).
         MissingSolarClockError
             A ``TypeError``: for a device that needs the sun while ``site``
             or ``start_time`` is ``None``, after the ``start_time`` checks
@@ -5399,28 +5410,38 @@ class StorageTankModel:
             collector adapter (:func:`_refuse_during_model_work`); within a
             run or snapshot, as any check of a claimed model.
         """
-        claim = _new_claim(self, "checks its configuration")
+        StorageTankModel._claim_and_check(self)
+
+    @staticmethod
+    def _claim_and_check(model: Any) -> None:
+        """Claim ``model`` and run the base check: all :meth:`validate_configuration` does.
+
+        The model constructors call it as ``StorageTankModel._claim_and_check``,
+        so a ``validate_configuration`` set on a class later is refused at
+        construction too (:func:`_reject_replaced_check`), not called.
+
+        Raises
+        ------
+        TypeError, ValueError, RuntimeError
+            As :meth:`validate_configuration`.
+        """
+        claim = _new_claim(model, "checks its configuration")
         try:
-            _claim_model(claim)
-            claim.check = "due"  # admitted: its own check may start
-            StorageTankModel._check_claimed(self, claim)
+            StorageTankModel._checked_within(claim)
         finally:
             if (claim.key, claim) in _CLAIMED_ENTRIES:  # operators only, one look (_CLAIMED)
                 del _CLAIMED[claim.key]
 
     @staticmethod
     def _checked_within(claim: _Claim, *, running: bool = False) -> None:
-        """Take ``claim`` (a run's or snapshot's, :func:`_new_claim`) and check its model with the base check.
+        """Take ``claim`` (a check's, run's or snapshot's, :func:`_new_claim`) and check its model with the base check.
 
         The claim holds from here until the caller that made it ends it in
         its ``finally`` (:data:`_CLAIMED`), so nothing can start between the
         check and what follows, and the settings are frozen from here.  The
         check is :meth:`validate_configuration`'s own (:meth:`_check_claimed`),
         called here directly, so the work goes on only once it has passed and
-        always uses settings it passed and devices it built; a model whose
-        class overrides :meth:`validate_configuration` or that holds one of
-        its own is refused first (:func:`_reject_replaced_check`), as that
-        method would not be what the work runs.  A dynamic run passes
+        always uses settings it passed and devices it built.  A dynamic run passes
         ``running``: it marks itself running in this thread from here
         (``_MODEL_WORK.running``, recorded in ``claim.running``; the caller
         ends the mark), so code the check calls is code the run calls and
@@ -5435,13 +5456,12 @@ class StorageTankModel:
 
         Raises
         ------
-        TypeError
-            As :func:`_reject_replaced_check`, before the model is claimed.
+        TypeError, ValueError
+            As :meth:`_check_claimed`.
         RuntimeError
             As :func:`_claim_model`.
         """
         model = claim.model
-        _reject_replaced_check(type(model), model)
         _claim_model(claim)
         if running:
             claim.running = True
@@ -5455,6 +5475,9 @@ class StorageTankModel:
         Called as ``StorageTankModel._check_claimed``, never through the
         model, so a subclass cannot replace it; ``claim`` must hold ``self``
         (:func:`_start_check`), so a claim of one model cannot pass another.
+        First a model with another ``validate_configuration`` is refused
+        (:func:`_reject_replaced_check`), with the settings frozen, so none
+        can be set after the look.
         The model stores its numbers' floats with its own write
         (:func:`_write_own_number`: an attribute or slot directly, a
         property through its setter only when it does not give a float).  The claim records the outcome: ``"checked"``
@@ -5463,6 +5486,7 @@ class StorageTankModel:
         work = _start_check(claim, self)
         try:
             _MODEL_WORK.checking = self
+            _reject_replaced_check(type(self), self)
             store_real_numbers(
                 self,
                 self._number_fields(),
@@ -6399,3 +6423,10 @@ class StorageTankModel:
         row["r_mass_tank [m3]"] = state.r_mass
         row["solver_converged [-]"] = True
         return row
+
+
+_BASE_CHECK = StorageTankModel.__dict__["validate_configuration"]
+"""The base check as this module defined it, which :func:`_reject_replaced_check` compares with, also when another is
+set on :class:`StorageTankModel` later."""
+_MODEL_DICTIONARY = StorageTankModel.__dict__["__dict__"]
+"""The descriptor by which every model's own instance dictionary is read, whatever ``__dict__`` its class defines."""
