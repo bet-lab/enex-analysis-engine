@@ -59,8 +59,8 @@ class PeriodExergyEfficiency:
     store_change : dict[str, float]
         ``ΔB`` of each store the rows report, keyed by the store name of
         :data:`STORE_COLUMNS` (``"tank"``, ``"ess"``) [J]; 0 when it is
-        below 1e-9 of the exergy that passed through the system (all rate
-        columns, summed without sign): a store back at its start.
+        below 1e-9 of ``|P| + F_gf + F_nat + Σ|ΔB_k|``: a store back at its
+        start.
     store_gain : float
         ``Σ max(ΔB_k, 0)``, stored exergy counted as product [J].
     store_depletion : float
@@ -136,12 +136,10 @@ def period_exergy_efficiency(df: pd.DataFrame) -> PeriodExergyEfficiency:
     product = _integral(df, "X_serv_net [W]", dt)
     grid_fuel = _integral(df, "X_grid_fuel [W]", dt)
     natural = _integral(df, "X_natural_in [W]", dt)
-    stores = {name: col for name, col in STORE_COLUMNS.items() if col in df.columns}
+    changes = {name: _integral(df, col, dt) for name, col in STORE_COLUMNS.items() if col in df.columns}
     # A store back at its start (a battery emptied and filled again) sums to a rounding error, not to 0, and would
-    # count as a fuel.  The error is far below the exergy that passed through the system.
-    terms = df[["X_serv_net [W]", "X_grid_fuel [W]", "X_natural_in [W]", *stores.values()]].to_numpy(dtype=float)
-    negligible = 1e-9 * float((np.abs(terms).sum(axis=1) * dt).sum())
-    changes = {name: _integral(df, col, dt) for name, col in stores.items()}
+    # count as a fuel.  The scale is built from period integrals, so it does not depend on how rows are aggregated.
+    negligible = 1e-9 * (abs(product) + grid_fuel + natural + sum(abs(v) for v in changes.values()))
     changes = {name: 0.0 if abs(v) < negligible else v for name, v in changes.items()}
     gain = math.fsum(max(v, 0.0) for v in changes.values())
     depletion = math.fsum(max(-v, 0.0) for v in changes.values())
