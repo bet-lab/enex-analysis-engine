@@ -626,9 +626,12 @@ Every file must be an unambiguous table: each column name appears once, and
 every record has exactly as many fields as the header. Empty trailing fields
 count, so the row `0,1000,` under the header `time_h,E_tot [W]` has three
 fields and is rejected; pandas would otherwise drop the empty field, rename a
-repeated column, or move the first field into the index. Blank lines, and
-lines holding only spaces and tabs outside quotes, are skipped; a quoted cell
-or a quoted multi-line field keeps its whitespace. A C0 control character other
+repeated column, or move the first field into the index. A blank line (empty,
+or only spaces and tabs outside quotes) between the header and the last row is
+rejected with its line number: skipping it would move every later value of a
+one-minute profile one minute earlier. Blank lines before the header and after
+the last row are ignored, and a quoted cell or a quoted multi-line field keeps
+its whitespace. A C0 control character other
 than tab, CR and LF (for example NUL) anywhere in the file makes it unusable:
 pandas 2.2 would otherwise read `1<NUL>000` as 1. Files may be plain text or
 compressed as `.gz`, `.bz2`, `.xz` or an unencrypted `.zip` holding exactly
