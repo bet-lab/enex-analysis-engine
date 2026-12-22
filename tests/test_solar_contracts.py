@@ -806,6 +806,7 @@ SOLSTICE = pd.Timestamp("2026-06-21")
         (datetime.datetime(2026, 6, 20, 15, tzinfo=ZoneInfo("UTC")), SOLSTICE),
         (np.datetime64("2026-06-21"), SOLSTICE),
         (np.datetime64("2026-06-21T00:00", "ns"), SOLSTICE),
+        (np.datetime64("2026-06-21T00:00", "15m"), SOLSTICE),
         (SOLSTICE, SOLSTICE),
         (pd.Timestamp("2026-06-21", tz="Asia/Seoul"), SOLSTICE),
     ],
@@ -1330,6 +1331,17 @@ def test_a_collector_subclass_is_a_named_type_error_in_every_path(path):
     build(SolarThermalCollector())
 
 
+def test_a_collector_subclass_with_its_own_step_is_no_custom_device():
+    """A ``step`` on a collector subclass does not take it past the class check."""
+
+    class Roof(OwnCollector):
+        def step(self, *args):
+            return {"Q_contribution": 100.0, "E_subsystem": 0.0, "T_tank_w_in_override_K": None}
+
+    with pytest.raises(TypeError, match=subclass_message("subsystem 'roof'", "SolarThermalCollector", "Roof")):
+        ElectricBoiler(subsystems={"roof": Roof()}, **BASE)
+
+
 def test_a_collector_subclass_in_a_subsystem_mapping_is_named_by_its_key():
     """A subclass given beside a valid collector, or as a gas model's ``uv``, names its own entry."""
     for make in (EB_STC_tank, EB_STC_preheat):
@@ -1660,6 +1672,26 @@ def test_a_device_may_run_another_model():
     expected = minute_or_snapshot(model, "run")
     device.act = lambda: minute_or_snapshot(inner, "run")
     pd.testing.assert_frame_equal(minute_or_snapshot(model, "run"), expected)
+
+
+def test_models_given_the_same_adapter_keep_their_own_sun():
+    """Checking a second model, at another site and date, leaves the first one's run as it was."""
+    from enex_analysis.solar_site import Site
+
+    adapter, device = SolarCollectorTankLoop(SolarThermalCollector()), Meddler()
+    seoul = {"site": Site(37.57, 126.98, 9.0), "start_time": "2026-06-21"}
+    west = {"site": Site(37.57, 0.0, 0.0), "start_time": "2026-12-21"}
+    model = ElectricBoiler(subsystems={"dev": device, "roof": adapter}, **(BASE | seoul))
+    other = ElectricBoiler(subsystems={"roof": adapter}, **(BASE | west))
+
+    def day() -> pd.DataFrame:
+        beam = [0.0] * 12 + [800.0] + [0.0] * 11
+        return model.analyze_dynamic(86400, 3600, 35.0, [], [20.0] * 24, I_DN_schedule=beam)
+
+    expected = day()
+    assert expected["I_sol_stc [W/m2]"].max() > 100.0
+    device.act = other.validate_configuration
+    pd.testing.assert_frame_equal(day(), expected)
 
 
 def test_a_second_thread_cannot_use_a_model_at_work():

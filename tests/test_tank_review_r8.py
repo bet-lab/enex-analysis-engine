@@ -394,7 +394,8 @@ def test_a_live_numpy_collector_protection_is_used_as_its_float(dtype):
     m = _boiler(subsystems={"stc": loop})
     loop.collector.T_stc_boil = dtype(90.0)
     one_step(m, T_init=45.0)
-    assert type(loop.placed.T_stc_boil) is float and loop.placed.T_stc_boil == 90.0
+    placed = m._subsystems["stc"].placed
+    assert type(placed.T_stc_boil) is float and placed.T_stc_boil == 90.0
     assert type(loop.collector.T_stc_boil) is dtype
 
 

@@ -166,8 +166,9 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
 
     A string is read as ISO 8601 (:meth:`datetime.datetime.fromisoformat`),
     so no month and day are guessed from their order; a
-    :class:`datetime.date`, :class:`datetime.datetime`,
-    :class:`pandas.Timestamp` or :class:`numpy.datetime64` is read by pandas.
+    :class:`datetime.date`, :class:`datetime.datetime` or
+    :class:`pandas.Timestamp` is read by pandas.  A string and a
+    :class:`numpy.datetime64` of any unit are read to the microsecond.
     Whether it is local standard midnight is checked by
     :func:`local_midnight`.
 
@@ -179,9 +180,12 @@ def calendar_time(start_time: Any, name: str = "start_time") -> pd.Timestamp:
     """
     if isinstance(start_time, (str, datetime.date, np.datetime64)):
         try:
-            ts = pd.Timestamp(
-                datetime.datetime.fromisoformat(start_time.strip()) if isinstance(start_time, str) else start_time
-            )
+            if isinstance(start_time, str):
+                ts = pd.Timestamp(datetime.datetime.fromisoformat(start_time.strip()))
+            elif isinstance(start_time, np.datetime64):  # pandas rejects a unit such as '15m'
+                ts = pd.Timestamp(start_time.astype("datetime64[us]"))
+            else:
+                ts = pd.Timestamp(start_time)
         except (ValueError, OverflowError) as err:
             raise ValueError(f"{name} must be a calendar time {_CALENDAR_FORMS}, got {start_time!r}") from err
         if ts is not pd.NaT:
@@ -230,7 +234,7 @@ def local_midnight(start_time: Any, utc_offset_h: float | None, name: str = "sta
         at = "local standard time" if utc_offset_h is None else f"at utc_offset_h = {utc_offset_h:g} h"
         raise ValueError(
             f"{name} must be local standard midnight (00:00:00 {at}), got {start_time!r}, which is "
-            f"{local.time().isoformat()} local standard time: every schedule (service-water draws, heat-source "
+            f"{str(local).split()[1]} local standard time: every schedule (service-water draws, heat-source "
             "and collector operating windows) counts the hour of day from simulation second 0 as local midnight, "
             "while the sun is placed from start_time; start the run at midnight and shift the schedules instead"
         )

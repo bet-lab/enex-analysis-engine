@@ -2399,7 +2399,7 @@ class _SolarCollectorAdapter:
         self.check_ratings()
 
     def check_ratings(self) -> None:
-        """Check the collector's current values.
+        """Check the collector's current values, except the ranges TMHP checks when it is placed (:meth:`bind_clock`).
 
         The numbers of :data:`COLLECTOR_NUMBERS` and
         :data:`COLLECTOR_OPTIONAL` are checked as given (real numbers; the
@@ -2418,9 +2418,8 @@ class _SolarCollectorAdapter:
             loop flow that is not positive and finite, a pump power that is
             negative or not finite, a lossless collector
             (``a1_stc = a2_stc = 0``), an operating window with a non-finite or
-            non-real hour, a setting of :data:`PREHEAT_UNUSED` changed from
-            TMHP's default on a mains-preheat collector, or a
-            value TMHP rejects (the message names it).
+            non-real hour, or a setting of :data:`PREHEAT_UNUSED` changed
+            from TMHP's default on a mains-preheat collector.
         """
         check_solar_collector(self._collector_name, self.collector)
         self._checked = check_live_collector(self.collector, self._check_window)
@@ -2463,7 +2462,7 @@ class _SolarCollectorAdapter:
     def reset(self) -> None:
         """Start a run: the pump stopped, no storage-limit hold, no lock-out, no dropped beam logged."""
         self._controller = dict(STC_CONTROLLER_STATE0)
-        self.beam_log.reset()
+        self.beam_log = BeamLog("solar collector")
 
     def _windows(self) -> list[tuple[float, float]] | None:
         """The collector's operating hour windows, ``None`` when unrestricted (subclass hook).
@@ -3222,10 +3221,10 @@ def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit", name: str = "subsy
     """Return ``sub`` ready for the coupling contract.
 
     A TMHP ``UVLamp`` is wrapped in :class:`UVLampAdapter` (step-average
-    power); an object with a callable ``step`` is used as it is (a custom
-    subsystem); a raw collector is wrapped for ``stc_mode``
+    power); a raw collector is wrapped for ``stc_mode``
     (:func:`make_solar_subsystem`, which accepts TMHP's
-    ``SolarThermalCollector`` itself only).
+    ``SolarThermalCollector`` itself only); any other object with a callable
+    ``step`` is used as it is (a custom subsystem).
 
     Raises
     ------
@@ -3238,10 +3237,10 @@ def adapt_subsystem(sub: Any, stc_mode: str = "tank_circuit", name: str = "subsy
     """
     if isinstance(sub, UVLamp):
         return UVLampAdapter(sub)
-    if callable(getattr(sub, "step", None)):
-        return sub
     if is_solar_collector(sub):
         return make_solar_subsystem(sub, stc_mode, name=name)
+    if callable(getattr(sub, "step", None)):
+        return sub
     raise TypeError(f"{name} of type {type(sub).__name__} does not implement step()")
 
 
@@ -4290,9 +4289,10 @@ class StorageTankModel:
 
         Result: the devices ``{name: device}``.  A raw TMHP collector or lamp
         is wrapped anew, so its current ratings apply; an adapter of this
-        module re-checks the ratings of the device it wraps
-        (``check_ratings``), and a collector is placed at the model's site
-        and clock (:meth:`_SolarCollectorAdapter.bind_clock`).
+        module is copied, so models given the same one each keep their own
+        placement and controller, and the copy re-checks the ratings of the
+        device it wraps (``check_ratings``).  A collector is placed at the
+        model's site and clock (:meth:`_SolarCollectorAdapter.bind_clock`).
 
         Raises
         ------
@@ -4309,6 +4309,8 @@ class StorageTankModel:
             label = subsystem_label(name)
             try:
                 sub = adapt_subsystem(device, name=label)
+                if isinstance(sub, _ADAPTERS):
+                    sub = copy.copy(sub)
                 if isinstance(sub, _SolarCollectorAdapter):
                     check_solar_collector(label, sub.collector)
                     sub.check_ratings()

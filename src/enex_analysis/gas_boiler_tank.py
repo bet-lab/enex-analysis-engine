@@ -508,8 +508,8 @@ class GasBoilerTank(StorageTankModel):
         RuntimeError
             If a step cannot be solved within tolerance; or as
             ``validate_configuration`` and ``_run_dynamic``, for code the run
-            calls that checks or runs a model, checks or places a collector
-            adapter, or sets or deletes a setting of the model.
+            calls that checks or runs this model again, or sets or deletes a
+            setting of it.
         """
         return self._run_dynamic(
             simulation_period_sec,

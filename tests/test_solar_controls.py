@@ -282,10 +282,11 @@ MODELS_WITH_A_CLOCK = {
         ("2026-06-21 12:00", "12:00:00"),
         ("2026-06-21 00:00:01", "00:00:01"),
         ("2026-06-21 00:00:00.5", "00:00:00.500000"),
+        (pd.Timestamp("2026-06-21 00:00:00.000000001"), "00:00:00.000000001"),
         (pd.Timestamp("2026-06-21 00:00", tz="UTC"), "09:00:00"),
         ("2026-06-21 00:00+02:00", "07:00:00"),
     ],
-    ids=["noon", "one-second", "half-second", "aware-utc", "aware-offset"],
+    ids=["noon", "one-second", "half-second", "nanosecond", "aware-utc", "aware-offset"],
 )
 def test_a_start_time_that_is_not_local_midnight_is_rejected(make, start_time, local):
     """Every schedule counts the hour of day from second 0 as local midnight, so start_time must be midnight.
