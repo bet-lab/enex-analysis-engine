@@ -73,7 +73,7 @@ The models take the collector, the PV array and the battery as TMHP's own classe
 ### Dynamic System Models
 
 - **`ElectricHeater`**: Dynamic heat transfer analysis for electric heating elements
-- **`StratifiedTankTDMA`** (`enex_analysis.tank_stratification_model`): standalone 1D stratified hot-water tank model, solved by the Thomas algorithm with an effective thermal conductivity for buoyant mixing; not exported from the package root
+- **`StratifiedTankTDMA`** (`enex_analysis.tank_stratification_model`): standalone 1D stratified hot-water tank model, solved implicitly with an effective thermal conductivity for buoyant mixing; not exported from the package root
 
 ### Auxiliary Components
 
